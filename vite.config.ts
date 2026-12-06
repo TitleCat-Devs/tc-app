@@ -625,6 +625,8 @@ export default defineConfig({
           "**/{test-fixtures,*TestFixtures}.ts",
           "apps/mobile/src/features/development/**",
           "packages/client-runtime/src/rpc/**",
+          // Panther's own views are English-only; translating them would churn upstream catalogs.
+          "apps/web/src/panther/**",
         ],
         rules: { "t3code/no-untranslated-copy": "error" },
       },

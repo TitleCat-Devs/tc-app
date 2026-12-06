@@ -20,10 +20,15 @@ import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
+import { Route as ChatTitlecatCallbackRouteImport } from './routes/_chat.titlecat-callback'
+import { Route as ChatSlackRouteImport } from './routes/_chat.slack'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
+import { Route as ChatMailRouteImport } from './routes/_chat.mail'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
+import { Route as ChatHomeRouteImport } from './routes/_chat.home'
+import { Route as ChatCalendarRouteImport } from './routes/_chat.calendar'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
@@ -111,6 +116,16 @@ const ChatUsageRoute = ChatUsageRouteImport.update({
   path: '/usage',
   getParentRoute: () => ChatRoute,
 } as any)
+const ChatTitlecatCallbackRoute = ChatTitlecatCallbackRouteImport.update({
+  id: '/titlecat-callback',
+  path: '/titlecat-callback',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatSlackRoute = ChatSlackRouteImport.update({
+  id: '/slack',
+  path: '/slack',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatSettingsRoute = ChatSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -126,9 +141,24 @@ const ChatNewRoute = ChatNewRouteImport.update({
   path: '/new',
   getParentRoute: () => ChatRoute,
 } as any)
+const ChatMailRoute = ChatMailRouteImport.update({
+  id: '/mail',
+  path: '/mail',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatIssuesRoute = ChatIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatHomeRoute = ChatHomeRouteImport.update({
+  id: '/home',
+  path: '/home',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCalendarRoute = ChatCalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
   getParentRoute: () => ChatRoute,
 } as any)
 const ThreadsEnvironmentIdThreadIdRoute =
@@ -309,10 +339,15 @@ export interface FileRoutesByFullPath {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/calendar': typeof ChatCalendarRoute
+  '/home': typeof ChatHomeRoute
   '/issues': typeof ChatIssuesRoute
+  '/mail': typeof ChatMailRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
+  '/slack': typeof ChatSlackRoute
+  '/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -356,10 +391,15 @@ export interface FileRoutesByTo {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/calendar': typeof ChatCalendarRoute
+  '/home': typeof ChatHomeRoute
   '/issues': typeof ChatIssuesRoute
+  '/mail': typeof ChatMailRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
+  '/slack': typeof ChatSlackRoute
+  '/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -406,10 +446,15 @@ export interface FileRoutesById {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/_chat/calendar': typeof ChatCalendarRoute
+  '/_chat/home': typeof ChatHomeRoute
   '/_chat/issues': typeof ChatIssuesRoute
+  '/_chat/mail': typeof ChatMailRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
+  '/_chat/slack': typeof ChatSlackRoute
+  '/_chat/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -457,10 +502,15 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/calendar'
+    | '/home'
     | '/issues'
+    | '/mail'
     | '/new'
     | '/pull-requests'
     | '/settings'
+    | '/slack'
+    | '/titlecat-callback'
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
@@ -504,10 +554,15 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/calendar'
+    | '/home'
     | '/issues'
+    | '/mail'
     | '/new'
     | '/pull-requests'
     | '/settings'
+    | '/slack'
+    | '/titlecat-callback'
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
@@ -553,10 +608,15 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/_chat/calendar'
+    | '/_chat/home'
     | '/_chat/issues'
+    | '/_chat/mail'
     | '/_chat/new'
     | '/_chat/pull-requests'
     | '/_chat/settings'
+    | '/_chat/slack'
+    | '/_chat/titlecat-callback'
     | '/_chat/usage'
     | '/_chat/workflows'
     | '/projects/$projectKey'
@@ -686,6 +746,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatUsageRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/titlecat-callback': {
+      id: '/_chat/titlecat-callback'
+      path: '/titlecat-callback'
+      fullPath: '/titlecat-callback'
+      preLoaderRoute: typeof ChatTitlecatCallbackRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/slack': {
+      id: '/_chat/slack'
+      path: '/slack'
+      fullPath: '/slack'
+      preLoaderRoute: typeof ChatSlackRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/settings': {
       id: '/_chat/settings'
       path: '/settings'
@@ -707,11 +781,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatNewRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/mail': {
+      id: '/_chat/mail'
+      path: '/mail'
+      fullPath: '/mail'
+      preLoaderRoute: typeof ChatMailRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/issues': {
       id: '/_chat/issues'
       path: '/issues'
       fullPath: '/issues'
       preLoaderRoute: typeof ChatIssuesRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/home': {
+      id: '/_chat/home'
+      path: '/home'
+      fullPath: '/home'
+      preLoaderRoute: typeof ChatHomeRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/calendar': {
+      id: '/_chat/calendar'
+      path: '/calendar'
+      fullPath: '/calendar'
+      preLoaderRoute: typeof ChatCalendarRouteImport
       parentRoute: typeof ChatRoute
     }
     '/threads/$environmentId/$threadId': {
@@ -1008,10 +1103,15 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 )
 
 interface ChatRouteChildren {
+  ChatCalendarRoute: typeof ChatCalendarRoute
+  ChatHomeRoute: typeof ChatHomeRoute
   ChatIssuesRoute: typeof ChatIssuesRoute
+  ChatMailRoute: typeof ChatMailRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
+  ChatSlackRoute: typeof ChatSlackRoute
+  ChatTitlecatCallbackRoute: typeof ChatTitlecatCallbackRoute
   ChatUsageRoute: typeof ChatUsageRoute
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
   ChatIndexRoute: typeof ChatIndexRoute
@@ -1021,10 +1121,15 @@ interface ChatRouteChildren {
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
+  ChatCalendarRoute: ChatCalendarRoute,
+  ChatHomeRoute: ChatHomeRoute,
   ChatIssuesRoute: ChatIssuesRoute,
+  ChatMailRoute: ChatMailRoute,
   ChatNewRoute: ChatNewRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
+  ChatSlackRoute: ChatSlackRoute,
+  ChatTitlecatCallbackRoute: ChatTitlecatCallbackRoute,
   ChatUsageRoute: ChatUsageRoute,
   ChatWorkflowsRoute: ChatWorkflowsRoute,
   ChatIndexRoute: ChatIndexRoute,

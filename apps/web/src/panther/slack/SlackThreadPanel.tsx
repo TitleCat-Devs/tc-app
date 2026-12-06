@@ -1,0 +1,103 @@
+import { XIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { Button } from "~/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
+
+import { useSlack } from "./slackContext";
+import { buildStreamRows, conversationName } from "./slackLogic";
+import { EMPTY_LIST, listKey, loadList, useSlackState, type ListTarget } from "./slackStore";
+import { SlackComposer } from "./SlackComposer";
+import { SlackStream, StreamLoading, type SlackStreamRow } from "./SlackStream";
+import { useVisibleInterval } from "./useVisibleInterval";
+
+const THREAD_POLL_MS = 10_000;
+
+export function SlackThreadPanel({
+  channel,
+  threadTs,
+  focusTs,
+  onClose,
+}: {
+  readonly channel: string;
+  readonly threadTs: string;
+  readonly focusTs: string | null;
+  readonly onClose: () => void;
+}) {
+  const { directory } = useSlack();
+  const target: ListTarget = { channel, threadTs };
+  const list = useSlackState((state) => state.lists[listKey(target)] ?? EMPTY_LIST);
+  const [now] = useState(() => new Date());
+  const conversation = directory.conversationsById.get(channel);
+  const channelLabel = conversation
+    ? conversation.is_im || conversation.is_mpim
+      ? conversationName(conversation, directory.users, directory.identity.user_id)
+      : `#${conversationName(conversation, directory.users, directory.identity.user_id)}`
+    : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the thread's replies from Slack when the panel opens
+  useEffect(() => {
+    void loadList({ channel, threadTs });
+  }, [channel, threadTs]);
+
+  useVisibleInterval(() => void loadList({ channel, threadTs }), THREAD_POLL_MS);
+
+  const [parent, ...replies] = list.messages;
+  const rows: SlackStreamRow[] = parent
+    ? [
+        { kind: "message", key: parent.ts, message: parent, grouped: false },
+        { kind: "replies", key: "replies", count: replies.length },
+        ...buildStreamRows(replies, {
+          lastReadTs: null,
+          myUserId: directory.identity.user_id,
+          now,
+        }),
+        ...list.pending.map((pending) => ({ kind: "pending" as const, key: pending.id, pending })),
+      ]
+    : [];
+
+  return (
+    <aside
+      aria-label="Thread"
+      className="flex min-h-0 w-full flex-col border-l bg-background lg:w-96 lg:shrink-0"
+    >
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+        <h2 className="font-semibold text-sm">Thread</h2>
+        {channelLabel ? (
+          <span className="truncate text-muted-foreground text-xs">{channelLabel}</span>
+        ) : null}
+        <span className="flex-1" />
+        <Button size="icon-sm" variant="ghost" aria-label="Close thread" onClick={onClose}>
+          <XIcon />
+        </Button>
+      </div>
+      {list.status === "error" ? (
+        <Empty className="flex-1">
+          <EmptyHeader>
+            <EmptyTitle>Couldn't load this thread</EmptyTitle>
+            <EmptyDescription>{list.error}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : parent === undefined ? (
+        <StreamLoading />
+      ) : (
+        <SlackStream
+          key={threadTs}
+          target={target}
+          rows={rows}
+          messages={list.messages}
+          focusTs={focusTs}
+          header={null}
+        />
+      )}
+      <div className="shrink-0 px-3 pb-3">
+        <SlackComposer
+          key={listKey(target)}
+          target={target}
+          placeholder="Reply…"
+          {...(channelLabel ? { broadcastLabel: `Also send to ${channelLabel}` } : {})}
+        />
+      </div>
+    </aside>
+  );
+}

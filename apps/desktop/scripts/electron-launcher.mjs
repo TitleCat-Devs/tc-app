@@ -13,12 +13,14 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "T3 Code (Dev)" : "T3 Code (Beta)";
+// Panther's identity (packages/shared/src/forkBrand.ts); this plain-Node script can't import it.
+// The scheme must match the renderer's, or macOS can't hand sign-in links back to the app.
+const APP_DISPLAY_NAME = isDevelopment ? "Panther (Dev)" : "Panther";
 const APP_BUNDLE_ID = isDevelopment
-  ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
-  : "com.t3tools.t3code";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 20;
+  ? `com.titlecat.workspace.dev.${devBundleIdSuffix || "local"}`
+  : "com.titlecat.workspace";
+const APP_PROTOCOL_SCHEMES = isDevelopment ? ["panther-dev"] : ["panther"];
+const LAUNCHER_VERSION = 21;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -268,8 +270,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "T3 Code captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "T3 Code reads project files you open in the desktop app.",
+      "Panther captures the active window when you use the snapshot shortcut.",
+    NSDocumentsFolderUsageDescription: "Panther reads project files you open in the desktop app.",
   };
 }
 

@@ -3,12 +3,13 @@ import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { useSlack } from "./slackContext";
 import { buildStreamRows, conversationName } from "./slackLogic";
 import { EMPTY_LIST, listKey, loadList, useSlackState, type ListTarget } from "./slackStore";
 import { SlackComposer } from "./SlackComposer";
-import { SlackStream, StreamLoading, type SlackStreamRow } from "./SlackStream";
+import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
 
 const THREAD_POLL_MS = 10_000;
@@ -59,17 +60,24 @@ export function SlackThreadPanel({
   return (
     <aside
       aria-label="Thread"
-      className="flex min-h-0 w-full flex-col border-l bg-background lg:w-96 lg:shrink-0"
+      className="flex min-h-0 w-full flex-col bg-background lg:w-[26rem] lg:shrink-0 lg:border-l xl:w-[30rem]"
     >
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-3 pl-5">
         <h2 className="font-semibold text-sm">Thread</h2>
         {channelLabel ? (
-          <span className="truncate text-muted-foreground text-xs">{channelLabel}</span>
+          <span className="min-w-0 truncate text-muted-foreground text-xs">{channelLabel}</span>
         ) : null}
         <span className="flex-1" />
-        <Button size="icon-sm" variant="ghost" aria-label="Close thread" onClick={onClose}>
-          <XIcon />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button size="icon-sm" variant="ghost" aria-label="Close thread" onClick={onClose} />
+            }
+          >
+            <XIcon />
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">Close thread (Esc)</TooltipPopup>
+        </Tooltip>
       </div>
       {list.status === "error" ? (
         <Empty className="flex-1">
@@ -79,7 +87,7 @@ export function SlackThreadPanel({
           </EmptyHeader>
         </Empty>
       ) : parent === undefined ? (
-        <StreamLoading />
+        <StreamSkeleton />
       ) : (
         <SlackStream
           key={threadTs}
@@ -88,9 +96,10 @@ export function SlackThreadPanel({
           messages={list.messages}
           focusTs={focusTs}
           header={null}
+          anchorEnd={false}
         />
       )}
-      <div className="shrink-0 px-3 pb-3">
+      <div className="shrink-0 px-4 pb-4">
         <SlackComposer
           key={listKey(target)}
           target={target}

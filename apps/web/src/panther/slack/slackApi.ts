@@ -29,6 +29,12 @@ export interface SlackUser {
   };
 }
 
+export interface SlackBot {
+  readonly id: string;
+  readonly name?: string;
+  readonly icons?: { readonly image_48?: string; readonly image_36?: string };
+}
+
 export interface SlackConversation {
   readonly id: string;
   readonly name?: string;
@@ -76,6 +82,14 @@ export interface SlackBlock {
 
 export interface SlackAttachment {
   readonly fallback?: string;
+  readonly color?: string;
+  readonly service_name?: string;
+  readonly service_icon?: string;
+  readonly from_url?: string;
+  readonly original_url?: string;
+  readonly image_url?: string;
+  readonly thumb_url?: string;
+  readonly is_msg_unfurl?: boolean;
   readonly pretext?: string;
   readonly title?: string;
   readonly title_link?: string;
@@ -165,6 +179,10 @@ export function fetchUsers(signal?: AbortSignal) {
 
 export async function fetchUser(user: string) {
   return (await slackGet<{ user: SlackUser }>("users.info", { user })).user;
+}
+
+export async function fetchBot(bot: string) {
+  return (await slackGet<{ bot: SlackBot }>("bots.info", { bot })).bot;
 }
 
 export function fetchMyConversations(signal?: AbortSignal) {

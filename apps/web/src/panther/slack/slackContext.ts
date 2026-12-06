@@ -5,7 +5,11 @@ import type { SlackDirectory } from "./slackStore";
 
 export interface SlackActions {
   readonly directory: SlackDirectory;
-  readonly openConversation: (channel: string, focusTs?: string | null) => void;
+  readonly openConversation: (
+    channel: string,
+    focusTs?: string | null,
+    thread?: { readonly threadTs: string; readonly focusTs: string | null } | null,
+  ) => void;
   readonly openThread: (channel: string, threadTs: string, focusTs?: string | null) => void;
   readonly askAgent: (
     channel: string,

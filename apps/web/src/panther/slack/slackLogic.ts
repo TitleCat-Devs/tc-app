@@ -1,4 +1,10 @@
-import type { SlackConversation, SlackMessage, SlackUser } from "./slackApi";
+import type {
+  SlackAttachment,
+  SlackBot,
+  SlackConversation,
+  SlackMessage,
+  SlackUser,
+} from "./slackApi";
 
 /** Slack timestamps are `seconds.micros` strings; compare them without float rounding. */
 export function compareTs(a: string, b: string): number {
@@ -152,6 +158,15 @@ export function userDisplayName(user: SlackUser | undefined): string | undefined
   return user.profile?.display_name || user.profile?.real_name || user.real_name || user.name;
 }
 
+/** Slackbot's fixed user ID; users.list doesn't return it, so it never resolves like a person. */
+export const SLACKBOT_ID = "USLACKBOT";
+
+/** A person's name for display, never their raw ID: unresolved users read "Unknown user". */
+export function userLabel(id: string | undefined, users: ReadonlyMap<string, SlackUser>): string {
+  if (id === SLACKBOT_ID) return "Slackbot";
+  return userDisplayName(id === undefined ? undefined : users.get(id)) ?? "Unknown user";
+}
+
 export function conversationName(
   conversation: SlackConversation,
   users: ReadonlyMap<string, SlackUser>,
@@ -160,9 +175,7 @@ export function conversationName(
   if (conversation.is_im) {
     if (conversation.user === myUserId)
       return `${userDisplayName(users.get(myUserId)) ?? "You"} (you)`;
-    return (
-      userDisplayName(users.get(conversation.user ?? "")) ?? conversation.user ?? "Direct message"
-    );
+    return userLabel(conversation.user, users);
   }
   if (conversation.is_mpim) {
     // Group DM names look like `mpdm-ana--bo--cy-1`.
@@ -177,7 +190,85 @@ export function conversationName(
       .map((handle) => userDisplayName(byHandle.get(handle)) ?? handle)
       .join(", ");
   }
-  return conversation.name ?? conversation.id;
+  return conversation.name ?? "channel";
+}
+
+/** DM partners and message authors to look up with users.info because users.list missed them. */
+export function unresolvedUserIds(
+  ids: Iterable<string | undefined>,
+  users: ReadonlyMap<string, SlackUser>,
+): string[] {
+  const missing = new Set<string>();
+  for (const id of ids) {
+    if (id !== undefined && id !== SLACKBOT_ID && /^[UW][A-Z0-9]+$/.test(id) && !users.has(id))
+      missing.add(id);
+  }
+  return [...missing];
+}
+
+export interface SidebarGroupsInput {
+  readonly conversations: ReadonlyArray<SlackConversation>;
+  readonly name: (conversation: SlackConversation) => string;
+  readonly latest: ReadonlyMap<string, string>;
+  readonly unread: ReadonlySet<string>;
+  readonly currentId: string | null;
+  readonly collapsed: { readonly channels: boolean; readonly dms: boolean };
+  readonly showAllDms: boolean;
+  readonly dmLimit: number;
+}
+
+export interface SidebarGroups {
+  readonly channels: ReadonlyArray<SlackConversation>;
+  readonly dms: ReadonlyArray<SlackConversation>;
+  readonly totalDms: number;
+  /** DMs hidden by the recent-DM limit (not by collapsing), offered as "Show all". */
+  readonly hiddenDms: number;
+}
+
+/**
+ * The sidebar's rows. Channels sort by name and DMs by most recent message, like Slack. A
+ * collapsed group keeps only unread and current rows; an open DM group shows the most recent
+ * `dmLimit` plus any unread or current DM until "Show all".
+ */
+export function sidebarGroups(input: SidebarGroupsInput): SidebarGroups {
+  const keep = (conversation: SlackConversation) =>
+    conversation.id === input.currentId || input.unread.has(conversation.id);
+  const channels = input.conversations
+    .filter((conversation) => !conversation.is_im && !conversation.is_mpim)
+    .toSorted((a, b) => input.name(a).localeCompare(input.name(b)));
+  const dms = input.conversations
+    .filter((conversation) => conversation.is_im || conversation.is_mpim)
+    .toSorted((a, b) => {
+      const aTs = input.latest.get(a.id);
+      const bTs = input.latest.get(b.id);
+      if (aTs !== undefined && bTs !== undefined && aTs !== bTs) return compareTs(bTs, aTs);
+      if (aTs !== bTs) return aTs === undefined ? 1 : -1;
+      return input.name(a).localeCompare(input.name(b));
+    });
+  const visibleDms = input.collapsed.dms
+    ? dms.filter(keep)
+    : input.showAllDms
+      ? dms
+      : dms.filter((conversation, index) => index < input.dmLimit || keep(conversation));
+  return {
+    channels: input.collapsed.channels ? channels.filter(keep) : channels,
+    dms: visibleDms,
+    totalDms: dms.length,
+    hiddenDms: input.collapsed.dms ? 0 : dms.length - visibleDms.length,
+  };
+}
+
+/** Slack message timestamps in URLs, written like Slack permalinks (`p` + digits, no dot). */
+export function tsToParam(ts: string): string {
+  const [seconds = "0", micros = ""] = ts.split(".");
+  return `p${seconds}${micros.padEnd(6, "0")}`;
+}
+
+export function tsFromParam(param: unknown): string | null {
+  if (typeof param !== "string") return null;
+  const permalink = /^p(\d{1,12})(\d{6})$/.exec(param);
+  if (permalink !== null) return `${permalink[1]}.${permalink[2]}`;
+  return /^\d{1,12}\.\d{1,6}$/.test(param) ? param : null;
 }
 
 export interface AutocompleteQuery {
@@ -254,6 +345,10 @@ export function threadTsFromPermalink(permalink: string | undefined): string | n
   }
 }
 
+/** Link previews Slack attached for URLs in the message; these render as cards, not quotes. */
+const isLinkUnfurl = (attachment: SlackAttachment) =>
+  attachment.from_url !== undefined || attachment.original_url !== undefined;
+
 /**
  * The mrkdwn to show for a message. Bots often put the real content in blocks or attachments and
  * keep `text` as a notification fallback, so those win when present.
@@ -278,6 +373,7 @@ export function messageBodies(message: SlackMessage): string[] {
   });
   const bodies = blockText.length > 0 ? blockText : message.text ? [message.text] : [];
   for (const attachment of message.attachments ?? []) {
+    if (isLinkUnfurl(attachment)) continue;
     const parts = [
       attachment.pretext,
       attachment.author_name,
@@ -292,6 +388,10 @@ export function messageBodies(message: SlackMessage): string[] {
     if (text) bodies.push(text.replace(/^/gm, "&gt; "));
   }
   return bodies;
+}
+
+export function linkUnfurls(message: SlackMessage): SlackAttachment[] {
+  return (message.attachments ?? []).filter(isLinkUnfurl);
 }
 
 export function formatFileSize(bytes: number | undefined): string | undefined {
@@ -310,6 +410,7 @@ export interface MessageAuthor {
 export function messageAuthor(
   message: SlackMessage,
   users: ReadonlyMap<string, SlackUser>,
+  bots: ReadonlyMap<string, SlackBot> = new Map(),
 ): MessageAuthor {
   const user = message.user === undefined ? undefined : users.get(message.user);
   if (user !== undefined && message.bot_id === undefined) {
@@ -319,16 +420,22 @@ export function messageAuthor(
       isBot: user.is_bot === true,
     };
   }
+  const bot = message.bot_id === undefined ? undefined : bots.get(message.bot_id);
   return {
     name:
       message.username ??
       message.bot_profile?.name ??
+      bot?.name ??
       userDisplayName(user) ??
-      message.user ??
-      "Unknown",
+      (message.bot_id !== undefined && message.user === undefined
+        ? "App"
+        : userLabel(message.user, users)),
     image:
-      message.icons?.image_48 ?? message.bot_profile?.icons?.image_48 ?? user?.profile?.image_48,
-    isBot: message.bot_id !== undefined || user?.is_bot === true,
+      message.icons?.image_48 ??
+      message.bot_profile?.icons?.image_48 ??
+      bot?.icons?.image_48 ??
+      user?.profile?.image_48,
+    isBot: message.bot_id !== undefined || user?.is_bot === true || message.user === SLACKBOT_ID,
   };
 }
 

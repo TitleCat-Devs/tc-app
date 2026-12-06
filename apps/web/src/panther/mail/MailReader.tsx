@@ -28,6 +28,9 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { ItemAsk } from "../ai/ItemAsk";
+import { ItemBrief } from "../ai/ItemBrief";
+import { mailBriefItem } from "./agentPrompt";
 import type { ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailComposer, type ComposeRequest } from "./MailComposer";
@@ -81,6 +84,7 @@ export function MailReader({
   actions,
   onBack,
   onReply,
+  onReplyWithText,
   onEditDraft,
   onDraftWithAgent,
   onCloseComposer,
@@ -96,6 +100,8 @@ export function MailReader({
   readonly actions: ThreadActions;
   readonly onBack: () => void;
   readonly onReply: (mode: ReplyMode, message?: ParsedMessage) => void;
+  /** Opens a reply to the newest message with `text` above the quote, as an unsent draft. */
+  readonly onReplyWithText: (text: string) => void;
   readonly onEditDraft: (message: ParsedMessage) => void;
   readonly onDraftWithAgent: () => void;
   readonly onCloseComposer: () => void;
@@ -143,6 +149,7 @@ export function MailReader({
 
   const inlineComposer =
     composer?.placement === "inline" && composer.seed.threadId === thread.id ? composer : null;
+  const briefItem = mailBriefItem(thread.id, messages, myEmail);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -222,6 +229,13 @@ export function MailReader({
                 {label.name}
               </Badge>
             ))}
+          </div>
+          <div className="flex flex-col gap-2">
+            <ItemBrief
+              item={briefItem}
+              onUseReply={inlineComposer || replyTo === null ? undefined : onReplyWithText}
+            />
+            <ItemAsk item={briefItem} />
           </div>
           <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
             {visible.map((message) =>

@@ -20,11 +20,13 @@ import { Button } from "~/components/ui/button";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
+import { ItemAsk } from "../ai/ItemAsk";
+import { ItemBrief } from "../ai/ItemBrief";
 import { eventTitle } from "./EventChip";
 import type { CalendarListEntry, EventAttendee, ResponseStatus } from "./calendarApi";
 import { type CalendarEntry, conferenceLink, invitationResponse } from "./calendarEvents";
 import { formatTime, zoneAbbreviation } from "./calendarTime";
-import { descriptionHtml, whenText } from "./eventText";
+import { descriptionHtml, eventBriefItem, whenText } from "./eventText";
 
 function IconAction({
   label,
@@ -158,6 +160,11 @@ export function EventDetails({
   const eventZone = event.start.timeZone;
   const otherZone = !entry.allDay && eventZone !== undefined && eventZone !== timeZone;
   const canDelete = calendar?.accessRole === "owner" || calendar?.accessRole === "writer";
+  // A solo event with no notes has nothing to prepare.
+  const prepItem =
+    !entry.freeBusy && (attendees.length > 0 || event.description)
+      ? eventBriefItem(entry, timeZone, hour12)
+      : null;
 
   return (
     <div className="flex max-h-(--available-height) w-full flex-col">
@@ -204,6 +211,13 @@ export function EventDetails({
             ) : null}
           </div>
         </div>
+
+        {prepItem !== null ? (
+          <div className="flex flex-col gap-2">
+            <ItemBrief item={prepItem} label="Meeting prep" />
+            <ItemAsk item={prepItem} />
+          </div>
+        ) : null}
 
         {recurrence !== null || event.recurringEventId !== undefined ? (
           <Row icon={<RepeatIcon />}>{recurrence ?? "Repeats"}</Row>

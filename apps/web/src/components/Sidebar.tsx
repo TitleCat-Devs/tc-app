@@ -268,8 +268,7 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { PantherSectionNav } from "../panther/PantherSectionNav";
-import { PantherWorkspaceNav } from "../panther/PantherWorkspaceNav";
+import { PantherSidebarTop, usePantherSessionsHidden } from "../panther/PantherSectionNav";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3253,16 +3252,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const pantherSessionsHidden = usePantherSessionsHidden();
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <PantherSidebarTop />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
+        hidden={pantherSessionsHidden}
         fixedHeader={
           <SidebarGroup className="z-[1]">
-            <PantherWorkspaceNav />
-            <PantherSectionNav />
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={

@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   Building2Icon,
@@ -36,34 +36,65 @@ export function AttentionGroups({
   readonly groups: ReadonlyArray<AttentionGroup>;
   readonly now: Date;
 }) {
-  if (groups.length === 0) {
-    return (
-      <p className="rounded-xl border bg-card px-4 py-6 text-center text-muted-foreground text-sm">
-        Nothing needs you right now.
-      </p>
-    );
-  }
+  if (groups.length === 0) return <NothingNeedsYou />;
   return (
     <div className="flex flex-col gap-5">
       {groups.map((group) => (
         <div key={group.id} className="flex flex-col gap-2">
           <h4 className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <span className="font-medium text-foreground">{group.title}</span>
+            <Link
+              to="/home"
+              search={{ view: group.id }}
+              className="rounded-sm font-medium text-foreground outline-ring hover:underline"
+            >
+              {group.title}
+            </Link>
             <span className="tabular-nums">{group.items.length}</span>
           </h4>
-          <ul className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5">
-            {group.items.slice(0, ROWS_PER_GROUP).map((item) => (
-              <AttentionRow key={item.id} item={item} now={now} />
-            ))}
-            {group.items.length > ROWS_PER_GROUP ? (
-              <li className="px-4 py-2 text-muted-foreground text-xs">
-                {group.items.length - ROWS_PER_GROUP} more
-              </li>
-            ) : null}
-          </ul>
+          <AttentionList group={group} now={now} limit={ROWS_PER_GROUP} />
         </div>
       ))}
     </div>
+  );
+}
+
+/** One group's rows; `limit` shows the first few and links to the rest. */
+export function AttentionList({
+  group,
+  now,
+  limit,
+}: {
+  readonly group: AttentionGroup | undefined;
+  readonly now: Date;
+  readonly limit?: number;
+}) {
+  if (group === undefined || group.items.length === 0) return <NothingNeedsYou />;
+  const shown = limit === undefined ? group.items : group.items.slice(0, limit);
+  return (
+    <ul className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5">
+      {shown.map((item) => (
+        <AttentionRow key={item.id} item={item} now={now} />
+      ))}
+      {group.items.length > shown.length ? (
+        <li>
+          <Link
+            to="/home"
+            search={{ view: group.id }}
+            className="flex px-4 py-2 text-muted-foreground text-xs outline-ring hover:bg-accent/40 hover:text-foreground"
+          >
+            Show {group.items.length - shown.length} more
+          </Link>
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
+function NothingNeedsYou() {
+  return (
+    <p className="rounded-xl border bg-card px-4 py-6 text-center text-muted-foreground text-sm">
+      Nothing needs you right now.
+    </p>
   );
 }
 

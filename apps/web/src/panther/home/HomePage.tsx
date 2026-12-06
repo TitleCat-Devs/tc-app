@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ArrowUpIcon,
@@ -16,17 +16,18 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { PantherPage, SignOutButton, TitlecatQueryView } from "../PantherPage";
-import { fetchAttention, fetchConnections } from "../titlecat/workspaceApi";
+import { fetchConnections } from "../titlecat/workspaceApi";
 import { useTitlecatQuery } from "../useTitlecatQuery";
-import { AttentionGroups } from "./HomeAttention";
+import { reloadHome, useHomeAttention } from "./homeData";
+import { AttentionGroups, AttentionList } from "./HomeAttention";
 import { HomeSection } from "./HomeSection";
-import { HomeToday } from "./HomeToday";
+import { ConnectGoogleCard } from "./HomeToday";
 import {
   activeSessions,
   attentionSummary,
   firstNameFrom,
+  GROUP_TITLES,
   greetingFor,
-  groupAttention,
   newThreadHref,
 } from "./homeLogic";
 
@@ -56,26 +57,25 @@ const SUGGESTIONS = [
 ] as const;
 
 export function HomePage() {
-  const [refreshKey, setRefreshKey] = useState(0);
+  const view = useSearch({ from: "/_chat/home", select: (search) => search.view });
   const now = new Date(`${useNowMinute()}Z`);
-  const connections = useTitlecatQuery(`home-connections#${refreshKey}`, fetchConnections);
-  const attention = useTitlecatQuery(`home-attention#${refreshKey}`, (signal) =>
-    Promise.all([
-      fetchAttention({ limit: 50 }, signal),
-      fetchAttention({ filterBy: "waiting", limit: 20 }, signal),
-    ]).then(([open, waiting]) => groupAttention(open.items, waiting.items)),
-  );
-  const refresh = () => setRefreshKey((value) => value + 1);
+  const connections = useTitlecatQuery("home-connections", fetchConnections);
+  const attention = useHomeAttention();
+  const refresh = () => {
+    connections.reload();
+    reloadHome();
+  };
 
   const name =
     connections.status === "ready"
       ? (firstNameFrom(connections.data.employee) ?? firstNameFrom(connections.data.google.email))
       : null;
   const greeting = `${greetingFor(now)}${name ? `, ${name}` : ""}`;
+  const reason = "Your tasks, drafts and follow-ups come from TitleCat.";
 
   return (
     <PantherPage
-      title="Home"
+      title={view === undefined ? "Home" : GROUP_TITLES[view]}
       actions={
         <>
           <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={refresh}>
@@ -86,38 +86,40 @@ export function HomePage() {
       }
     >
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 pt-10 pb-12 sm:px-8">
-          <div className="flex flex-col gap-1.5">
-            <h2 className="text-balance font-medium text-3xl tracking-tight">{greeting}</h2>
-            <p className="text-muted-foreground text-sm">
-              {dateFormat.format(now)}.
-              {attention.status === "ready" ? ` ${attentionSummary(attention.data)}` : null}
-            </p>
+        {view === undefined ? (
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 pt-10 pb-12 sm:px-8">
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-balance font-medium text-3xl tracking-tight">{greeting}</h2>
+              <p className="text-muted-foreground text-sm">
+                {dateFormat.format(now)}.
+                {attention.status === "ready" ? ` ${attentionSummary(attention.data)}` : null}
+              </p>
+            </div>
+
+            <HomeComposer />
+            <YourSessions />
+
+            {connections.status === "ready" && !connections.data.google.connected ? (
+              <ConnectGoogleCard onRefresh={refresh} />
+            ) : null}
+
+            <TeamLiveSlot />
+
+            <HomeSection title="Needs your attention" description="From TitleCat">
+              <TitlecatQueryView state={attention} reason={reason}>
+                {(groups) => <AttentionGroups groups={groups} now={now} />}
+              </TitlecatQueryView>
+            </HomeSection>
           </div>
-
-          <HomeComposer />
-          <YourSessions />
-
-          {connections.status === "ready" ? (
-            <HomeToday
-              googleConnected={connections.data.google.connected}
-              now={now}
-              refreshKey={refreshKey}
-              onRefresh={refresh}
-            />
-          ) : null}
-
-          <TeamLiveSlot />
-
-          <HomeSection title="Needs your attention" description="From TitleCat">
-            <TitlecatQueryView
-              state={attention}
-              reason="Your tasks, drafts and follow-ups come from TitleCat."
-            >
-              {(groups) => <AttentionGroups groups={groups} now={now} />}
+        ) : (
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-8 pb-12 sm:px-8">
+            <TitlecatQueryView state={attention} reason={reason}>
+              {(groups) => (
+                <AttentionList group={groups.find((group) => group.id === view)} now={now} />
+              )}
             </TitlecatQueryView>
-          </HomeSection>
-        </div>
+          </div>
+        )}
       </div>
     </PantherPage>
   );

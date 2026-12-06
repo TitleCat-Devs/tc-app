@@ -32,21 +32,3 @@ export function HomeCard({ children }: { readonly children: ReactNode }) {
     </div>
   );
 }
-
-export function HomeCardKicker({
-  icon,
-  children,
-  action,
-}: {
-  readonly icon: ReactNode;
-  readonly children: ReactNode;
-  readonly action?: ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-1.5 text-muted-foreground text-xs [&_svg]:size-3.5">
-      {icon}
-      <span>{children}</span>
-      {action ? <div className="ms-auto">{action}</div> : null}
-    </div>
-  );
-}

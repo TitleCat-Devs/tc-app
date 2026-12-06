@@ -21,6 +21,7 @@ import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$proje
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
 import { Route as ChatTitlecatCallbackRouteImport } from './routes/_chat.titlecat-callback'
+import { Route as ChatTitlecatRouteImport } from './routes/_chat.titlecat'
 import { Route as ChatSlackRouteImport } from './routes/_chat.slack'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
@@ -119,6 +120,11 @@ const ChatUsageRoute = ChatUsageRouteImport.update({
 const ChatTitlecatCallbackRoute = ChatTitlecatCallbackRouteImport.update({
   id: '/titlecat-callback',
   path: '/titlecat-callback',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatTitlecatRoute = ChatTitlecatRouteImport.update({
+  id: '/titlecat',
+  path: '/titlecat',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatSlackRoute = ChatSlackRouteImport.update({
@@ -347,6 +353,7 @@ export interface FileRoutesByFullPath {
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/slack': typeof ChatSlackRoute
+  '/titlecat': typeof ChatTitlecatRoute
   '/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
@@ -399,6 +406,7 @@ export interface FileRoutesByTo {
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/slack': typeof ChatSlackRoute
+  '/titlecat': typeof ChatTitlecatRoute
   '/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
@@ -454,6 +462,7 @@ export interface FileRoutesById {
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/slack': typeof ChatSlackRoute
+  '/_chat/titlecat': typeof ChatTitlecatRoute
   '/_chat/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
@@ -510,6 +519,7 @@ export interface FileRouteTypes {
     | '/pull-requests'
     | '/settings'
     | '/slack'
+    | '/titlecat'
     | '/titlecat-callback'
     | '/usage'
     | '/workflows'
@@ -562,6 +572,7 @@ export interface FileRouteTypes {
     | '/pull-requests'
     | '/settings'
     | '/slack'
+    | '/titlecat'
     | '/titlecat-callback'
     | '/usage'
     | '/workflows'
@@ -616,6 +627,7 @@ export interface FileRouteTypes {
     | '/_chat/pull-requests'
     | '/_chat/settings'
     | '/_chat/slack'
+    | '/_chat/titlecat'
     | '/_chat/titlecat-callback'
     | '/_chat/usage'
     | '/_chat/workflows'
@@ -751,6 +763,13 @@ declare module '@tanstack/react-router' {
       path: '/titlecat-callback'
       fullPath: '/titlecat-callback'
       preLoaderRoute: typeof ChatTitlecatCallbackRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/titlecat': {
+      id: '/_chat/titlecat'
+      path: '/titlecat'
+      fullPath: '/titlecat'
+      preLoaderRoute: typeof ChatTitlecatRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/slack': {
@@ -1111,6 +1130,7 @@ interface ChatRouteChildren {
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatSlackRoute: typeof ChatSlackRoute
+  ChatTitlecatRoute: typeof ChatTitlecatRoute
   ChatTitlecatCallbackRoute: typeof ChatTitlecatCallbackRoute
   ChatUsageRoute: typeof ChatUsageRoute
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
@@ -1129,6 +1149,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatSlackRoute: ChatSlackRoute,
+  ChatTitlecatRoute: ChatTitlecatRoute,
   ChatTitlecatCallbackRoute: ChatTitlecatCallbackRoute,
   ChatUsageRoute: ChatUsageRoute,
   ChatWorkflowsRoute: ChatWorkflowsRoute,

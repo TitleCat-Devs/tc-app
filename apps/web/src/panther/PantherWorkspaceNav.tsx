@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { CalendarIcon, HashIcon, HouseIcon, MailIcon } from "lucide-react";
+import { CalendarIcon, CatIcon, HashIcon, HouseIcon, MailIcon } from "lucide-react";
 
 import {
   SidebarMenu,
@@ -20,6 +20,7 @@ export const WORKSPACE_PAGES = [
     terms: ["events", "meetings", "schedule", "agenda"],
   },
   { to: "/slack", label: "Slack", Icon: HashIcon, terms: ["messages", "channels", "dms"] },
+  { to: "/titlecat", label: "TitleCat", Icon: CatIcon, terms: ["website", "app", "admin", "crm"] },
 ] as const;
 
 /** Panther's Workspace switcher: one row of icons at the top of the app sidebar. */

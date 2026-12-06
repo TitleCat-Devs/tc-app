@@ -52,12 +52,18 @@ export interface AttentionGroup {
   readonly items: ReadonlyArray<AttentionItem>;
 }
 
-const GROUP_TITLES: Record<AttentionGroupId, string> = {
+export const GROUP_TITLES: Record<AttentionGroupId, string> = {
   decision: "Needs your decision",
   replies: "Replies owed",
   tasks: "Your tasks",
   waiting: "Waiting on others",
 };
+
+export const ATTENTION_GROUP_IDS = Object.keys(GROUP_TITLES) as ReadonlyArray<AttentionGroupId>;
+
+export function isAttentionGroupId(value: unknown): value is AttentionGroupId {
+  return typeof value === "string" && Object.hasOwn(GROUP_TITLES, value);
+}
 
 function groupOf(item: AttentionItem): AttentionGroupId {
   if (item.waiting) return "waiting";
@@ -91,9 +97,11 @@ export function groupAttention(
     seen.add(item.id);
     buckets.waiting.push(item);
   }
-  return (Object.keys(GROUP_TITLES) as Array<AttentionGroupId>)
-    .filter((id) => buckets[id].length > 0)
-    .map((id) => ({ id, title: GROUP_TITLES[id], items: buckets[id] }));
+  return ATTENTION_GROUP_IDS.filter((id) => buckets[id].length > 0).map((id) => ({
+    id,
+    title: GROUP_TITLES[id],
+    items: buckets[id],
+  }));
 }
 
 function countOf(groups: ReadonlyArray<AttentionGroup>, id: AttentionGroupId) {

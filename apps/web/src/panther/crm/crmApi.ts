@@ -185,6 +185,20 @@ export function getTask(issueId: string, signal?: AbortSignal) {
   }>("GET", `/tasks/${id(issueId)}`, { signal });
 }
 
+/**
+ * Defers an issue until `checkpointAt` while waiting on `waitingFor`; both null resumes it. The CRM
+ * requires a future time and a reason.
+ */
+export function checkpointTask(
+  issueId: string,
+  version: number,
+  fields: { readonly checkpointAt: string | null; readonly waitingFor: string | null },
+) {
+  return crmRequest<{ readonly issue: CrmIssue }>("PUT", `/tasks/${id(issueId)}/checkpoint`, {
+    body: { ...fields, version },
+  });
+}
+
 export interface CrmTaskItem extends CrmIssue {
   readonly companies: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly drafts: ReadonlyArray<CrmTaskDraft>;

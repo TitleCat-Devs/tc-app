@@ -39,7 +39,27 @@ export function transitionOutcome(type: CrmStateType | null | undefined) {
   return null;
 }
 
-function localDate(offsetDays: number, now: Date) {
+export function isClosedState(type: CrmStateType | null | undefined) {
+  return type != null && CLOSED_STATE_TYPES.includes(type);
+}
+
+/** The state "Mark done" moves to: the team's first completed state. */
+export function doneState(options: CrmTeamOptions | null) {
+  return options?.states.find((state) => state.type === "completed") ?? null;
+}
+
+/** The state "Reopen" moves to: the first open state, preferring not started over in progress. */
+export function reopenState(options: CrmTeamOptions | null) {
+  const states = options?.states ?? [];
+  for (const type of ["unstarted", "started", "backlog", "triage"] as const) {
+    const state = states.find((option) => option.type === type);
+    if (state) return state;
+  }
+  return null;
+}
+
+/** The local calendar day `offsetDays` after `now`, as `YYYY-MM-DD`. */
+export function localDate(offsetDays: number, now: Date) {
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;

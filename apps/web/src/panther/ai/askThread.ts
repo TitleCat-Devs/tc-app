@@ -28,10 +28,23 @@ export const ITEM_NOUN: Record<PantherBriefKind, string> = {
   company: "company",
 };
 
+const ASK_RULES = [
+  "When you need company context (customers, deals, tickets, teammates, what needs my attention), use the TitleCat tools such as ask_kit, company_info and what_needs_my_attention.",
+  "Do not send, post, reply to, change or delete anything on my behalf without asking me first. Draft text for me to review instead.",
+];
+
+export interface AskThreadOptions {
+  /** How the agent should behave; replaces the read-only ask rules. */
+  readonly rules?: ReadonlyArray<string>;
+  /** The thread title; defaults to the question. */
+  readonly title?: string;
+}
+
 /** The first message of an ask thread: the question, how to behave, then the item as quoted data. */
 function buildAskPrompt(
   item: Pick<BriefItem, "kind" | "title" | "context">,
   question: string,
+  rules: ReadonlyArray<string>,
   maxContext = PANTHER_BRIEF_CONTEXT_MAX_LENGTH,
 ): string {
   const context =
@@ -42,8 +55,7 @@ function buildAskPrompt(
     question.trim(),
     "",
     `This is about the ${ITEM_NOUN[item.kind]} below, from my Panther workspace.`,
-    "When you need company context (customers, deals, tickets, teammates, what needs my attention), use the TitleCat tools such as ask_kit, company_info and what_needs_my_attention.",
-    "Do not send, post, reply to, change or delete anything on my behalf without asking me first. Draft text for me to review instead.",
+    ...rules,
     "",
     `Title: ${item.title || "(untitled)"}`,
     "<item>",
@@ -87,18 +99,23 @@ export function useAskThread() {
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
 
-  return async (item: BriefItem, question: string): Promise<boolean> => {
+  return async (
+    item: BriefItem,
+    question: string,
+    options: AskThreadOptions = {},
+  ): Promise<boolean> => {
+    const rules = options.rules ?? ASK_RULES;
     const environmentId = scratchEnvironmentId(null);
     const project = environmentId === null ? null : await openScratchProject(environmentId);
     const launch = project === null ? null : resolveLaunch(project);
     if (project === null || launch === null) {
-      const prompt = buildAskPrompt(item, question, PROMPT_LINK_MAX_PROMPT_LENGTH - 1_000);
+      const prompt = buildAskPrompt(item, question, rules, PROMPT_LINK_MAX_PROMPT_LENGTH - 1_000);
       await navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
       return true;
     }
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
-    const title = question.trim().slice(0, 80);
+    const title = (options.title ?? question).trim().slice(0, 80);
     const result = await startTurn({
       environmentId: project.environmentId,
       input: {
@@ -106,13 +123,13 @@ export function useAskThread() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: buildAskPrompt(item, question),
+          text: buildAskPrompt(item, question, rules),
           attachments: [],
         },
         modelSelection: launch.modelSelection,
         runtimeMode: launch.runtimeMode,
         interactionMode: "default",
-        titleSeed: question.trim(),
+        titleSeed: (options.title ?? question).trim(),
         bootstrap: {
           createThread: {
             projectId: project.id,

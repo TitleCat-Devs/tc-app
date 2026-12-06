@@ -1,7 +1,9 @@
+import { blocksToMrkdwn } from "./blockKit";
 import type {
   SlackAttachment,
   SlackBot,
   SlackConversation,
+  SlackFile,
   SlackMessage,
   SlackUser,
 } from "./slackApi";
@@ -294,31 +296,15 @@ export function threadTsFromPermalink(permalink: string | undefined): string | n
 }
 
 /** Link previews Slack attached for URLs in the message; these render as cards, not quotes. */
-const isLinkUnfurl = (attachment: SlackAttachment) =>
+export const isLinkUnfurl = (attachment: SlackAttachment) =>
   attachment.from_url !== undefined || attachment.original_url !== undefined;
 
 /**
- * The mrkdwn to show for a message. Bots often put the real content in blocks or attachments and
- * keep `text` as a notification fallback, so those win when present.
+ * A message's content as mrkdwn, for agent prompts and mention checks. Bots often put the real
+ * content in blocks or attachments and keep `text` as a notification fallback, so those win.
  */
 export function messageBodies(message: SlackMessage): string[] {
-  const blockText = (message.blocks ?? []).flatMap((block) => {
-    if (block.type === "section") {
-      return [block.text?.text, ...(block.fields ?? []).map((field) => field.text)].filter(
-        (text): text is string => !!text,
-      );
-    }
-    if (block.type === "header") return block.text?.text ? [`*${block.text.text}*`] : [];
-    if (block.type === "context") {
-      return [
-        (block.elements ?? [])
-          .map((element) => element.text)
-          .filter(Boolean)
-          .join("  "),
-      ].filter(Boolean);
-    }
-    return [];
-  });
+  const blockText = blocksToMrkdwn(message.blocks);
   const bodies = blockText.length > 0 ? blockText : message.text ? [message.text] : [];
   for (const attachment of message.attachments ?? []) {
     if (isLinkUnfurl(attachment)) continue;
@@ -330,16 +316,13 @@ export function messageBodies(message: SlackMessage): string[] {
         : attachment.title && `*${attachment.title}*`,
       attachment.text,
       ...(attachment.fields ?? []).map((field) => `*${field.title ?? ""}*\n${field.value ?? ""}`),
+      ...blocksToMrkdwn(attachment.blocks),
       attachment.footer,
     ].filter((part): part is string => !!part);
     const text = parts.length > 0 ? parts.join("\n") : attachment.fallback;
     if (text) bodies.push(text.replace(/^/gm, "&gt; "));
   }
   return bodies;
-}
-
-export function linkUnfurls(message: SlackMessage): SlackAttachment[] {
-  return (message.attachments ?? []).filter(isLinkUnfurl);
 }
 
 export function formatFileSize(bytes: number | undefined): string | undefined {
@@ -394,4 +377,85 @@ export function tsBefore(ts: string): string {
   return value === 0
     ? `${Number(seconds) - 1}.999999`
     : `${seconds}.${String(value - 1).padStart(6, "0")}`;
+}
+
+const ordinal = (day: number) => {
+  const tens = day % 100;
+  if (tens >= 11 && tens <= 13) return `${day}th`;
+  return `${day}${({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[day % 10] ?? "th"}`;
+};
+
+/** When a status clears, like Slack: "Until Tue, December 8th, 11:00 AM", or "Until 5:00 PM" today. */
+function statusUntil(expiration: number | undefined, now: Date): string | null {
+  if (!expiration) return null;
+  const date = new Date(expiration * 1000);
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (date.toDateString() === now.toDateString()) return `Until ${time}`;
+  const weekday = date.toLocaleDateString(undefined, { weekday: "short" });
+  const month = date.toLocaleDateString(undefined, { month: "long" });
+  return `Until ${weekday}, ${month} ${ordinal(date.getDate())}, ${time}`;
+}
+
+/** A status that hasn't expired yet; Slack clears expired ones lazily. */
+export function activeStatus(
+  user: SlackUser | undefined,
+  now: Date,
+): { readonly emoji: string | null; readonly text: string; readonly until: string | null } | null {
+  const profile = user?.profile;
+  if (!profile || (!profile.status_emoji && !profile.status_text)) return null;
+  if (profile.status_expiration && profile.status_expiration * 1000 <= now.getTime()) return null;
+  return {
+    emoji: profile.status_emoji ? profile.status_emoji.replace(/^:|:$/g, "") : null,
+    text: profile.status_text ?? "",
+    until: statusUntil(profile.status_expiration, now),
+  };
+}
+
+/** "today at 3:04 PM", "yesterday at 9:12 AM", "3 days ago" or "on Nov 19", for thread summaries. */
+export function lastReplyLabel(ts: string, now: Date): string {
+  const date = tsToDate(ts);
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((today - day) / 86_400_000);
+  if (days <= 0) return `today at ${time}`;
+  if (days === 1) return `yesterday at ${time}`;
+  if (days < 7) return `${days} days ago`;
+  return `on ${date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  })}`;
+}
+
+/** The person's local time, e.g. "10:01 AM", from their Slack time zone. */
+export function localTime(tz: string | undefined, now: Date): string | null {
+  if (!tz) return null;
+  try {
+    return now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: tz });
+  } catch {
+    return null;
+  }
+}
+
+const IMAGE_THUMB_MAX = 360;
+
+/** Display size for an image file in the message list, fitted inside Slack's 360px box. */
+export function imageBox(file: SlackFile, max = IMAGE_THUMB_MAX) {
+  const width = file.original_w ?? max;
+  const height = file.original_h ?? max;
+  const scale = Math.min(1, max / width, max / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+/** Image files whose thumbnails Slack rendered; others keep the file card. */
+export function isImageFile(file: SlackFile): boolean {
+  return (
+    file.mode !== "tombstone" &&
+    file.mimetype?.startsWith("image/") === true &&
+    (file.thumb_720 ?? file.thumb_480 ?? file.thumb_360) !== undefined
+  );
 }

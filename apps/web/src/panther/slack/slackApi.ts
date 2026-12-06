@@ -1,4 +1,7 @@
 import { workspaceRequest } from "../titlecat/workspaceApi";
+import type { SlackAttachmentBlock, SlackBlock } from "./blockKit";
+
+export type { SlackBlock } from "./blockKit";
 
 // Read methods go as GET query strings because Slack ignores JSON bodies on them; write methods
 // that document JSON support go as POST bodies.
@@ -19,23 +22,38 @@ export interface SlackUser {
   readonly is_app_user?: boolean;
   readonly real_name?: string;
   readonly tz?: string;
-  readonly profile?: {
-    readonly display_name?: string;
-    readonly real_name?: string;
-    readonly title?: string;
-    readonly image_48?: string;
-    readonly image_72?: string;
-    readonly status_emoji?: string;
-    readonly status_text?: string;
-    /** Epoch seconds; 0 when the status doesn't expire. */
-    readonly status_expiration?: number;
-  };
+  readonly profile?: SlackProfile;
+}
+
+export interface SlackProfile {
+  readonly display_name?: string;
+  readonly real_name?: string;
+  readonly title?: string;
+  readonly pronouns?: string;
+  readonly email?: string;
+  readonly phone?: string;
+  readonly image_48?: string;
+  readonly image_72?: string;
+  readonly image_192?: string;
+  readonly image_512?: string;
+  readonly status_emoji?: string;
+  readonly status_text?: string;
+  /** Unix seconds when the status clears; 0 when it doesn't. */
+  readonly status_expiration?: number;
+  readonly bot_id?: string;
+  readonly api_app_id?: string;
 }
 
 export interface SlackBot {
   readonly id: string;
   readonly name?: string;
-  readonly icons?: { readonly image_48?: string; readonly image_36?: string };
+  readonly app_id?: string;
+  readonly user_id?: string;
+  readonly icons?: {
+    readonly image_36?: string;
+    readonly image_48?: string;
+    readonly image_72?: string;
+  };
 }
 
 export interface SlackConversation {
@@ -51,6 +69,9 @@ export interface SlackConversation {
   readonly topic?: { readonly value: string };
   readonly purpose?: { readonly value: string };
   readonly num_members?: number;
+  /** Unix seconds. */
+  readonly created?: number;
+  readonly creator?: string;
 }
 
 export interface SlackReaction {
@@ -69,18 +90,18 @@ export interface SlackFile {
   readonly size?: number;
   readonly permalink?: string;
   readonly mode?: string;
-}
-
-export interface SlackTextObject {
-  readonly type: "mrkdwn" | "plain_text";
-  readonly text: string;
-}
-
-export interface SlackBlock {
-  readonly type: string;
-  readonly text?: SlackTextObject;
-  readonly fields?: ReadonlyArray<SlackTextObject>;
-  readonly elements?: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+  readonly user?: string;
+  /** Unix seconds. */
+  readonly created?: number;
+  readonly url_private?: string;
+  readonly url_private_download?: string;
+  readonly original_w?: number;
+  readonly original_h?: number;
+  readonly thumb_360?: string;
+  readonly thumb_480?: string;
+  readonly thumb_720?: string;
+  readonly thumb_1024?: string;
+  readonly thumb_video?: string;
 }
 
 export interface SlackAttachment {
@@ -99,7 +120,19 @@ export interface SlackAttachment {
   readonly text?: string;
   readonly author_name?: string;
   readonly footer?: string;
-  readonly fields?: ReadonlyArray<{ readonly title?: string; readonly value?: string }>;
+  readonly fields?: ReadonlyArray<{
+    readonly title?: string;
+    readonly value?: string;
+    readonly short?: boolean;
+  }>;
+  readonly author_icon?: string;
+  readonly author_link?: string;
+  readonly footer_icon?: string;
+  readonly blocks?: ReadonlyArray<SlackAttachmentBlock>;
+  readonly is_app_unfurl?: boolean;
+  readonly app_unfurl_url?: string;
+  readonly bot_id?: string;
+  readonly app_id?: string;
 }
 
 export interface SlackMessage {
@@ -108,10 +141,13 @@ export interface SlackMessage {
   readonly ts: string;
   readonly user?: string;
   readonly bot_id?: string;
+  readonly app_id?: string;
   readonly username?: string;
   readonly bot_profile?: {
     readonly name?: string;
-    readonly icons?: { readonly image_48?: string };
+    readonly app_id?: string;
+    readonly user_id?: string;
+    readonly icons?: { readonly image_48?: string; readonly image_72?: string };
   };
   readonly icons?: { readonly image_48?: string };
   readonly text?: string;
@@ -205,8 +241,12 @@ export function fetchMyConversations(signal?: AbortSignal) {
 }
 
 export async function fetchConversation(channel: string) {
-  return (await slackGet<{ channel: SlackConversation }>("conversations.info", { channel }))
-    .channel;
+  return (
+    await slackGet<{ channel: SlackConversation }>("conversations.info", {
+      channel,
+      include_num_members: true,
+    })
+  ).channel;
 }
 
 export interface HistoryPage {
@@ -222,7 +262,12 @@ export function fetchHistory(
 ) {
   return slackGet<HistoryPage>(
     "conversations.history",
-    { channel, limit: options.limit ?? 50, ...(options.cursor ? { cursor: options.cursor } : {}) },
+    {
+      channel,
+      limit: options.limit ?? 50,
+      include_all_metadata: true,
+      ...(options.cursor ? { cursor: options.cursor } : {}),
+    },
     signal,
   );
 }
@@ -231,7 +276,13 @@ export async function fetchReplies(channel: string, ts: string, signal?: AbortSi
   const messages = await collectPages(async (cursor) => {
     const page = await slackGet<HistoryPage>(
       "conversations.replies",
-      { channel, ts, limit: 200, ...(cursor ? { cursor } : {}) },
+      {
+        channel,
+        ts,
+        limit: 200,
+        include_all_metadata: true,
+        ...(cursor ? { cursor } : {}),
+      },
       signal,
     );
     return { ...page, items: page.messages };
@@ -394,8 +445,9 @@ export async function createConversation(name: string, isPrivate: boolean) {
 
 export type SlackPresence = "active" | "away";
 
-export async function fetchPresence(user: string) {
-  return (await slackGet<{ presence: SlackPresence }>("users.getPresence", { user })).presence;
+export async function fetchPresence(user: string, signal?: AbortSignal) {
+  return (await slackGet<{ presence: SlackPresence }>("users.getPresence", { user }, signal))
+    .presence;
 }
 
 export interface ScheduledMessage {
@@ -455,3 +507,23 @@ export const isMissingScopeError = (error: unknown) =>
 /** TitleCat's allowlist refused the method: the backend that proxies it hasn't deployed yet. */
 export const isUnsupportedMethodError = (error: unknown) =>
   /Unsupported Slack method/i.test(error instanceof Error ? error.message : String(error));
+
+/** Fuller than users.list: pronouns and custom fields. */
+export async function fetchProfile(user: string, signal?: AbortSignal) {
+  return (await slackGet<{ profile: SlackProfile }>("users.profile.get", { user }, signal)).profile;
+}
+
+export async function openDirectMessage(user: string) {
+  return (await slackPost<{ channel: SlackConversation }>("conversations.open", { users: user }))
+    .channel;
+}
+
+export async function fetchConversationFiles(channel: string, signal?: AbortSignal) {
+  return (
+    await slackGet<{ files: ReadonlyArray<SlackFile> }>(
+      "files.list",
+      { channel, count: 100 },
+      signal,
+    )
+  ).files;
+}

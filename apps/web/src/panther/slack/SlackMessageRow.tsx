@@ -1,10 +1,9 @@
 import {
   BotIcon,
   BotMessageSquareIcon,
+  ChevronRightIcon,
   CopyIcon,
   EllipsisIcon,
-  FileIcon,
-  ImageIcon,
   MessageSquareTextIcon,
   PencilIcon,
   SmilePlusIcon,
@@ -22,31 +21,28 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 
+import { hasRenderableBlocks } from "./blockKit";
 import { SlackEmoji } from "./SlackEmoji";
 import { QUICK_REACTIONS, emojiFor, searchEmoji } from "./emoji";
 import { mentionsUser, parseMrkdwn } from "./mrkdwn";
 import { markKey, markUnreadFrom } from "./readState";
-import {
-  fetchPermalink,
-  type SlackAttachment,
-  type SlackFile,
-  type SlackMessage,
-  type SlackReaction,
-  type SlackUser,
-} from "./slackApi";
+import { fetchPermalink, type SlackMessage, type SlackReaction, type SlackUser } from "./slackApi";
 import { useSlack } from "./slackContext";
 import {
+  activeStatus,
   decodeForEditing,
   encodeOutgoing,
-  formatFileSize,
-  linkUnfurls,
+  lastReplyLabel,
   messageAuthor,
   messageBodies,
   tsToDate,
   userLabel,
 } from "./slackLogic";
 import { editMessage, removeMessage, toggleReaction } from "./slackStore";
+import { MessageAttachments } from "./SlackAttachments";
 import { SlackAvatar } from "./SlackAvatar";
+import { SlackBlocks } from "./SlackBlocks";
+import { MessageFiles } from "./SlackFiles";
 import { SlackMrkdwn } from "./SlackMrkdwn";
 
 export const formatTime = (ts: string) =>
@@ -157,127 +153,32 @@ function ReactionPicker({
   );
 }
 
-function FileCard({ file }: { readonly file: SlackFile }) {
-  const isImage = file.mimetype?.startsWith("image/") === true;
-  const Icon = isImage ? ImageIcon : FileIcon;
-  const details = [file.pretty_type ?? file.filetype?.toUpperCase(), formatFileSize(file.size)]
-    .filter(Boolean)
-    .join(" · ");
-  if (file.mode === "tombstone") {
-    return <p className="text-muted-foreground text-xs italic">This file was deleted.</p>;
-  }
-  return (
-    <a
-      href={file.permalink}
-      target="_blank"
-      rel="noreferrer noopener"
-      className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-card px-3 py-2 hover:bg-accent"
-    >
-      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
-        <Icon className="size-4" />
-      </span>
-      <span className="min-w-0">
-        <span className="block truncate font-medium text-sm">
-          {file.title ?? file.name ?? "File"}
-        </span>
-        <span className="block truncate text-muted-foreground text-xs">
-          {details || "Open in Slack"}
-        </span>
-      </span>
-    </a>
-  );
-}
-
-const ATTACHMENT_COLOR = /^#?([0-9a-f]{6})$/i;
-
-function hostOf(url: string | undefined) {
-  if (url === undefined) return undefined;
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return undefined;
-  }
-}
-
-/** A link preview Slack attached; falls back to a plain link when Slack sent no title or text. */
-function LinkUnfurl({ attachment }: { readonly attachment: SlackAttachment }) {
-  const url = attachment.title_link ?? attachment.from_url ?? attachment.original_url;
-  const source = attachment.is_msg_unfurl
-    ? attachment.author_name
-    : (attachment.service_name ?? hostOf(url));
-  const color = ATTACHMENT_COLOR.exec(attachment.color ?? "")?.[1];
-  const title = attachment.title;
-  const text = attachment.text;
-  // Slack's bare unfurls only repeat the message's own link, often as "[no preview available]".
-  if (!title && !text && !attachment.image_url) return null;
-  return (
-    <div
-      className="mt-1.5 flex max-w-xl gap-3 border-l-2 border-muted-foreground/30 pl-3"
-      style={color ? { borderLeftColor: `#${color}` } : undefined}
-    >
-      <div className="min-w-0 flex-1">
-        {source ? (
-          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            {attachment.service_icon ? (
-              <img
-                src={attachment.service_icon}
-                alt=""
-                loading="lazy"
-                className="size-3.5 rounded-xs"
-              />
-            ) : null}
-            <span className="truncate">{source}</span>
-          </div>
-        ) : null}
-        {title ? (
-          url ? (
-            <a
-              href={url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="line-clamp-2 font-semibold text-info-foreground hover:underline"
-            >
-              {title}
-            </a>
-          ) : (
-            <p className="line-clamp-2 font-semibold">{title}</p>
-          )
-        ) : null}
-        {text ? <SlackMrkdwn text={text} className="line-clamp-4 text-foreground/80" /> : null}
-        {attachment.image_url && !attachment.thumb_url ? (
-          <img
-            src={attachment.image_url}
-            alt=""
-            loading="lazy"
-            className="mt-1.5 max-h-64 max-w-full rounded-md border object-contain"
-          />
-        ) : null}
-      </div>
-      {attachment.thumb_url ? (
-        <img
-          src={attachment.thumb_url}
-          alt=""
-          loading="lazy"
-          className="size-16 shrink-0 rounded-md border object-cover"
-        />
-      ) : null}
-    </div>
-  );
+/** "You, Ana and Bo" for a reaction tooltip, with a count for people beyond the names Slack sent. */
+function reactorNames(reaction: SlackReaction, users: ReadonlyMap<string, SlackUser>, me: string) {
+  const names = [
+    ...(reaction.users.includes(me) ? ["You"] : []),
+    ...reaction.users.filter((id) => id !== me).map((id) => userLabel(id, users)),
+  ];
+  const others = reaction.count - names.length;
+  if (others > 0) return `${names.join(", ")} and ${others} ${others === 1 ? "other" : "others"}`;
+  return names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 function ReactionPill({
   reaction,
   reacted,
   users,
+  me,
   onToggle,
 }: {
   readonly reaction: SlackReaction;
   readonly reacted: boolean;
   readonly users: ReadonlyMap<string, SlackUser>;
+  readonly me: string;
   readonly onToggle: () => void;
 }) {
-  const who = reaction.users.map((id) => userLabel(id, users));
-  const others = reaction.count - who.length;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -302,10 +203,86 @@ function ReactionPill({
         <span>{reaction.count}</span>
       </TooltipTrigger>
       <TooltipPopup side="top" className="max-w-64">
-        {who.join(", ")}
-        {others > 0 ? ` and ${others} more` : ""} reacted with <SlackEmoji name={reaction.name} />
+        <span className="flex flex-col items-center gap-2 py-1 text-center">
+          <span className="grid size-16 place-items-center rounded-lg bg-background">
+            <SlackEmoji name={reaction.name} size="large" />
+          </span>
+          <span>
+            <strong className="font-semibold">{reactorNames(reaction, users, me)}</strong>
+            <span className="opacity-72"> reacted with :{reaction.name}:</span>
+          </span>
+        </span>
       </TooltipPopup>
     </Tooltip>
+  );
+}
+
+function StatusEmoji({ user }: { readonly user: SlackUser | undefined }) {
+  const [now] = useState(() => new Date());
+  const status = activeStatus(user, now);
+  if (status === null || status.emoji === null) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span className="shrink-0 cursor-default self-center text-sm leading-none" />}
+      >
+        <SlackEmoji name={status.emoji} />
+      </TooltipTrigger>
+      <TooltipPopup side="top" className="max-w-64">
+        <span className="flex flex-col gap-0.5">
+          <span className="font-semibold">
+            <SlackEmoji name={status.emoji} /> {status.text}
+          </span>
+          {status.until ? <span className="opacity-72">{status.until}</span> : null}
+        </span>
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/** Slack's reply bar: who replied, how many replies, and when the last one came. */
+function ThreadSummary({
+  message,
+  users,
+  onOpen,
+}: {
+  readonly message: SlackMessage;
+  readonly users: ReadonlyMap<string, SlackUser>;
+  readonly onOpen: () => void;
+}) {
+  const [now] = useState(() => new Date());
+  const count = message.reply_count ?? 0;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group/replies mt-1 -ml-1 flex w-full max-w-xl cursor-pointer items-center gap-2 rounded-lg border border-transparent p-1 text-left text-sm outline-none hover:border-border hover:bg-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
+      <span className="flex shrink-0 gap-1">
+        {(message.reply_users ?? []).slice(0, 5).map((id) => {
+          const user = users.get(id);
+          return (
+            <SlackAvatar
+              key={id}
+              size="reply"
+              name={userLabel(id, users)}
+              image={user?.profile?.image_48}
+              bot={user?.is_bot === true}
+            />
+          );
+        })}
+      </span>
+      <span className="shrink-0 font-bold text-info-foreground group-hover/replies:underline">
+        {count} {count === 1 ? "reply" : "replies"}
+      </span>
+      {message.latest_reply ? (
+        <span className="min-w-0 truncate text-muted-foreground group-hover/replies:hidden">
+          Last reply {lastReplyLabel(message.latest_reply, now)}
+        </span>
+      ) : null}
+      <span className="hidden text-muted-foreground group-hover/replies:inline">View thread</span>
+      <ChevronRightIcon className="ml-auto hidden size-4 shrink-0 text-muted-foreground group-hover/replies:block" />
+    </button>
   );
 }
 
@@ -366,14 +343,21 @@ export function SlackMessageRow({
   readonly inThread: boolean;
   readonly focused: boolean;
 }) {
-  const { directory, openThread, askAgent } = useSlack();
+  const { directory, openThread, openProfile, askAgent } = useSlack();
   const [editing, setEditing] = useState<{
     readonly text: string;
     readonly tokens: ReturnType<typeof decodeForEditing>["tokens"];
   } | null>(null);
   const me = directory.identity.user_id;
   const author = messageAuthor(message, directory.users, directory.bots);
-  const unfurls = linkUnfurls(message);
+  const profileId =
+    message.user ??
+    message.bot_profile?.user_id ??
+    (message.bot_id === undefined ? undefined : directory.bots.get(message.bot_id)?.user_id);
+  const authorUser =
+    message.user !== undefined && message.bot_id === undefined
+      ? directory.users.get(message.user)
+      : undefined;
   const mine = message.user === me && message.bot_id === undefined;
   const bodies = messageBodies(message);
   const mentionsMe = !mine && bodies.some((body) => mentionsUser(parseMrkdwn(body), me));
@@ -439,6 +423,15 @@ export function SlackMessageRow({
           <span className="invisible block whitespace-nowrap pt-1 text-right text-3xs text-muted-foreground tabular-nums group-hover:visible group-has-focus-visible:visible">
             {formatTime(message.ts)}
           </span>
+        ) : profileId ? (
+          <button
+            type="button"
+            aria-label={`View ${author.name}'s profile`}
+            onClick={() => openProfile(profileId)}
+            className="block cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <SlackAvatar name={author.name} image={author.image} bot={author.isBot} />
+          </button>
         ) : (
           <SlackAvatar name={author.name} image={author.image} bot={author.isBot} />
         )}
@@ -446,7 +439,18 @@ export function SlackMessageRow({
       <div className="min-w-0 flex-1 text-sm">
         {grouped ? null : (
           <div className="flex items-baseline gap-2">
-            <span className="truncate font-semibold text-foreground">{author.name}</span>
+            {profileId ? (
+              <button
+                type="button"
+                onClick={() => openProfile(profileId)}
+                className="min-w-0 cursor-pointer truncate font-semibold text-foreground outline-none hover:underline focus-visible:underline"
+              >
+                {author.name}
+              </button>
+            ) : (
+              <span className="truncate font-semibold text-foreground">{author.name}</span>
+            )}
+            <StatusEmoji user={authorUser} />
             {author.isBot ? (
               <span className="inline-flex items-center gap-0.5 rounded-sm bg-muted px-1 text-3xs text-muted-foreground uppercase">
                 <BotIcon className="size-3" />
@@ -462,26 +466,18 @@ export function SlackMessageRow({
           <EditBox initial={editing.text} onCancel={() => setEditing(null)} onSave={save} />
         ) : (
           <div className="max-w-3xl text-foreground/95 leading-normal">
-            {bodies.map((body, index) => (
-              // oxlint-disable-next-line react/no-array-index-key -- bodies have no identity besides position and never reorder
-              <SlackMrkdwn key={index} text={body} />
-            ))}
+            {message.blocks && hasRenderableBlocks(message.blocks) ? (
+              <SlackBlocks blocks={message.blocks} />
+            ) : message.text ? (
+              <SlackMrkdwn text={message.text} />
+            ) : null}
             {message.edited ? (
-              <span className="text-muted-foreground text-xs"> (edited)</span>
+              <span className="text-muted-foreground text-xs">(edited)</span>
             ) : null}
           </div>
         )}
-        {unfurls.map((attachment, index) => (
-          // oxlint-disable-next-line react/no-array-index-key -- unfurls have no ID and never reorder
-          <LinkUnfurl key={index} attachment={attachment} />
-        ))}
-        {message.files && message.files.length > 0 ? (
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            {message.files.map((file) => (
-              <FileCard key={file.id} file={file} />
-            ))}
-          </div>
-        ) : null}
+        <MessageAttachments channel={channel} message={message} />
+        {message.files && message.files.length > 0 ? <MessageFiles files={message.files} /> : null}
         {message.reactions && message.reactions.length > 0 ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
             {message.reactions.map((reaction) => {
@@ -492,6 +488,7 @@ export function SlackMessageRow({
                   reaction={reaction}
                   reacted={reacted}
                   users={directory.users}
+                  me={me}
                   onToggle={() => react(reaction.name)}
                 />
               );
@@ -500,34 +497,11 @@ export function SlackMessageRow({
           </div>
         ) : null}
         {!inThread && message.reply_count ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="mt-1 -ml-2"
-            onClick={() => openThread(channel, message.thread_ts ?? message.ts)}
-          >
-            <span className="flex -space-x-1">
-              {(message.reply_users ?? []).slice(0, 3).map((id) => {
-                const user = directory.users.get(id);
-                return (
-                  <SlackAvatar
-                    key={id}
-                    size="xs"
-                    name={userLabel(id, directory.users)}
-                    image={user?.profile?.image_48}
-                  />
-                );
-              })}
-            </span>
-            <span className="font-semibold text-primary">
-              {message.reply_count} {message.reply_count === 1 ? "reply" : "replies"}
-            </span>
-            {message.latest_reply ? (
-              <span className="font-normal text-muted-foreground">
-                Last reply {formatTime(message.latest_reply)}
-              </span>
-            ) : null}
-          </Button>
+          <ThreadSummary
+            message={message}
+            users={directory.users}
+            onOpen={() => openThread(channel, message.thread_ts ?? message.ts)}
+          />
         ) : null}
       </div>
 

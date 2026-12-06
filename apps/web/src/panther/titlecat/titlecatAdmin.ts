@@ -340,8 +340,23 @@ function retryDelayMs(response: Response | null, attempt: number) {
 /** Calls a Panther endpoint (`/api/...` on the admin server) as the signed-in employee. */
 export async function requestTitlecat<A>(
   path: string,
-  { method = "GET", query = {}, body, signal }: TitlecatRequestOptions = {},
+  options: TitlecatRequestOptions = {},
 ): Promise<A> {
+  return (await titlecatResponse(path, options)).json() as Promise<A>;
+}
+
+/** Bytes from a Panther endpoint, such as a Slack file the admin server proxies. */
+export async function requestTitlecatBlob(
+  path: string,
+  options: TitlecatRequestOptions = {},
+): Promise<Blob> {
+  return (await titlecatResponse(path, options)).blob();
+}
+
+async function titlecatResponse(
+  path: string,
+  { method = "GET", query = {}, body, signal }: TitlecatRequestOptions,
+): Promise<Response> {
   const url = new URL(`${ADMIN_BASE_URL}${path}`);
   url.search = new URLSearchParams(query).toString();
   for (let attempt = 1; ; attempt += 1) {
@@ -385,6 +400,6 @@ export async function requestTitlecat<A>(
         cause: failure,
       });
     }
-    return (await response.json()) as A;
+    return response;
   }
 }

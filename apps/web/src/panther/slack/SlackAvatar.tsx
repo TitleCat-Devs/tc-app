@@ -16,8 +16,19 @@ const initials = (name: string) =>
 const SIZE = {
   xs: "size-4 rounded-sm text-5xs",
   sm: "size-5 rounded-md text-4xs",
+  /** Thread reply avatars, as in Slack's reply bar. */
+  reply: "size-6 rounded-md text-4xs",
   md: "size-9 rounded-lg text-xs",
+  lg: "size-16 rounded-xl text-xl",
 } as const;
+
+const BOT_ICON_SIZE = {
+  xs: "size-3",
+  sm: "size-3",
+  reply: "size-3.5",
+  md: "size-4.5",
+  lg: "size-8",
+};
 
 export function SlackAvatar({
   name,
@@ -50,7 +61,7 @@ export function SlackAvatar({
         size === "xs" && !bot && "text-transparent",
       )}
     >
-      {bot ? <BotIcon className={size === "md" ? "size-4.5" : "size-3"} /> : initials(name)}
+      {bot ? <BotIcon className={BOT_ICON_SIZE[size]} /> : initials(name)}
     </span>
   );
 }

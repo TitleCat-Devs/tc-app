@@ -1,0 +1,107 @@
+import { useSyncExternalStore } from "react";
+
+import { requestTitlecatBlob } from "../titlecat/titlecatAdmin";
+import type { SlackFile } from "./slackApi";
+
+// Slack file URLs (url_private, thumb_*) need the employee's Slack token, so the browser can't
+// load them directly; the admin server proxies the bytes and Panther shows them as blob URLs.
+// Entries are shared by every view showing the same file and revoked a while after the last one
+// unmounts, so scrolling a virtualized list back and forth doesn't refetch.
+
+export type SlackFileState =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly url: string }
+  | { readonly status: "error" };
+
+interface Entry {
+  state: SlackFileState;
+  users: number;
+  started: boolean;
+  revokeTimer: ReturnType<typeof setTimeout> | null;
+  readonly listeners: Set<() => void>;
+}
+
+const REVOKE_AFTER_MS = 60_000;
+const LOADING: SlackFileState = { status: "loading" };
+const entries = new Map<string, Entry>();
+
+function fetchSlackFile(url: string, signal?: AbortSignal) {
+  return requestTitlecatBlob("/api/slack/file", { query: { url }, ...(signal ? { signal } : {}) });
+}
+
+function entryFor(url: string): Entry {
+  let entry = entries.get(url);
+  if (entry === undefined) {
+    entry = { state: LOADING, users: 0, started: false, revokeTimer: null, listeners: new Set() };
+    entries.set(url, entry);
+  }
+  return entry;
+}
+
+function settle(url: string, entry: Entry, state: SlackFileState) {
+  if (entries.get(url) !== entry) {
+    if (state.status === "ready") URL.revokeObjectURL(state.url);
+    return;
+  }
+  entry.state = state;
+  for (const listener of entry.listeners) listener();
+}
+
+function subscribe(url: string, listener: () => void) {
+  const entry = entryFor(url);
+  entry.users++;
+  entry.listeners.add(listener);
+  if (entry.revokeTimer !== null) clearTimeout(entry.revokeTimer);
+  entry.revokeTimer = null;
+  if (!entry.started) {
+    entry.started = true;
+    fetchSlackFile(url).then(
+      (blob) => settle(url, entry, { status: "ready", url: URL.createObjectURL(blob) }),
+      () => settle(url, entry, { status: "error" }),
+    );
+  }
+  return () => {
+    entry.users--;
+    entry.listeners.delete(listener);
+    if (entry.users > 0) return;
+    entry.revokeTimer = setTimeout(() => {
+      if (entry.users > 0 || entries.get(url) !== entry) return;
+      entries.delete(url);
+      if (entry.state.status === "ready") URL.revokeObjectURL(entry.state.url);
+    }, REVOKE_AFTER_MS);
+  };
+}
+
+/** A displayable URL for a private Slack file URL; null `url` stays loading without a request. */
+export function useSlackFileUrl(url: string | null): SlackFileState {
+  return useSyncExternalStore(
+    (listener) => (url === null ? () => undefined : subscribe(url, listener)),
+    () => (url === null ? LOADING : entryFor(url).state),
+  );
+}
+
+/** Saves the original file through the proxy; falls back to Slack's own download link. */
+export async function downloadSlackFile(file: SlackFile) {
+  const source = file.url_private_download ?? file.url_private;
+  if (source === undefined) return;
+  const blob = await fetchSlackFile(file.url_private ?? source).catch(() => null);
+  if (blob === null) {
+    window.open(source, "_blank", "noopener");
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name ?? file.title ?? "file";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** The largest thumbnail at or under the size wanted. */
+export function thumbnailUrl(file: SlackFile, size: "list" | "full"): string | null {
+  return (
+    (size === "full"
+      ? (file.thumb_1024 ?? file.thumb_720 ?? file.thumb_480 ?? file.url_private)
+      : (file.thumb_720 ?? file.thumb_480 ?? file.thumb_360)) ?? null
+  );
+}

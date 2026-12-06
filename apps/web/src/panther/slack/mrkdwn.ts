@@ -24,7 +24,8 @@ const SAFE_URL = /^(?:https?:|mailto:)/i;
 /** Only web and mail links become anchors; anything else stays text. */
 const isSafeUrl = (url: string) => SAFE_URL.test(url);
 
-function angleToken(body: string): MrkdwnNode {
+/** A `<...>` token: a link, mention, channel, group, broadcast or date. */
+export function angleToken(body: string): MrkdwnNode {
   const pipe = body.indexOf("|");
   const target = pipe === -1 ? body : body.slice(0, pipe);
   const label = pipe === -1 ? null : decodeEntities(body.slice(pipe + 1)) || null;

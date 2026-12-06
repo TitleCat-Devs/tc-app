@@ -40,6 +40,7 @@ import {
 } from "./slackStore";
 import { SlackConversationView, SlackConversationSkeleton } from "./SlackConversationView";
 import { SlackDraftsView } from "./SlackDraftsView";
+import { SlackSidePanel } from "./SlackPanels";
 import { SlackResultsView } from "./SlackResultsView";
 import { SlackThreadPanel } from "./SlackThreadPanel";
 import { SlackUnreadsView } from "./SlackUnreadsView";
@@ -173,7 +174,7 @@ function SlackWorkspace({
 function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
   const navigate = useNavigate();
   const route = useSlackRoute(directory);
-  const { view, thread } = route;
+  const { view, thread, panel } = route;
   const { setOpenMobile } = useSidebarMobile();
   const viewChannel = view?.kind === "conversation" ? view.channel : null;
 
@@ -183,12 +184,14 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
   }, [viewChannel]);
 
   const closeThreadOnEscape = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || thread === null) return;
+    if (event.key !== "Escape" || event.defaultPrevented || (thread === null && panel === null))
+      return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("[role=dialog],[role=menu],[role=listbox],[data-slot$=popup]")) return;
-    route.closeThread();
+    if (panel !== null) route.closePanel();
+    else route.closeThread();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape on the window closes the open thread, like Slack
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape on the window closes the open side panel or thread, like Slack
   useEffect(() => {
     const listener = (event: KeyboardEvent) => closeThreadOnEscape(event);
     window.addEventListener("keydown", listener);
@@ -226,6 +229,10 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
     directory,
     openConversation: route.openConversation,
     openThread: route.openThread,
+    openProfile: (user) => route.openPanel({ kind: "profile", user }),
+    openDetails: (channel) => route.openPanel({ kind: "details", channel }),
+    openCard: (channel, ts, attachment) =>
+      route.openPanel({ kind: "card", channel, ts, attachment }),
     askAgent: (channel, message, context) => void askAgent(channel, message, context),
   };
 
@@ -237,7 +244,12 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
   return (
     <SlackContext value={actions}>
       <div className="flex min-h-0 min-w-0 flex-1 bg-background">
-        <div className={cn("min-h-0 min-w-0 flex-1", thread === null ? "flex" : "hidden lg:flex")}>
+        <div
+          className={cn(
+            "min-h-0 min-w-0 flex-1",
+            thread === null && panel === null ? "flex" : "hidden lg:flex",
+          )}
+        >
           {view === null ? (
             <Empty className="flex-1">
               <EmptyHeader>
@@ -261,6 +273,8 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
               key={view.channel}
               conversation={conversation}
               focusTs={view.focusTs}
+              tab={route.tab ?? null}
+              onTabChange={route.setTab}
             />
           ) : view.kind === "unreads" ? (
             <SlackUnreadsView />
@@ -293,7 +307,9 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
             />
           ) : null}
         </div>
-        {thread !== null ? (
+        {panel !== null ? (
+          <SlackSidePanel panel={panel} onClose={route.closePanel} />
+        ) : thread !== null ? (
           <SlackThreadPanel
             key={`${thread.channel}/${thread.threadTs}`}
             channel={thread.channel}

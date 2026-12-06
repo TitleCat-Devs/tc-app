@@ -17,7 +17,7 @@ import { cn } from "~/lib/utils";
 
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { fetchConnections } from "../titlecat/workspaceApi";
-import { useTitlecatQuery } from "../useTitlecatQuery";
+import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import { buildAgentPrompt } from "./agentPrompt";
 import { fetchPermalink, type SlackConversation, type SlackMessage } from "./slackApi";
 import { SlackContext, type SlackActions } from "./slackContext";
@@ -26,6 +26,7 @@ import { useSlackRoute } from "./slackRoute";
 import {
   MENTIONS,
   SEARCH,
+  SLACK_CONNECTIONS,
   THREADS,
   ensureConversation,
   loadDirectory,
@@ -40,12 +41,13 @@ import {
 import { SlackConversationView, SlackConversationSkeleton } from "./SlackConversationView";
 import { SlackResultsView } from "./SlackResultsView";
 import { SlackThreadPanel } from "./SlackThreadPanel";
+import { SlackUnreadsView } from "./SlackUnreadsView";
 import { useVisibleInterval } from "./useVisibleInterval";
 
 const SIDEBAR_POLL_MS = 120_000;
 
 export function SlackPage() {
-  const connections = useTitlecatQuery("connections", (signal) => fetchConnections(signal));
+  const connections = useSharedTitlecatQuery(SLACK_CONNECTIONS, fetchConnections);
   return (
     <PantherPage title="Slack">
       <TitlecatQueryView
@@ -259,6 +261,8 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
               conversation={conversation}
               focusTs={view.focusTs}
             />
+          ) : view.kind === "unreads" ? (
+            <SlackUnreadsView />
           ) : view.kind === "mentions" ? (
             <SlackResultsView
               key="mentions"

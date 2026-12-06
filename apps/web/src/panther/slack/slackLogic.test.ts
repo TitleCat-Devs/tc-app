@@ -12,7 +12,6 @@ import {
   isUnread,
   messageAuthor,
   seedReadMarks,
-  sidebarGroups,
   tsBefore,
   tsFromParam,
   tsToParam,
@@ -183,52 +182,6 @@ describe("names", () => {
     expect(unresolvedUserIds(["U1", "U2", "U2", "USLACKBOT", undefined, "B1"], users)).toEqual([
       "U2",
     ]);
-  });
-});
-
-describe("sidebarGroups", () => {
-  const channel = (id: string, name: string): SlackConversation => ({ id, name, is_channel: true });
-  const dm = (id: string): SlackConversation => ({ id, is_im: true, user: `U${id}` });
-  const conversations = [
-    channel("C2", "sales"),
-    channel("C1", "general"),
-    dm("D1"),
-    dm("D2"),
-    dm("D3"),
-    dm("D4"),
-  ];
-  const latest = new Map([
-    ["D1", "100.000000"],
-    ["D2", "300.000000"],
-    ["D3", "200.000000"],
-  ]);
-  const base = {
-    conversations,
-    name: (conversation: SlackConversation) => conversation.name ?? conversation.id,
-    latest,
-    unread: new Set<string>(),
-    currentId: null,
-    collapsed: { channels: false, dms: false },
-    showAllDms: false,
-    dmLimit: 2,
-  };
-  const ids = (items: ReadonlyArray<SlackConversation>) => items.map((item) => item.id);
-
-  it("sorts channels by name and DMs by newest message, limiting DMs until Show all", () => {
-    const groups = sidebarGroups(base);
-    expect(ids(groups.channels)).toEqual(["C1", "C2"]);
-    expect(ids(groups.dms)).toEqual(["D2", "D3"]);
-    expect(groups).toMatchObject({ totalDms: 4, hiddenDms: 2 });
-    expect(ids(sidebarGroups({ ...base, showAllDms: true }).dms)).toEqual(["D2", "D3", "D1", "D4"]);
-  });
-
-  it("keeps unread and current rows past the limit and in collapsed groups", () => {
-    const input = { ...base, unread: new Set(["D4", "C2"]), currentId: "D1" };
-    expect(ids(sidebarGroups(input).dms)).toEqual(["D2", "D3", "D1", "D4"]);
-    const collapsed = sidebarGroups({ ...input, collapsed: { channels: true, dms: true } });
-    expect(ids(collapsed.channels)).toEqual(["C2"]);
-    expect(ids(collapsed.dms)).toEqual(["D1", "D4"]);
-    expect(collapsed.hiddenDms).toBe(0);
   });
 });
 

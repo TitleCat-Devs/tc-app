@@ -8,6 +8,7 @@ import { SEARCH, loadMentions, loadThreads, runSearch, type SlackDirectory } fro
 
 export type SlackView =
   | { readonly kind: "conversation"; readonly channel: string; readonly focusTs: string | null }
+  | { readonly kind: "unreads" }
   | { readonly kind: "mentions" }
   | { readonly kind: "threads" }
   | { readonly kind: "search"; readonly query: string };
@@ -21,7 +22,7 @@ export interface ThreadTarget {
 export interface SlackSearch {
   /** Conversation ID. */
   readonly c?: string | undefined;
-  readonly view?: "mentions" | "threads" | undefined;
+  readonly view?: ListView | undefined;
   readonly q?: string | undefined;
   /** Message to scroll to in the conversation. */
   readonly at?: string | undefined;
@@ -30,6 +31,10 @@ export interface SlackSearch {
   /** Reply to scroll to in the open thread. */
   readonly reply?: string | undefined;
 }
+
+type ListView = "unreads" | "mentions" | "threads";
+const isListView = (value: unknown): value is ListView =>
+  value === "unreads" || value === "mentions" || value === "threads";
 
 // The router JSON-parses search values, so a numeric query arrives as a number.
 function searchText(value: unknown, max: number) {
@@ -47,7 +52,7 @@ export function parseSlackSearch(raw: Record<string, unknown>): SlackSearch {
   const c = typeof raw.c === "string" && /^[A-Z0-9]{2,32}$/.test(raw.c) ? raw.c : undefined;
   return {
     c,
-    view: raw.view === "mentions" || raw.view === "threads" ? raw.view : undefined,
+    view: isListView(raw.view) ? raw.view : undefined,
     q: searchText(raw.q, 500),
     at: c === undefined ? undefined : tsParam(raw.at),
     thread: c === undefined ? undefined : tsParam(raw.thread),
@@ -65,7 +70,7 @@ export function slackRouteState(search: SlackSearch): {
       ? { kind: "conversation", channel: search.c, focusTs: tsFromParam(search.at) }
       : search.q !== undefined
         ? { kind: "search", query: search.q }
-        : search.view === "mentions" || search.view === "threads"
+        : isListView(search.view)
           ? { kind: search.view }
           : null;
   return {

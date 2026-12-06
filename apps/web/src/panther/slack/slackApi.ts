@@ -342,3 +342,27 @@ export async function fetchLatestMessage(channel: string, signal?: AbortSignal) 
   const page = await fetchHistory(channel, { limit: 1 }, signal);
   return page.messages[0];
 }
+
+/** Moves Slack's own read cursor, so Slack's apps see the conversation as read too. */
+export function markConversation(channel: string, ts: string) {
+  return slackPost<unknown>("conversations.mark", { channel, ts });
+}
+
+export async function joinConversation(channel: string) {
+  return (await slackPost<{ channel: SlackConversation }>("conversations.join", { channel }))
+    .channel;
+}
+
+export function leaveConversation(channel: string) {
+  return slackPost<unknown>("conversations.leave", { channel });
+}
+
+/** The user-token scope Slack wants for writes (mark, join, leave) on this kind of conversation. */
+export function writeScope(conversation: SlackConversation) {
+  if (conversation.is_im) return "im:write";
+  if (conversation.is_mpim) return "mpim:write";
+  return conversation.is_private ? "groups:write" : "channels:write";
+}
+
+export const isMissingScopeError = (error: unknown) =>
+  /missing_scope/.test(error instanceof Error ? error.message : String(error));

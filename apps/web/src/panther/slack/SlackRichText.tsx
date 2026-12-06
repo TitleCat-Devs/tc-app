@@ -59,7 +59,7 @@ function RichBlockView({ block }: { readonly block: RichBlock }) {
       );
     case "pre":
       return (
-        <pre className="max-h-96 overflow-auto rounded-lg border bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
+        <pre className="max-h-96 overflow-y-auto rounded-lg border bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
           {block.text}
         </pre>
       );

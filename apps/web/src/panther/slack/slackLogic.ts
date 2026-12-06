@@ -344,7 +344,9 @@ export function messageAuthor(
   bots: ReadonlyMap<string, SlackBot> = new Map(),
 ): MessageAuthor {
   const user = message.user === undefined ? undefined : users.get(message.user);
-  if (user !== undefined && message.bot_id === undefined) {
+  // A person's message sent through an app (like Panther, via TitleCat Admin) still carries the
+  // app's bot_profile; Slack shows the person, and only true bot messages as the app.
+  if (user !== undefined && (message.bot_id === undefined || message.subtype !== "bot_message")) {
     return {
       name: userDisplayName(user) ?? user.name,
       image: user.profile?.image_48,
@@ -458,4 +460,26 @@ export function isImageFile(file: SlackFile): boolean {
     file.mimetype?.startsWith("image/") === true &&
     (file.thumb_720 ?? file.thumb_480 ?? file.thumb_360) !== undefined
   );
+}
+
+export interface SlackPermalink {
+  readonly channel: string;
+  readonly ts: string | null;
+  readonly threadTs: string | null;
+}
+
+/** A Slack conversation or message link (`https://team.slack.com/archives/C…/p1712345678123456`). */
+export function parseSlackPermalink(url: string): SlackPermalink | null {
+  const parsed = URL.parse(url);
+  if (parsed === null || parsed.protocol !== "https:" || !/\.slack\.com$/.test(parsed.hostname)) {
+    return null;
+  }
+  const match = /^\/archives\/([A-Z0-9]{2,32})(?:\/p(\d{10})(\d{6}))?\/?$/.exec(parsed.pathname);
+  if (match === null) return null;
+  const threadTs = parsed.searchParams.get("thread_ts");
+  return {
+    channel: match[1]!,
+    ts: match[2] && match[3] ? `${match[2]}.${match[3]}` : null,
+    threadTs: threadTs && /^\d{10}\.\d{6}$/.test(threadTs) ? threadTs : null,
+  };
 }

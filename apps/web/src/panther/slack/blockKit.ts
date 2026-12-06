@@ -30,6 +30,7 @@ export interface SlackElement {
   readonly offset?: number;
   readonly user_id?: string;
   readonly channel_id?: string;
+  readonly message_ts?: string;
   readonly usergroup_id?: string;
   readonly range?: string;
   readonly name?: string;
@@ -79,7 +80,15 @@ export interface EntityNode {
   readonly icon: string | null;
 }
 
-export type InlineNode = MrkdwnNode | EntityNode;
+/** A link to one message in a conversation (rich text `message_mention`), shown like Slack's 💬 chip. */
+export interface MessageLinkNode {
+  readonly type: "messageLink";
+  readonly channel: string;
+  readonly ts: string;
+  readonly url: string | null;
+}
+
+export type InlineNode = MrkdwnNode | EntityNode | MessageLinkNode;
 
 export type TableAlign = "left" | "center" | "right" | null;
 
@@ -215,6 +224,15 @@ function richInline(element: SlackElement): InlineNode | null {
       };
     case "color":
       return element.value ? { type: "code", text: element.value } : null;
+    case "message_mention":
+      return element.channel_id && element.message_ts
+        ? {
+            type: "messageLink",
+            channel: element.channel_id,
+            ts: element.message_ts,
+            url: element.url ?? null,
+          }
+        : null;
     case "attachment_mention":
       return element.url
         ? {

@@ -1,3 +1,4 @@
+import { MessageCircleIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -6,7 +7,7 @@ import type { InlineNode } from "./blockKit";
 import { parseMrkdwn } from "./mrkdwn";
 import { SlackEmoji } from "./SlackEmoji";
 import { useSlack } from "./slackContext";
-import { userDisplayName, userLabel } from "./slackLogic";
+import { conversationName, parseSlackPermalink, userDisplayName, userLabel } from "./slackLogic";
 
 function MentionChip({
   highlighted,
@@ -37,22 +38,73 @@ export function renderNodes(nodes: ReadonlyArray<InlineNode>): ReactNode[] {
   return nodes.map((node, index) => <MrkdwnPart key={index} node={node} />);
 }
 
+/** Opens Slack conversation and message links inside Panther; other links in the browser. */
+function SlackLink({
+  url,
+  className,
+  children,
+}: {
+  readonly url: string;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  const { openConversation } = useSlack();
+  const permalink = parseSlackPermalink(url);
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer noopener"
+      className={className}
+      onClick={(event) => {
+        if (permalink === null || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        openConversation(
+          permalink.channel,
+          permalink.threadTs === null ? permalink.ts : permalink.threadTs,
+          permalink.threadTs === null
+            ? null
+            : { threadTs: permalink.threadTs, focusTs: permalink.ts },
+        );
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 function MrkdwnPart({ node }: { readonly node: InlineNode }) {
   const { directory, openConversation, openProfile } = useSlack();
   switch (node.type) {
+    case "messageLink": {
+      const conversation = directory.conversationsById.get(node.channel);
+      const me = directory.identity.user_id;
+      const label =
+        conversation === undefined
+          ? "a conversation"
+          : conversation.is_im
+            ? `${userLabel(me, directory.users)} with ${userLabel(conversation.user, directory.users)}`
+            : conversation.is_mpim
+              ? conversationName(conversation, directory.users, me)
+              : `#${conversation.name ?? "channel"}`;
+      return (
+        <MentionChip highlighted={false} onClick={() => openConversation(node.channel, node.ts)}>
+          <MessageCircleIcon className="mr-0.5 inline size-3.5 align-text-bottom" />
+          {label}
+        </MentionChip>
+      );
+    }
     case "entity":
       return (
-        <a
-          href={node.url}
-          target="_blank"
-          rel="noreferrer noopener"
+        <SlackLink
+          url={node.url}
           className="inline-flex max-w-full items-baseline gap-1 rounded-sm bg-info/10 px-0.5 text-info-foreground hover:underline"
         >
           {node.icon ? (
             <img src={node.icon} alt="" className="size-4 shrink-0 self-center rounded-xs" />
           ) : null}
           <span className="min-w-0 truncate">{node.label}</span>
-        </a>
+        </SlackLink>
       );
     case "text":
       return node.text;
@@ -70,7 +122,7 @@ function MrkdwnPart({ node }: { readonly node: InlineNode }) {
       );
     case "pre":
       return (
-        <pre className="my-1.5 max-h-96 overflow-auto rounded-lg border bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
+        <pre className="my-1.5 max-h-96 overflow-y-auto rounded-lg border bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
           {node.text}
         </pre>
       );
@@ -82,14 +134,12 @@ function MrkdwnPart({ node }: { readonly node: InlineNode }) {
       );
     case "link":
       return (
-        <a
-          href={node.url}
-          target="_blank"
-          rel="noreferrer noopener"
+        <SlackLink
+          url={node.url}
           className="text-info-foreground underline-offset-2 hover:underline"
         >
           {node.label ?? node.url}
-        </a>
+        </SlackLink>
       );
     case "user": {
       const name =

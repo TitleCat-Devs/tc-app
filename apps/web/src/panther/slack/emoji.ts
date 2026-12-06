@@ -402,10 +402,7 @@ function customEmojiUrl(name: string, depth = 0): string | undefined {
     : value;
 }
 
-export function searchEmoji(
-  query: string,
-  limit: number,
-): ReadonlyArray<readonly [string, string]> {
+function searchEmoji(query: string, limit: number): ReadonlyArray<readonly [string, string]> {
   const needle = query.toLowerCase().replaceAll(":", "");
   const seen = new Set<string>();
   const results: Array<readonly [string, string]> = [];

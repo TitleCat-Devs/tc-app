@@ -13,17 +13,15 @@ import {
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 
 import { hasRenderableBlocks } from "./blockKit";
+import { SlackEmojiPopover } from "./SlackEmojiPicker";
 import { SlackEmoji } from "./SlackEmoji";
-import { QUICK_REACTIONS, emojiFor, searchEmoji } from "./emoji";
 import { mentionsUser, parseMrkdwn } from "./mrkdwn";
 import { markKey, markUnreadFrom } from "./readState";
 import { fetchPermalink, type SlackMessage, type SlackReaction, type SlackUser } from "./slackApi";
@@ -99,63 +97,22 @@ function ReactionPicker({
   readonly pill?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpenState] = useState(false);
-  const setOpen = (next: boolean) => {
-    setOpenState(next);
-    onOpenChange?.(next);
-  };
-  const [query, setQuery] = useState("");
-  const results =
-    query.trim() === ""
-      ? QUICK_REACTIONS.map((name) => [name, emojiFor(name)!] as const)
-      : searchEmoji(query, 40);
-  const pick = (name: string) => {
-    setOpen(false);
-    setQuery("");
-    onPick(name);
-  };
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button
-            size={pill ? "icon-xs-pill" : "icon-xs"}
-            variant={pill ? "ghost-muted" : "ghost"}
-            aria-label="Add reaction"
-          />
-        }
-      >
-        <SmilePlusIcon />
-      </PopoverTrigger>
-      <PopoverPopup width="sm" padding="compact" side="top" align="end">
-        <Input
-          size="sm"
-          autoFocus
-          placeholder="Search emoji"
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && results[0]) pick(results[0][0]);
-          }}
+    <SlackEmojiPopover
+      side="top"
+      align="end"
+      onPick={onPick}
+      {...(onOpenChange ? { onOpenChange } : {})}
+      trigger={
+        <Button
+          size={pill ? "icon-xs-pill" : "icon-xs"}
+          variant={pill ? "ghost-muted" : "ghost"}
+          aria-label="Add reaction"
         />
-        <div className="mt-2 grid grid-cols-8 gap-0.5">
-          {results.map(([name, glyph]) => (
-            <Button
-              key={name}
-              size="icon-sm"
-              variant="ghost"
-              aria-label={name}
-              onClick={() => pick(name)}
-            >
-              <span className="text-lg">{glyph}</span>
-            </Button>
-          ))}
-        </div>
-        {results.length === 0 ? (
-          <p className="py-2 text-center text-muted-foreground text-xs">No emoji found</p>
-        ) : null}
-      </PopoverPopup>
-    </Popover>
+      }
+    >
+      <SmilePlusIcon />
+    </SlackEmojiPopover>
   );
 }
 

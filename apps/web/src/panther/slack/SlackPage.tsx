@@ -42,7 +42,7 @@ import { SlackResultsView } from "./SlackResultsView";
 import { SlackThreadPanel } from "./SlackThreadPanel";
 import { useVisibleInterval } from "./useVisibleInterval";
 
-const SIDEBAR_POLL_MS = 60_000;
+const SIDEBAR_POLL_MS = 120_000;
 
 export function SlackPage() {
   const connections = useTitlecatQuery("connections", (signal) => fetchConnections(signal));

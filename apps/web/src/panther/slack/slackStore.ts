@@ -165,16 +165,31 @@ const isVisibleConversation = (
   !conversation.is_archived && !(conversation.is_im && users.get(conversation.user ?? "")?.deleted);
 
 let refreshTick = 0;
+// Each refresh checks a small rotating batch so unread markers never burst through the admin
+// server's per-employee rate limit; conversations not yet checked go first.
+const LATEST_BATCH = 12;
+let latestCursor = 0;
 
 /** Newest-message timestamps for the sidebar's unread markers; quiet DMs refresh less often. */
 async function refreshLatest(directory: SlackDirectory, everything: boolean) {
   const quietCutoff = Date.now() - 14 * 86_400_000;
-  const due = directory.conversations.filter((conversation) => {
+  const eligible = directory.conversations.filter((conversation) => {
     if (everything) return true;
     const latest = directory.latest.get(conversation.id);
     return latest === undefined || tsToDate(latest).getTime() > quietCutoff;
   });
-  const results = await mapLimit(due, 6, async (conversation) => {
+  const unchecked = eligible.filter((conversation) => !directory.latest.has(conversation.id));
+  const checked = eligible.filter((conversation) => directory.latest.has(conversation.id));
+  const rotated =
+    checked.length === 0
+      ? []
+      : [
+          ...checked.slice(latestCursor % checked.length),
+          ...checked.slice(0, latestCursor % checked.length),
+        ];
+  const due = [...unchecked, ...rotated].slice(0, LATEST_BATCH);
+  latestCursor += Math.max(0, LATEST_BATCH - unchecked.length);
+  const results = await mapLimit(due, 3, async (conversation) => {
     const message = await fetchLatestMessage(conversation.id).catch(() => undefined);
     return { id: conversation.id, message };
   });
@@ -231,7 +246,7 @@ export async function loadDirectory() {
   }
 }
 
-/** The 60-second sidebar refresh: membership, newest messages and mentions. */
+/** The two-minute sidebar refresh: membership, newest messages and mentions. */
 export async function refreshSidebar() {
   const directory = readyDirectory();
   if (directory === null) return;

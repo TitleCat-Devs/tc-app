@@ -1,0 +1,23 @@
+import { createContext, use } from "react";
+
+import type { SlackMessage } from "./slackApi";
+import type { SlackDirectory } from "./slackStore";
+
+export interface SlackActions {
+  readonly directory: SlackDirectory;
+  readonly openConversation: (channel: string, focusTs?: string | null) => void;
+  readonly openThread: (channel: string, threadTs: string, focusTs?: string | null) => void;
+  readonly askAgent: (
+    channel: string,
+    message: SlackMessage,
+    context: ReadonlyArray<SlackMessage>,
+  ) => void;
+}
+
+export const SlackContext = createContext<SlackActions | null>(null);
+
+export function useSlack(): SlackActions {
+  const actions = use(SlackContext);
+  if (actions === null) throw new Error("useSlack must be used inside the Slack page.");
+  return actions;
+}

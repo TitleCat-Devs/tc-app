@@ -1,0 +1,326 @@
+import { workspaceRequest } from "../titlecat/workspaceApi";
+
+// Read methods go as GET query strings because Slack ignores JSON bodies on them; write methods
+// that document JSON support go as POST bodies.
+
+export interface SlackIdentity {
+  readonly user_id: string;
+  readonly user: string;
+  readonly team_id: string;
+  readonly team: string;
+  readonly url: string;
+}
+
+export interface SlackUser {
+  readonly id: string;
+  readonly name: string;
+  readonly deleted?: boolean;
+  readonly is_bot?: boolean;
+  readonly real_name?: string;
+  readonly tz?: string;
+  readonly profile?: {
+    readonly display_name?: string;
+    readonly real_name?: string;
+    readonly title?: string;
+    readonly image_48?: string;
+    readonly image_72?: string;
+    readonly status_emoji?: string;
+    readonly status_text?: string;
+  };
+}
+
+export interface SlackConversation {
+  readonly id: string;
+  readonly name?: string;
+  readonly is_channel?: boolean;
+  readonly is_group?: boolean;
+  readonly is_im?: boolean;
+  readonly is_mpim?: boolean;
+  readonly is_private?: boolean;
+  readonly is_archived?: boolean;
+  readonly user?: string;
+  readonly topic?: { readonly value: string };
+  readonly purpose?: { readonly value: string };
+  readonly num_members?: number;
+}
+
+export interface SlackReaction {
+  readonly name: string;
+  readonly count: number;
+  readonly users: ReadonlyArray<string>;
+}
+
+export interface SlackFile {
+  readonly id: string;
+  readonly name?: string;
+  readonly title?: string;
+  readonly mimetype?: string;
+  readonly filetype?: string;
+  readonly pretty_type?: string;
+  readonly size?: number;
+  readonly permalink?: string;
+  readonly mode?: string;
+}
+
+export interface SlackTextObject {
+  readonly type: "mrkdwn" | "plain_text";
+  readonly text: string;
+}
+
+export interface SlackBlock {
+  readonly type: string;
+  readonly text?: SlackTextObject;
+  readonly fields?: ReadonlyArray<SlackTextObject>;
+  readonly elements?: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+}
+
+export interface SlackAttachment {
+  readonly fallback?: string;
+  readonly pretext?: string;
+  readonly title?: string;
+  readonly title_link?: string;
+  readonly text?: string;
+  readonly author_name?: string;
+  readonly footer?: string;
+  readonly fields?: ReadonlyArray<{ readonly title?: string; readonly value?: string }>;
+}
+
+export interface SlackMessage {
+  readonly type?: string;
+  readonly subtype?: string;
+  readonly ts: string;
+  readonly user?: string;
+  readonly bot_id?: string;
+  readonly username?: string;
+  readonly bot_profile?: {
+    readonly name?: string;
+    readonly icons?: { readonly image_48?: string };
+  };
+  readonly icons?: { readonly image_48?: string };
+  readonly text?: string;
+  readonly thread_ts?: string;
+  readonly reply_count?: number;
+  readonly reply_users?: ReadonlyArray<string>;
+  readonly latest_reply?: string;
+  readonly edited?: { readonly user: string; readonly ts: string };
+  readonly reactions?: ReadonlyArray<SlackReaction>;
+  readonly files?: ReadonlyArray<SlackFile>;
+  readonly blocks?: ReadonlyArray<SlackBlock>;
+  readonly attachments?: ReadonlyArray<SlackAttachment>;
+}
+
+interface Paged {
+  readonly response_metadata?: { readonly next_cursor?: string };
+}
+
+const nextCursor = (page: Paged) => page.response_metadata?.next_cursor || undefined;
+
+function slackGet<A>(
+  path: string,
+  query: Record<string, string | number | boolean>,
+  signal?: AbortSignal,
+) {
+  return workspaceRequest<A>({
+    service: "slack",
+    path,
+    method: "GET",
+    query,
+    ...(signal ? { signal } : {}),
+  });
+}
+
+function slackPost<A>(path: string, body: Record<string, unknown>) {
+  return workspaceRequest<A>({ service: "slack", path, method: "POST", body });
+}
+
+export function fetchIdentity(signal?: AbortSignal) {
+  return slackGet<SlackIdentity>("auth.test", {}, signal);
+}
+
+async function collectPages<A>(
+  load: (cursor: string | undefined) => Promise<Paged & { readonly items: ReadonlyArray<A> }>,
+  maxPages: number,
+): Promise<A[]> {
+  const items: A[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const result = await load(cursor);
+    items.push(...result.items);
+    cursor = nextCursor(result);
+    if (cursor === undefined) break;
+  }
+  return items;
+}
+
+export function fetchUsers(signal?: AbortSignal) {
+  return collectPages(async (cursor) => {
+    const page = await slackGet<Paged & { members: SlackUser[] }>(
+      "users.list",
+      { limit: 200, ...(cursor ? { cursor } : {}) },
+      signal,
+    );
+    return { ...page, items: page.members };
+  }, 25);
+}
+
+export async function fetchUser(user: string) {
+  return (await slackGet<{ user: SlackUser }>("users.info", { user })).user;
+}
+
+export function fetchMyConversations(signal?: AbortSignal) {
+  return collectPages(async (cursor) => {
+    const page = await slackGet<Paged & { channels: SlackConversation[] }>(
+      "users.conversations",
+      {
+        types: "public_channel,private_channel,mpim,im",
+        exclude_archived: true,
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+      },
+      signal,
+    );
+    return { ...page, items: page.channels };
+  }, 10);
+}
+
+export async function fetchConversation(channel: string) {
+  return (await slackGet<{ channel: SlackConversation }>("conversations.info", { channel }))
+    .channel;
+}
+
+export interface HistoryPage {
+  readonly messages: ReadonlyArray<SlackMessage>;
+  readonly has_more?: boolean;
+  readonly response_metadata?: { readonly next_cursor?: string };
+}
+
+export function fetchHistory(
+  channel: string,
+  options: { readonly cursor?: string; readonly limit?: number },
+  signal?: AbortSignal,
+) {
+  return slackGet<HistoryPage>(
+    "conversations.history",
+    { channel, limit: options.limit ?? 50, ...(options.cursor ? { cursor: options.cursor } : {}) },
+    signal,
+  );
+}
+
+export async function fetchReplies(channel: string, ts: string, signal?: AbortSignal) {
+  const messages = await collectPages(async (cursor) => {
+    const page = await slackGet<HistoryPage>(
+      "conversations.replies",
+      { channel, ts, limit: 200, ...(cursor ? { cursor } : {}) },
+      signal,
+    );
+    return { ...page, items: page.messages };
+  }, 10);
+  return messages;
+}
+
+export interface SearchMatch {
+  readonly ts: string;
+  readonly text?: string;
+  readonly user?: string;
+  readonly username?: string;
+  readonly permalink?: string;
+  readonly channel?: {
+    readonly id: string;
+    readonly name?: string;
+    readonly is_im?: boolean;
+    readonly is_mpim?: boolean;
+  };
+}
+
+export async function searchMessages(
+  query: string,
+  options: { readonly count?: number; readonly page?: number } = {},
+  signal?: AbortSignal,
+) {
+  const result = await slackGet<{
+    messages: {
+      matches: SearchMatch[];
+      paging?: { pages?: number; page?: number };
+      total?: number;
+    };
+  }>(
+    "search.messages",
+    {
+      query,
+      sort: "timestamp",
+      sort_dir: "desc",
+      count: options.count ?? 40,
+      page: options.page ?? 1,
+    },
+    signal,
+  );
+  return result.messages;
+}
+
+export async function postMessage(input: {
+  readonly channel: string;
+  readonly text: string;
+  readonly threadTs?: string;
+  readonly broadcast?: boolean;
+}) {
+  const result = await slackPost<{ message: SlackMessage; ts: string }>("chat.postMessage", {
+    channel: input.channel,
+    text: input.text,
+    ...(input.threadTs
+      ? { thread_ts: input.threadTs, reply_broadcast: input.broadcast === true }
+      : {}),
+  });
+  return result.message;
+}
+
+export function updateMessage(channel: string, ts: string, text: string) {
+  return slackPost<{ text: string }>("chat.update", { channel, ts, text });
+}
+
+export function deleteMessage(channel: string, ts: string) {
+  return slackPost<unknown>("chat.delete", { channel, ts });
+}
+
+export async function fetchPermalink(channel: string, ts: string) {
+  return (await slackGet<{ permalink: string }>("chat.getPermalink", { channel, message_ts: ts }))
+    .permalink;
+}
+
+export function setReaction(channel: string, ts: string, name: string, on: boolean) {
+  return slackPost<unknown>(on ? "reactions.add" : "reactions.remove", {
+    channel,
+    timestamp: ts,
+    name,
+  });
+}
+
+/**
+ * Slack's two-step upload: reserve an upload URL, send the bytes straight to Slack, then share.
+ * Slack's upload host sends no CORS headers, so the browser can't read the upload response;
+ * completeUploadExternal fails if the bytes never arrived.
+ */
+export async function uploadFile(input: {
+  readonly file: File;
+  readonly channel: string;
+  readonly threadTs?: string;
+  readonly comment?: string;
+}) {
+  const reserved = await slackGet<{ upload_url: string; file_id: string }>(
+    "files.getUploadURLExternal",
+    { filename: input.file.name, length: input.file.size },
+  );
+  const form = new FormData();
+  form.append("file", input.file, input.file.name);
+  await fetch(reserved.upload_url, { method: "POST", body: form, mode: "no-cors" });
+  await slackPost<unknown>("files.completeUploadExternal", {
+    files: [{ id: reserved.file_id, title: input.file.name }],
+    channel_id: input.channel,
+    ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
+    ...(input.comment ? { initial_comment: input.comment } : {}),
+  });
+}
+
+export async function fetchLatestMessage(channel: string, signal?: AbortSignal) {
+  const page = await fetchHistory(channel, { limit: 1 }, signal);
+  return page.messages[0];
+}

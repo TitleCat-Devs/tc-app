@@ -197,34 +197,90 @@ export interface TitlecatRequestOptions {
 }
 
 /** Calls a Panther endpoint (`/api/...` on the admin server) as the signed-in employee. */
+// The admin server rate-limits each employee, so Panther pages share a small in-flight budget
+// and back off on 429 instead of bursting dozens of provider calls at once.
+const MAX_IN_FLIGHT = 6;
+const MAX_ATTEMPTS = 3;
+let inFlight = 0;
+const waiting: Array<() => void> = [];
+
+async function withSlot<A>(run: () => Promise<A>): Promise<A> {
+  if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((resolve) => waiting.push(resolve));
+  inFlight += 1;
+  try {
+    return await run();
+  } finally {
+    inFlight -= 1;
+    waiting.shift()?.();
+  }
+}
+
+function delay(ms: number, signal: AbortSignal | undefined) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+}
+
+function retryDelayMs(response: Response | null, attempt: number) {
+  const retryAfter = Number(response?.headers.get("Retry-After"));
+  const base =
+    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt;
+  return Math.min(base, 30_000) + Math.random() * 500;
+}
+
+/** Calls a Panther endpoint (`/api/...` on the admin server) as the signed-in employee. */
 export async function requestTitlecat<A>(
   path: string,
   { method = "GET", query = {}, body, signal }: TitlecatRequestOptions = {},
 ): Promise<A> {
   const url = new URL(`${ADMIN_BASE_URL}${path}`);
   url.search = new URLSearchParams(query).toString();
-  const response = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${await accessToken()}`,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    ...(signal === undefined ? {} : { signal }),
-  });
-  if (response.status === 401) throw signInRequired();
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as {
-      error?: string;
-      provider?: string;
-    } | null;
-    const failure: RequestFailure = {
-      status: response.status,
-      provider: payload?.provider ?? null,
-    };
-    throw new Error(payload?.error ?? `TitleCat request failed (${response.status}).`, {
-      cause: failure,
-    });
+  for (let attempt = 1; ; attempt += 1) {
+    let response: Response;
+    try {
+      response = await withSlot(async () =>
+        fetch(url, {
+          method,
+          headers: {
+            Authorization: `Bearer ${await accessToken()}`,
+            ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          ...(signal === undefined ? {} : { signal }),
+        }),
+      );
+    } catch (error) {
+      // A rate-limited response without CORS headers reaches the page as a network TypeError.
+      if (signal?.aborted || !(error instanceof TypeError) || attempt >= MAX_ATTEMPTS) throw error;
+      await delay(retryDelayMs(null, attempt), signal);
+      continue;
+    }
+    if (response.status === 429 && attempt < MAX_ATTEMPTS) {
+      await delay(retryDelayMs(response, attempt), signal);
+      continue;
+    }
+    if (response.status === 401) throw signInRequired();
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+        provider?: string;
+      } | null;
+      const failure: RequestFailure = {
+        status: response.status,
+        provider: payload?.provider ?? null,
+      };
+      throw new Error(payload?.error ?? `TitleCat request failed (${response.status}).`, {
+        cause: failure,
+      });
+    }
+    return (await response.json()) as A;
   }
-  return (await response.json()) as A;
 }

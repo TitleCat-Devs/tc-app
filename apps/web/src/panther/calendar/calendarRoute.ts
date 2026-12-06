@@ -3,10 +3,14 @@ import { useEffect, useState } from "react";
 
 import type { CalendarView, CivilDate } from "./calendarTime";
 
-/** `/calendar?date=YYYY-MM-DD&view=day`; no date means today and no view means week. */
+/**
+ * `/calendar?date=YYYY-MM-DD&view=day`; no date means today and no view means week. `event` names
+ * a Google event id whose details open once it is on screen, then leaves the URL.
+ */
 export interface CalendarSearch {
   readonly date?: CivilDate | undefined;
   readonly view?: CalendarView | undefined;
+  readonly event?: string | undefined;
 }
 
 const VIEWS: readonly CalendarView[] = ["day", "week", "month", "agenda"];
@@ -23,6 +27,7 @@ export function parseCalendarSearch(raw: Record<string, unknown>): CalendarSearc
   return {
     date: isCivilDate(raw.date) ? raw.date : undefined,
     view: VIEWS.find((view) => view === raw.view && view !== DEFAULT_VIEW),
+    event: typeof raw.event === "string" && raw.event.length > 0 ? raw.event : undefined,
   };
 }
 
@@ -41,7 +46,19 @@ export function useCalendarRoute() {
       search: { date, view: view === DEFAULT_VIEW ? undefined : view },
     });
   };
-  return { date: search.date ?? null, view: search.view ?? DEFAULT_VIEW, show };
+  const clearEvent = () =>
+    void navigate({
+      to: "/calendar",
+      search: { date: search.date, view: search.view },
+      replace: true,
+    });
+  return {
+    date: search.date ?? null,
+    view: search.view ?? DEFAULT_VIEW,
+    event: search.event ?? null,
+    show,
+    clearEvent,
+  };
 }
 
 export function useNow() {

@@ -9,6 +9,7 @@ export const PantherBriefKind = Schema.Literals([
   "slack-catch-up",
   "issue",
   "company",
+  "daily",
 ]);
 export type PantherBriefKind = typeof PantherBriefKind.Type;
 

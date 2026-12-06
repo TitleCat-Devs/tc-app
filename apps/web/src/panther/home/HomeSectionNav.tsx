@@ -21,7 +21,8 @@ import {
   useSidebarMobile,
 } from "../../components/ui/sidebar";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { useHomeAttention, useHomeTodayEvents, useHomeUnreadInbox } from "./homeData";
+import { unreadBadge } from "../mail/mailModel";
+import { useHomeAttention, useHomeCalendarEvents, useHomeUnreadInbox } from "./homeData";
 import {
   ATTENTION_GROUP_IDS,
   GROUP_TITLES,
@@ -46,7 +47,7 @@ function GroupLabel({ children }: { readonly children: ReactNode }) {
   );
 }
 
-function Count({ value }: { readonly value: number | null }) {
+function Count({ value }: { readonly value: number | string | null }) {
   if (value === null || value === 0) return null;
   return (
     <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">{value}</span>
@@ -63,6 +64,10 @@ export function HomeSectionNav() {
     attention.status === "ready"
       ? attention.data.map((group) => [group.id, group.items.length] as const)
       : [],
+  );
+  // Once loaded, empty groups leave the nav; the open one stays so the selection never vanishes.
+  const shownGroups = ATTENTION_GROUP_IDS.filter(
+    (id) => attention.status !== "ready" || counts.has(id) || view === id,
   );
   const go = (to: "/home" | "/mail" | "/calendar", search?: { view: AttentionGroupId }) => {
     if (isMobile) setOpenMobile(false);
@@ -85,28 +90,30 @@ export function HomeSectionNav() {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroup>
-      <SidebarGroup>
-        <GroupLabel>Attention</GroupLabel>
-        <SidebarMenu aria-label="Attention">
-          {ATTENTION_GROUP_IDS.map((id) => {
-            const Icon = GROUP_ICONS[id];
-            const active = view === id;
-            return (
-              <SidebarMenuItem key={id}>
-                <SidebarMenuButton
-                  isActive={active}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => go("/home", { view: id })}
-                >
-                  <Icon />
-                  <span className="min-w-0 flex-1 truncate">{GROUP_TITLES[id]}</span>
-                  <Count value={attention.status === "ready" ? (counts.get(id) ?? 0) : null} />
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            );
-          })}
-        </SidebarMenu>
-      </SidebarGroup>
+      {shownGroups.length === 0 ? null : (
+        <SidebarGroup>
+          <GroupLabel>Attention</GroupLabel>
+          <SidebarMenu aria-label="Attention">
+            {shownGroups.map((id) => {
+              const Icon = GROUP_ICONS[id];
+              const active = view === id;
+              return (
+                <SidebarMenuItem key={id}>
+                  <SidebarMenuButton
+                    isActive={active}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => go("/home", { view: id })}
+                  >
+                    <Icon />
+                    <span className="min-w-0 flex-1 truncate">{GROUP_TITLES[id]}</span>
+                    <Count value={attention.status === "ready" ? (counts.get(id) ?? 0) : null} />
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroup>
+      )}
       <TodayGroup onOpen={go} />
     </>
   );
@@ -114,7 +121,7 @@ export function HomeSectionNav() {
 
 function TodayGroup({ onOpen }: { readonly onOpen: (to: "/mail" | "/calendar") => void }) {
   const now = new Date(`${useNowMinute()}Z`);
-  const events = useHomeTodayEvents();
+  const events = useHomeCalendarEvents();
   const unread = useHomeUnreadInbox();
   const disconnected =
     (events.status === "ready" && !events.data.connected) ||
@@ -163,7 +170,11 @@ function TodayGroup({ onOpen }: { readonly onOpen: (to: "/mail" | "/calendar") =
             <InboxIcon />
             <span className="min-w-0 flex-1 truncate">Inbox</span>
             <Count
-              value={unread.status === "ready" && unread.data.connected ? unread.data.data : null}
+              value={
+                unread.status === "ready" && unread.data.connected
+                  ? unreadBadge(unread.data.data)
+                  : null
+              }
             />
           </SidebarMenuButton>
         </SidebarMenuItem>

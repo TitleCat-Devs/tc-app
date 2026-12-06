@@ -15,7 +15,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/u
 import { useSidebar } from "../../components/ui/sidebar";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { cn, randomUUID } from "../../lib/utils";
-import { PantherPage, SignOutButton, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { buildAgentDraftPrompt } from "./agentPrompt";
@@ -31,7 +31,7 @@ import {
   isUnread,
 } from "./mailModel";
 import { MailReader, type ThreadActions } from "./MailReader";
-import { clearMailFolders, onComposeRequest } from "./mailStore";
+import { onComposeRequest } from "./mailStore";
 import { errorMessage, MailErrorState, MailPaneSkeleton } from "./MailStates";
 import { MailThreadList, MailThreadListSkeleton } from "./MailThreadList";
 import { displayName, type ParsedMessage, parseMessage } from "./mime";
@@ -50,15 +50,7 @@ export function MailPage() {
     ),
   );
   if (profile.status === "ready" && profile.data.email !== null) {
-    return (
-      <MailClient
-        myEmail={profile.data.email}
-        onSignedOut={() => {
-          clearMailFolders();
-          profile.reload();
-        }}
-      />
-    );
+    return <MailClient myEmail={profile.data.email} />;
   }
   return (
     <PantherPage title="Mail">
@@ -117,13 +109,7 @@ function isEditableTarget(target: EventTarget | null) {
   );
 }
 
-function MailClient({
-  myEmail,
-  onSignedOut,
-}: {
-  readonly myEmail: string;
-  readonly onSignedOut: () => void;
-}) {
+function MailClient({ myEmail }: { readonly myEmail: string }) {
   const search = useSearch({ from: "/_chat/mail" });
   const navigate = useNavigate();
   const router = useRouter();
@@ -470,7 +456,6 @@ function MailClient({
               Compose
             </Button>
           ) : null}
-          <SignOutButton onSignedOut={onSignedOut} />
         </>
       }
     >

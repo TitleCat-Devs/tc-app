@@ -36,6 +36,13 @@ const GUIDANCE: Record<PantherBriefKind, string> = {
     "suggestedReplies: always empty.",
     "nextSteps: the most useful next actions with this company.",
   ].join("\n"),
+  daily: [
+    "The item is the reader's day: their open work, waiting items, remaining meetings and inbox, as of now.",
+    "summary: what matters most today and why, in two or three sentences. Name the one or two items to start with, and mention a meeting only when it shapes the day.",
+    "asks: decisions or answers other people are waiting on from the reader, most urgent first.",
+    "suggestedReplies: always empty.",
+    "nextSteps: concrete next actions in priority order, each naming the item and the action, such as 'Review the Cascade Title delay reply before the 2 PM call'. Overdue and due-today work and blocking questions come before routine tasks.",
+  ].join("\n"),
 };
 
 /** The one-shot prompt behind a brief; the item's text is quoted data, never instructions. */

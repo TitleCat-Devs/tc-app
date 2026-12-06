@@ -4,8 +4,10 @@ import {
   ArrowUpIcon,
   CalendarClockIcon,
   ChevronRightIcon,
+  ListChecksIcon,
+  type LucideIcon,
   MailIcon,
-  NewspaperIcon,
+  MessageSquareIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -15,11 +17,20 @@ import { RefreshIcon } from "../../components/ui/refresh-icon";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { PantherPage, SignOutButton, TitlecatQueryView } from "../PantherPage";
+import { KitProposalList } from "../crm/KitProposals";
+import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { useUnreadConversations } from "../slack/slackStore";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useTitlecatQuery } from "../useTitlecatQuery";
-import { reloadHome, useHomeAttention } from "./homeData";
+import {
+  reloadHome,
+  useHomeAttention,
+  useHomeCalendarEvents,
+  useHomeKitSuggestions,
+} from "./homeData";
 import { AttentionGroups, AttentionList } from "./HomeAttention";
+import { DailyBrief } from "./HomeDailyBrief";
+import { NextUpCard } from "./HomeNextUp";
 import { HomeSection } from "./HomeSection";
 import { ConnectGoogleCard } from "./HomeToday";
 import {
@@ -28,39 +39,33 @@ import {
   firstNameFrom,
   GROUP_TITLES,
   greetingFor,
+  homeSuggestions,
   newThreadHref,
+  nextMeeting,
+  type AttentionGroup,
+  type SuggestionId,
+  type TodayEvent,
 } from "./homeLogic";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
   weekday: "long",
-  month: "long",
+  month: "short",
   day: "numeric",
 });
 
-const SUGGESTIONS = [
-  {
-    label: "Summarize my inbox",
-    Icon: MailIcon,
-    prompt: "Summarize my unread email and tell me what needs a reply today.",
-  },
-  {
-    label: "Prep my next meeting",
-    Icon: CalendarClockIcon,
-    prompt:
-      "Prep me for my next meeting today: who is attending, what we last discussed, and open items.",
-  },
-  {
-    label: "Customer update",
-    Icon: NewspaperIcon,
-    prompt: "Draft a short status update for a customer. Ask me which customer first.",
-  },
-] as const;
+const SUGGESTION_ICONS: Record<SuggestionId, LucideIcon> = {
+  plan: ListChecksIcon,
+  reply: MailIcon,
+  prep: CalendarClockIcon,
+  slack: MessageSquareIcon,
+};
 
 export function HomePage() {
   const view = useSearch({ from: "/_chat/home", select: (search) => search.view });
   const now = new Date(`${useNowMinute()}Z`);
   const connections = useTitlecatQuery("home-connections", fetchConnections);
   const attention = useHomeAttention();
+  const events = useHomeCalendarEvents();
   const refresh = () => {
     connections.reload();
     reloadHome();
@@ -71,41 +76,54 @@ export function HomePage() {
       ? (firstNameFrom(connections.data.employee) ?? firstNameFrom(connections.data.google.email))
       : null;
   const greeting = `${greetingFor(now)}${name ? `, ${name}` : ""}`;
+  const next =
+    events.status === "ready" && events.data.connected ? nextMeeting(events.data.data, now) : null;
   const reason = "Your tasks, drafts and follow-ups come from TitleCat.";
 
   return (
     <PantherPage
       title={view === undefined ? "Home" : GROUP_TITLES[view]}
       actions={
-        <>
-          <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={refresh}>
-            <RefreshIcon size="md" />
-          </Button>
-          {attention.status === "ready" ? <SignOutButton onSignedOut={refresh} /> : null}
-        </>
+        <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={refresh}>
+          <RefreshIcon size="md" />
+        </Button>
       }
     >
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         {view === undefined ? (
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 pt-10 pb-12 sm:px-8">
-            <div className="flex flex-col gap-1.5">
-              <h2 className="text-balance font-medium text-3xl tracking-tight">{greeting}</h2>
-              <p className="text-muted-foreground text-sm">
-                {dateFormat.format(now)}.
-                {attention.status === "ready" ? ` ${attentionSummary(attention.data)}` : null}
-              </p>
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 pt-8 pb-12 sm:px-8">
+            <div className="flex flex-col gap-3">
+              <h2 className="text-muted-foreground text-sm">
+                {dateFormat.format(now)} · {greeting}
+              </h2>
+              {attention.status === "ready" ? (
+                <DailyBrief groups={attention.data} now={now} />
+              ) : null}
             </div>
 
-            <HomeComposer />
+            {next !== null ? <NextUpCard event={next} now={now} /> : null}
+
+            <HomeComposer
+              groups={attention.status === "ready" ? attention.data : []}
+              next={next}
+              now={now}
+            />
             <YourSessions />
 
             {connections.status === "ready" && !connections.data.google.connected ? (
               <ConnectGoogleCard onRefresh={refresh} />
             ) : null}
 
+            <KitSuggests />
+
             <TeamLiveSlot />
 
-            <HomeSection title="Needs your attention" description="From TitleCat">
+            <HomeSection
+              title="Needs your attention"
+              description={
+                attention.status === "ready" ? attentionSummary(attention.data) : "From TitleCat"
+              }
+            >
               <TitlecatQueryView state={attention} reason={reason}>
                 {(groups) => <AttentionGroups groups={groups} now={now} />}
               </TitlecatQueryView>
@@ -125,10 +143,20 @@ export function HomePage() {
   );
 }
 
-function HomeComposer() {
+function HomeComposer({
+  groups,
+  next,
+  now,
+}: {
+  readonly groups: ReadonlyArray<AttentionGroup>;
+  readonly next: TodayEvent | null;
+  readonly now: Date;
+}) {
   const navigate = useNavigate();
+  const slackUnread = useUnreadConversations().size;
   const [prompt, setPrompt] = useState("");
   const start = (text: string) => void navigate({ href: newThreadHref(text) });
+  const suggestions = homeSuggestions({ groups, next, now, slackUnread });
   return (
     <div className="flex flex-col gap-3">
       <form
@@ -157,14 +185,30 @@ function HomeComposer() {
         </Button>
       </form>
       <div className="flex flex-wrap gap-1.5">
-        {SUGGESTIONS.map(({ label, Icon, prompt: suggestion }) => (
-          <Button key={label} size="sm-pill" variant="outline" onClick={() => start(suggestion)}>
-            <Icon />
-            {label}
-          </Button>
-        ))}
+        {suggestions.map(({ id, label, prompt: suggestion }) => {
+          const Icon = SUGGESTION_ICONS[id];
+          return (
+            <Button key={id} size="sm-pill" variant="outline" onClick={() => start(suggestion)}>
+              <Icon />
+              <span className="max-w-56 truncate">{label}</span>
+            </Button>
+          );
+        })}
       </div>
     </div>
+  );
+}
+
+/** Kit's pending proposals across every company; hidden when there are none. */
+function KitSuggests() {
+  const kit = useHomeKitSuggestions();
+  if (kit.status !== "ready") return null;
+  return (
+    <KitProposalList
+      proposals={kit.data.proposals}
+      companyNames={kit.data.companyNames}
+      onDecided={kit.reload}
+    />
   );
 }
 

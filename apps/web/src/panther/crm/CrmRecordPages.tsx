@@ -1,17 +1,14 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { Building2Icon, PaperclipIcon } from "lucide-react";
-import { useState } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { RefreshIcon } from "../../components/ui/refresh-icon";
-import { toastManager } from "../../components/ui/toast";
 import { HomeSection } from "../home/HomeSection";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
-  decideKitProposal,
   getCompany,
   getCompanyTimeline,
   getPerson,
@@ -24,6 +21,7 @@ import {
   type CrmAddress,
 } from "./crmApi";
 import { CRM_REASON } from "./CrmIssuesPage";
+import { KitProposalList } from "./KitProposals";
 import {
   ActivityList,
   addressText,
@@ -169,67 +167,12 @@ export function CrmCompanyPage() {
   );
 }
 
-/** Work Kit proposed for this company, waiting for someone to accept or dismiss it. */
 function KitProposals({ companyId }: { readonly companyId: string }) {
   const proposals = useTitlecatQuery(`crm-kit-proposals:${companyId}`, (signal) =>
     listKitProposals(companyId, signal).then((response) => response.proposals),
   );
-  const [deciding, setDeciding] = useState<string | null>(null);
-  if (proposals.status !== "ready" || proposals.data.length === 0) return null;
-
-  const decide = async (proposalId: string, decision: "accepted" | "dismissed") => {
-    setDeciding(proposalId);
-    const error = await decideKitProposal(proposalId, decision).then(
-      () => null,
-      (failure: unknown) => failure,
-    );
-    setDeciding(null);
-    if (error !== null) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn’t save your decision",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    }
-    proposals.reload();
-  };
-
-  return (
-    <HomeSection title="Kit suggests">
-      <CrmList>
-        {proposals.data.map((proposal) => (
-          <li key={proposal.id} className="flex items-start gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1.5 text-sm">
-                <Badge variant={proposal.kind === "draft" ? "info" : "secondary"}>
-                  {proposal.kind === "draft" ? "Email" : "Task"}
-                </Badge>
-                <span className="truncate font-medium">{proposal.title}</span>
-              </p>
-              <p className="mt-1 line-clamp-3 text-muted-foreground text-xs">{proposal.body}</p>
-            </div>
-            <div className="flex shrink-0 gap-1">
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                disabled={deciding !== null}
-                onClick={() => void decide(proposal.id, "dismissed")}
-              >
-                Dismiss
-              </Button>
-              <Button
-                size="xs"
-                disabled={deciding !== null}
-                onClick={() => void decide(proposal.id, "accepted")}
-              >
-                Accept
-              </Button>
-            </div>
-          </li>
-        ))}
-      </CrmList>
-    </HomeSection>
-  );
+  if (proposals.status !== "ready") return null;
+  return <KitProposalList proposals={proposals.data} onDecided={proposals.reload} />;
 }
 
 export function CrmPersonPage() {

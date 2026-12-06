@@ -26,6 +26,7 @@ export const ITEM_NOUN: Record<PantherBriefKind, string> = {
   "slack-catch-up": "conversation",
   issue: "issue",
   company: "company",
+  daily: "day",
 };
 
 const ASK_RULES = [

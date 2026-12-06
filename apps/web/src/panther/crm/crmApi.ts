@@ -444,7 +444,8 @@ export interface CrmKitProposal {
   readonly createdAt: string;
 }
 
-export function listKitProposals(companyId: string, signal?: AbortSignal) {
+/** Pending proposals for one company, or across every company when `companyId` is undefined. */
+export function listKitProposals(companyId: string | undefined, signal?: AbortSignal) {
   return crmRequest<{ readonly proposals: ReadonlyArray<CrmKitProposal> }>(
     "GET",
     "/kit-proposals",

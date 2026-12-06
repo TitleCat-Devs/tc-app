@@ -1,11 +1,16 @@
-import { useLocation } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { SidebarGroup } from "../components/ui/sidebar";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { SidebarGroup, useSidebarMobile } from "../components/ui/sidebar";
 import { cn } from "../lib/utils";
+import { useVisibleThreadShells } from "../state/entities";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { CalendarSectionNav } from "./calendar/CalendarSectionNav";
 import { CrmSectionNav } from "./crm/CrmSectionNav";
+import { activeSessions } from "./home/homeLogic";
 import { HomeSectionNav } from "./home/HomeSectionNav";
 import { MailSectionNav } from "./mail/MailSectionNav";
 import { PantherWorkspaceNav } from "./PantherWorkspaceNav";
@@ -117,21 +122,64 @@ export function PantherSidebarTop() {
               <span className="h-px w-full bg-sidebar-border transition-colors group-hover/divider:bg-primary/60 group-focus-visible/divider:bg-primary group-data-dragging/divider:bg-primary" />
             </div>
           )}
-          <button
-            type="button"
-            aria-expanded={!sessionsHidden}
-            className="flex h-7 shrink-0 items-center gap-1 rounded-md px-(--sidebar-row-content-inset) font-medium text-sidebar-muted-foreground text-xs outline-ring hover:text-sidebar-foreground focus-visible:outline-2"
-            onClick={() => updatePantherSidebarLayout({ sessionsCollapsed: !sessionsHidden })}
-          >
-            <span>Sessions</span>
-            {sessionsHidden ? (
-              <ChevronRightIcon className="size-3.5" />
-            ) : (
-              <ChevronDownIcon className="size-3.5" />
-            )}
-          </button>
+          <div className="flex h-7 shrink-0 items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={!sessionsHidden}
+              className="flex h-full shrink-0 items-center gap-1 rounded-md px-(--sidebar-row-content-inset) font-medium text-sidebar-muted-foreground text-xs outline-ring hover:text-sidebar-foreground focus-visible:outline-2"
+              onClick={() => updatePantherSidebarLayout({ sessionsCollapsed: !sessionsHidden })}
+            >
+              <span>Sessions</span>
+              {sessionsHidden ? (
+                <ChevronRightIcon className="size-3.5" />
+              ) : (
+                <ChevronDownIcon className="size-3.5" />
+              )}
+            </button>
+            <SessionsPresence />
+          </div>
         </>
       ) : null}
     </SidebarGroup>
+  );
+}
+
+/** Live counts beside the Sessions toggle, so running and waiting agents show even when collapsed. */
+function SessionsPresence() {
+  const sessions = activeSessions(useVisibleThreadShells(), Infinity);
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const running = sessions.filter((session) => session.state === "working").length;
+  const needsYou = sessions.filter((session) => session.state === "needs-you");
+  const first = needsYou[0];
+  if (running === 0 && first === undefined) return null;
+  return (
+    <div className="ml-auto flex min-w-0 items-center gap-3 pr-(--sidebar-row-content-inset) text-xs tabular-nums">
+      {running > 0 ? (
+        <span className="flex shrink-0 items-center gap-1.5 text-sidebar-muted-foreground">
+          <span aria-hidden className="size-1.5 rounded-full bg-info" />
+          {running} running
+        </span>
+      ) : null}
+      {first ? (
+        <SharedTooltipTrigger
+          label={`Open ${first.thread.title}`}
+          render={
+            <Link
+              to="/$environmentId/$threadId"
+              params={buildThreadRouteParams(
+                scopeThreadRef(first.thread.environmentId, first.thread.id),
+              )}
+              className="flex shrink-0 items-center gap-1.5 rounded-md font-medium text-warning-foreground outline-ring hover:underline focus-visible:outline-2"
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+              }}
+            />
+          }
+        >
+          <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+          {needsYou.length} needs you
+        </SharedTooltipTrigger>
+      ) : null}
+    </div>
   );
 }

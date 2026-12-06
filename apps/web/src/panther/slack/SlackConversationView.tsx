@@ -8,10 +8,20 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
+import type { BriefItem } from "../ai/briefStore";
+import { ItemAsk } from "../ai/ItemAsk";
+import { ItemBrief } from "../ai/ItemBrief";
+import { catchUpBriefItem } from "./agentPrompt";
 import { getReadMark, markKey } from "./readState";
 import { fetchPermalink, type SlackConversation } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { buildStreamRows, conversationName } from "./slackLogic";
+import {
+  buildStreamRows,
+  compareTs,
+  conversationName,
+  messageAuthor,
+  userDisplayName,
+} from "./slackLogic";
 import {
   EMPTY_LIST,
   dismissMissingFocus,
@@ -23,11 +33,13 @@ import {
   type ListTarget,
 } from "./slackStore";
 import { ConversationIcon } from "./SlackAvatar";
-import { SlackComposer } from "./SlackComposer";
+import { SlackComposer, seedComposerDraft } from "./SlackComposer";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
 
 const CONVERSATION_POLL_MS = 10_000;
+// One unread message is already its own digest.
+const MIN_UNREAD_FOR_CATCH_UP = 2;
 
 async function openPermalink(channel: string, ts: string) {
   try {
@@ -57,10 +69,56 @@ export function SlackConversationView({
   const [now] = useState(() => new Date());
   const name = conversationName(conversation, directory.users, directory.identity.user_id);
   const newestTs = list.messages.at(-1)?.ts;
+  const [freshOnOpen, setFreshOnOpen] = useState(false);
+  // Fixed on the first fresh load, so messages arriving while open don't start another digest.
+  const [catchUp, setCatchUp] = useState<BriefItem | null | undefined>(undefined);
+  const [composerSeed, setComposerSeed] = useState(0);
+
+  if (catchUp === undefined && freshOnOpen) {
+    const myUserId = directory.identity.user_id;
+    const firstUnread =
+      lastReadOnOpen === null
+        ? -1
+        : list.messages.findIndex(
+            (message) => compareTs(message.ts, lastReadOnOpen) > 0 && message.user !== myUserId,
+          );
+    const unread = firstUnread < 0 ? [] : list.messages.slice(firstUnread);
+    const unreadFromOthers = unread.filter((message) => message.user !== myUserId);
+    setCatchUp(
+      unreadFromOthers.length < MIN_UNREAD_FOR_CATCH_UP
+        ? null
+        : catchUpBriefItem({
+            conversationId: conversation.id,
+            conversation:
+              conversation.is_im || conversation.is_mpim
+                ? `a direct message with ${name}`
+                : `#${name}`,
+            me: userDisplayName(directory.users.get(myUserId)) ?? directory.identity.user,
+            earlier: list.messages.slice(0, firstUnread),
+            unread,
+            author: (message) => messageAuthor(message, directory.users, directory.bots),
+            names: {
+              user: (id) => userDisplayName(directory.users.get(id)),
+              channel: (id) => directory.conversationsById.get(id)?.name,
+            },
+          }),
+    );
+  }
+
+  const fillReply = (text: string) => {
+    seedComposerDraft(target, text);
+    setComposerSeed((current) => current + 1);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads this conversation's history from Slack when it opens
   useEffect(() => {
-    void loadList({ channel: conversation.id, threadTs: null }, focusTs);
+    let live = true;
+    void loadList({ channel: conversation.id, threadTs: null }, focusTs).then(() => {
+      if (live) setFreshOnOpen(true);
+    });
+    return () => {
+      live = false;
+    };
   }, [conversation.id, focusTs]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the local read mark (localStorage) as new messages arrive while the conversation is open
@@ -152,6 +210,13 @@ export function SlackConversationView({
         </div>
       ) : null}
 
+      {catchUp ? (
+        <div className="flex shrink-0 flex-col gap-2 border-b px-5 py-3">
+          <ItemBrief item={catchUp} label="Catch me up" collapsible onUseReply={fillReply} />
+          <ItemAsk item={catchUp} />
+        </div>
+      ) : null}
+
       {list.status === "error" ? (
         <Empty className="flex-1">
           <EmptyHeader className="max-w-md">
@@ -196,7 +261,12 @@ export function SlackConversationView({
       )}
 
       <div className="shrink-0 px-5 pb-4">
-        <SlackComposer key={conversation.id} target={target} placeholder={placeholder} />
+        <SlackComposer
+          key={`${conversation.id}:${composerSeed}`}
+          target={target}
+          placeholder={placeholder}
+          autoFocus={composerSeed > 0}
+        />
       </div>
     </div>
   );

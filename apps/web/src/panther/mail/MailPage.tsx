@@ -311,11 +311,12 @@ function MailClient({
     };
   };
 
-  const reply = (mode: ReplyMode, message?: ParsedMessage) => {
+  const reply = (mode: ReplyMode, message?: ParsedMessage, text?: string) => {
     const target =
       message ?? messages.findLast((candidate) => !candidate.labelIds.includes("DRAFT"));
     if (!target) return;
-    const seed = deriveReply(target, mode, [myEmail]);
+    const derived = deriveReply(target, mode, [myEmail]);
+    const seed = text ? { ...derived, text: `${text}${derived.text}` } : derived;
     const recipient = seed.to[0];
     const name = recipient ? displayName(recipient) : "";
     setCompose({
@@ -578,6 +579,7 @@ function MailClient({
               actions={actionsFor(detail.id)}
               onBack={() => openThread(undefined)}
               onReply={reply}
+              onReplyWithText={(text) => reply("reply", undefined, text)}
               onEditDraft={(draft) => {
                 setDismissedDraftThread(null);
                 setCompose(draftRequest(draft, messages));

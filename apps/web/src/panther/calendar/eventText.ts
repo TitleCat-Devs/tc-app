@@ -1,6 +1,9 @@
 import DOMPurify from "dompurify";
 
+import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "@t3tools/contracts";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
+
+import type { BriefItem } from "../ai/briefStore";
 
 import type { GoogleEvent } from "./calendarApi";
 import { type CalendarEntry, conferenceLink } from "./calendarEvents";
@@ -71,17 +74,16 @@ function person(attendee: { readonly email?: string; readonly displayName?: stri
     : (attendee.email ?? "");
 }
 
-/** The first message of a "Prep with my agent" thread, kept under the deep link's length limit. */
-export function prepPrompt(
+// The event as plain text: when, where, who and the description, kept under `maxLength`.
+function eventContext(
   entry: CalendarEntry,
   timeZone: string,
   hour12: boolean,
   recurrence: string | null,
+  maxLength: number,
 ) {
   const event: GoogleEvent = entry.event;
   const lines = [
-    "Help me prepare for this meeting. Pull in relevant context from my email, CRM, tickets and recent sessions, then give me a short brief: who is attending and their context, what is likely to come up, open questions and follow-ups I owe, and a suggested agenda.",
-    "",
     `Title: ${event.summary ?? "(No title)"}`,
     `When: ${whenText(entry, timeZone, hour12)} (${timeZone})`,
   ];
@@ -104,8 +106,35 @@ export function prepPrompt(
   const header = lines.join("\n");
   const description = event.description ? htmlToText(event.description) : "";
   if (description === "") return header;
-  const room = PROMPT_LINK_MAX_PROMPT_LENGTH - header.length - 40;
+  const room = maxLength - header.length - 40;
   const body =
     description.length > room ? `${description.slice(0, Math.max(room, 0))}…` : description;
   return `${header}\n\nDescription:\n${body}`;
+}
+
+const PREP_INSTRUCTIONS =
+  "Help me prepare for this meeting. Pull in relevant context from my email, CRM, tickets and recent sessions, then give me a short brief: who is attending and their context, what is likely to come up, open questions and follow-ups I owe, and a suggested agenda.";
+
+/** The first message of a "Prep with my agent" thread, kept under the deep link's length limit. */
+export function prepPrompt(
+  entry: CalendarEntry,
+  timeZone: string,
+  hour12: boolean,
+  recurrence: string | null,
+) {
+  const room = PROMPT_LINK_MAX_PROMPT_LENGTH - PREP_INSTRUCTIONS.length - 2;
+  return `${PREP_INSTRUCTIONS}\n\n${eventContext(entry, timeZone, hour12, recurrence, room)}`;
+}
+
+/**
+ * The event as a meeting prep brief and ask item. The series rule loads after the event opens,
+ * so it stays out: adding it would change the content and start a second brief.
+ */
+export function eventBriefItem(entry: CalendarEntry, timeZone: string, hour12: boolean): BriefItem {
+  return {
+    id: `calendar:${entry.key}`,
+    kind: "calendar-event",
+    title: entry.event.summary ?? "(No title)",
+    context: eventContext(entry, timeZone, hour12, null, PANTHER_BRIEF_CONTEXT_MAX_LENGTH),
+  };
 }

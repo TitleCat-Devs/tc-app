@@ -26,6 +26,11 @@ interface Draft {
 // Unsent text per conversation and thread, kept while the page stays loaded.
 const drafts = new Map<string, Draft>();
 
+/** Replaces a composer's unsent text; a composer mounted after this starts with it. */
+export function seedComposerDraft(target: ListTarget, text: string) {
+  drafts.set(listKey(target), { text, tokens: [] });
+}
+
 interface Attachment {
   readonly id: number;
   readonly file: File;
@@ -52,9 +57,11 @@ export function SlackComposer({
   target,
   placeholder,
   broadcastLabel,
+  autoFocus = false,
 }: {
   readonly target: ListTarget;
   readonly placeholder: string;
+  readonly autoFocus?: boolean;
   /** Shown for thread replies: "Also send to #channel". */
   readonly broadcastLabel?: string;
 }) {
@@ -273,6 +280,7 @@ export function SlackComposer({
       ) : null}
       <textarea
         ref={textareaRef}
+        autoFocus={autoFocus}
         value={draft.text}
         rows={1}
         placeholder={placeholder}

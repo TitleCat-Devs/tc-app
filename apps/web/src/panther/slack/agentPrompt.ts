@@ -1,10 +1,32 @@
+import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "@t3tools/contracts";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
+
+import type { BriefItem } from "../ai/briefStore";
 
 import { mrkdwnToPlainText, parseMrkdwn, type MentionNames } from "./mrkdwn";
 import type { SlackMessage } from "./slackApi";
 import { messageBodies, tsToDate, type MessageAuthor } from "./slackLogic";
 
 const MAX_CONTEXT_MESSAGES = 15;
+const MAX_EARLIER_MESSAGES = 10;
+
+function messageLine(
+  message: SlackMessage,
+  author: (message: SlackMessage) => MessageAuthor,
+  names: MentionNames,
+) {
+  const when = tsToDate(message.ts).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const text = messageBodies(message)
+    .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+    .join("\n");
+  const files = (message.files ?? [])
+    .map((file) => `[file: ${file.name ?? file.title ?? file.id}]`)
+    .join(" ");
+  return `${author(message).name} (${when}): ${[text, files].filter(Boolean).join(" ")}`;
+}
 
 /**
  * The prompt "Ask my agent" opens a new thread with: the message, then as much recent context as
@@ -18,19 +40,7 @@ export function buildAgentPrompt(input: {
   readonly author: (message: SlackMessage) => MessageAuthor;
   readonly names: MentionNames;
 }): string {
-  const line = (message: SlackMessage) => {
-    const when = tsToDate(message.ts).toLocaleString(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-    const text = messageBodies(message)
-      .map((body) => mrkdwnToPlainText(parseMrkdwn(body), input.names))
-      .join("\n");
-    const files = (message.files ?? [])
-      .map((file) => `[file: ${file.name ?? file.title ?? file.id}]`)
-      .join(" ");
-    return `${input.author(message).name} (${when}): ${[text, files].filter(Boolean).join(" ")}`;
-  };
+  const line = (message: SlackMessage) => messageLine(message, input.author, input.names);
   const head = [
     `Help me with this Slack message from ${input.conversation}.`,
     "",
@@ -48,4 +58,45 @@ export function buildAgentPrompt(input: {
     context.shift();
   }
   return head.slice(0, PROMPT_LINK_MAX_PROMPT_LENGTH);
+}
+
+/**
+ * The "Catch me up" item: a few already-read messages for context, then the unread ones. The
+ * oldest unread lines go first when the conversation is too long to send whole.
+ */
+export function catchUpBriefItem(input: {
+  readonly conversationId: string;
+  readonly conversation: string;
+  readonly me: string;
+  readonly earlier: ReadonlyArray<SlackMessage>;
+  readonly unread: ReadonlyArray<SlackMessage>;
+  readonly author: (message: SlackMessage) => MessageAuthor;
+  readonly names: MentionNames;
+}): BriefItem {
+  const line = (message: SlackMessage) => messageLine(message, input.author, input.names);
+  const head = `Conversation: ${input.conversation}. I am ${input.me}.`;
+  const earlier = input.earlier.slice(-MAX_EARLIER_MESSAGES).map(line);
+  const unread = input.unread.map(line);
+  const assemble = () =>
+    [
+      head,
+      ...(earlier.length > 0 ? [`Earlier messages I already read:\n${earlier.join("\n")}`] : []),
+      `Unread messages, oldest first:\n${unread.join("\n")}`,
+    ].join("\n\n");
+  let context = assemble();
+  while (context.length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH && earlier.length > 0) {
+    earlier.shift();
+    context = assemble();
+  }
+  while (context.length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH && unread.length > 1) {
+    unread.shift();
+    context = assemble();
+  }
+  return {
+    id: `slack:${input.conversationId}`,
+    version: `${input.unread[0]?.ts ?? ""}-${input.unread.at(-1)?.ts ?? ""}`,
+    kind: "slack-catch-up",
+    title: `Unread in ${input.conversation}`,
+    context,
+  };
 }

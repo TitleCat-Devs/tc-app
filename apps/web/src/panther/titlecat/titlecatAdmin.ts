@@ -1,6 +1,8 @@
 // TitleCat Admin client: OAuth (PKCE + dynamic registration) and JSON endpoints on the
 // TitleCat Admin server, which also proxies each employee's own Gmail, Calendar and Slack.
 
+import { TITLECAT_CALLBACK_PATH } from "@t3tools/shared/forkBrand";
+
 const ADMIN_BASE_URL =
   import.meta.env.VITE_TITLECAT_ADMIN_URL?.replace(/\/$/, "") ??
   "https://app.titlecat.com/titlecat-admin";
@@ -8,7 +10,6 @@ const RESOURCE = "https://app.titlecat.com/titlecat-admin/mcp";
 const SCOPE = "sessions:read offline_access";
 const STORAGE_KEY = "panther:titlecat-auth";
 const PENDING_KEY = "panther:titlecat-auth-pending";
-const TITLECAT_CALLBACK_PATH = "/titlecat-callback";
 
 interface StoredAuth {
   readonly clientId: string;
@@ -21,6 +22,7 @@ interface StoredAuth {
 interface PendingAuth {
   readonly state: string;
   readonly verifier: string;
+  readonly returnTo?: string;
 }
 
 const SIGN_IN_REQUIRED = "titlecat-sign-in-required";
@@ -44,6 +46,47 @@ function readJson<A>(storage: Storage, key: string): A | null {
 
 function writeAuth(auth: StoredAuth) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
+}
+
+const authListeners = new Set<() => void>();
+
+function notifyAuthChanged() {
+  for (const listener of authListeners) listener();
+}
+
+/** Whether this browser holds a TitleCat session; every Panther surface reads this one session. */
+export function isTitlecatSignedIn() {
+  return readJson<StoredAuth>(localStorage, STORAGE_KEY)?.accessToken !== undefined;
+}
+
+/** Calls `listener` when this tab, or another tab of the same origin, signs in or out. */
+export function subscribeTitlecatAuth(listener: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY || event.key === null) listener();
+  };
+  authListeners.add(listener);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    authListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** Drops the tokens but keeps the client registration, so signing in again does not register anew. */
+function clearTokens() {
+  const auth = readJson<StoredAuth>(localStorage, STORAGE_KEY);
+  if (auth?.accessToken === undefined && auth?.refreshToken === undefined) return;
+  writeAuth({ clientId: auth.clientId, redirectUri: auth.redirectUri });
+  notifyAuthChanged();
+}
+
+/** An in-app path to return to after sign-in; anything else falls back to Home. */
+function titlecatReturnPath(value: string | undefined) {
+  return value?.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.startsWith(TITLECAT_CALLBACK_PATH)
+    ? value
+    : "/home";
 }
 
 function base64Url(bytes: ArrayBuffer | Uint8Array) {
@@ -78,8 +121,12 @@ async function registerClient(redirectUri: string): Promise<StoredAuth> {
   return { clientId: body.client_id, redirectUri };
 }
 
-/** Sends the browser to TitleCat's sign-in page; returns to TITLECAT_CALLBACK_PATH. */
-export async function startTitlecatSignIn() {
+/**
+ * Opens TitleCat's sign-in page, which returns to TITLECAT_CALLBACK_PATH and then `returnTo`.
+ * The web app navigates there; the desktop app opens it in the system browser, which hands the
+ * result back through the `panther://app/titlecat-callback` deep link.
+ */
+export async function startTitlecatSignIn(returnTo?: string) {
   const redirectUri = `${window.location.origin}${TITLECAT_CALLBACK_PATH}`;
   const existing = readJson<StoredAuth>(localStorage, STORAGE_KEY);
   const auth = existing?.redirectUri === redirectUri ? existing : await registerClient(redirectUri);
@@ -89,7 +136,11 @@ export async function startTitlecatSignIn() {
   const challenge = base64Url(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)),
   );
-  const pending: PendingAuth = { state: randomToken(), verifier };
+  const pending: PendingAuth = {
+    state: randomToken(),
+    verifier,
+    returnTo: titlecatReturnPath(returnTo),
+  };
   sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
 
   const url = new URL(`${ADMIN_BASE_URL}/authorize`);
@@ -103,7 +154,12 @@ export async function startTitlecatSignIn() {
     scope: SCOPE,
     resource: RESOURCE,
   }).toString();
+  if (window.desktopBridge) {
+    await window.desktopBridge.openExternal(url.toString());
+    return "external" as const;
+  }
   window.location.assign(url.toString());
+  return "redirected" as const;
 }
 
 async function requestToken(auth: StoredAuth, params: Record<string, string>) {
@@ -113,7 +169,9 @@ async function requestToken(auth: StoredAuth, params: Record<string, string>) {
     body: new URLSearchParams({ client_id: auth.clientId, resource: RESOURCE, ...params }),
   });
   if (!response.ok) {
-    throw new Error(`TitleCat sign-in failed (${response.status}).`);
+    throw new Error(`TitleCat sign-in failed (${response.status}).`, {
+      cause: { status: response.status, provider: null } satisfies RequestFailure,
+    });
   }
   const body = (await response.json()) as {
     access_token: string;
@@ -132,13 +190,28 @@ async function requestToken(auth: StoredAuth, params: Record<string, string>) {
   return body.access_token;
 }
 
-/** Exchanges the callback's code for tokens. */
-export async function completeTitlecatSignIn(search: URLSearchParams) {
+let completing: { readonly search: string; readonly result: Promise<string> } | null = null;
+
+/**
+ * Exchanges the callback's code for tokens and returns the in-app path sign-in started from.
+ * Repeat calls for the same callback share one exchange; the code and verifier are single-use.
+ */
+export function completeTitlecatSignIn(search: URLSearchParams) {
+  const key = search.toString();
+  if (completing?.search !== key) completing = { search: key, result: exchangeCode(search) };
+  return completing.result;
+}
+
+async function exchangeCode(search: URLSearchParams) {
   const pending = readJson<PendingAuth>(sessionStorage, PENDING_KEY);
   const auth = readJson<StoredAuth>(localStorage, STORAGE_KEY);
   sessionStorage.removeItem(PENDING_KEY);
+  // Any page can open the desktop deep link, so its error text shows only for our own request.
+  if (pending === null || auth === null || search.get("state") !== pending.state) {
+    throw new Error("TitleCat sign-in did not complete. Start again from Panther.");
+  }
   const code = search.get("code");
-  if (pending === null || auth === null || code === null || search.get("state") !== pending.state) {
+  if (code === null) {
     throw new Error(search.get("error_description") ?? "TitleCat sign-in did not complete.");
   }
   await requestToken(auth, {
@@ -147,11 +220,15 @@ export async function completeTitlecatSignIn(search: URLSearchParams) {
     redirect_uri: auth.redirectUri,
     code_verifier: pending.verifier,
   });
+  notifyAuthChanged();
+  return titlecatReturnPath(pending.returnTo);
 }
 
 export function signOutOfTitlecat() {
-  localStorage.removeItem(STORAGE_KEY);
+  clearTokens();
 }
+
+let refreshing: Promise<string> | null = null;
 
 async function accessToken(): Promise<string> {
   const auth = readJson<StoredAuth>(localStorage, STORAGE_KEY);
@@ -159,13 +236,28 @@ async function accessToken(): Promise<string> {
   if (auth.expiresAt === undefined || auth.expiresAt - 60_000 > Date.now()) {
     return auth.accessToken;
   }
-  if (auth.refreshToken === undefined) throw signInRequired();
-  return requestToken(auth, {
-    grant_type: "refresh_token",
-    refresh_token: auth.refreshToken,
-  }).catch(() => {
+  const refreshToken = auth.refreshToken;
+  if (refreshToken === undefined) {
+    clearTokens();
     throw signInRequired();
-  });
+  }
+  // The server rotates refresh tokens and rejects a reused one, so parallel requests share one refresh.
+  refreshing ??= requestToken(auth, { grant_type: "refresh_token", refresh_token: refreshToken })
+    .catch((error: unknown) => {
+      const latest = readJson<StoredAuth>(localStorage, STORAGE_KEY);
+      // Another tab or window refreshed first with the same token.
+      if (latest?.accessToken !== undefined && latest.refreshToken !== refreshToken) {
+        return latest.accessToken;
+      }
+      // Offline or unreachable: keep the session and surface the error.
+      if (titlecatErrorStatus(error) === null) throw error;
+      clearTokens();
+      throw signInRequired();
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
 }
 
 interface RequestFailure {
@@ -212,7 +304,10 @@ export async function requestTitlecat<A>(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(signal === undefined ? {} : { signal }),
   });
-  if (response.status === 401) throw signInRequired();
+  if (response.status === 401) {
+    clearTokens();
+    throw signInRequired();
+  }
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
       error?: string;

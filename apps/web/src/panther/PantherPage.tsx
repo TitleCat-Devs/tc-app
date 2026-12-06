@@ -1,5 +1,6 @@
+import { useLocation } from "@tanstack/react-router";
 import { LogOutIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { isElectron } from "../env";
 import { Button } from "../components/ui/button";
@@ -41,7 +42,41 @@ export function PantherPage({
   );
 }
 
-export function SignOutButton({ onSignedOut }: { readonly onSignedOut: () => void }) {
+/**
+ * Starts TitleCat sign-in and comes back to the current page. On desktop the sign-in page opens
+ * in the system browser, so the button says where to continue.
+ */
+function TitlecatSignInButton() {
+  const returnTo = useLocation({ select: (location) => location.href });
+  const [status, setStatus] = useState<"idle" | "starting" | "external" | "failed">("idle");
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <Button
+        size="sm"
+        disabled={status === "starting"}
+        onClick={() => {
+          setStatus("starting");
+          startTitlecatSignIn(returnTo).then(
+            (result) => setStatus(result === "external" ? "external" : "starting"),
+            () => setStatus("failed"),
+          );
+        }}
+      >
+        {status === "external" ? "Open sign-in again" : "Sign in with TitleCat"}
+      </Button>
+      {status === "external" ? (
+        <p className="text-muted-foreground text-xs">Finish signing in in your browser.</p>
+      ) : status === "failed" ? (
+        <p className="text-destructive-foreground text-xs">
+          Couldn’t reach TitleCat. Check your connection and try again.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Signs out of the one TitleCat session; every Panther page and the sidebar follow. */
+export function SignOutButton({ onSignedOut }: { readonly onSignedOut?: () => void }) {
   return (
     <Button
       size="icon-sm"
@@ -49,7 +84,7 @@ export function SignOutButton({ onSignedOut }: { readonly onSignedOut: () => voi
       aria-label="Sign out of TitleCat"
       onClick={() => {
         signOutOfTitlecat();
-        onSignedOut();
+        onSignedOut?.();
       }}
     >
       <LogOutIcon />
@@ -86,9 +121,7 @@ export function TitlecatQueryView<A>({
             <EmptyTitle>Sign in with TitleCat</EmptyTitle>
             <EmptyDescription>{reason}</EmptyDescription>
             <div className="mt-5 flex justify-center">
-              <Button size="sm" onClick={() => void startTitlecatSignIn()}>
-                Sign in with TitleCat
-              </Button>
+              <TitlecatSignInButton />
             </div>
           </>
         ) : (

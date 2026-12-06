@@ -1,6 +1,15 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
-import { isTitlecatSignInRequired } from "./titlecat/titlecatAdmin";
+import {
+  isTitlecatSignedIn,
+  isTitlecatSignInRequired,
+  subscribeTitlecatAuth,
+} from "./titlecat/titlecatAdmin";
+
+/** The one TitleCat session shared by the sidebar account menu and every Panther page. */
+export function useTitlecatSignedIn() {
+  return useSyncExternalStore(subscribeTitlecatAuth, isTitlecatSignedIn);
+}
 
 export type TitlecatQueryState<A> =
   | { readonly status: "loading" }
@@ -9,15 +18,17 @@ export type TitlecatQueryState<A> =
   | { readonly status: "ready"; readonly data: A };
 
 /**
- * Loads TitleCat data for `key`, refetching when the key changes or `reload` is called. Every
- * Panther view reads remote data through this so loading, sign-in and errors look the same.
+ * Loads TitleCat data for `key`, refetching when the key changes, `reload` is called, or the
+ * TitleCat session signs in or out. Every Panther view reads remote data through this so
+ * loading, sign-in and errors look the same.
  */
 export function useTitlecatQuery<A>(
   key: string,
   load: (signal: AbortSignal) => Promise<A>,
 ): TitlecatQueryState<A> & { readonly reload: () => void } {
   const [generation, setGeneration] = useState(0);
-  const requestKey = `${key}#${generation}`;
+  const signedIn = useTitlecatSignedIn();
+  const requestKey = `${key}#${generation}#${signedIn}`;
   const [loaded, setLoaded] = useState<{
     readonly key: string;
     readonly state: TitlecatQueryState<A>;

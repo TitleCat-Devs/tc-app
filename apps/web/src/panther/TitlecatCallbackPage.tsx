@@ -1,6 +1,7 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
+import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
@@ -8,14 +9,16 @@ import { completeTitlecatSignIn } from "./titlecat/titlecatAdmin";
 
 export function TitlecatCallbackPage() {
   const navigate = useNavigate();
+  // The router's search, not window.location: desktop routes through the URL hash.
+  const search = useLocation({ select: (location) => location.searchStr });
   const [error, setError] = useState<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finishes the TitleCat OAuth redirect once, then leaves the callback page
   useEffect(() => {
-    completeTitlecatSignIn(new URLSearchParams(window.location.search))
-      .then(() => navigate({ to: "/home", replace: true }))
+    completeTitlecatSignIn(new URLSearchParams(search))
+      .then((returnTo) => navigate({ href: returnTo, replace: true }))
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
-  }, [navigate]);
+  }, [navigate, search]);
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -27,6 +30,11 @@ export function TitlecatCallbackPage() {
             <>
               <EmptyTitle>TitleCat sign-in failed</EmptyTitle>
               <EmptyDescription>{error}</EmptyDescription>
+              <div className="mt-5 flex justify-center">
+                <Button size="sm" variant="outline" onClick={() => navigate({ to: "/home" })}>
+                  Back to Home
+                </Button>
+              </div>
             </>
           )}
         </EmptyHeader>

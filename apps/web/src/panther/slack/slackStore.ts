@@ -21,6 +21,7 @@ import {
   postMessage,
   searchMessages,
   setReaction,
+  shareUploads,
   updateMessage,
   uploadFile,
   writeScope,
@@ -31,6 +32,7 @@ import {
   type SlackMessage,
   type SlackUser,
 } from "./slackApi";
+import type { RichTextBlock } from "./slackRichText";
 import { markKey, markRead, seedMarks, useReadMarks } from "./readState";
 import {
   applyNewestPage,
@@ -63,8 +65,11 @@ export type DirectoryState =
 export interface PendingMessage {
   readonly id: string;
   readonly text: string;
+  readonly blocks: ReadonlyArray<RichTextBlock> | null;
   readonly broadcast: boolean;
   readonly file: File | null;
+  /** Files already uploaded from the composer, shared with this message. */
+  readonly uploads: ReadonlyArray<{ readonly id: string; readonly title: string }>;
   readonly status: "sending" | "failed";
   readonly error: string | null;
 }
@@ -648,6 +653,20 @@ function patchMessage(ts: string, update: (message: SlackMessage) => SlackMessag
 async function deliver(target: ListTarget, pending: PendingMessage) {
   const key = listKey(target);
   try {
+    if (pending.uploads.length > 0) {
+      await shareUploads({
+        files: pending.uploads,
+        channel: target.channel,
+        ...(target.threadTs ? { threadTs: target.threadTs } : {}),
+        ...(pending.blocks && pending.text ? { blocks: pending.blocks } : {}),
+      });
+      updateList(key, (list) => ({
+        ...list,
+        pending: list.pending.filter((item) => item.id !== pending.id),
+      }));
+      await loadList(target);
+      return;
+    }
     if (pending.file !== null) {
       await uploadFile({
         file: pending.file,
@@ -665,6 +684,7 @@ async function deliver(target: ListTarget, pending: PendingMessage) {
     const message = await postMessage({
       channel: target.channel,
       text: pending.text,
+      ...(pending.blocks ? { blocks: pending.blocks } : {}),
       ...(target.threadTs ? { threadTs: target.threadTs, broadcast: pending.broadcast } : {}),
     });
     updateList(key, (list) => ({
@@ -693,13 +713,21 @@ let pendingSequence = 0;
 /** Sends with an optimistic row; a failed send stays in place with Retry and Discard. */
 export function sendMessage(
   target: ListTarget,
-  input: { readonly text: string; readonly broadcast?: boolean; readonly file?: File },
+  input: {
+    readonly text: string;
+    readonly blocks?: ReadonlyArray<RichTextBlock>;
+    readonly broadcast?: boolean;
+    readonly file?: File;
+    readonly uploads?: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+  },
 ) {
   const pending: PendingMessage = {
     id: `pending-${++pendingSequence}`,
     text: input.text,
+    blocks: input.blocks ?? null,
     broadcast: input.broadcast === true,
     file: input.file ?? null,
+    uploads: input.uploads ?? [],
     status: "sending",
     error: null,
   };
@@ -760,12 +788,17 @@ export async function toggleReaction(channel: string, ts: string, name: string) 
   }
 }
 
-export async function editMessage(channel: string, ts: string, text: string) {
-  await updateMessage(channel, ts, text);
+export async function editMessage(
+  channel: string,
+  ts: string,
+  text: string,
+  blocks?: ReadonlyArray<RichTextBlock>,
+) {
+  await updateMessage(channel, ts, text, blocks);
   patchMessage(ts, (message) => ({
     ...message,
     text,
-    blocks: [],
+    blocks: blocks ?? [],
     edited: { user: message.user ?? "", ts: String(Date.now() / 1000) },
   }));
 }

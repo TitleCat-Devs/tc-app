@@ -21,6 +21,7 @@ import { catchUpBriefItem } from "./agentPrompt";
 import { getReadMark, markKey } from "./readState";
 import { fetchPermalink, type SlackConversation } from "./slackApi";
 import { useSlack } from "./slackContext";
+import { SlackMeetButton } from "./SlackMeetButton";
 import {
   buildStreamRows,
   compareTs,
@@ -220,6 +221,7 @@ export function SlackConversationView({
           <BotMessageSquareIcon />
           <span className="hidden sm:inline">Summarize with agent</span>
         </Button>
+        <SlackMeetButton channel={conversation.id} />
         <Button
           size="icon-xs"
           variant="ghost"

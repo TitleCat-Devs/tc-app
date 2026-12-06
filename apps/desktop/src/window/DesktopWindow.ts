@@ -43,6 +43,7 @@ import {
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import { isMeetUrl, openMeetingWindow } from "../panther/MeetingWindow.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
@@ -795,7 +796,14 @@ export const make = Effect.gen(function* () {
     // Popups from every frame in this window arrive here without a caller, so only web links
     // pass. The app opens editors and other applications over IPC.
     window.webContents.setWindowOpenHandler(({ url }) => {
-      if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
+      // Panther: Meet links open in a meeting window, wherever the app shows them.
+      if (isMeetUrl(url)) {
+        runFork(
+          openMeetingWindow(url).pipe(
+            Effect.catchCause((cause) => Effect.logWarning("Couldn't open the meeting", { cause })),
+          ),
+        );
+      } else if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }
       return { action: "deny" };

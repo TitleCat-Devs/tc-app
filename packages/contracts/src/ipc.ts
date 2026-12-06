@@ -1141,6 +1141,11 @@ export interface DesktopBridge {
    */
   revealWindow: () => Promise<void>;
   /**
+   * Panther: opens a Google Meet link in its own window, with the Granola companion when installed.
+   * Settles with the meeting's address once known (`/new` makes one), or null if closed first.
+   */
+  openMeeting?: (url: string) => Promise<string | null>;
+  /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so
    * `navigator.language` and the default `Intl` locale are pinned to `en-US`

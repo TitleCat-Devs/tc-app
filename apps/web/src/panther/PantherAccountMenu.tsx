@@ -1,5 +1,5 @@
-import { useLocation, useNavigate } from "@tanstack/react-router";
-import { CatIcon, CircleUserRoundIcon, LogInIcon, LogOutIcon } from "lucide-react";
+import { useLocation } from "@tanstack/react-router";
+import { CircleUserRoundIcon, LogInIcon, LogOutIcon } from "lucide-react";
 
 import {
   Menu,
@@ -11,10 +11,8 @@ import {
   MenuTrigger,
 } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../components/ui/sidebar";
+import { SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
-import { isElectron } from "../env";
-import { TITLECAT_URL } from "./titlecat-site/titlecatUrl";
 import { fetchConnections } from "./titlecat/workspaceApi";
 import { signOutOfTitlecat, startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import { useTitlecatQuery, useTitlecatSignedIn } from "./useTitlecatQuery";
@@ -63,7 +61,6 @@ export function PantherAccountMenu() {
                 <MenuGroupLabel>TitleCat</MenuGroupLabel>
                 <SignedInIdentity />
               </MenuGroup>
-              <OpenTitlecatItem />
               <MenuSeparator />
               <MenuItem onClick={signOutOfTitlecat}>
                 <LogOutIcon />
@@ -71,14 +68,10 @@ export function PantherAccountMenu() {
               </MenuItem>
             </>
           ) : (
-            <>
-              <OpenTitlecatItem />
-              <MenuSeparator />
-              <MenuItem onClick={signIn}>
-                <LogInIcon />
-                Sign in with TitleCat
-              </MenuItem>
-            </>
+            <MenuItem onClick={signIn}>
+              <LogInIcon />
+              Sign in with TitleCat
+            </MenuItem>
           )}
         </MenuPopup>
       </Menu>
@@ -92,30 +85,5 @@ function SignedInIdentity() {
     <p className="truncate px-2 pb-1.5 text-sm text-foreground">
       {connections.status === "ready" ? connections.data.employee : "Signed in"}
     </p>
-  );
-}
-
-/** Desktop embeds the TitleCat app on /titlecat; the web build can't frame it, so it opens a tab. */
-function OpenTitlecatItem() {
-  const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
-  if (!isElectron) {
-    return (
-      <MenuItem render={<a href={TITLECAT_URL} target="_blank" rel="noreferrer" />}>
-        <CatIcon />
-        Open TitleCat
-      </MenuItem>
-    );
-  }
-  return (
-    <MenuItem
-      onClick={() => {
-        if (isMobile) setOpenMobile(false);
-        void navigate({ to: "/titlecat" });
-      }}
-    >
-      <CatIcon />
-      Open TitleCat
-    </MenuItem>
   );
 }

@@ -43,16 +43,19 @@ const WORKSPACE_TABS = [
     key: "s",
     terms: ["messages", "channels", "dms"],
   },
+  {
+    to: "/titlecat",
+    label: "TitleCat",
+    Icon: CatIcon,
+    key: "t",
+    terms: ["website", "app", "admin"],
+  },
 ] as const;
 
 type WorkspaceTabPath = (typeof WORKSPACE_TABS)[number]["to"];
 
 /** Panther's Workspace pages; `terms` also find them in the command palette. */
-export const WORKSPACE_PAGES = [
-  ...WORKSPACE_TABS,
-  // Not a tab: the web build can only link out. The account menu and the palette open it.
-  { to: "/titlecat", label: "TitleCat", Icon: CatIcon, terms: ["website", "app", "admin"] },
-] as const;
+export const WORKSPACE_PAGES = WORKSPACE_TABS;
 
 /** Panther's Workspace switcher: one row of icons at the top of the app sidebar. */
 export function PantherWorkspaceNav() {

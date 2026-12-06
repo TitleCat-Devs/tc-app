@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock";
+import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -1081,6 +1082,7 @@ export const make = Effect.gen(function* () {
         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
         mainWebContentsId: window.webContents.id,
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
+        preserveOriginHostnames: [TITLECAT_ADMIN_HOSTNAME],
         devServerOrigin: Option.getOrUndefined(
           Option.map(environment.devServerUrl, (url) => url.origin),
         ),

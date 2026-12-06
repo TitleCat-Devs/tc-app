@@ -9,6 +9,8 @@ export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
   readonly mainWebContentsId: number;
   readonly clerkFrontendApiHostname?: string | undefined;
+  /** Hosts whose CORS checks need the renderer's real `Origin`. */
+  readonly preserveOriginHostnames?: ReadonlyArray<string> | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
 }
@@ -74,6 +76,11 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
   if (
     policy.clerkFrontendApiHostname !== undefined &&
     hostname === normalizeHostname(policy.clerkFrontendApiHostname)
+  ) {
+    return true;
+  }
+  if (
+    policy.preserveOriginHostnames?.some((preserved) => normalizeHostname(preserved) === hostname)
   ) {
     return true;
   }

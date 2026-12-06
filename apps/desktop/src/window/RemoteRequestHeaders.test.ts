@@ -70,6 +70,19 @@ describe("RemoteRequestHeaders", () => {
     }
   });
 
+  it("preserves Origin for hosts whose CORS checks need it, such as TitleCat's admin server", () => {
+    const headers = stripDesktopOriginHeaders(
+      { ...packagedPolicy, preserveOriginHostnames: ["app.titlecat.com"] },
+      {
+        url: "https://app.titlecat.com/titlecat-admin/register",
+        webContentsId: 42,
+        frame: { parent: null },
+        requestHeaders: { Origin: "t3code://app", "Sec-Fetch-Site": "cross-site" },
+      },
+    );
+    assert.isUndefined(headers);
+  });
+
   it("never touches sandboxed iframes (Origin: null), subframes, or other webContents", () => {
     assert.isUndefined(
       stripDesktopOriginHeaders(packagedPolicy, {

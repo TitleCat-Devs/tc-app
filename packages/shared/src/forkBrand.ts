@@ -9,6 +9,12 @@ export const FORK_CLI_COMMAND = "panther";
 export const FORK_EXECUTABLE_NAME = "panther";
 export const FORK_LINUX_DESKTOP_ENTRY = "com.titlecat.Panther";
 
+/**
+ * TitleCat's admin server, which Panther signs in to and calls for TitleCat, Google and Slack data.
+ * Its CORS checks need the renderer's real `Origin`, so Desktop keeps that header for this host.
+ */
+export const TITLECAT_ADMIN_HOSTNAME = "app.titlecat.com";
+
 /** Where TitleCat's OAuth sign-in returns to: a web route, and `panther://app/titlecat-callback` on desktop. */
 export const TITLECAT_CALLBACK_PATH = "/titlecat-callback";
 

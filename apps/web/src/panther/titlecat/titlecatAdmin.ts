@@ -1,12 +1,12 @@
 // TitleCat Admin client: OAuth (PKCE + dynamic registration) and JSON endpoints on the
 // TitleCat Admin server, which also proxies each employee's own Gmail, Calendar and Slack.
 
-import { TITLECAT_CALLBACK_PATH } from "@t3tools/shared/forkBrand";
+import { TITLECAT_ADMIN_HOSTNAME, TITLECAT_CALLBACK_PATH } from "@t3tools/shared/forkBrand";
 
 const ADMIN_BASE_URL =
   import.meta.env.VITE_TITLECAT_ADMIN_URL?.replace(/\/$/, "") ??
-  "https://app.titlecat.com/titlecat-admin";
-const RESOURCE = "https://app.titlecat.com/titlecat-admin/mcp";
+  `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
+const RESOURCE = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin/mcp`;
 const SCOPE = "sessions:read workspace offline_access";
 const STORAGE_KEY = "panther:titlecat-auth";
 const PENDING_KEY = "panther:titlecat-auth-pending";

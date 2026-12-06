@@ -53,7 +53,22 @@ export interface AttentionItem {
   readonly next_action?: string | null;
   readonly why_you?: string | null;
   readonly companies?: ReadonlyArray<{ readonly name: string }>;
-  readonly sources?: ReadonlyArray<{ readonly url: string; readonly label?: string }>;
+  readonly sources?: ReadonlyArray<{
+    readonly url: string;
+    readonly type?: string;
+    readonly label?: string;
+  }>;
+  /** Email drafts naming this employee as sender, waiting for review. */
+  readonly drafts?: ReadonlyArray<{
+    readonly subject?: string | null;
+    readonly to?: string | null;
+  }>;
+  /** A question Kit needs this employee to answer before the work can move. */
+  readonly input_question?: string | null;
+  readonly waiting?: boolean;
+  readonly waiting_for?: string | null;
+  readonly review_at?: string | null;
+  readonly updated_at?: string | null;
 }
 
 export interface AttentionPage {

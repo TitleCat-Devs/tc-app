@@ -16,6 +16,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { PantherAccountMenu } from "../../panther/PantherAccountMenu";
 import { PantherWordmark } from "../../panther/PantherWordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -174,7 +175,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt`T3 Code home`}
+      aria-label={gt({ context: "the home screen" })`Home`}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -298,6 +299,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
         </>
       )}
+      <PantherAccountMenu />
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
     </SidebarMenu>

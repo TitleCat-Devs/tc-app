@@ -8,11 +8,17 @@ import {
   useSidebarMobile,
 } from "../components/ui/sidebar";
 
-const WORKSPACE_PAGES = [
-  { to: "/home", label: "Home", Icon: HouseIcon },
-  { to: "/mail", label: "Mail", Icon: MailIcon },
-  { to: "/calendar", label: "Calendar", Icon: CalendarIcon },
-  { to: "/slack", label: "Slack", Icon: HashIcon },
+/** Panther's Workspace pages; `terms` also find them in the command palette. */
+export const WORKSPACE_PAGES = [
+  { to: "/home", label: "Home", Icon: HouseIcon, terms: ["today", "attention", "tasks"] },
+  { to: "/mail", label: "Mail", Icon: MailIcon, terms: ["email", "gmail", "inbox"] },
+  {
+    to: "/calendar",
+    label: "Calendar",
+    Icon: CalendarIcon,
+    terms: ["events", "meetings", "schedule", "agenda"],
+  },
+  { to: "/slack", label: "Slack", Icon: HashIcon, terms: ["messages", "channels", "dms"] },
 ] as const;
 
 const SECTION_PATHS = ["/mail", "/calendar", "/slack"];

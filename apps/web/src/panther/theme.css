@@ -11,7 +11,8 @@
   --card-foreground: #142137;
   --popover: #ffffff;
   --popover-foreground: #142137;
-  --primary: #168dd8;
+  /* titlecat.com's #168dd8 deepened until white button text reaches WCAG AA (4.7:1). */
+  --primary: #1279bb;
   --primary-foreground: #ffffff;
   --secondary: #f2f5fa;
   --secondary-foreground: #1d2c45;
@@ -21,7 +22,8 @@
   --accent-foreground: #142137;
   --border: #dde4ee;
   --input: #cdd6e3;
-  --ring: #23a5ff;
+  /* Focus rings need 3:1 against the page and the sidebar. */
+  --ring: #0a86e0;
   --info: #23a5ff;
   --info-foreground: #0877be;
   --message-surface: #e6edf6;
@@ -45,7 +47,8 @@
   --card-foreground: #eef2f7;
   --popover: #0d0f12;
   --popover-foreground: #eef2f7;
-  --primary: #1e94e2;
+  /* Keeps white button text and primary-on-black text both at 4.5:1. */
+  --primary: #177bbd;
   --primary-foreground: #ffffff;
   --secondary: rgb(255 255 255 / 3%);
   --secondary-foreground: #eef2f7;

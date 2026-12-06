@@ -135,6 +135,12 @@ export function MailReader({
     .toSorted((left, right) => left.name.localeCompare(right.name));
   const shownLabels = userLabels.filter((label) => labelIds.has(label.id));
 
+  const lastSent = sent.at(-1);
+  const replyTo =
+    lastSent?.from && lastSent.from.email.toLowerCase() !== myEmail.toLowerCase()
+      ? lastSent.from
+      : (lastSent?.to[0] ?? lastSent?.from ?? null);
+
   const inlineComposer =
     composer?.placement === "inline" && composer.seed.threadId === thread.id ? composer : null;
 
@@ -204,21 +210,13 @@ export function MailReader({
             </MenuGroup>
           </MenuPopup>
         </Menu>
-        <div className="flex-1" />
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label="Draft with my agent"
-          onClick={onDraftWithAgent}
-        >
-          <MessageSquarePlusIcon />
-          <span className="max-sm:hidden">Draft with my agent</span>
-        </Button>
       </div>
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-6 md:px-8">
           <div className="flex flex-wrap items-center gap-2 px-4">
-            <h2 className="min-w-0 flex-1 text-balance font-medium text-xl">{subject}</h2>
+            <h2 className="min-w-0 flex-1 text-balance font-medium text-xl wrap-anywhere">
+              {subject}
+            </h2>
             {shownLabels.map((label) => (
               <Badge key={label.id} variant="outline">
                 {label.name}
@@ -259,20 +257,31 @@ export function MailReader({
               onSaved={onComposerSaved}
               onSent={onSent}
             />
-          ) : sent.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={() => onReply("reply")}>
-                <ReplyIcon />
-                Reply
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => onReply("replyAll")}>
-                <ReplyAllIcon />
-                Reply all
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => onReply("forward")}>
-                <ForwardIcon />
-                Forward
-              </Button>
+          ) : replyTo ? (
+            <div className="overflow-hidden rounded-xl border bg-card">
+              <button
+                type="button"
+                onClick={() => onReply("reply")}
+                className="flex w-full items-center gap-2 px-4 py-3 text-left text-muted-foreground text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                <ReplyIcon className="size-4 shrink-0" />
+                <span className="min-w-0 truncate">Reply to {displayName(replyTo)}…</span>
+              </button>
+              <div className="flex flex-wrap items-center gap-1.5 border-t px-3 py-2">
+                <Button size="sm" variant="ghost" onClick={() => onReply("replyAll")}>
+                  <ReplyAllIcon />
+                  Reply all
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => onReply("forward")}>
+                  <ForwardIcon />
+                  Forward
+                </Button>
+                <div className="flex-1" />
+                <Button size="sm" variant="outline" onClick={onDraftWithAgent}>
+                  <MessageSquarePlusIcon />
+                  Draft with my agent
+                </Button>
+              </div>
             </div>
           ) : null}
         </div>

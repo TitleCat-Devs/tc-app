@@ -10,26 +10,18 @@ import {
   EmptyTitle,
 } from "../../components/ui/empty";
 import { Skeleton } from "../../components/ui/skeleton";
+import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import { fetchConnections } from "../titlecat/workspaceApi";
-import { useTitlecatQuery } from "../useTitlecatQuery";
 
-/**
- * Shown when Gmail calls fail. The admin server answers 409 when Google is not connected, but the
- * shared client drops the status, so this asks for the connection state directly.
- */
+/** Shown when Gmail calls fail; a 409 from the admin server means Google is not connected. */
 export function MailErrorState({
-  message,
+  error,
   onRetry,
 }: {
-  readonly message: string;
+  readonly error: unknown;
   readonly onRetry: () => void;
 }) {
-  const connections = useTitlecatQuery("mail-connections", (signal) => fetchConnections(signal));
   const [connecting, setConnecting] = useState(false);
-  const notConnected =
-    connections.status === "ready" &&
-    (!connections.data.google.connected ||
-      (connections.data.google.missingScopes?.length ?? 0) > 0);
 
   const connect = async () => {
     setConnecting(true);
@@ -40,16 +32,13 @@ export function MailErrorState({
     if (url) window.open(url, "_blank", "noopener");
   };
 
-  if (connections.status === "loading") {
-    return <MailPaneSkeleton />;
-  }
   return (
     <Empty className="flex-1">
       <EmptyHeader className="max-w-md">
         <EmptyMedia variant="icon">
           <MailIcon />
         </EmptyMedia>
-        {notConnected ? (
+        {isTitlecatNotConnected(error) ? (
           <>
             <EmptyTitle>Connect Google first</EmptyTitle>
             <EmptyDescription>
@@ -69,7 +58,7 @@ export function MailErrorState({
         ) : (
           <>
             <EmptyTitle>Gmail could not be loaded</EmptyTitle>
-            <EmptyDescription>{message}</EmptyDescription>
+            <EmptyDescription>{errorMessage(error)}</EmptyDescription>
             <div className="mt-5 flex justify-center">
               <Button size="sm" variant="outline" onClick={onRetry}>
                 <RotateCwIcon />

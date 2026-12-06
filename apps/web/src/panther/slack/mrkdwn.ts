@@ -123,7 +123,12 @@ function parseInline(source: string): MrkdwnNode[] {
       }
     }
     const emoji = char === ":" ? EMOJI.exec(rest) : null;
-    if (emoji !== null) {
+    // Like Slack, `:15:` inside `08:15:06` stays text: a shortcode can't touch a word on either side.
+    if (
+      emoji !== null &&
+      !isWordChar(source[index - 1]) &&
+      !isWordChar(source[index + emoji[0].length])
+    ) {
       flush();
       nodes.push({ type: "emoji", name: emoji[1]!, glyph: emojiFor(emoji[1]!) ?? null });
       index += emoji[0].length - 1;

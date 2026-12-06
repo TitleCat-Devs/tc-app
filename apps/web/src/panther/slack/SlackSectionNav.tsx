@@ -653,7 +653,7 @@ function SectionBlock({
         >
           <span
             aria-hidden
-            className="flex size-4 shrink-0 items-center justify-center text-(--sidebar-icon-color) [&>svg]:size-4"
+            className="flex size-4 shrink-0 items-center justify-center text-(--sidebar-icon-color) [&_svg]:size-4"
           >
             <span className={open ? "flex group-hover/section:hidden" : "hidden"}>
               {sectionIcon(section.id)}

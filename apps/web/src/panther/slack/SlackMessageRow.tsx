@@ -93,11 +93,17 @@ function reportError(title: string, error: unknown) {
 function ReactionPicker({
   onPick,
   pill = false,
+  onOpenChange,
 }: {
   readonly onPick: (name: string) => void;
   readonly pill?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    onOpenChange?.(next);
+  };
   const [query, setQuery] = useState("");
   const results =
     query.trim() === ""
@@ -348,6 +354,9 @@ export function SlackMessageRow({
     readonly text: string;
     readonly tokens: ReturnType<typeof decodeForEditing>["tokens"];
   } | null>(null);
+  const [toolbarPopups, setToolbarPopups] = useState(0);
+  const trackToolbarPopup = (open: boolean) =>
+    setToolbarPopups((count) => Math.max(0, count + (open ? 1 : -1)));
   const me = directory.identity.user_id;
   const author = messageAuthor(message, directory.users, directory.bots);
   const profileId =
@@ -506,8 +515,12 @@ export function SlackMessageRow({
       </div>
 
       {/* Inside the row: virtualized rows clip anything drawn above them. */}
-      <div className="absolute top-0.5 right-4 z-10 hidden items-center gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-hover:flex group-has-focus-visible:flex">
-        <ReactionPicker onPick={react} />
+      {/* Stays shown while its picker or menu is open: those float outside the row, so hover leaves it. */}
+      <div
+        data-open={toolbarPopups > 0 ? "" : undefined}
+        className="absolute top-0.5 right-4 z-10 hidden items-center gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-hover:flex group-has-focus-visible:flex data-open:flex"
+      >
+        <ReactionPicker onPick={react} onOpenChange={trackToolbarPopup} />
         {inThread ? null : (
           <ToolbarButton
             label="Reply in thread"
@@ -524,7 +537,7 @@ export function SlackMessageRow({
           Ask my agent
         </Button>
         {inThread && !mine ? null : (
-          <Menu>
+          <Menu onOpenChange={trackToolbarPopup}>
             <MenuTrigger
               render={<Button size="icon-xs" variant="ghost" aria-label="More actions" />}
             >

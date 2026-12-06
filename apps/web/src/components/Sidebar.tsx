@@ -268,6 +268,7 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { PantherSectionNav } from "../panther/PantherSectionNav";
 import { PantherWorkspaceNav } from "../panther/PantherWorkspaceNav";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -3529,6 +3530,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        <PantherSectionNav />
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (

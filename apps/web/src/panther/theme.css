@@ -108,3 +108,10 @@
   --sidebar-border: rgb(255 255 255 / 8%);
   --sidebar-stage-fade: #060708;
 }
+
+/* On Mail, Calendar and Slack the sidebar shows that section's navigation (PantherSectionNav)
+   instead of T3's thread search and thread list, which follow these elements as siblings. */
+[data-panther-section-active] ~ *,
+[data-panther-section-nav] ~ * {
+  display: none;
+}

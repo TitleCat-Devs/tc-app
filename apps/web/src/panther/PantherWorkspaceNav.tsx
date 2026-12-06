@@ -15,13 +15,22 @@ const WORKSPACE_PAGES = [
   { to: "/slack", label: "Slack", Icon: HashIcon },
 ] as const;
 
-/** Panther's Workspace section above the thread list; the only Panther code the sidebar renders. */
+const SECTION_PATHS = ["/mail", "/calendar", "/slack"];
+
+/** Panther's Workspace switcher at the top of the app sidebar. */
 export function PantherWorkspaceNav() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebarMobile();
   return (
-    <SidebarMenu aria-label="Workspace" className="mb-2">
+    <SidebarMenu
+      aria-label="Workspace"
+      className="mb-2"
+      data-panther-section-active={
+        SECTION_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`)) ||
+        undefined
+      }
+    >
       {WORKSPACE_PAGES.map(({ to, label, Icon }) => (
         <SidebarMenuItem key={to}>
           <SidebarMenuButton

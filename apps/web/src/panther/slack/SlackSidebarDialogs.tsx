@@ -16,7 +16,6 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { randomUUID } from "~/lib/utils";
 
 import {
@@ -29,9 +28,15 @@ import {
   sectionLabel,
   sectionOf,
 } from "./slackSidebar";
+import { conversationTitle } from "./slackLogic";
 import { updateSlackSidebar } from "./slackSidebarStore";
 import { createSlackChannel } from "./slackStore";
-import { reportFailure, type SidebarActions, type SidebarDialog } from "./SlackSidebarMenus";
+import {
+  deleteSectionAfterConfirm,
+  reportFailure,
+  type SidebarActions,
+  type SidebarDialog,
+} from "./SlackSidebarMenus";
 import { ConversationIcon } from "./SlackAvatar";
 
 const newSectionId = () => `s_${randomUUID().slice(0, 8)}`;
@@ -63,7 +68,7 @@ export function SidebarDialogs({
       const conversation = actions.directory.conversationsById.get(dialog.conversationId);
       return conversation === undefined ? null : (
         <SummaryRangeDialog
-          title={`Summarize ${conversation.is_im || conversation.is_mpim ? "" : "#"}${actions.name(conversation)}`}
+          title={`Summarize ${conversationTitle(conversation, actions.directory.users, actions.directory.identity.user_id)}`}
           onSubmit={(from, to) => actions.summarize(conversation, { kind: "custom", from, to })}
           onClose={onClose}
         />
@@ -321,13 +326,6 @@ function EditSectionsDialog({
 }) {
   const { prefs } = actions;
   const ids = prefs.sections.map((section) => section.id);
-  const remove = async (id: string, name: string) => {
-    const confirmed = await requestConfirmDialog(
-      `Delete the "${name}" section? Its conversations go back to Channels and Direct messages.`,
-      { variant: "destructive" },
-    );
-    if (confirmed === true) updateSlackSidebar({ type: "deleteSection", id });
-  };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup className="sm:max-w-md">
@@ -402,7 +400,7 @@ function EditSectionsDialog({
                     variant="ghost"
                     aria-label={`Delete ${name}`}
                     disabled={isDefaultSection(section.id)}
-                    onClick={() => void remove(section.id, name)}
+                    onClick={() => void deleteSectionAfterConfirm(section.id, name)}
                   >
                     <Trash2Icon />
                   </Button>

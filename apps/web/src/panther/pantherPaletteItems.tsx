@@ -1,7 +1,5 @@
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../components/CommandPalette.logic";
-import { WORKSPACE_PAGES } from "./PantherWorkspaceNav";
-
-type WorkspacePagePath = (typeof WORKSPACE_PAGES)[number]["to"];
+import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
 
 /** Command palette rows for Panther's Workspace pages, beside T3's "Open usage" and "Open settings". */
 export function workspacePaletteItems(

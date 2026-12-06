@@ -12,12 +12,17 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { cn } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import type { BriefItem } from "../ai/briefStore";
 import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
 import type { CrmActivity, CrmAddress, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
 import { PRIORITY_NAMES } from "./crmModel";
+
+export const CRM_REASON = "Issues and CRM records come from TitleCat.";
+
+export const SUBMIT_SHORTCUT =
+  typeof navigator !== "undefined" && isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+↵";
 
 const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 const dayYearFormat = new Intl.DateTimeFormat("en-US", {
@@ -56,28 +61,12 @@ export function CrmPageBody({
   );
 }
 
-/** The AI brief and scoped ask box on a record view; empty for records without an `item`. */
-export function AssistantSlot({
-  kind,
-  id,
-  item,
-}: {
-  readonly kind: string;
-  readonly id: string;
-  readonly item?: BriefItem;
-}) {
+/** The AI brief and scoped ask box on a record view. */
+export function AssistantSlot({ item }: { readonly item: BriefItem }) {
   return (
-    <div
-      data-panther-assistant-slot={kind}
-      data-panther-record-id={id}
-      className="flex flex-col gap-3 empty:hidden"
-    >
-      {item ? (
-        <>
-          <ItemBrief item={item} />
-          <ItemAsk item={item} />
-        </>
-      ) : null}
+    <div className="flex flex-col gap-3">
+      <ItemBrief item={item} />
+      <ItemAsk item={item} />
     </div>
   );
 }

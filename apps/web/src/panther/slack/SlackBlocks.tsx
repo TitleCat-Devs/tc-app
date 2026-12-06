@@ -15,10 +15,9 @@ import {
 } from "./blockKit";
 import { parseMarkdown } from "./markdown";
 import { useSlackFileUrl } from "./fileProxy";
+import { isSafeUrl } from "./mrkdwn";
 import { renderNodes, SlackMrkdwn } from "./SlackMrkdwn";
 import { RichBlocks } from "./SlackRichText";
-
-const SAFE_URL = /^(?:https?:|mailto:)/i;
 
 function BlockText({
   text,
@@ -56,7 +55,7 @@ export function BlockControl({
     textOf(element.text) ||
     textOf(element.placeholder) ||
     (element.type === "overflow" ? "" : "Options");
-  if (element.type === "button" && element.url !== undefined && SAFE_URL.test(element.url)) {
+  if (element.type === "button" && element.url !== undefined && isSafeUrl(element.url)) {
     return (
       <Button
         size={size}
@@ -200,7 +199,7 @@ function Block({ block }: { readonly block: SlackBlock }) {
       const url = block.title_url;
       return (
         <a
-          href={url && SAFE_URL.test(url) ? url : undefined}
+          href={url && isSafeUrl(url) ? url : undefined}
           target="_blank"
           rel="noreferrer noopener"
           className="flex max-w-md flex-col gap-1.5 hover:underline"

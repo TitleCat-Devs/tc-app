@@ -1,0 +1,178 @@
+import { useState } from "react";
+
+import ChatMarkdown from "../../components/ChatMarkdown";
+import { Button } from "../../components/ui/button";
+import { Kbd } from "../../components/ui/kbd";
+import { Spinner } from "../../components/ui/spinner";
+import { Textarea } from "../../components/ui/textarea";
+import { toastManager } from "../../components/ui/toast";
+import { randomUUID } from "../../lib/utils";
+import { HomeSection } from "../home/HomeSection";
+import { TitlecatQueryView } from "../PantherPage";
+import { useTitlecatQuery } from "../useTitlecatQuery";
+import { addIssueComment, getIssueDetail, listIssueComments, type CrmIssueEvent } from "./crmApi";
+
+import { CRM_REASON, CrmEmpty, formatDay, SUBMIT_SHORTCUT } from "./CrmParts";
+import { errorMessage } from "../errorMessage";
+
+const timeFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+function formatTime(value: string | null) {
+  return value ? timeFormat.format(new Date(value)) : null;
+}
+
+export function IssueComments({ issueId }: { readonly issueId: string }) {
+  const comments = useTitlecatQuery(`crm-issue-comments:${issueId}`, (signal) =>
+    listIssueComments(issueId, signal),
+  );
+  return (
+    <HomeSection title="Comments">
+      <TitlecatQueryView state={comments} reason={CRM_REASON}>
+        {(page) => (
+          <div className="flex flex-col gap-3">
+            {page.nodes.length === 0 ? (
+              <p className="text-muted-foreground text-sm">No comments yet.</p>
+            ) : (
+              <ol className="flex flex-col gap-3">
+                {/* The CRM lists a staff member's comments newest first. */}
+                {page.nodes.toReversed().map((comment) => (
+                  <li
+                    key={comment.id}
+                    className="flex flex-col gap-1 rounded-xl border bg-card px-4 py-3"
+                  >
+                    <p className="text-muted-foreground text-xs">
+                      <span className="font-medium text-foreground">
+                        {comment.user?.name ?? "Someone"}
+                      </span>{" "}
+                      {formatTime(comment.createdAt)}
+                    </p>
+                    <ChatMarkdown text={comment.body} cwd={undefined} parseRawHtml={false} />
+                  </li>
+                ))}
+              </ol>
+            )}
+            {page.canComment === false ? null : (
+              <CommentComposer issueId={issueId} onPosted={comments.reload} />
+            )}
+          </div>
+        )}
+      </TitlecatQueryView>
+    </HomeSection>
+  );
+}
+
+function CommentComposer({
+  issueId,
+  onPosted,
+}: {
+  readonly issueId: string;
+  readonly onPosted: () => void;
+}) {
+  const [body, setBody] = useState("");
+  // Kept across a failed post so retrying can't add the comment twice.
+  const [commentId, setCommentId] = useState(() => randomUUID());
+  const [posting, setPosting] = useState(false);
+
+  const post = async () => {
+    const text = body.trim();
+    if (text.length === 0 || posting) return;
+    setPosting(true);
+    const error = await addIssueComment(issueId, commentId, text).then(
+      () => null,
+      (failure: unknown) => failure,
+    );
+    setPosting(false);
+    if (error !== null) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn’t post the comment",
+        description: errorMessage(error),
+      });
+      return;
+    }
+    setBody("");
+    setCommentId(randomUUID());
+    onPosted();
+  };
+
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void post();
+      }}
+    >
+      <Textarea
+        aria-label="Add a comment"
+        placeholder="Add a comment…"
+        value={body}
+        disabled={posting}
+        onChange={(event) => setBody(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            void post();
+          }
+        }}
+      />
+      <div className="flex items-center justify-end gap-2">
+        <span className="text-muted-foreground text-xs">
+          <Kbd>{SUBMIT_SHORTCUT}</Kbd> to send
+        </span>
+        <Button type="submit" size="sm" disabled={posting || body.trim().length === 0}>
+          {posting ? <Spinner size="sm" /> : null}
+          Comment
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+const RECENT_EVENTS = 10;
+
+function eventText(event: CrmIssueEvent) {
+  if (event.action === "created") return "created the issue";
+  const changes = event.changes
+    .map((change) =>
+      change.to ? `set ${change.field} to ${change.to}` : `changed ${change.field}`,
+    )
+    .join(", ");
+  return changes || "updated the issue";
+}
+
+export function IssueActivity({ issueId }: { readonly issueId: string }) {
+  const activity = useTitlecatQuery(`crm-issue-activity:${issueId}`, (signal) =>
+    getIssueDetail(issueId, signal).then((response) => response.activity),
+  );
+  return (
+    <HomeSection title="Activity">
+      <TitlecatQueryView state={activity} reason={CRM_REASON}>
+        {(events) =>
+          events.length === 0 ? (
+            <CrmEmpty>No activity yet.</CrmEmpty>
+          ) : (
+            <ol className="flex flex-col gap-1.5">
+              {events.slice(-RECENT_EVENTS).map((event) => (
+                <li key={event.id} className="flex items-baseline gap-2 text-sm">
+                  <span className="min-w-0 flex-1 text-muted-foreground">
+                    <span className="text-foreground">{event.actor.name ?? "TitleCat"}</span>{" "}
+                    {eventText(event)}
+                  </span>
+                  <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                    {formatDay(event.occurredAt)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )
+        }
+      </TitlecatQueryView>
+    </HomeSection>
+  );
+}

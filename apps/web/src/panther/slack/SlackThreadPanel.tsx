@@ -6,7 +6,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/u
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { useSlack } from "./slackContext";
-import { buildStreamRows, conversationName } from "./slackLogic";
+import { buildStreamRows, conversationTitle } from "./slackLogic";
 import { EMPTY_LIST, listKey, loadList, useSlackState, type ListTarget } from "./slackStore";
 import { SlackComposer } from "./SlackComposer";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
@@ -31,9 +31,7 @@ export function SlackThreadPanel({
   const [now] = useState(() => new Date());
   const conversation = directory.conversationsById.get(channel);
   const channelLabel = conversation
-    ? conversation.is_im || conversation.is_mpim
-      ? conversationName(conversation, directory.users, directory.identity.user_id)
-      : `#${conversationName(conversation, directory.users, directory.identity.user_id)}`
+    ? conversationTitle(conversation, directory.users, directory.identity.user_id)
     : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the thread's replies from Slack when the panel opens

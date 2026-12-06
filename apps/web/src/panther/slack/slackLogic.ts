@@ -169,6 +169,13 @@ export function userLabel(id: string | undefined, users: ReadonlyMap<string, Sla
   return userDisplayName(id === undefined ? undefined : users.get(id)) ?? "Unknown user";
 }
 
+/** Group DMs list their members by handle in their name: `mpdm-ana--bo--cy-1`. */
+export const mpimHandles = (conversation: SlackConversation) =>
+  (conversation.name ?? "")
+    .replace(/^mpdm-/, "")
+    .replace(/-\d+$/, "")
+    .split("--");
+
 export function conversationName(
   conversation: SlackConversation,
   users: ReadonlyMap<string, SlackUser>,
@@ -180,19 +187,24 @@ export function conversationName(
     return userLabel(conversation.user, users);
   }
   if (conversation.is_mpim) {
-    // Group DM names look like `mpdm-ana--bo--cy-1`.
-    const handles = (conversation.name ?? "")
-      .replace(/^mpdm-/, "")
-      .replace(/-\d+$/, "")
-      .split("--");
     const me = users.get(myUserId)?.name;
     const byHandle = new Map([...users.values()].map((user) => [user.name, user]));
-    return handles
+    return mpimHandles(conversation)
       .filter((handle) => handle !== me)
       .map((handle) => userDisplayName(byHandle.get(handle)) ?? handle)
       .join(", ");
   }
   return conversation.name ?? "channel";
+}
+
+/** `#name` for a channel, the plain name for a direct message. */
+export function conversationTitle(
+  conversation: SlackConversation,
+  users: ReadonlyMap<string, SlackUser>,
+  myUserId: string,
+): string {
+  const name = conversationName(conversation, users, myUserId);
+  return conversation.is_im || conversation.is_mpim ? name : `#${name}`;
 }
 
 /** DM partners and message authors to look up with users.info because users.list missed them. */
@@ -288,11 +300,7 @@ export function decodeForEditing(
 /** The thread a search result belongs to, read from its permalink's `thread_ts`. */
 export function threadTsFromPermalink(permalink: string | undefined): string | null {
   if (permalink === undefined) return null;
-  try {
-    return new URL(permalink).searchParams.get("thread_ts");
-  } catch {
-    return null;
-  }
+  return URL.parse(permalink)?.searchParams.get("thread_ts") ?? null;
 }
 
 /** Link previews Slack attached for URLs in the message; these render as cards, not quotes. */

@@ -1,9 +1,10 @@
 import { uploadToTitlecat } from "../titlecat/titlecatAdmin";
 import { workspaceRequest } from "../titlecat/workspaceApi";
-import type { SlackAttachmentBlock, SlackBlock } from "./blockKit";
+import type { SlackBlock } from "./blockKit";
 
 export type { SlackBlock } from "./blockKit";
 import type { RichTextBlock } from "./slackRichTextCompose";
+import { errorMessage } from "../errorMessage";
 
 // Read methods go as GET query strings because Slack ignores JSON bodies on them; write methods
 // that document JSON support go as POST bodies.
@@ -130,7 +131,7 @@ export interface SlackAttachment {
   readonly author_icon?: string;
   readonly author_link?: string;
   readonly footer_icon?: string;
-  readonly blocks?: ReadonlyArray<SlackAttachmentBlock>;
+  readonly blocks?: ReadonlyArray<SlackBlock>;
   readonly is_app_unfurl?: boolean;
   readonly app_unfurl_url?: string;
   readonly bot_id?: string;
@@ -349,18 +350,8 @@ export async function postMessage(input: {
   return result.message;
 }
 
-export function updateMessage(
-  channel: string,
-  ts: string,
-  text: string,
-  blocks?: ReadonlyArray<RichTextBlock>,
-) {
-  return slackPost<{ text: string }>("chat.update", {
-    channel,
-    ts,
-    text,
-    ...(blocks ? { blocks } : {}),
-  });
+export function updateMessage(channel: string, ts: string, text: string) {
+  return slackPost<{ text: string }>("chat.update", { channel, ts, text });
 }
 
 export function deleteMessage(channel: string, ts: string) {
@@ -574,12 +565,11 @@ export function writeScope(conversation: SlackConversation) {
   return conversation.is_private ? "groups:write" : "channels:write";
 }
 
-export const isMissingScopeError = (error: unknown) =>
-  /missing_scope/.test(error instanceof Error ? error.message : String(error));
+export const isMissingScopeError = (error: unknown) => /missing_scope/.test(errorMessage(error));
 
 /** TitleCat's allowlist refused the method: the backend that proxies it hasn't deployed yet. */
 export const isUnsupportedMethodError = (error: unknown) =>
-  /Unsupported Slack method/i.test(error instanceof Error ? error.message : String(error));
+  /Unsupported Slack method/i.test(errorMessage(error));
 
 /** Fuller than users.list: pronouns and custom fields. */
 export async function fetchProfile(user: string, signal?: AbortSignal) {

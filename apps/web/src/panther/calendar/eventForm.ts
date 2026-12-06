@@ -11,7 +11,7 @@ import {
 } from "./calendarTime";
 import { NO_REPEAT, type Repeat, buildRule, parseRepeat } from "./recurrence";
 
-export interface DraftAttendee {
+interface DraftAttendee {
   readonly email: string;
   readonly optional: boolean;
   /** The attendee as Google returned it, so saving keeps their response and comment. */
@@ -42,21 +42,20 @@ export interface EventDraft {
   readonly transparency: "opaque" | "transparent";
 }
 
-export interface NewDraftInput {
+interface NewDraftInput {
   readonly calendarId: string;
   readonly timeZone: string;
   readonly allDay: boolean;
   readonly start: number;
   readonly end: number;
-  readonly summary?: string;
 }
 
-export function newDraft({ calendarId, timeZone, allDay, start, end, summary }: NewDraftInput) {
+export function newDraft({ calendarId, timeZone, allDay, start, end }: NewDraftInput): EventDraft {
   const startDate = epochToCivilDate(start, timeZone);
   const lastDate = epochToCivilDate(Math.max(start, end - 1), timeZone);
-  const draft: EventDraft = {
+  return {
     calendarId,
-    summary: summary ?? "",
+    summary: "",
     allDay,
     startDate,
     startTime: formatClock(minutesIntoDay(start, timeZone)),
@@ -74,7 +73,6 @@ export function newDraft({ calendarId, timeZone, allDay, start, end, summary }: 
     visibility: "default",
     transparency: allDay ? "transparent" : "opaque",
   };
-  return draft;
 }
 
 function timedParts(value: string | undefined, timeZone: string) {
@@ -196,7 +194,7 @@ export function draftToBody(draft: EventDraft) {
   };
 }
 
-export type EventBody = ReturnType<typeof draftToBody>;
+type EventBody = ReturnType<typeof draftToBody>;
 
 /** Only the fields the form changed, so a save never rewrites what the user did not touch. */
 export function draftPatch(original: EventDraft, next: EventDraft): Partial<EventBody> {

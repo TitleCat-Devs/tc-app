@@ -6,7 +6,7 @@ import {
   GRANOLA_NATIVE_MESSAGE,
   GRANOLA_NATIVE_OPEN,
   GRANOLA_NATIVE_POST,
-} from "./panther/granolaChannels.ts";
+} from "./channels.ts";
 
 interface PortHandlers {
   readonly message: (message: unknown) => void;

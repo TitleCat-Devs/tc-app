@@ -178,7 +178,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/granola-sw-preload.ts"],
+      entry: ["src/panther/granola-sw-preload.ts"],
     },
     {
       // Sandboxed preloads must be self-contained, without shared runtime chunks.

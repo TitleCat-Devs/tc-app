@@ -78,15 +78,12 @@ function searchScope(conversation: SlackConversation, users: ReadonlyMap<string,
 }
 
 function splitUrl(url: string) {
-  try {
-    const parsed = new URL(url);
-    return {
-      host: parsed.hostname.replace(/^www\./, ""),
-      path: `${parsed.pathname}${parsed.search}`,
-    };
-  } catch {
-    return { host: url, path: "" };
-  }
+  const parsed = URL.parse(url);
+  if (parsed === null) return { host: url, path: "" };
+  return {
+    host: parsed.hostname.replace(/^www\./, ""),
+    path: `${parsed.pathname}${parsed.search}`,
+  };
 }
 
 const shortDate = (date: Date) =>

@@ -1,4 +1,11 @@
-import { Extension, Node, markInputRule, mergeAttributes, type AnyExtension } from "@tiptap/core";
+import {
+  Extension,
+  Node,
+  markInputRule,
+  mergeAttributes,
+  type AnyExtension,
+  type Mark,
+} from "@tiptap/core";
 import { Bold } from "@tiptap/extension-bold";
 import { Italic } from "@tiptap/extension-italic";
 import { Strike } from "@tiptap/extension-strike";
@@ -95,37 +102,18 @@ const SlackEmojiNode = Node.create({
 });
 
 // Slack's markup: one `*` is bold, `_` italic, one `~` strike (Tiptap defaults to Markdown's).
-const markup = (marker: string) => {
+function withSlackMarkup<Options>(mark: Mark<Options>, marker: string) {
   const m = marker === "*" ? "\\*" : marker;
-  return new RegExp(`(?:^|\\s)(${m}(?!\\s+${m})((?:[^${m}]+))${m}(?!\\s+${m}))$`);
-};
-
-const SlackBold = Bold.extend({
-  addInputRules() {
-    return [markInputRule({ find: markup("*"), type: this.type })];
-  },
-  addPasteRules() {
-    return [];
-  },
-});
-
-const SlackItalic = Italic.extend({
-  addInputRules() {
-    return [markInputRule({ find: markup("_"), type: this.type })];
-  },
-  addPasteRules() {
-    return [];
-  },
-});
-
-const SlackStrike = Strike.extend({
-  addInputRules() {
-    return [markInputRule({ find: markup("~"), type: this.type })];
-  },
-  addPasteRules() {
-    return [];
-  },
-});
+  const find = new RegExp(`(?:^|\\s)(${m}(?!\\s+${m})((?:[^${m}]+))${m}(?!\\s+${m}))$`);
+  return mark.extend({
+    addInputRules() {
+      return [markInputRule({ find, type: this.type })];
+    },
+    addPasteRules() {
+      return [];
+    },
+  });
+}
 
 /** Slack's formatting shortcuts where they differ from Tiptap's defaults. */
 const SlackFormatKeys = Extension.create({
@@ -173,9 +161,9 @@ export function slackComposerExtensions(): AnyExtension[] {
       bulletList: { HTMLAttributes: { class: "list-disc pl-6" } },
       orderedList: { HTMLAttributes: { class: "list-decimal pl-6" } },
     }),
-    SlackBold,
-    SlackItalic,
-    SlackStrike,
+    withSlackMarkup(Bold, "*"),
+    withSlackMarkup(Italic, "_"),
+    withSlackMarkup(Strike, "~"),
     SlackMention,
     SlackEmojiNode,
     SlackFormatKeys,

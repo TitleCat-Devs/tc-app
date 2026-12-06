@@ -37,7 +37,7 @@ interface ThreadPage {
   readonly fetchedAt: number;
 }
 
-export type MailLoadState<A> =
+type MailLoadState<A> =
   | { readonly status: "loading" }
   | { readonly status: "error"; readonly error: unknown }
   | { readonly status: "ready"; readonly data: A };
@@ -64,7 +64,7 @@ function threadLabelUnion(thread: GmailThread) {
   return [...new Set(thread.messages?.flatMap((message) => message.labelIds ?? []) ?? [])];
 }
 
-export interface LabelAction {
+interface LabelAction {
   readonly threadId: string;
   readonly change: LabelChange;
   readonly run: () => Promise<unknown>;
@@ -104,7 +104,7 @@ export function useMailbox({
     return labelIds === summary.labelIds ? summary : { ...summary, labelIds };
   };
 
-  const loadPage = async (pageToken: string | undefined, signal: AbortSignal) => {
+  const loadPage = async (pageToken?: string, signal?: AbortSignal) => {
     const page = await listThreads(
       { ...threadListQuery(view), ...(pageToken ? { pageToken } : {}) },
       signal,
@@ -124,7 +124,7 @@ export function useMailbox({
   };
 
   /** Loads labels, then unread counts for Inbox, Spam and user labels into the shared store. */
-  const syncFolders = async (signal: AbortSignal) => {
+  const syncFolders = async (signal?: AbortSignal) => {
     const all = await listLabels(signal);
     const labels = new Map(all.map((label) => [label.id, label]));
     updateMailFolders(myEmail, (current) => ({ ...current, labels }));
@@ -170,9 +170,7 @@ export function useMailbox({
     if (loadingMore || listState.status !== "ready" || !listState.data.nextPageToken) return;
     const key = listKey;
     setLoadingMore(true);
-    const next = await loadPage(listState.data.nextPageToken, new AbortController().signal).catch(
-      () => null,
-    );
+    const next = await loadPage(listState.data.nextPageToken).catch(() => null);
     setLoadingMore(false);
     if (next === null) return;
     setList((previous) => {
@@ -195,10 +193,9 @@ export function useMailbox({
   /** Re-reads the first page, counts and the open thread without discarding loaded pages. */
   const refresh = async () => {
     const key = listKey;
-    const signal = new AbortController().signal;
     const [fresh] = await Promise.all([
-      loadPage(undefined, signal).catch(() => null),
-      syncFolders(signal).catch(() => undefined),
+      loadPage().catch(() => null),
+      syncFolders().catch(() => undefined),
     ]);
     if (fresh) {
       setList((previous) => {

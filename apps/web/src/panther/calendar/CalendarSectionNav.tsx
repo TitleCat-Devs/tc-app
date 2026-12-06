@@ -23,6 +23,7 @@ import {
   epochToCivilDate,
   localDateToCivilDate,
 } from "./calendarTime";
+import { errorMessage } from "../errorMessage";
 
 function NavLabel({ children }: { readonly children: ReactNode }) {
   return (
@@ -97,7 +98,7 @@ function QuickAdd({ onAdded }: { readonly onAdded: (day: CivilDate | null) => vo
         toastManager.add({
           type: "error",
           title: "Couldn't add the event",
-          description: error instanceof Error ? error.message : String(error),
+          description: errorMessage(error),
         });
       })
       .finally(() => setPending(false));

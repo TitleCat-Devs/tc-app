@@ -17,17 +17,18 @@ import {
 } from "./calendarApi";
 import { type CalendarEntry, compareEntries, entryKey, normalizeEvent } from "./calendarEvents";
 import { browserTimeZone } from "./calendarTime";
+import { errorMessage } from "../errorMessage";
 
 const POLL_INTERVAL_MS = 120_000;
 
-export type CalendarLoadState =
+type CalendarLoadState =
   | { readonly status: "loading" }
   | { readonly status: "signed-out" }
   | { readonly status: "needs-google" }
   | { readonly status: "error"; readonly message: string }
   | { readonly status: "ready" };
 
-export interface CalendarSnapshot {
+interface CalendarSnapshot {
   readonly load: CalendarLoadState;
   readonly settings: CalendarSettings & { readonly timeZone: string };
   readonly calendars: readonly CalendarListEntry[];
@@ -45,8 +46,14 @@ const DEFAULT_SETTINGS = {
   defaultEventLength: 60,
 };
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+export function showError(title: string, description: string) {
+  toastManager.add({ type: "error", title, description });
+}
+
+function authFailure(error: unknown): CalendarLoadState | null {
+  if (isTitlecatSignInRequired(error)) return { status: "signed-out" };
+  if (isTitlecatNotConnected(error)) return { status: "needs-google" };
+  return null;
 }
 
 type Override = { readonly calendarId: string; readonly event: GoogleEvent } | null;
@@ -70,12 +77,11 @@ export class CalendarStore {
   private mutationVersion = 0;
   private normalized = new WeakMap<GoogleEvent, CalendarEntry>();
   private snapshot: CalendarSnapshot;
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastSyncedAt = 0;
   private loadedRange: string | null = null;
   private createHandler: (() => void) | null = null;
 
-  constructor(private readonly onError: (title: string, message: string) => void) {
+  constructor() {
     this.snapshot = this.buildSnapshot();
   }
 
@@ -134,17 +140,13 @@ export class CalendarStore {
   }
 
   private fail(error: unknown, title: string) {
-    if (isTitlecatSignInRequired(error)) {
-      this.load = { status: "signed-out" };
-      this.emit();
+    const load = authFailure(error);
+    if (load === null) {
+      showError(title, errorMessage(error));
       return;
     }
-    if (isTitlecatNotConnected(error)) {
-      this.load = { status: "needs-google" };
-      this.emit();
-      return;
-    }
-    this.onError(title, errorMessage(error));
+    this.load = load;
+    this.emit();
   }
 
   async start() {
@@ -178,13 +180,7 @@ export class CalendarStore {
       this.emit();
       await this.fetchEvents();
     } catch (error) {
-      if (isTitlecatSignInRequired(error)) {
-        this.load = { status: "signed-out" };
-      } else if (isTitlecatNotConnected(error)) {
-        this.load = { status: "needs-google" };
-      } else {
-        this.load = { status: "error", message: errorMessage(error) };
-      }
+      this.load = authFailure(error) ?? { status: "error", message: errorMessage(error) };
       this.emit();
     }
   }
@@ -249,11 +245,9 @@ export class CalendarStore {
     for (const calendarId of this.base.keys()) {
       if (!calendarIds.includes(calendarId)) this.base.delete(calendarId);
     }
-    if (firstError !== null && failures.length === calendarIds.length) {
-      if (isTitlecatSignInRequired(firstError) || isTitlecatNotConnected(firstError)) {
-        this.fail(firstError, "Couldn't load events");
-        return;
-      }
+    if (failures.length === calendarIds.length && authFailure(firstError) !== null) {
+      this.fail(firstError, "Couldn't load events");
+      return;
     }
     this.rangeError =
       failures.length === 0
@@ -273,10 +267,10 @@ export class CalendarStore {
         void this.fetchEvents();
       }
     };
-    this.pollTimer = setInterval(tick, POLL_INTERVAL_MS);
+    const timer = setInterval(tick, POLL_INTERVAL_MS);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      if (this.pollTimer !== null) clearInterval(this.pollTimer);
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }
@@ -306,30 +300,26 @@ export class CalendarStore {
    * or restores the previous state. Resolves to Google's event, or null on failure.
    */
   async mutate(
-    target: { readonly key: string; readonly calendarId: string },
+    key: string,
     optimistic: Override,
     request: () => Promise<{ readonly calendarId: string; readonly event: GoogleEvent } | null>,
     failureTitle: string,
   ) {
     this.mutationVersion++;
-    this.overrides.set(target.key, optimistic);
+    this.overrides.set(key, optimistic);
     this.emit();
     try {
       const result = await request();
-      this.overrides.delete(target.key);
-      const [calendarId, eventId] = target.key.split("\u0000");
+      this.overrides.delete(key);
+      const [calendarId, eventId] = key.split("\u0000");
       if (calendarId !== undefined && eventId !== undefined)
         this.base.get(calendarId)?.delete(eventId);
-      if (result !== null) {
-        const events = this.base.get(result.calendarId) ?? new Map<string, GoogleEvent>();
-        events.set(result.event.id, result.event);
-        this.base.set(result.calendarId, events);
-      }
+      if (result !== null) this.putFetched(result.calendarId, result.event);
       this.mutationVersion++;
       this.emit();
       return result;
     } catch (error) {
-      this.overrides.delete(target.key);
+      this.overrides.delete(key);
       this.mutationVersion++;
       this.emit();
       this.fail(error, failureTitle);
@@ -377,19 +367,19 @@ export class CalendarStore {
   }
 
   insertFetched(calendarId: string, event: GoogleEvent) {
+    this.putFetched(calendarId, event);
+    this.emit();
+  }
+
+  private putFetched(calendarId: string, event: GoogleEvent) {
     const events = this.base.get(calendarId) ?? new Map<string, GoogleEvent>();
     events.set(event.id, event);
     this.base.set(calendarId, events);
-    this.emit();
   }
 }
 
-function showError(title: string, description: string) {
-  toastManager.add({ type: "error", title, description });
-}
-
 /** One store for the Calendar page and its sidebar, kept across visits so returning is instant. */
-export const calendarStore = new CalendarStore(showError);
+export const calendarStore = new CalendarStore();
 
 export function useCalendarSnapshot() {
   return useSyncExternalStore(calendarStore.subscribe, calendarStore.getSnapshot);

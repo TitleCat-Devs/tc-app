@@ -5,6 +5,7 @@ import {
   isTitlecatSignInRequired,
   subscribeTitlecatAuth,
 } from "./titlecat/titlecatAdmin";
+import { errorMessage } from "./errorMessage";
 
 /** The one TitleCat session shared by the sidebar account menu and every Panther page. */
 export function useTitlecatSignedIn() {
@@ -16,6 +17,12 @@ export type TitlecatQueryState<A> =
   | { readonly status: "signed-out" }
   | { readonly status: "error"; readonly message: string }
   | { readonly status: "ready"; readonly data: A };
+
+function failedState(error: unknown): TitlecatQueryState<never> {
+  return isTitlecatSignInRequired(error)
+    ? { status: "signed-out" }
+    : { status: "error", message: errorMessage(error) };
+}
 
 /**
  * Loads TitleCat data for `key`, refetching when the key changes, `reload` is called, or the
@@ -34,7 +41,7 @@ export function useTitlecatQuery<A>(
     readonly state: TitlecatQueryState<A>;
   } | null>(null);
 
-  const loadLatest = useEffectEvent((signal: AbortSignal) => load(signal));
+  const loadLatest = useEffectEvent(load);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches remote TitleCat/Google/Slack data for the current key
   useEffect(() => {
@@ -42,13 +49,7 @@ export function useTitlecatQuery<A>(
     loadLatest(controller.signal)
       .then((data) => setLoaded({ key: requestKey, state: { status: "ready", data } }))
       .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoaded({
-          key: requestKey,
-          state: isTitlecatSignInRequired(error)
-            ? { status: "signed-out" }
-            : { status: "error", message: error instanceof Error ? error.message : String(error) },
-        });
+        if (!controller.signal.aborted) setLoaded({ key: requestKey, state: failedState(error) });
       });
     return () => controller.abort();
   }, [requestKey]);
@@ -110,12 +111,7 @@ function startShared(
   load(entry.controller.signal).then(
     (data) => settle({ status: "ready", data }),
     (error: unknown) => {
-      if (entry.controller.signal.aborted) return;
-      settle(
-        isTitlecatSignInRequired(error)
-          ? { status: "signed-out" }
-          : { status: "error", message: error instanceof Error ? error.message : String(error) },
-      );
+      if (!entry.controller.signal.aborted) settle(failedState(error));
     },
   );
   notifyShared();
@@ -139,7 +135,7 @@ export function useSharedTitlecatQuery<A>(
   const generation = useSyncExternalStore(subscribeShared, () => sharedGenerations.get(key) ?? 0);
   const entry = useSyncExternalStore(subscribeShared, () => sharedEntries.get(key));
   const requestKey = `${generation}#${signedIn}`;
-  const loadLatest = useEffectEvent((signal: AbortSignal) => load(signal));
+  const loadLatest = useEffectEvent(load);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches remote TitleCat/Google data into the shared cache
   useEffect(() => {
@@ -156,6 +152,7 @@ export function useSharedTitlecatQuery<A>(
     startShared(key, requestKey, (signal) => loadLatest(signal));
   }, [key, requestKey]);
 
+  // Every view passes the same `load` for a key, so its entry holds an A.
   const state = (
     entry?.requestKey.endsWith(`#${signedIn}`) ? entry.state : LOADING
   ) as TitlecatQueryState<A>;

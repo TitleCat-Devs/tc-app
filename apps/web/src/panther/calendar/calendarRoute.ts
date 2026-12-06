@@ -36,7 +36,8 @@ export function parseCalendarSearch(raw: Record<string, unknown>): CalendarSearc
  * links, reloads and back/forward keep the place. `date: null` returns to today.
  */
 export function useCalendarRoute() {
-  const search = useSearch({ from: "/_chat/calendar" });
+  // The sidebar follows the address, so it renders a moment before the calendar route matches.
+  const search: CalendarSearch = useSearch({ from: "/_chat/calendar", shouldThrow: false }) ?? {};
   const navigate = useNavigate();
   const show = (next: { readonly date?: CivilDate | null; readonly view?: CalendarView }) => {
     const date = next.date === undefined ? search.date : (next.date ?? undefined);

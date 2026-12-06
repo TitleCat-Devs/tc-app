@@ -25,8 +25,8 @@ const REVOKE_AFTER_MS = 60_000;
 const LOADING: SlackFileState = { status: "loading" };
 const entries = new Map<string, Entry>();
 
-function fetchSlackFile(url: string, signal?: AbortSignal) {
-  return requestTitlecatBlob("/api/slack/file", { query: { url }, ...(signal ? { signal } : {}) });
+function fetchSlackFile(url: string) {
+  return requestTitlecatBlob("/api/slack/file", { query: { url } });
 }
 
 function entryFor(url: string): Entry {

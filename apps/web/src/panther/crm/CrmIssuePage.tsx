@@ -2,7 +2,6 @@ import { Link, useParams } from "@tanstack/react-router";
 import {
   BotIcon,
   Building2Icon,
-  CalendarIcon,
   CheckIcon,
   CircleUserIcon,
   EllipsisIcon,
@@ -13,42 +12,24 @@ import {
   RotateCcwIcon,
   UserIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useState } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Calendar } from "../../components/ui/calendar";
-import { Input } from "../../components/ui/input";
 import { Kbd } from "../../components/ui/kbd";
-import { Label } from "../../components/ui/label";
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuTrigger,
-} from "../../components/ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
-import { RefreshIcon } from "../../components/ui/refresh-icon";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { Spinner } from "../../components/ui/spinner";
-import { Textarea } from "../../components/ui/textarea";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
-import { useNowMinute } from "../../hooks/useNowMinute";
-import { isMacPlatform, randomUUID } from "../../lib/utils";
-import { weekStartsOn } from "../../timestampFormat";
+import { isEditableFocused } from "../../lib/editableFocus";
 import { useAskThread } from "../ai/askThread";
 import { HomeSection } from "../home/HomeSection";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
-  addIssueComment,
   checkpointTask,
-  getCompany,
-  getIssueDetail,
   getIssueLinks,
   getTask,
   listIssueComments,
@@ -57,17 +38,16 @@ import {
   type CrmComment,
   type CrmCompany,
   type CrmIssue,
-  type CrmIssueEvent,
   type CrmIssueFields,
   type CrmPerson,
   type CrmTaskDraft,
 } from "./crmApi";
-import { loadTeamOptions, reloadCrmLists } from "./crmData";
-import { CRM_REASON } from "./CrmIssuesPage";
+import { fetchLinkedCompanies, loadTeamOptions, reloadCrmLists } from "./crmData";
+import { IssueActivity, IssueComments } from "./CrmIssueDiscussion";
+import { DueDateButton, PropertyMenu, WaitingButton } from "./CrmIssueFields";
 import {
   doneState,
   isClosedState,
-  localDate,
   patchIssue,
   PRIORITY_NAMES,
   PRIORITY_ORDER,
@@ -76,14 +56,16 @@ import {
 } from "./crmModel";
 import {
   AssistantSlot,
+  CRM_REASON,
   CRM_ROW_CLASS,
-  CrmEmpty,
   CrmList,
   CrmPageBody,
   formatDay,
   PriorityIcon,
   StateDot,
+  SUBMIT_SHORTCUT,
 } from "./CrmParts";
+import { errorMessage } from "../errorMessage";
 
 interface IssueBundle {
   readonly issue: CrmIssue;
@@ -92,26 +74,13 @@ interface IssueBundle {
   readonly companies: ReadonlyArray<CrmCompany>;
 }
 
-const MAX_LINKED_COMPANIES = 3;
-
-const SUBMIT_SHORTCUT =
-  typeof navigator !== "undefined" && isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+↵";
-
 async function fetchIssue(issueId: string, signal: AbortSignal): Promise<IssueBundle> {
   const [task, links] = await Promise.all([
     getTask(issueId, signal),
     getIssueLinks(issueId, signal),
   ]);
-  const companies = await Promise.all(
-    links.companyIds
-      .slice(0, MAX_LINKED_COMPANIES)
-      .map((companyId) => getCompany(companyId, signal).then((response) => response.company)),
-  );
+  const companies = await fetchLinkedCompanies(links.companyIds, signal);
   return { issue: task.issue, people: task.people, drafts: task.drafts, companies };
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** `/crm/issues/$issueId`. */
@@ -124,9 +93,7 @@ export function CrmIssuePage() {
       title={ready ? ready.identifier : "Issue"}
       actions={
         <>
-          <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={bundle.reload}>
-            <RefreshIcon size="md" />
-          </Button>
+          <RefreshButton onClick={bundle.reload} />
           {ready ? (
             <Menu>
               <MenuTrigger
@@ -216,16 +183,6 @@ function handoffContext(
   ]);
 }
 
-function isEditableTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
-}
-
 function IssueDetail({
   data,
   reload,
@@ -290,11 +247,7 @@ function IssueDetail({
   };
 
   const markDone = () => {
-    if (done === null || closed || saving) return;
-    const before = issue;
-    void commit(patchIssue(before, { stateId: done.id }, team), () =>
-      transitionIssue(before.id, before.version, { stateId: done.id, outcome: "complete" }),
-    );
+    if (done !== null && !closed && !saving) void save({ stateId: done.id });
   };
 
   const setWaiting = (checkpointAt: string | null, waitingFor: string | null) => {
@@ -306,7 +259,7 @@ function IssueDetail({
 
   const onShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || event.altKey) return;
-    if (!(event.metaKey || event.ctrlKey) || isEditableTarget(event.target)) return;
+    if (!(event.metaKey || event.ctrlKey) || isEditableFocused(event.target)) return;
     event.preventDefault();
     markDone();
   });
@@ -435,8 +388,6 @@ function IssueDetail({
       </div>
 
       <AssistantSlot
-        kind="issue"
-        id={issue.id}
         item={{
           id: `crm-issue:${issue.id}`,
           kind: "issue",
@@ -517,171 +468,6 @@ function IssueMeta({
   );
 }
 
-function parseDay(value: string) {
-  return new Date(`${value}T00:00`);
-}
-
-function useToday() {
-  const nowMinute = useNowMinute();
-  return localDate(0, new Date(`${nowMinute}Z`));
-}
-
-/** "Set due date", or "Due Dec 12" in the warning tone once it has passed. */
-function DueDateButton({
-  dueDate,
-  closed,
-  disabled,
-  onChange,
-}: {
-  readonly dueDate: string | null;
-  readonly closed: boolean;
-  readonly disabled: boolean;
-  readonly onChange: (dueOn: string | null) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const today = useToday();
-  const overdue = dueDate !== null && !closed && dueDate < today;
-  const label = dueDate ? `Due ${formatDay(dueDate)}` : "Set due date";
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        disabled={disabled}
-        render={<Button size="xs" variant="outline" aria-label={dueDate ? label : undefined} />}
-      >
-        <CalendarIcon />
-        {overdue ? <span className="text-warning-foreground">{label}</span> : label}
-      </PopoverTrigger>
-      <PopoverPopup align="start" padding="compact" aria-label="Choose a due date">
-        <div className="flex w-64 flex-col gap-2">
-          <Calendar
-            size="sm"
-            mode="single"
-            {...(dueDate ? { selected: parseDay(dueDate), defaultMonth: parseDay(dueDate) } : {})}
-            {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
-            onSelect={(selected: Date | undefined) => {
-              setOpen(false);
-              const next = selected ? localDate(0, selected) : null;
-              if (next !== dueDate) onChange(next);
-            }}
-          />
-          {dueDate ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setOpen(false);
-                onChange(null);
-              }}
-            >
-              Clear due date
-            </Button>
-          ) : null}
-        </div>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-const DEFAULT_WAIT_DAYS = 3;
-// The CRM wants a future time; a check-back day means the start of that working day.
-const CHECK_BACK_HOUR = 9;
-
-/** "Waiting on…": a reason and a check-back day; the issue leaves the queue until then. */
-function WaitingButton({
-  issue,
-  disabled,
-  onSave,
-}: {
-  readonly issue: CrmIssue;
-  readonly disabled: boolean;
-  readonly onSave: (checkpointAt: string | null, waitingFor: string | null) => Promise<boolean>;
-}) {
-  const [open, setOpen] = useState(false);
-  const today = useToday();
-  const waiting = issue.checkpointAt ? formatDay(issue.checkpointAt) : null;
-  const savedDay = () =>
-    issue.checkpointAt
-      ? localDate(0, new Date(issue.checkpointAt))
-      : localDate(DEFAULT_WAIT_DAYS, parseDay(today));
-  const [reason, setReason] = useState("");
-  const [day, setDay] = useState(savedDay);
-
-  const openWith = (next: boolean) => {
-    if (next) {
-      setReason(issue.waitingFor ?? "");
-      setDay(savedDay());
-    }
-    setOpen(next);
-  };
-
-  const submit = async () => {
-    if (reason.trim().length === 0) return;
-    const at = parseDay(day);
-    at.setHours(CHECK_BACK_HOUR);
-    setOpen(false);
-    await onSave(at.toISOString(), reason.trim());
-  };
-
-  return (
-    <Popover open={open} onOpenChange={openWith}>
-      <PopoverTrigger disabled={disabled} render={<Button size="sm" variant="outline" />}>
-        <HourglassIcon />
-        {waiting ? `Waiting · ${waiting}` : "Waiting on…"}
-      </PopoverTrigger>
-      <PopoverPopup align="end" aria-label="Wait on someone">
-        <form
-          className="flex w-64 flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          <Label className="flex flex-col items-stretch">
-            Waiting on
-            <Input
-              size="sm"
-              autoFocus
-              placeholder="A reply from the customer…"
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </Label>
-          <div className="flex flex-col gap-1.5">
-            <span className="font-medium text-sm">Check back</span>
-            <Calendar
-              size="sm"
-              mode="single"
-              required
-              selected={parseDay(day)}
-              defaultMonth={parseDay(day)}
-              {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
-              disabled={{ before: parseDay(localDate(1, parseDay(today))) }}
-              onSelect={(selected: Date) => setDay(localDate(0, selected))}
-            />
-          </div>
-          <div className="flex items-center justify-end gap-1.5">
-            {issue.checkpointAt ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setOpen(false);
-                  void onSave(null, null);
-                }}
-              >
-                Stop waiting
-              </Button>
-            ) : null}
-            <Button type="submit" size="sm" disabled={reason.trim().length === 0}>
-              {issue.checkpointAt ? "Update" : "Wait"}
-            </Button>
-          </div>
-        </form>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
 /** Starts an agent thread that works the issue and reports back as an issue comment. */
 function HandToAgentButton({
   issue,
@@ -719,47 +505,6 @@ function HandToAgentButton({
       {starting ? <Spinner size="sm" tone="muted" /> : <BotIcon />}
       Hand to agent
     </Button>
-  );
-}
-
-function PropertyMenu({
-  label,
-  value,
-  trigger,
-  options,
-  disabled,
-  onSelect,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly trigger: ReactNode;
-  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
-  readonly disabled: boolean;
-  readonly onSelect: (value: string) => void;
-}) {
-  return (
-    <Menu>
-      <MenuTrigger
-        disabled={disabled}
-        render={<Button size="xs" variant="outline" aria-label={label} />}
-      >
-        {trigger}
-      </MenuTrigger>
-      <MenuPopup align="start">
-        <MenuRadioGroup
-          value={value}
-          onValueChange={(next: string) => {
-            if (next !== value) onSelect(next);
-          }}
-        >
-          {options.map((option) => (
-            <MenuRadioItem key={option.value || "none"} value={option.value} closeOnClick>
-              {option.label}
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-      </MenuPopup>
-    </Menu>
   );
 }
 
@@ -808,168 +553,6 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
           </li>
         ))}
       </CrmList>
-    </HomeSection>
-  );
-}
-
-const timeFormat = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
-function formatTime(value: string | null) {
-  return value ? timeFormat.format(new Date(value)) : null;
-}
-
-function IssueComments({ issueId }: { readonly issueId: string }) {
-  const comments = useTitlecatQuery(`crm-issue-comments:${issueId}`, (signal) =>
-    listIssueComments(issueId, signal),
-  );
-  return (
-    <HomeSection title="Comments">
-      <TitlecatQueryView state={comments} reason={CRM_REASON}>
-        {(page) => (
-          <div className="flex flex-col gap-3">
-            {page.nodes.length === 0 ? (
-              <p className="text-muted-foreground text-sm">No comments yet.</p>
-            ) : (
-              <ol className="flex flex-col gap-3">
-                {/* The CRM lists a staff member's comments newest first. */}
-                {page.nodes.toReversed().map((comment) => (
-                  <li
-                    key={comment.id}
-                    className="flex flex-col gap-1 rounded-xl border bg-card px-4 py-3"
-                  >
-                    <p className="text-muted-foreground text-xs">
-                      <span className="font-medium text-foreground">
-                        {comment.user?.name ?? "Someone"}
-                      </span>{" "}
-                      {formatTime(comment.createdAt)}
-                    </p>
-                    <ChatMarkdown text={comment.body} cwd={undefined} parseRawHtml={false} />
-                  </li>
-                ))}
-              </ol>
-            )}
-            {page.canComment === false ? null : (
-              <CommentComposer issueId={issueId} onPosted={comments.reload} />
-            )}
-          </div>
-        )}
-      </TitlecatQueryView>
-    </HomeSection>
-  );
-}
-
-function CommentComposer({
-  issueId,
-  onPosted,
-}: {
-  readonly issueId: string;
-  readonly onPosted: () => void;
-}) {
-  const [body, setBody] = useState("");
-  // Kept across a failed post so retrying can't add the comment twice.
-  const [commentId, setCommentId] = useState(() => randomUUID());
-  const [posting, setPosting] = useState(false);
-
-  const post = async () => {
-    const text = body.trim();
-    if (text.length === 0 || posting) return;
-    setPosting(true);
-    const error = await addIssueComment(issueId, commentId, text).then(
-      () => null,
-      (failure: unknown) => failure,
-    );
-    setPosting(false);
-    if (error !== null) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn’t post the comment",
-        description: errorMessage(error),
-      });
-      return;
-    }
-    setBody("");
-    setCommentId(randomUUID());
-    onPosted();
-  };
-
-  return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void post();
-      }}
-    >
-      <Textarea
-        aria-label="Add a comment"
-        placeholder="Add a comment…"
-        value={body}
-        disabled={posting}
-        onChange={(event) => setBody(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void post();
-          }
-        }}
-      />
-      <div className="flex items-center justify-end gap-2">
-        <span className="text-muted-foreground text-xs">
-          <Kbd>{SUBMIT_SHORTCUT}</Kbd> to send
-        </span>
-        <Button type="submit" size="sm" disabled={posting || body.trim().length === 0}>
-          {posting ? <Spinner size="sm" /> : null}
-          Comment
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-const RECENT_EVENTS = 10;
-
-function eventText(event: CrmIssueEvent) {
-  if (event.action === "created") return "created the issue";
-  const changes = event.changes
-    .map((change) =>
-      change.to ? `set ${change.field} to ${change.to}` : `changed ${change.field}`,
-    )
-    .join(", ");
-  return changes || "updated the issue";
-}
-
-function IssueActivity({ issueId }: { readonly issueId: string }) {
-  const activity = useTitlecatQuery(`crm-issue-activity:${issueId}`, (signal) =>
-    getIssueDetail(issueId, signal).then((response) => response.activity),
-  );
-  return (
-    <HomeSection title="Activity">
-      <TitlecatQueryView state={activity} reason={CRM_REASON}>
-        {(events) =>
-          events.length === 0 ? (
-            <CrmEmpty>No activity yet.</CrmEmpty>
-          ) : (
-            <ol className="flex flex-col gap-1.5">
-              {events.slice(-RECENT_EVENTS).map((event) => (
-                <li key={event.id} className="flex items-baseline gap-2 text-sm">
-                  <span className="min-w-0 flex-1 text-muted-foreground">
-                    <span className="text-foreground">{event.actor.name ?? "TitleCat"}</span>{" "}
-                    {eventText(event)}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                    {formatDay(event.occurredAt)}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )
-        }
-      </TitlecatQueryView>
     </HomeSection>
   );
 }

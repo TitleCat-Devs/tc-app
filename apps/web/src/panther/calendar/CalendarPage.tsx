@@ -8,13 +8,13 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
+import { isEditableFocused } from "~/lib/editableFocus";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { Kbd } from "~/components/ui/kbd";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { useSidebarVisibility } from "~/components/ui/sidebar";
 import { Spinner } from "~/components/ui/spinner";
-import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
@@ -37,7 +37,7 @@ import {
 import { type GoogleEvent, type ResponseStatus, type SendUpdates, getEvent } from "./calendarApi";
 import { type CalendarEntry, hasOtherGuests } from "./calendarEvents";
 import { useCalendarRoute, useNow } from "./calendarRoute";
-import { calendarStore as store, useCalendarSnapshot } from "./calendarStore";
+import { calendarStore as store, showError, useCalendarSnapshot } from "./calendarStore";
 import {
   type CalendarView,
   type CivilDate,
@@ -56,6 +56,7 @@ import {
 import { type EventDraft, draftFromEvent, newDraft } from "./eventForm";
 import { prepPrompt } from "./eventText";
 import { describeRule } from "./recurrence";
+import { errorMessage } from "../errorMessage";
 
 const VIEW_LABELS = { day: "Day", week: "Week", month: "Month", agenda: "Schedule" } as const;
 const VIEW_KEYS = { d: "day", w: "week", m: "month", a: "agenda" } as const;
@@ -64,17 +65,6 @@ const EMPTY_HINTS = {
   week: "No events this week",
   month: "No events this month",
 } as const;
-
-function isTypingTarget(target: EventTarget | null) {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-  );
-}
-
-function showError(title: string, description: string) {
-  toastManager.add({ type: "error", title, description });
-}
 
 async function openGoogleConnection() {
   // The connect link expires within minutes, so fetch a fresh one for each click.
@@ -215,6 +205,7 @@ export function CalendarPage() {
   };
 
   const openEdit = (entry: CalendarEntry) => {
+    const recurring = entry.event.recurringEventId !== undefined;
     const fallbackZone = calendarsById.get(entry.calendarId)?.timeZone ?? timeZone;
     const session = (draft: EventDraft, loading: boolean): EditorSession => ({
       id: nextEditorSession(),
@@ -222,23 +213,16 @@ export function CalendarPage() {
       initial: draft,
       original: draft,
       loading,
-      canChangeCalendar: entry.event.recurringEventId === undefined,
+      canChangeCalendar: !recurring,
       defaultReminders: calendarsById.get(entry.calendarId)?.defaultReminders ?? [],
     });
     setSelected(null);
-    if (entry.event.recurringEventId === undefined) {
-      setEditor({
-        entry,
-        series: null,
-        session: session(draftFromEvent(entry.calendarId, entry.event, fallbackZone), false),
-      });
-      return;
-    }
     setEditor({
       entry,
       series: null,
-      session: session(draftFromEvent(entry.calendarId, entry.event, fallbackZone), true),
+      session: session(draftFromEvent(entry.calendarId, entry.event, fallbackZone), recurring),
     });
+    if (!recurring) return;
     void loadSeries(entry)
       .then((seriesEvent) => {
         setEditor((current) =>
@@ -261,10 +245,7 @@ export function CalendarPage() {
       })
       .catch((error: unknown) => {
         setEditor(null);
-        showError(
-          "Couldn't open the event",
-          error instanceof Error ? error.message : String(error),
-        );
+        showError("Couldn't open the event", errorMessage(error));
       });
   };
 
@@ -382,7 +363,7 @@ export function CalendarPage() {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     if (
-      isTypingTarget(event.target) ||
+      isEditableFocused(event.target) ||
       editor !== null ||
       prompt !== null ||
       load.status !== "ready"

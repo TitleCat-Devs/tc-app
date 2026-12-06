@@ -1,14 +1,10 @@
 import { useSearch } from "@tanstack/react-router";
 
-import { Button } from "../../components/ui/button";
-import { RefreshIcon } from "../../components/ui/refresh-icon";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import type { CrmIssueView } from "./crmApi";
 import { fetchViewIssues, MY_ISSUES, reloadCrmLists, useCrmMyIssues, useCrmViews } from "./crmData";
-import { CrmEmpty, CrmPageBody, IssueList } from "./CrmParts";
-
-export const CRM_REASON = "Issues and CRM records come from TitleCat.";
+import { CRM_REASON, CrmEmpty, CrmPageBody, IssueList } from "./CrmParts";
 
 /** `/crm`: one issue view, chosen in the sidebar. */
 export function CrmIssuesPage() {
@@ -21,14 +17,7 @@ export function CrmIssuesPage() {
   const title = viewId === MY_ISSUES ? "My issues" : (saved?.name ?? "Issues");
 
   return (
-    <PantherPage
-      title={title}
-      actions={
-        <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={reloadCrmLists}>
-          <RefreshIcon size="md" />
-        </Button>
-      }
-    >
+    <PantherPage title={title} actions={<RefreshButton onClick={reloadCrmLists} />}>
       <CrmPageBody wide>
         {viewId === MY_ISSUES ? (
           <MyIssues />

@@ -1,6 +1,6 @@
 import { workspaceRequest } from "../titlecat/workspaceApi";
 
-export interface EventDateTime {
+interface EventDateTime {
   readonly date?: string;
   readonly dateTime?: string;
   readonly timeZone?: string;
@@ -24,13 +24,13 @@ export interface EventReminder {
   readonly minutes: number;
 }
 
-export interface ConferenceData {
+interface ConferenceData {
   readonly entryPoints?: ReadonlyArray<{
     readonly entryPointType?: "video" | "phone" | "sip" | "more";
     readonly uri?: string;
     readonly label?: string;
   }>;
-  readonly conferenceSolution?: { readonly name?: string; readonly iconUri?: string };
+  readonly conferenceSolution?: { readonly name?: string };
   readonly createRequest?: {
     readonly requestId: string;
     readonly conferenceSolutionKey: { readonly type: string };
@@ -48,7 +48,6 @@ export interface GoogleEvent {
   readonly colorId?: string;
   readonly start: EventDateTime;
   readonly end: EventDateTime;
-  readonly endTimeUnspecified?: boolean;
   readonly recurrence?: readonly string[];
   readonly recurringEventId?: string;
   readonly originalStartTime?: EventDateTime;
@@ -89,7 +88,6 @@ export interface CalendarListEntry {
   readonly summary: string;
   readonly summaryOverride?: string;
   readonly backgroundColor?: string;
-  readonly foregroundColor?: string;
   readonly selected?: boolean;
   readonly primary?: boolean;
   readonly hidden?: boolean;
@@ -123,7 +121,7 @@ interface Page<A> {
   readonly nextPageToken?: string;
 }
 
-export async function listCalendars(signal?: AbortSignal) {
+export async function listCalendars() {
   const calendars: CalendarListEntry[] = [];
   let pageToken: string | undefined;
   do {
@@ -131,7 +129,6 @@ export async function listCalendars(signal?: AbortSignal) {
       service: "calendar",
       path: "/calendar/v3/users/me/calendarList",
       query: { maxResults: 250, ...(pageToken === undefined ? {} : { pageToken }) },
-      ...(signal === undefined ? {} : { signal }),
     });
     calendars.push(...(page.items ?? []));
     pageToken = page.nextPageToken;
@@ -139,11 +136,10 @@ export async function listCalendars(signal?: AbortSignal) {
   return calendars.filter((calendar) => calendar.hidden !== true);
 }
 
-export async function fetchSettings(signal?: AbortSignal): Promise<CalendarSettings> {
+export async function fetchSettings(): Promise<CalendarSettings> {
   const page: Page<{ readonly id: string; readonly value: string }> = await workspaceRequest({
     service: "calendar",
     path: "/calendar/v3/users/me/settings",
-    ...(signal === undefined ? {} : { signal }),
   });
   const values = new Map((page.items ?? []).map((item) => [item.id, item.value]));
   return {
@@ -154,12 +150,8 @@ export async function fetchSettings(signal?: AbortSignal): Promise<CalendarSetti
   };
 }
 
-export function fetchColors(signal?: AbortSignal) {
-  return workspaceRequest<CalendarColors>({
-    service: "calendar",
-    path: "/calendar/v3/colors",
-    ...(signal === undefined ? {} : { signal }),
-  });
+export function fetchColors() {
+  return workspaceRequest<CalendarColors>({ service: "calendar", path: "/calendar/v3/colors" });
 }
 
 export function setCalendarSelected(calendarId: string, selected: boolean) {
@@ -171,12 +163,7 @@ export function setCalendarSelected(calendarId: string, selected: boolean) {
   });
 }
 
-export async function listEvents(
-  calendarId: string,
-  timeMin: number,
-  timeMax: number,
-  signal?: AbortSignal,
-) {
+export async function listEvents(calendarId: string, timeMin: number, timeMax: number) {
   const events: GoogleEvent[] = [];
   let pageToken: string | undefined;
   do {
@@ -191,7 +178,6 @@ export async function listEvents(
         maxResults: 250,
         ...(pageToken === undefined ? {} : { pageToken }),
       },
-      ...(signal === undefined ? {} : { signal }),
     });
     events.push(...(page.items ?? []).filter((event) => event.status !== "cancelled"));
     pageToken = page.nextPageToken;
@@ -220,7 +206,7 @@ function writeQuery({ sendUpdates, conference }: WriteOptions) {
   };
 }
 
-export function insertEvent(calendarId: string, body: object, options: WriteOptions = {}) {
+export function insertEvent(calendarId: string, body: object, options: WriteOptions) {
   return workspaceRequest<GoogleEvent>({
     service: "calendar",
     method: "POST",
@@ -234,7 +220,7 @@ export function patchEvent(
   calendarId: string,
   eventId: string,
   body: object,
-  options: WriteOptions = {},
+  options: WriteOptions,
 ) {
   return workspaceRequest<GoogleEvent>({
     service: "calendar",

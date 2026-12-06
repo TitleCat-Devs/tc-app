@@ -4,25 +4,24 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
-import { RefreshIcon } from "../../components/ui/refresh-icon";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listCompanies, listPeople } from "./crmApi";
 import { reloadCrmLists, useCrmProjects } from "./crmData";
-import { CRM_REASON } from "./CrmIssuesPage";
-import { CRM_ROW_CLASS, CrmEmpty, CrmList, CrmPageBody, formatDay, PersonRow } from "./CrmParts";
+import {
+  CRM_REASON,
+  CRM_ROW_CLASS,
+  CrmEmpty,
+  CrmList,
+  CrmPageBody,
+  formatDay,
+  PersonRow,
+} from "./CrmParts";
 
 export function CrmProjectsPage() {
   const projects = useCrmProjects();
   return (
-    <PantherPage
-      title="Projects"
-      actions={
-        <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={reloadCrmLists}>
-          <RefreshIcon size="md" />
-        </Button>
-      }
-    >
+    <PantherPage title="Projects" actions={<RefreshButton onClick={reloadCrmLists} />}>
       <CrmPageBody wide>
         <TitlecatQueryView state={projects} reason={CRM_REASON}>
           {(data) =>
@@ -108,14 +107,7 @@ export function CrmCompaniesPage() {
     listCompanies(q, signal).then((response) => response.companies),
   );
   return (
-    <PantherPage
-      title="Companies"
-      actions={
-        <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={companies.reload}>
-          <RefreshIcon size="md" />
-        </Button>
-      }
-    >
+    <PantherPage title="Companies" actions={<RefreshButton onClick={companies.reload} />}>
       <CrmPageBody wide>
         <SearchForm
           initial={q}
@@ -167,14 +159,7 @@ export function CrmPeoplePage() {
     listPeople(q, current, signal),
   );
   return (
-    <PantherPage
-      title="People"
-      actions={
-        <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={people.reload}>
-          <RefreshIcon size="md" />
-        </Button>
-      }
-    >
+    <PantherPage title="People" actions={<RefreshButton onClick={people.reload} />}>
       <CrmPageBody wide>
         <SearchForm
           initial={q}

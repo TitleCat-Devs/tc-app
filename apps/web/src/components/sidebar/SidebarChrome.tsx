@@ -17,7 +17,6 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { PantherAccountMenu } from "../../panther/PantherAccountMenu";
-import { PANTHER_NAVIGATION_ENTRIES } from "../../panther/pantherNavigationEntries";
 import { PantherWordmark } from "../../panther/PantherWordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -226,8 +225,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  const showsEntry = (entry: (typeof PANTHER_NAVIGATION_ENTRIES)[number]) =>
-    PANTHER_NAVIGATION_ENTRIES.includes(entry) && !hiddenEntries.includes(entry);
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -279,21 +276,21 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported && showsEntry("pullRequests") ? (
+          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={gt`Pull requests`}
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          {issuesSupported && showsEntry("issues") ? (
+          {issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
               onClick={handleIssuesClick}
             />
           ) : null}
-          {showsEntry("usage") ? (
+          {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}

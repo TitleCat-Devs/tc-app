@@ -126,7 +126,6 @@ export function epochToCivilDate(epoch: number, timeZone: string): CivilDate {
   return civilDate(parts.year, parts.month, parts.day);
 }
 
-/** Minutes since local midnight of `epoch` in `timeZone`. */
 export function minutesIntoDay(epoch: number, timeZone: string) {
   const parts = zonedParts(epoch, timeZone);
   return parts.hour * 60 + parts.minute;
@@ -136,7 +135,7 @@ export function startOfDayEpoch(day: CivilDate, timeZone: string) {
   return zonedTimeToEpoch(day, 0, timeZone);
 }
 
-export interface VisibleRange {
+interface VisibleRange {
   /** First visible day. */
   readonly start: CivilDate;
   /** Day after the last visible day. */
@@ -181,7 +180,6 @@ export function daysInRange(range: VisibleRange): CivilDate[] {
   return days;
 }
 
-/** Splits `days` into rows of seven. */
 export function weeksOf(days: readonly CivilDate[]): CivilDate[][] {
   const weeks: CivilDate[][] = [];
   for (let index = 0; index < days.length; index += 7) weeks.push(days.slice(index, index + 7));
@@ -272,8 +270,4 @@ export function rangeTitle(view: CalendarView, range: VisibleRange, anchor: Civi
     return `${formatDay(range.start, { month: "short" })} – ${formatDay(last, { month: "short", year: "numeric" })}`;
   }
   return formatDay(range.start, { month: "long", year: "numeric" });
-}
-
-export function supportedTimeZones(): readonly string[] {
-  return Intl.supportedValuesOf("timeZone");
 }

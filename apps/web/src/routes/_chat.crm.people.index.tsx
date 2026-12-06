@@ -1,16 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { CrmPeoplePage } from "../panther/crm/CrmRecordLists";
+import { parseCrmListSearch } from "../panther/crm/crmModel";
 
-export interface CrmSearch {
-  readonly q?: string | undefined;
-}
-
-// The router JSON-parses search values, so an all-digit query arrives as a number.
 export const Route = createFileRoute("/_chat/crm/people/")({
-  validateSearch: (raw: Record<string, unknown>): CrmSearch => {
-    const q = typeof raw.q === "string" || typeof raw.q === "number" ? String(raw.q).trim() : "";
-    return { q: q.length > 0 && q.length <= 160 ? q : undefined };
-  },
+  validateSearch: parseCrmListSearch,
   component: CrmPeoplePage,
 });

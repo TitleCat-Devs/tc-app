@@ -5,7 +5,6 @@ import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 
 import type { BriefItem } from "../ai/briefStore";
 
-import type { GoogleEvent } from "./calendarApi";
 import { type CalendarEntry, conferenceLink } from "./calendarEvents";
 import { addDays, formatDay, formatTime } from "./calendarTime";
 
@@ -48,14 +47,13 @@ function htmlToText(description: string) {
 
 export function whenText(entry: CalendarEntry, timeZone: string, hour12: boolean) {
   const dayOptions = { weekday: "long", month: "long", day: "numeric", year: "numeric" } as const;
+  const lastDay = addDays(entry.endDay, -1);
   if (entry.allDay) {
-    const last = addDays(entry.endDay, -1);
-    return last === entry.startDay
+    return lastDay === entry.startDay
       ? formatDay(entry.startDay, dayOptions)
-      : `${formatDay(entry.startDay, dayOptions)} – ${formatDay(last, dayOptions)}`;
+      : `${formatDay(entry.startDay, dayOptions)} – ${formatDay(lastDay, dayOptions)}`;
   }
   const start = `${formatDay(entry.startDay, dayOptions)}, ${formatTime(entry.start, timeZone, hour12)}`;
-  const lastDay = addDays(entry.endDay, -1);
   return lastDay === entry.startDay
     ? `${start} – ${formatTime(entry.end, timeZone, hour12)}`
     : `${start} – ${formatDay(lastDay, dayOptions)}, ${formatTime(entry.end, timeZone, hour12)}`;
@@ -82,7 +80,7 @@ function eventContext(
   recurrence: string | null,
   maxLength: number,
 ) {
-  const event: GoogleEvent = entry.event;
+  const { event } = entry;
   const lines = [
     `Title: ${event.summary ?? "(No title)"}`,
     `When: ${whenText(entry, timeZone, hour12)} (${timeZone})`,

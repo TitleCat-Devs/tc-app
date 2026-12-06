@@ -289,6 +289,11 @@ let custom: ReadonlyMap<string, string> | null = null;
 let loading = false;
 const listeners = new Set<() => void>();
 
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
 export interface EmojiMatch {
   readonly name: string;
   readonly glyph: string | null;
@@ -303,12 +308,15 @@ export interface SlackEmojiLookup {
 }
 
 function searchAll(query: string, limit: number): EmojiMatch[] {
-  const matches: EmojiMatch[] = searchEmoji(query, limit).map(([name, glyph]) => ({
-    name,
-    glyph,
-    url: null,
-  }));
   const needle = query.toLowerCase().replaceAll(":", "");
+  const matches: EmojiMatch[] = [];
+  const seen = new Set<string>();
+  for (const [name, glyph] of [...Object.entries(EMOJI), ...(standard?.entries() ?? [])]) {
+    if (!name.includes(needle) || seen.has(glyph)) continue;
+    seen.add(glyph);
+    matches.push({ name, glyph, url: null });
+    if (matches.length === limit) break;
+  }
   for (const [name, value] of custom ?? []) {
     if (matches.length >= limit) break;
     if (value.startsWith("alias:") || !name.includes(needle)) continue;
@@ -371,13 +379,7 @@ function loadSlackEmoji() {
 export function useSlackEmoji(): SlackEmojiLookup {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-time emoji download; no React state is set
   useEffect(loadSlackEmoji, []);
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => lookup,
-  );
+  return useSyncExternalStore(subscribe, () => lookup);
 }
 
 /** Unicode for a Slack shortcode such as `+1` or `+1::skin-tone-3`, or undefined when unknown. */
@@ -400,20 +402,6 @@ function customEmojiUrl(name: string, depth = 0): string | undefined {
   return value.startsWith("alias:")
     ? customEmojiUrl(value.slice("alias:".length), depth + 1)
     : value;
-}
-
-function searchEmoji(query: string, limit: number): ReadonlyArray<readonly [string, string]> {
-  const needle = query.toLowerCase().replaceAll(":", "");
-  const seen = new Set<string>();
-  const results: Array<readonly [string, string]> = [];
-  const entries = [...Object.entries(EMOJI), ...(standard?.entries() ?? [])];
-  for (const [name, glyph] of entries) {
-    if (!name.includes(needle) || seen.has(glyph)) continue;
-    seen.add(glyph);
-    results.push([name, glyph]);
-    if (results.length === limit) break;
-  }
-  return results;
 }
 
 export interface PickerEmoji {
@@ -479,7 +467,7 @@ function loadCatalog() {
         if (modifiers.size === 1) toned.set([...modifiers][0]!, skin.unicode);
       }
       const tones = TONE_MODIFIERS.map((modifier) => toned.get(modifier));
-      const skins = tones.every((tone) => tone !== undefined) ? (tones as string[]) : null;
+      const skins = tones.every((tone) => tone !== undefined) ? tones : null;
       const list = byGroup.get(entry.group) ?? [];
       list.push({ name, glyph: emojiFor(name) ?? entry.unicode, skins, order: entry.order ?? 0 });
       byGroup.set(entry.group, list);
@@ -518,6 +506,7 @@ function pickerSnapshot(): EmojiPickerData {
   }
   return pickerData;
 }
+
 /** The picker's categories and custom emoji, loading both on first use. */
 export function useEmojiPickerData(): EmojiPickerData {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-time emoji downloads; no React state is set
@@ -525,15 +514,7 @@ export function useEmojiPickerData(): EmojiPickerData {
     loadSlackEmoji();
     loadCatalog();
   }, []);
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, pickerSnapshot);
-}
-
-/** Image URL of a workspace custom emoji, or undefined when it isn't one. */
-export function customEmojiImage(name: string): string | undefined {
-  return customEmojiUrl(name);
+  return useSyncExternalStore(subscribe, pickerSnapshot);
 }
 
 export const QUICK_REACTIONS = [

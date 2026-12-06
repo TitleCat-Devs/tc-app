@@ -50,7 +50,7 @@ import { cn } from "~/lib/utils";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import type { SlackConversation, SlackUser } from "./slackApi";
-import { conversationName, userDisplayName, userLabel } from "./slackLogic";
+import { conversationName, conversationTitle, userDisplayName, userLabel } from "./slackLogic";
 import { usePresence } from "./slackPresence";
 import { useSlackRoute, type SlackView } from "./slackRoute";
 import {
@@ -59,7 +59,6 @@ import {
   buildSidebarSections,
   canFile,
   groupDmSize,
-  isDm,
   sectionOf,
   statusUntilLabel,
   type SidebarSectionView,
@@ -195,9 +194,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const [unreadsOnly, setUnreadsOnly] = useState(readUnreadsOnly);
   const [showAllDms, setShowAllDms] = useState(false);
   const [menu, setMenu] = useState<
-    | (MenuTarget & { readonly kind: "conversation"; readonly id: string })
-    | (MenuTarget & { readonly kind: "section"; readonly id: string })
-    | null
+    (MenuTarget & { readonly kind: "conversation" | "section"; readonly id: string }) | null
   >(null);
   const [dialog, setDialog] = useState<SidebarDialog | null>(null);
   const [dragging, setDragging] = useState<DragData | null>(null);
@@ -529,7 +526,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
                     }
                   >
                     <EyeIcon />
-                    {isDm(conversation) ? name(conversation) : `#${name(conversation)}`}
+                    {conversationTitle(conversation, directory.users, me)}
                   </MenuItem>
                 ))}
               </MenuPopup>

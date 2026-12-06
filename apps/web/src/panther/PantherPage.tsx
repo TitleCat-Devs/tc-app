@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { isElectron } from "../env";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+import { RefreshIcon } from "../components/ui/refresh-icon";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
@@ -38,6 +39,14 @@ export function PantherPage({
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </SidebarInset>
+  );
+}
+
+export function RefreshButton({ onClick }: { readonly onClick: () => void }) {
+  return (
+    <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={onClick}>
+      <RefreshIcon size="md" />
+    </Button>
   );
 }
 

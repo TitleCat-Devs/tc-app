@@ -84,7 +84,6 @@ export function MailReader({
   actions,
   onBack,
   onReply,
-  onReplyWithText,
   onEditDraft,
   onDraftWithAgent,
   onCloseComposer,
@@ -99,9 +98,8 @@ export function MailReader({
   readonly hiddenDraftIds: ReadonlySet<string>;
   readonly actions: ThreadActions;
   readonly onBack: () => void;
-  readonly onReply: (mode: ReplyMode, message?: ParsedMessage) => void;
-  /** Opens a reply to the newest message with `text` above the quote, as an unsent draft. */
-  readonly onReplyWithText: (text: string) => void;
+  /** `text` goes above the quote of an unsent reply. */
+  readonly onReply: (mode: ReplyMode, message?: ParsedMessage, text?: string) => void;
   readonly onEditDraft: (message: ParsedMessage) => void;
   readonly onDraftWithAgent: () => void;
   readonly onCloseComposer: () => void;
@@ -233,7 +231,11 @@ export function MailReader({
           <div className="flex flex-col gap-2">
             <ItemBrief
               item={briefItem}
-              onUseReply={inlineComposer || replyTo === null ? undefined : onReplyWithText}
+              onUseReply={
+                inlineComposer || replyTo === null
+                  ? undefined
+                  : (text) => onReply("reply", undefined, text)
+              }
             />
             <ItemAsk item={briefItem} />
           </div>

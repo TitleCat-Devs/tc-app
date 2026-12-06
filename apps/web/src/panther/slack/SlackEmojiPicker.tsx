@@ -402,31 +402,26 @@ export function SlackEmojiPopover({
   trigger,
   children,
   onPick,
-  side = "top",
   align = "start",
-  open,
   onOpenChange,
 }: {
   readonly trigger: ReactElement;
   /** The trigger's content, such as its icon. */
   readonly children?: ReactNode;
   readonly onPick: (name: string) => void;
-  readonly side?: "top" | "bottom" | "left" | "right";
-  readonly align?: "start" | "center" | "end";
-  readonly open?: boolean;
+  readonly align?: "start" | "end";
   readonly onOpenChange?: (open: boolean) => void;
 }) {
-  const [ownOpen, setOwnOpen] = useState(false);
-  const isOpen = open ?? ownOpen;
+  const [open, setOpenState] = useState(false);
   const setOpen = (next: boolean) => {
-    setOwnOpen(next);
+    setOpenState(next);
     onOpenChange?.(next);
   };
   return (
-    <Popover open={isOpen} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={trigger}>{children}</PopoverTrigger>
-      <PopoverPopup padding="none" side={side} align={align}>
-        {isOpen ? (
+      <PopoverPopup padding="none" side="top" align={align}>
+        {open ? (
           <SlackEmojiPicker
             onPick={(name) => {
               setOpen(false);

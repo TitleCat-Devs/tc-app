@@ -28,20 +28,10 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "~/components/ui/dialog";
-import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import {
   Menu,
@@ -54,15 +44,14 @@ import {
   MenuShortcut,
   MenuTrigger,
 } from "~/components/ui/menu";
-import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle } from "~/components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn, isMacPlatform } from "~/lib/utils";
 
-import { customEmojiImage, emojiFor, useSlackEmoji } from "./emoji";
-import { MAX_UPLOAD_BYTES, scheduleMessage, uploadToSlack, type SlackMessage } from "./slackApi";
+import { useSlackEmoji } from "./emoji";
+import { MAX_UPLOAD_BYTES, scheduleMessage, uploadToSlack } from "./slackApi";
 import { setShowFormatting, useComposerPrefs } from "./slackComposerPrefs";
 import { useSlack } from "./slackContext";
 import { slackComposerExtensions } from "./slackEditorExtensions";
@@ -71,18 +60,18 @@ import {
   docToDraft,
   docToOutgoing,
   draftToDoc,
-  messageRichText,
+  mentionNode,
   mrkdwnToDoc,
-  richTextToDoc,
-  type MentionAttrs,
   type MentionResolver,
 } from "./slackRichTextCompose";
 import { readSlackSidebarPrefs, updateSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
-import { editMessage, listKey, sendMessage, type ListTarget } from "./slackStore";
+import { listKey, sendMessage, type ListTarget } from "./slackStore";
 import { useSlackUserGroups } from "./slackUserGroups";
 import { SlackAvatar } from "./SlackAvatar";
+import { LinkDialog, ScheduleDialog, SnippetDialog } from "./SlackComposerDialogs";
 import { SlackEmojiPopover } from "./SlackEmojiPicker";
 import { reportFailure } from "./SlackSidebarMenus";
+import { errorMessage } from "../errorMessage";
 
 // Unsent content per conversation and thread, kept while the page stays loaded: the editor
 // document, or seeded mrkdwn not yet opened. A readable copy is saved to the synced sidebar
@@ -117,9 +106,6 @@ export function discardComposerDraft(key: string) {
     updateSlackSidebar({ type: "setDraft", key, text: "", tokens: [], updatedAt: Date.now() });
   }
 }
-
-/** Slack caps scheduling at 120 days ahead. */
-const MAX_SCHEDULE_MS = 120 * 86_400_000;
 
 const atNine = (from: Date, days: number) =>
   new Date(from.getFullYear(), from.getMonth(), from.getDate() + days, 9);
@@ -159,6 +145,7 @@ interface Upload {
 }
 
 let uploadSequence = 0;
+// React Compiler can't compile `++` on a module variable inside a component.
 const nextUploadId = () => ++uploadSequence;
 
 interface Suggestion {
@@ -183,14 +170,17 @@ interface Candidate {
 
 const MAX_CANDIDATES = 8;
 
+// Atoms count as one placeholder character, so offsets line up with document positions.
+const textBeforeCaret = ({ $from }: Editor["state"]["selection"]) =>
+  $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
+
 /** The `@name`, `#channel` or `:emoji` being typed at the caret, outside code. */
 function suggestionAt(editor: Editor): Suggestion | null {
   const { selection } = editor.state;
   if (!selection.empty) return null;
   const { $from } = selection;
   if ($from.parent.type.spec.code || editor.isActive("code")) return null;
-  // Atoms count as one placeholder character, so offsets line up with document positions.
-  const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
+  const before = textBeforeCaret(selection);
   const match = autocompleteAt(before, before.length);
   if (match === null) return null;
   return {
@@ -245,27 +235,22 @@ function composerKey(event: KeyboardEvent): ComposerKey | null {
   }
 }
 
-const mentionNode = (attrs: MentionAttrs): JSONContent => ({ type: "slackMention", attrs });
-
 export function SlackComposer({
   target,
   placeholder,
   broadcastLabel,
   autoFocus = false,
-  edit,
 }: {
   readonly target: ListTarget;
   readonly placeholder: string;
   readonly autoFocus?: boolean;
   /** Shown for thread replies; defaults to "Also send to #channel" or "Also send as direct message". */
   readonly broadcastLabel?: string;
-  /** Edits this message of the user's instead of sending a new one. */
-  readonly edit?: { readonly message: SlackMessage; readonly onDone: () => void };
 }) {
   const { directory } = useSlack();
   const emoji = useSlackEmoji();
   const groups = useSlackUserGroups();
-  const prefs = useComposerPrefs();
+  const { showFormatting } = useComposerPrefs();
   const key = listKey(target);
   const saved = useSlackSidebar((state) => state.prefs.drafts[key]);
   const [uploads, setUploads] = useState<ReadonlyArray<Upload>>([]);
@@ -280,7 +265,7 @@ export function SlackComposer({
   const conversation = directory.conversationsById.get(target.channel);
   const isDirect = conversation?.is_im === true || conversation?.is_mpim === true;
   const threadBroadcastLabel =
-    target.threadTs === null || edit !== undefined
+    target.threadTs === null
       ? undefined
       : (broadcastLabel ??
         (isDirect
@@ -293,14 +278,10 @@ export function SlackComposer({
     user: (id) => userDisplayName(directory.users.get(id)),
     channel: (id) => directory.conversationsById.get(id)?.name,
     usergroup: (id) => groups.find((group) => group.id === id)?.handle,
-    emoji: (name) => ({ glyph: emojiFor(name) ?? null, url: customEmojiImage(name) ?? null }),
+    emoji: (name) => ({ glyph: emoji.glyph(name) ?? null, url: emoji.imageUrl(name) ?? null }),
   };
 
   const initialDoc = (): JSONContent | string => {
-    if (edit !== undefined) {
-      const rich = messageRichText(edit.message);
-      return rich ? richTextToDoc(rich, names) : mrkdwnToDoc(edit.message.text ?? "", names);
-    }
     const kept = drafts.get(key);
     if (kept !== undefined) return typeof kept === "string" ? mrkdwnToDoc(kept, names) : kept;
     return saved ? draftToDoc(saved, names) : "";
@@ -309,7 +290,6 @@ export function SlackComposer({
   const onDocChange = useStableCallback((doc: JSONContent) => {
     setDismissedAt(null);
     setHighlight(0);
-    if (edit !== undefined) return;
     drafts.set(key, doc);
     persistDraft(key, doc, isEmoji);
   });
@@ -318,7 +298,7 @@ export function SlackComposer({
   const [editorOptions] = useState<Partial<EditorOptions>>(() => ({
     extensions: slackComposerExtensions(),
     content: initialDoc(),
-    autofocus: autoFocus || edit !== undefined ? "end" : false,
+    autofocus: autoFocus ? "end" : false,
     shouldRerenderOnTransaction: false,
     editorProps: {
       attributes: {
@@ -455,14 +435,6 @@ export function SlackComposer({
   const send = () => {
     if (editor === null || !canSend) return;
     const outgoing = docToOutgoing(editor.getJSON(), { isEmoji });
-    if (edit !== undefined) {
-      if (outgoing.text === "") return;
-      edit.onDone();
-      editMessage(target.channel, edit.message.ts, outgoing.text, outgoing.blocks).catch(
-        (error: unknown) => reportFailure("Couldn't edit the message", error),
-      );
-      return;
-    }
     const ready = uploads.flatMap((upload) =>
       upload.fileId === null ? [] : [{ id: upload.fileId, title: upload.title }],
     );
@@ -527,10 +499,6 @@ export function SlackComposer({
         return true;
       }
     }
-    if (pressed === "escape" && edit !== undefined) {
-      edit.onDone();
-      return true;
-    }
     if (pressed === "enter") {
       send();
       return true;
@@ -544,8 +512,8 @@ export function SlackComposer({
       ]);
     }
     if (pressed === "link") setDialog("link");
-    if (edit === undefined && pressed === "snippet") setDialog("snippet");
-    if (edit === undefined && pressed === "upload") fileInputRef.current?.click();
+    if (pressed === "snippet") setDialog("snippet");
+    if (pressed === "upload") fileInputRef.current?.click();
     return pressed === "link" || pressed === "snippet" || pressed === "upload";
   };
 
@@ -577,14 +545,13 @@ export function SlackComposer({
         if (upload.controller.signal.aborted) return;
         patchUpload(upload.id, {
           status: "failed",
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage(error),
         });
       },
     );
   };
 
   const addFiles = (files: ReadonlyArray<File>, snippet?: string) => {
-    if (edit !== undefined) return;
     for (const file of files.filter((candidate) => candidate.size > MAX_UPLOAD_BYTES)) {
       toastManager.add({
         type: "error",
@@ -630,8 +597,7 @@ export function SlackComposer({
 
   const insertMentionTrigger = () => {
     if (editor === null) return;
-    const { $from } = editor.state.selection;
-    const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
+    const before = textBeforeCaret(editor.state.selection);
     editor
       .chain()
       .focus()
@@ -650,18 +616,14 @@ export function SlackComposer({
       .run();
   };
 
-  const showFormatting = prefs.showFormatting;
-
   return (
     <div
       className="relative rounded-xl border bg-card shadow-xs focus-within:border-ring"
       onDragOver={(event) => {
-        if (edit === undefined && event.dataTransfer.types.includes("Files")) {
-          event.preventDefault();
-        }
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
       onDropCapture={(event) => {
-        if (edit !== undefined || event.dataTransfer.files.length === 0) return;
+        if (event.dataTransfer.files.length === 0) return;
         event.preventDefault();
         event.stopPropagation();
         addFiles(Array.from(event.dataTransfer.files));
@@ -819,45 +781,41 @@ export function SlackComposer({
         </div>
       ) : null}
       <div className="flex items-center gap-0.5 px-2 pb-2">
-        {edit === undefined ? (
-          <>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              hidden
-              onChange={(event) => {
-                addFiles(Array.from(event.currentTarget.files ?? []));
-                event.currentTarget.value = "";
-              }}
-            />
-            <Menu open={plusOpen} onOpenChange={setPlusOpen}>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="icon-xs-pill"
-                    variant="ghost-muted"
-                    aria-label={plusOpen ? "Close attach menu" : "Attach"}
-                  />
-                }
-              >
-                {plusOpen ? <XIcon /> : <PlusIcon />}
-              </MenuTrigger>
-              <MenuPopup side="top" align="start">
-                <MenuItem onClick={() => setDialog("snippet")}>
-                  <FileTextIcon />
-                  Text snippet
-                  <MenuShortcut>{`${MOD}${SHIFT}Enter`}</MenuShortcut>
-                </MenuItem>
-                <MenuItem onClick={() => fileInputRef.current?.click()}>
-                  <UploadIcon />
-                  Upload from your computer
-                  <MenuShortcut>{`${MOD}O`}</MenuShortcut>
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          </>
-        ) : null}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            addFiles(Array.from(event.currentTarget.files ?? []));
+            event.currentTarget.value = "";
+          }}
+        />
+        <Menu open={plusOpen} onOpenChange={setPlusOpen}>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-xs-pill"
+                variant="ghost-muted"
+                aria-label={plusOpen ? "Close attach menu" : "Attach"}
+              />
+            }
+          >
+            {plusOpen ? <XIcon /> : <PlusIcon />}
+          </MenuTrigger>
+          <MenuPopup side="top" align="start">
+            <MenuItem onClick={() => setDialog("snippet")}>
+              <FileTextIcon />
+              Text snippet
+              <MenuShortcut>{`${MOD}${SHIFT}Enter`}</MenuShortcut>
+            </MenuItem>
+            <MenuItem onClick={() => fileInputRef.current?.click()}>
+              <UploadIcon />
+              Upload from your computer
+              <MenuShortcut>{`${MOD}O`}</MenuShortcut>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
         <BarTooltip label={showFormatting ? "Hide formatting" : "Show formatting"}>
           <Toggle
             size="xs"
@@ -886,51 +844,40 @@ export function SlackComposer({
           </Button>
         </BarTooltip>
         <span className="flex-1" />
-        {edit !== undefined ? (
-          <>
-            <Button size="xs" variant="outline" onClick={edit.onDone}>
-              Cancel
-            </Button>
-            <Button size="xs" disabled={!state.hasContent} onClick={send}>
-              Save
-            </Button>
-          </>
-        ) : (
-          <div className="flex items-center">
-            <Button size="icon-xs" aria-label="Send now" disabled={!canSend} onClick={send}>
-              <SendHorizontalIcon />
-            </Button>
-            <Menu onOpenChange={(menuOpen) => setScheduleNow(menuOpen ? new Date() : null)}>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label="Schedule for later"
-                    disabled={!state.hasContent || uploads.length > 0}
-                  />
-                }
-              >
-                <ChevronDownIcon />
-              </MenuTrigger>
-              <MenuPopup align="end" side="top">
-                <MenuGroup>
-                  <MenuGroupLabel>Schedule for later</MenuGroupLabel>
-                  {scheduleNow === null
-                    ? null
-                    : schedulePresets(scheduleNow).map((preset) => (
-                        <MenuItem key={preset.label} onClick={() => void schedule(preset.date)}>
-                          {preset.label}
-                          <MenuItemDetail>{scheduleLabel(preset.date)}</MenuItemDetail>
-                        </MenuItem>
-                      ))}
-                </MenuGroup>
-                <MenuSeparator />
-                <MenuItem onClick={() => setDialog("schedule")}>Custom time…</MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
-        )}
+        <div className="flex items-center">
+          <Button size="icon-xs" aria-label="Send now" disabled={!canSend} onClick={send}>
+            <SendHorizontalIcon />
+          </Button>
+          <Menu onOpenChange={(menuOpen) => setScheduleNow(menuOpen ? new Date() : null)}>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label="Schedule for later"
+                  disabled={!state.hasContent || uploads.length > 0}
+                />
+              }
+            >
+              <ChevronDownIcon />
+            </MenuTrigger>
+            <MenuPopup align="end" side="top">
+              <MenuGroup>
+                <MenuGroupLabel>Schedule for later</MenuGroupLabel>
+                {scheduleNow === null
+                  ? null
+                  : schedulePresets(scheduleNow).map((preset) => (
+                      <MenuItem key={preset.label} onClick={() => void schedule(preset.date)}>
+                        {preset.label}
+                        <MenuItemDetail>{scheduleLabel(preset.date)}</MenuItemDetail>
+                      </MenuItem>
+                    ))}
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuItem onClick={() => setDialog("schedule")}>Custom time…</MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
       </div>
       {dialog === "schedule" ? (
         <ScheduleDialog onSubmit={(date) => void schedule(date)} onClose={() => setDialog(null)} />
@@ -1101,262 +1048,5 @@ function UploadChip({
         <XIcon />
       </Button>
     </span>
-  );
-}
-
-function SnippetDialog({
-  onSubmit,
-  onClose,
-}: {
-  readonly onSubmit: (title: string, text: string) => void;
-  readonly onClose: () => void;
-}) {
-  const id = useId();
-  const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
-  return (
-    <Dialog open onOpenChange={(dialogOpen) => !dialogOpen && onClose()}>
-      <DialogPopup className="sm:max-w-lg">
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (text.trim() === "") return;
-            onSubmit(title, text);
-            onClose();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>Create a text snippet</DialogTitle>
-            <DialogDescription>It's shared as a file with your message.</DialogDescription>
-          </DialogHeader>
-          <DialogPanel>
-            <div className="flex flex-col gap-3">
-              <Field label="Title (optional)" id={`${id}-title`}>
-                <Input
-                  id={`${id}-title`}
-                  autoFocus
-                  value={title}
-                  onChange={(event) => setTitle(event.currentTarget.value)}
-                />
-              </Field>
-              <Field label="Content" id={`${id}-content`}>
-                <Textarea
-                  id={`${id}-content`}
-                  rows={10}
-                  spellCheck={false}
-                  value={text}
-                  onChange={(event) => setText(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                      event.preventDefault();
-                      event.currentTarget.form?.requestSubmit();
-                    }
-                  }}
-                />
-              </Field>
-            </div>
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={text.trim() === ""}>
-              Add snippet
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogPopup>
-    </Dialog>
-  );
-}
-
-function Field({
-  label,
-  id,
-  children,
-}: {
-  readonly label: string;
-  readonly id: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-    </div>
-  );
-}
-
-const withProtocol = (url: string) =>
-  /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url.replace(/^\/+/, "")}`;
-
-function LinkDialog({
-  editor,
-  onClose,
-}: {
-  readonly editor: Editor;
-  readonly onClose: () => void;
-}) {
-  const [initial] = useState(() => {
-    if (editor.isActive("link")) editor.chain().extendMarkRange("link").run();
-    const { from, to, empty } = editor.state.selection;
-    return {
-      href: (editor.getAttributes("link").href as string | undefined) ?? "",
-      text: empty ? "" : editor.state.doc.textBetween(from, to, " "),
-      empty,
-      linked: editor.isActive("link"),
-    };
-  });
-  const id = useId();
-  const [text, setText] = useState(initial.text);
-  const [url, setUrl] = useState(initial.href);
-  const valid = url.trim() !== "" && (!initial.empty || text.trim() !== "");
-  return (
-    <Dialog open onOpenChange={(dialogOpen) => !dialogOpen && onClose()}>
-      <DialogPopup className="sm:max-w-md">
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!valid) return;
-            const href = withProtocol(url.trim());
-            if (initial.empty) {
-              editor
-                .chain()
-                .focus()
-                .insertContent({
-                  type: "text",
-                  text: text.trim(),
-                  marks: [{ type: "link", attrs: { href } }],
-                })
-                .unsetMark("link")
-                .insertContent(" ")
-                .run();
-            } else {
-              editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
-            }
-            onClose();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{initial.linked ? "Edit link" : "Add link"}</DialogTitle>
-          </DialogHeader>
-          <DialogPanel>
-            <div className="flex flex-col gap-3">
-              {initial.empty ? (
-                <Field label="Text" id={`${id}-text`}>
-                  <Input
-                    id={`${id}-text`}
-                    autoFocus
-                    value={text}
-                    onChange={(event) => setText(event.currentTarget.value)}
-                  />
-                </Field>
-              ) : null}
-              <Field label="Link" id={`${id}-url`}>
-                <Input
-                  id={`${id}-url`}
-                  autoFocus={!initial.empty}
-                  type="url"
-                  nativeInput
-                  placeholder="https://"
-                  value={url}
-                  onChange={(event) => setUrl(event.currentTarget.value)}
-                />
-              </Field>
-            </div>
-          </DialogPanel>
-          <DialogFooter>
-            {initial.linked ? (
-              <Button
-                type="button"
-                variant="ghost-destructive"
-                onClick={() => {
-                  editor.chain().focus().extendMarkRange("link").unsetLink().run();
-                  onClose();
-                }}
-              >
-                Remove link
-              </Button>
-            ) : null}
-            <span className="flex-1" />
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!valid}>
-              Save
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogPopup>
-    </Dialog>
-  );
-}
-
-const localInputValue = (date: Date) => {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
-
-function ScheduleDialog({
-  onSubmit,
-  onClose,
-}: {
-  readonly onSubmit: (date: Date) => void;
-  readonly onClose: () => void;
-}) {
-  const [opened] = useState(() => new Date());
-  const [value, setValue] = useState(() => {
-    const start = new Date(opened);
-    start.setHours(start.getHours() + 1, 0, 0, 0);
-    return localInputValue(start);
-  });
-  const date = value === "" ? null : new Date(value);
-  const valid =
-    date !== null &&
-    !Number.isNaN(date.getTime()) &&
-    date.getTime() > opened.getTime() + 60_000 &&
-    date.getTime() < opened.getTime() + MAX_SCHEDULE_MS;
-  return (
-    <Dialog open onOpenChange={(dialogOpen) => !dialogOpen && onClose()}>
-      <DialogPopup className="sm:max-w-sm">
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!valid || date === null) return;
-            onSubmit(date);
-            onClose();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>Schedule message</DialogTitle>
-            <DialogDescription>
-              Slack sends it at this time, up to 120 days ahead.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogPanel>
-            <Input
-              autoFocus
-              type="datetime-local"
-              nativeInput
-              aria-label="Send at"
-              min={localInputValue(opened)}
-              value={value}
-              onChange={(event) => setValue(event.currentTarget.value)}
-            />
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!valid}>
-              Schedule
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogPopup>
-    </Dialog>
   );
 }

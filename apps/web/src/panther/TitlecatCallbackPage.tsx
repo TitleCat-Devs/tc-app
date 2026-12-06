@@ -6,6 +6,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { completeTitlecatSignIn } from "./titlecat/titlecatAdmin";
+import { errorMessage } from "./errorMessage";
 
 export function TitlecatCallbackPage() {
   const navigate = useNavigate();
@@ -17,7 +18,7 @@ export function TitlecatCallbackPage() {
   useEffect(() => {
     completeTitlecatSignIn(new URLSearchParams(search))
       .then((returnTo) => navigate({ href: returnTo, replace: true }))
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+      .catch((cause: unknown) => setError(errorMessage(cause)));
   }, [navigate, search]);
 
   return (

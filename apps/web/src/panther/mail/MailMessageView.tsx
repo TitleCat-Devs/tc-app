@@ -17,7 +17,7 @@ import { getAttachment } from "./gmailApi";
 import { prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 import { formatSize } from "./mailModel";
-import { errorMessage } from "./MailStates";
+
 import {
   base64UrlToBase64,
   base64UrlToBytes,
@@ -28,6 +28,7 @@ import {
   type ParsedMessage,
   splitQuotedText,
 } from "./mime";
+import { errorMessage } from "../errorMessage";
 
 const NO_INLINE_IMAGES: ReadonlyMap<string, string> = new Map();
 

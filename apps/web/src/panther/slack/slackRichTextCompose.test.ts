@@ -8,7 +8,6 @@ import {
   draftToDoc,
   mentionToken,
   mrkdwnToDoc,
-  richTextToDoc,
   type MentionResolver,
 } from "./slackRichTextCompose";
 
@@ -187,7 +186,7 @@ describe("drafts", () => {
   });
 });
 
-describe("loading messages for editing", () => {
+describe("loading mrkdwn into the composer", () => {
   it("reads mrkdwn into paragraphs, marks, mentions, quotes and code blocks", () => {
     expect(mrkdwnToDoc("*hi* <@U1> :tada:\n&gt; quoted\nafter\n```code```", names)).toEqual(
       doc(
@@ -200,60 +199,5 @@ describe("loading messages for editing", () => {
         { type: "codeBlock", content: [{ type: "text", text: "code" }] },
       ),
     );
-  });
-
-  it("rebuilds nested lists from Slack's indented rich text", () => {
-    const loaded = richTextToDoc(
-      {
-        type: "rich_text",
-        elements: [
-          {
-            type: "rich_text_list",
-            style: "bullet",
-            indent: 0,
-            elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "a" }] }],
-          },
-          {
-            type: "rich_text_list",
-            style: "ordered",
-            indent: 1,
-            elements: [
-              {
-                type: "rich_text_section",
-                elements: [{ type: "text", text: "b", style: { underline: true } }],
-              },
-            ],
-          },
-          {
-            type: "rich_text_list",
-            style: "bullet",
-            indent: 0,
-            elements: [
-              { type: "rich_text_section", elements: [{ type: "usergroup", usergroup_id: "S1" }] },
-            ],
-          },
-        ],
-      },
-      names,
-    );
-    expect(loaded).toEqual(
-      doc({
-        type: "bulletList",
-        content: [
-          {
-            type: "listItem",
-            content: [
-              p(text("a")),
-              {
-                type: "orderedList",
-                content: [{ type: "listItem", content: [p(text("b", "underline"))] }],
-              },
-            ],
-          },
-          { type: "listItem", content: [p(mention("usergroup", "S1", "oncall"))] },
-        ],
-      }),
-    );
-    expect(docToRichText(loaded).elements).toHaveLength(3);
   });
 });

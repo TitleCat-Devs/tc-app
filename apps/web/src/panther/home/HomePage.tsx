@@ -13,12 +13,11 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { RefreshIcon } from "../../components/ui/refresh-icon";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { KitProposalList } from "../crm/KitProposals";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useUnreadConversations } from "../slack/slackStore";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -83,11 +82,7 @@ export function HomePage() {
   return (
     <PantherPage
       title={view === undefined ? "Home" : GROUP_TITLES[view]}
-      actions={
-        <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={refresh}>
-          <RefreshIcon size="md" />
-        </Button>
-      }
+      actions={<RefreshButton onClick={refresh} />}
     >
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         {view === undefined ? (
@@ -115,8 +110,6 @@ export function HomePage() {
             ) : null}
 
             <KitSuggests />
-
-            <TeamLiveSlot />
 
             <HomeSection
               title="Needs your attention"
@@ -246,12 +239,4 @@ function YourSessions() {
       </div>
     </HomeSection>
   );
-}
-
-/**
- * Reserved for "Team, live now": teammates' running sessions linked to TitleCat work, watchable
- * read-only. Renders nothing until that feed exists.
- */
-function TeamLiveSlot() {
-  return null;
 }

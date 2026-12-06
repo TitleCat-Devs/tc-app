@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 
 import type { ComposerToken } from "./slackLogic";
-import { parseMrkdwn, type MrkdwnNode } from "./mrkdwn";
+import { EMOJI_SHORTCODES, escapeMrkdwn, parseMrkdwn, type MrkdwnNode } from "./mrkdwn";
 
 // The composer edits a Tiptap document. Sending turns it into a Slack `rich_text` block, which
 // keeps underline and lists, plus a mrkdwn `text` fallback for notifications and older clients.
@@ -93,9 +93,6 @@ export function mentionToken(attrs: MentionAttrs): string {
   }
 }
 
-const escapeMrkdwn = (text: string) =>
-  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
 const SKIN_TONE = /^(.+)::skin-tone-([2-6])$/;
 
 function emojiElement(name: string): RichTextInline {
@@ -104,8 +101,6 @@ function emojiElement(name: string): RichTextInline {
     ? { type: "emoji", name }
     : { type: "emoji", name: toned[1]!, skin_tone: Number(toned[2]) - 1 };
 }
-
-const TYPED_EMOJI = /:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/g;
 
 export interface SerializeOptions {
   /** Whether a typed `:name:` is an emoji Slack knows; matches become emoji elements. */
@@ -182,7 +177,7 @@ function inlineElements(
         continue;
       }
       let rest = 0;
-      for (const match of node.text.matchAll(TYPED_EMOJI)) {
+      for (const match of node.text.matchAll(EMOJI_SHORTCODES)) {
         if (!isEmoji(match[1]!)) continue;
         const before = node.text.slice(rest, match.index);
         pushInline(out, { type: "text", text: before, ...(style ? { style } : {}) });
@@ -474,143 +469,12 @@ function toParagraphs(inline: ReadonlyArray<JSONContent>): JSONContent[] {
 const withMarks = (node: JSONContent, marks: ReadonlyArray<{ type: string; attrs?: object }>) =>
   marks.length === 0 ? node : { ...node, marks: [...(node.marks ?? []), ...marks] };
 
-function mention(attrs: MentionAttrs): JSONContent {
+export function mentionNode(attrs: MentionAttrs): JSONContent {
   return { type: "slackMention", attrs: { ...attrs } };
 }
 
 function emojiNode(name: string, names: MentionResolver): JSONContent {
   return { type: "slackEmoji", attrs: { name, ...names.emoji(name) } };
-}
-
-function richInlineToNodes(
-  elements: ReadonlyArray<RichTextInline>,
-  names: MentionResolver,
-): JSONContent[] {
-  return elements.flatMap((element): JSONContent[] => {
-    switch (element.type) {
-      case "text":
-      case "link": {
-        const text = element.type === "link" ? (element.text ?? element.url) : element.text;
-        if (text === "") return [];
-        const marks = MARKS.filter((mark) => element.style?.[mark]).map((type) => ({ type }));
-        const linkMark =
-          element.type === "link" ? [{ type: "link", attrs: { href: element.url } }] : [];
-        return [withMarks({ type: "text", text }, [...marks, ...linkMark])];
-      }
-      case "user":
-        return [
-          mention({
-            kind: "user",
-            id: element.user_id,
-            label: names.user(element.user_id) ?? element.user_id,
-          }),
-        ];
-      case "channel":
-        return [
-          mention({
-            kind: "channel",
-            id: element.channel_id,
-            label: names.channel(element.channel_id) ?? element.channel_id,
-          }),
-        ];
-      case "usergroup":
-        return [
-          mention({
-            kind: "usergroup",
-            id: element.usergroup_id,
-            label: names.usergroup(element.usergroup_id) ?? element.usergroup_id,
-          }),
-        ];
-      case "broadcast":
-        return [mention({ kind: "broadcast", id: element.range, label: element.range })];
-      case "emoji":
-        return [
-          emojiNode(
-            element.skin_tone === undefined
-              ? element.name
-              : `${element.name}::skin-tone-${element.skin_tone + 1}`,
-            names,
-          ),
-        ];
-    }
-  });
-}
-
-function listToNodes(
-  lists: ReadonlyArray<Extract<RichTextElement, { type: "rich_text_list" }>>,
-  names: MentionResolver,
-): JSONContent[] {
-  // Slack flattens nesting into consecutive lists with an indent; rebuild the tree.
-  const roots: JSONContent[] = [];
-  const stack: Array<{ indent: number; list: JSONContent }> = [];
-  for (const list of lists) {
-    while (stack.length > 0 && stack.at(-1)!.indent >= list.indent) {
-      if (stack.at(-1)!.indent === list.indent && stack.at(-1)!.list.type === listType(list)) break;
-      stack.pop();
-    }
-    let target = stack.at(-1);
-    if (target === undefined || target.indent !== list.indent) {
-      const created: JSONContent = { type: listType(list), content: [] };
-      const parentItem = target?.list.content?.at(-1);
-      if (parentItem !== undefined) parentItem.content = [...(parentItem.content ?? []), created];
-      else roots.push(created);
-      target = { indent: list.indent, list: created };
-      stack.push(target);
-    }
-    for (const item of list.elements) {
-      target.list.content!.push({
-        type: "listItem",
-        content: toParagraphs(richInlineToNodes(item.elements, names)),
-      });
-    }
-  }
-  return roots;
-}
-
-const listType = (list: { readonly style: "bullet" | "ordered" }) =>
-  list.style === "ordered" ? "orderedList" : "bulletList";
-
-/** A composer document for a Slack `rich_text` block. */
-export function richTextToDoc(block: RichTextBlock, names: MentionResolver): JSONContent {
-  const content: JSONContent[] = [];
-  const elements = block.elements;
-  for (let index = 0; index < elements.length; index++) {
-    const element = elements[index]!;
-    switch (element.type) {
-      case "rich_text_section":
-        content.push(...toParagraphs(richInlineToNodes(element.elements, names)));
-        break;
-      case "rich_text_quote":
-        content.push({
-          type: "blockquote",
-          content: toParagraphs(richInlineToNodes(element.elements, names)),
-        });
-        break;
-      case "rich_text_preformatted": {
-        const text = element.elements
-          .map((inline) =>
-            inline.type === "text" ? inline.text : inline.type === "link" ? inline.url : "",
-          )
-          .join("");
-        content.push(
-          text === ""
-            ? { type: "codeBlock" }
-            : { type: "codeBlock", content: [{ type: "text", text }] },
-        );
-        break;
-      }
-      case "rich_text_list": {
-        const run = [element];
-        while (elements[index + 1]?.type === "rich_text_list") {
-          run.push(elements[++index] as typeof element);
-        }
-        content.push(...listToNodes(run, names));
-        break;
-      }
-    }
-  }
-  if (content.length === 0) content.push({ type: "paragraph" });
-  return { type: "doc", content };
 }
 
 type MarkSpec = { type: string; attrs?: object };
@@ -650,7 +514,7 @@ function mrkdwnInline(
         break;
       case "user":
         current.push(
-          mention({
+          mentionNode({
             kind: "user",
             id: node.id,
             label: names.user(node.id) ?? node.label ?? node.id,
@@ -659,7 +523,7 @@ function mrkdwnInline(
         break;
       case "channel":
         current.push(
-          mention({
+          mentionNode({
             kind: "channel",
             id: node.id,
             label: names.channel(node.id) ?? node.label ?? node.id,
@@ -668,7 +532,7 @@ function mrkdwnInline(
         break;
       case "usergroup":
         current.push(
-          mention({
+          mentionNode({
             kind: "usergroup",
             id: node.id,
             label: names.usergroup(node.id) ?? node.label?.replace(/^@/, "") ?? node.id,
@@ -676,7 +540,7 @@ function mrkdwnInline(
         );
         break;
       case "broadcast":
-        current.push(mention({ kind: "broadcast", id: node.name, label: node.name }));
+        current.push(mentionNode({ kind: "broadcast", id: node.name, label: node.name }));
         break;
       case "emoji":
         current.push(emojiNode(node.name, names));
@@ -743,11 +607,4 @@ export function draftToDoc(
   const sorted = [...draft.tokens].sort((a, b) => b.label.length - a.label.length);
   for (const { label, token } of sorted) text = text.split(label).join(token);
   return mrkdwnToDoc(text, names);
-}
-
-/** The message's first `rich_text` block, which Slack's own clients write for typed messages. */
-export function messageRichText(message: {
-  readonly blocks?: ReadonlyArray<{ readonly type: string }>;
-}): RichTextBlock | undefined {
-  return message.blocks?.find((block): block is RichTextBlock => block.type === "rich_text");
 }

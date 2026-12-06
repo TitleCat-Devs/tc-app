@@ -45,6 +45,7 @@ import {
   activeStatus,
   conversationName,
   localTime,
+  mpimHandles,
   userDisplayName,
   userLabel,
 } from "./slackLogic";
@@ -53,6 +54,7 @@ import type { SlackPanel } from "./slackRoute";
 import { useSlackState } from "./slackStore";
 import { SlackTabs } from "./SlackTabs";
 import { formatTime } from "./SlackMessageRow";
+import { errorMessage } from "../errorMessage";
 
 async function copy(text: string, what: string) {
   const copied = await navigator.clipboard.writeText(text).then(
@@ -156,13 +158,6 @@ function ContactRow({
   );
 }
 
-/** Group DMs list members by handle in their name (`mpdm-ana--bo-1`). */
-const mpimHandles = (conversation: SlackConversation) =>
-  (conversation.name ?? "")
-    .replace(/^mpdm-/, "")
-    .replace(/-\d+$/, "")
-    .split("--");
-
 function useOpenDirectMessage() {
   const { directory, openConversation } = useSlack();
   const [opening, setOpening] = useState(false);
@@ -185,7 +180,7 @@ function useOpenDirectMessage() {
         toastManager.add({
           type: "error",
           title: "Couldn't open the conversation",
-          description: error instanceof Error ? error.message : String(error),
+          description: errorMessage(error),
         });
       },
     );
@@ -213,7 +208,7 @@ function ProfilePanel({
   const dm = useOpenDirectMessage();
   const [now] = useState(() => new Date());
   const loaded = details.status === "ready" ? details.data : null;
-  const user: SlackUser | undefined = loaded?.user ?? known;
+  const user = loaded?.user ?? known;
 
   if (user === undefined) {
     return (
@@ -235,6 +230,7 @@ function ProfilePanel({
   }
 
   const profile = { ...user.profile, ...loaded?.profile };
+  const { email } = profile;
   const merged: SlackUser = { ...user, profile };
   const name = profile.real_name || user.real_name || userLabel(userId, directory.users);
   const displayName = userDisplayName(merged);
@@ -340,8 +336,8 @@ function ProfilePanel({
                 <CopyIcon />
                 Copy member ID
               </MenuItem>
-              {profile.email ? (
-                <MenuItem onClick={() => void copy(profile.email!, "Email")}>
+              {email ? (
+                <MenuItem onClick={() => void copy(email, "Email")}>
                   <CopyIcon />
                   Copy email address
                 </MenuItem>
@@ -358,14 +354,14 @@ function ProfilePanel({
           </Menu>
         </div>
       </div>
-      {profile.email || profile.phone ? (
+      {email || profile.phone ? (
         <Section title="Contact information">
-          {profile.email ? (
+          {email ? (
             <ContactRow
               icon={<MailIcon />}
               label="Email address"
-              value={profile.email}
-              href={`mailto:${profile.email}`}
+              value={email}
+              href={`mailto:${email}`}
             />
           ) : null}
           {profile.phone ? (
@@ -499,20 +495,6 @@ export function ConversationDetails({ channel }: { readonly channel: string }) {
         Open in Slack
       </Button>
     </div>
-  );
-}
-
-function DetailsPanel({
-  channel,
-  onClose,
-}: {
-  readonly channel: string;
-  readonly onClose: () => void;
-}) {
-  return (
-    <PanelFrame label="Details" title="Details" onClose={onClose}>
-      <ConversationDetails channel={channel} />
-    </PanelFrame>
   );
 }
 
@@ -690,7 +672,11 @@ export function SlackSidePanel({
     case "profile":
       return <ProfilePanel key={panel.user} userId={panel.user} onClose={onClose} />;
     case "details":
-      return <DetailsPanel key={panel.channel} channel={panel.channel} onClose={onClose} />;
+      return (
+        <PanelFrame key={panel.channel} label="Details" title="Details" onClose={onClose}>
+          <ConversationDetails channel={panel.channel} />
+        </PanelFrame>
+      );
     case "card":
       return (
         <CardPanel

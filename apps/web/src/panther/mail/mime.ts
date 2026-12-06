@@ -168,13 +168,13 @@ export interface MailAttachment {
   readonly inline: boolean;
 }
 
-export interface PendingBody {
+interface PendingBody {
   readonly mimeType: "text/plain" | "text/html";
   readonly attachmentId: string;
   readonly charset: string | undefined;
 }
 
-export interface MessageContent {
+interface MessageContent {
   readonly text: string | null;
   readonly html: string | null;
   readonly attachments: readonly MailAttachment[];

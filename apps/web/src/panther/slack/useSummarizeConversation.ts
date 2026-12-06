@@ -1,11 +1,12 @@
 import { toastManager } from "~/components/ui/toast";
 
 import { useAskThread } from "../ai/askThread";
-import { summaryBriefItem } from "./agentPrompt";
+import { promptConversationLabel, summaryBriefItem } from "./agentPrompt";
 import { getReadMark, markKey } from "./readState";
 import { fetchHistoryRange, type SlackConversation } from "./slackApi";
-import { compareTs, conversationName, messageAuthor, userDisplayName } from "./slackLogic";
+import { compareTs, messageAuthor, userDisplayName } from "./slackLogic";
 import type { SlackDirectory } from "./slackStore";
+import { errorMessage } from "../errorMessage";
 
 export type SummaryRange =
   | { readonly kind: "unreads" }
@@ -39,9 +40,7 @@ export function useSummarizeConversation() {
     range: SummaryRange,
   ): Promise<void> => {
     const me = directory.identity.user_id;
-    const name = conversationName(conversation, directory.users, me);
-    const label =
-      conversation.is_im || conversation.is_mpim ? `a direct message with ${name}` : `#${name}`;
+    const label = promptConversationLabel(conversation, directory.users, me);
     const lastRead = getReadMark(markKey(directory.identity.team_id, conversation.id));
     if (range.kind === "unreads" && lastRead === undefined) {
       toastManager.add({ type: "info", title: `Nothing unread in ${label}` });
@@ -60,7 +59,7 @@ export function useSummarizeConversation() {
       toastManager.add({
         type: "error",
         title: `Couldn't load ${label}`,
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error),
       });
       return null;
     });

@@ -43,6 +43,7 @@ import {
   unresolvedUserIds,
 } from "./slackLogic";
 import { syncSlackSidebar, updateSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
+import { errorMessage } from "../errorMessage";
 
 // One store for the Slack page, kept across navigation so returning to a conversation renders
 // its cached history at once while a refresh runs.
@@ -139,8 +140,6 @@ export function useSlackState<A>(select: (state: SlackState) => A): A {
     () => select(state),
   );
 }
-
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** 409 from the admin server means Slack isn't connected; Slack's own auth errors mean the grant lapsed. */
 const needsSlackConnection = (error: unknown) =>
@@ -385,11 +384,18 @@ export function markConversationRead(channel: string) {
   if (newest !== undefined) markRead(markKey(directory.identity.team_id, channel), newest);
 }
 
-/** Notes a scope Slack refused so the sidebar offers a reconnect instead of failing again. */
-function noteRefusedScope(error: unknown, scope: string) {
-  if (!isMissingScopeError(error) || state.refusedScopes.includes(scope)) return;
-  setState((current) => ({ ...current, refusedScopes: [...current.refusedScopes, scope] }));
+/** Records a scope Slack refuses for `request`, so the sidebar offers a reconnect instead. */
+function noteRefusedScope<A>(request: Promise<A>, scope: string): Promise<A> {
+  return request.catch((error: unknown) => {
+    if (isMissingScopeError(error) && !state.refusedScopes.includes(scope)) {
+      setState((current) => ({ ...current, refusedScopes: [...current.refusedScopes, scope] }));
+    }
+    throw error;
+  });
 }
+
+const writeScopeOf = (channel: string) =>
+  writeScope(readyDirectory()?.conversationsById.get(channel) ?? { id: channel });
 
 /** Forgets refused scopes after a reconnect, so the actions are offered again. */
 export function clearRefusedScopes() {
@@ -403,20 +409,11 @@ export async function markReadEverywhere(channel: string, inSlack: boolean) {
   const newest = newestTs(directory, channel);
   if (newest === undefined) return;
   markRead(markKey(directory.identity.team_id, channel), newest);
-  if (!inSlack) return;
-  const conversation = directory.conversationsById.get(channel) ?? { id: channel };
-  await markConversation(channel, newest).catch((error: unknown) => {
-    noteRefusedScope(error, writeScope(conversation));
-    throw error;
-  });
+  if (inSlack) await noteRefusedScope(markConversation(channel, newest), writeScopeOf(channel));
 }
 
 export async function leaveSlackConversation(channel: string) {
-  const conversation = readyDirectory()?.conversationsById.get(channel) ?? { id: channel };
-  await leaveConversation(channel).catch((error: unknown) => {
-    noteRefusedScope(error, writeScope(conversation));
-    throw error;
-  });
+  await noteRefusedScope(leaveConversation(channel), writeScopeOf(channel));
   updateDirectory((current) => ({
     ...current,
     conversations: current.conversations.filter((item) => item.id !== channel),
@@ -424,10 +421,7 @@ export async function leaveSlackConversation(channel: string) {
 }
 
 export async function joinSlackConversation(channel: string) {
-  const joined = await joinConversation(channel).catch((error: unknown) => {
-    noteRefusedScope(error, "channels:write");
-    throw error;
-  });
+  const joined = await noteRefusedScope(joinConversation(channel), "channels:write");
   updateDirectory((current) => ({
     ...current,
     conversations: current.conversations.some((item) => item.id === joined.id)
@@ -494,18 +488,14 @@ export function useUnreadConversations(): ReadonlySet<string> {
  */
 export async function closeSlackConversation(channel: string) {
   updateSlackSidebar({ type: "setHidden", conversation: channel, hidden: true });
-  const conversation = readyDirectory()?.conversationsById.get(channel) ?? { id: channel };
-  await closeConversation(channel).catch((error: unknown) => {
-    noteRefusedScope(error, writeScope(conversation));
-    throw error;
-  });
+  await noteRefusedScope(closeConversation(channel), writeScopeOf(channel));
 }
 
 export async function createSlackChannel(name: string, isPrivate: boolean) {
-  const created = await createConversation(name, isPrivate).catch((error: unknown) => {
-    noteRefusedScope(error, isPrivate ? "groups:write" : "channels:write");
-    throw error;
-  });
+  const created = await noteRefusedScope(
+    createConversation(name, isPrivate),
+    isPrivate ? "groups:write" : "channels:write",
+  );
   updateDirectory((current) => ({
     ...current,
     conversations: [...current.conversations.filter((item) => item.id !== created.id), created],
@@ -664,27 +654,23 @@ function patchMessage(ts: string, update: (message: SlackMessage) => SlackMessag
 async function deliver(target: ListTarget, pending: PendingMessage) {
   const key = listKey(target);
   try {
-    if (pending.uploads.length > 0) {
-      await shareUploads({
-        files: pending.uploads,
-        channel: target.channel,
-        ...(target.threadTs ? { threadTs: target.threadTs } : {}),
-        ...(pending.blocks && pending.text ? { blocks: pending.blocks } : {}),
-      });
-      updateList(key, (list) => ({
-        ...list,
-        pending: list.pending.filter((item) => item.id !== pending.id),
-      }));
-      await loadList(target);
-      return;
-    }
-    if (pending.file !== null) {
-      await uploadFile({
-        file: pending.file,
-        channel: target.channel,
-        ...(target.threadTs ? { threadTs: target.threadTs } : {}),
-        ...(pending.text ? { comment: pending.text } : {}),
-      });
+    if (pending.uploads.length > 0 || pending.file !== null) {
+      const thread = target.threadTs ? { threadTs: target.threadTs } : {};
+      if (pending.uploads.length > 0) {
+        await shareUploads({
+          files: pending.uploads,
+          channel: target.channel,
+          ...thread,
+          ...(pending.blocks && pending.text ? { blocks: pending.blocks } : {}),
+        });
+      } else if (pending.file !== null) {
+        await uploadFile({
+          file: pending.file,
+          channel: target.channel,
+          ...thread,
+          ...(pending.text ? { comment: pending.text } : {}),
+        });
+      }
       updateList(key, (list) => ({
         ...list,
         pending: list.pending.filter((item) => item.id !== pending.id),
@@ -799,17 +785,12 @@ export async function toggleReaction(channel: string, ts: string, name: string) 
   }
 }
 
-export async function editMessage(
-  channel: string,
-  ts: string,
-  text: string,
-  blocks?: ReadonlyArray<RichTextBlock>,
-) {
-  await updateMessage(channel, ts, text, blocks);
+export async function editMessage(channel: string, ts: string, text: string) {
+  await updateMessage(channel, ts, text);
   patchMessage(ts, (message) => ({
     ...message,
     text,
-    blocks: blocks ?? [],
+    blocks: [],
     edited: { user: message.user ?? "", ts: String(Date.now() / 1000) },
   }));
 }

@@ -24,7 +24,7 @@ import { endSeriesBefore } from "./recurrence";
 
 export type ChangeScope = "this" | "following" | "all";
 
-export interface SaveRequest {
+interface SaveRequest {
   /** The event being edited; absent for a new event. */
   readonly entry?: CalendarEntry;
   /** The series an occurrence belongs to, when `entry` is one. */
@@ -46,11 +46,6 @@ function sameInstant(a: GoogleEvent["start"] | undefined, b: GoogleEvent["start"
 export function loadSeries(entry: CalendarEntry) {
   const seriesId = entry.event.recurringEventId;
   return seriesId === undefined ? Promise.resolve(null) : getEvent(entry.calendarId, seriesId);
-}
-
-function withoutInstanceFields<A extends object>(patch: A) {
-  const { recurrence: _recurrence, ...rest } = patch as A & { recurrence?: unknown };
-  return rest;
 }
 
 function copiedConference(series: GoogleEvent) {
@@ -78,7 +73,7 @@ export async function saveDraft(store: CalendarStore, request: SaveRequest) {
       attendees: body.attendees,
     };
     return store.mutate(
-      { key: entryKey(next.calendarId, temporary), calendarId: next.calendarId },
+      entryKey(next.calendarId, temporary),
       { calendarId: next.calendarId, event: placeholder },
       async () => ({
         calendarId: next.calendarId,
@@ -95,10 +90,9 @@ export async function saveDraft(store: CalendarStore, request: SaveRequest) {
   const conference = conferenceChange(original, next, requestId);
 
   if (series === null || scope === "this") {
-    const patch =
-      series === null
-        ? draftPatch(original, next)
-        : withoutInstanceFields(draftPatch(original, next));
+    const changed = draftPatch(original, next);
+    const { recurrence: _recurrence, ...occurrenceChanges } = changed;
+    const patch = series === null ? changed : occurrenceChanges;
     const moving = next.calendarId !== entry.calendarId;
     const changes = { ...patch, ...conference };
     const optimistic = {
@@ -107,7 +101,7 @@ export async function saveDraft(store: CalendarStore, request: SaveRequest) {
       ...(conference === null ? {} : { conferenceData: entry.event.conferenceData }),
     } as GoogleEvent;
     return store.mutate(
-      entry,
+      entry.key,
       { calendarId: next.calendarId, event: optimistic },
       async () => {
         let event = entry.event;
@@ -180,7 +174,7 @@ export async function removeEvent(
   const seriesId = entry.event.recurringEventId;
   if (seriesId === undefined || scope === "this") {
     return store.mutate(
-      entry,
+      entry.key,
       null,
       async () => {
         await deleteEvent(entry.calendarId, entry.event.id, sendUpdates);
@@ -226,7 +220,7 @@ export async function respondToEvent(
     );
   }
   return store.mutate(
-    entry,
+    entry.key,
     { calendarId: entry.calendarId, event: { ...entry.event, attendees: updated } },
     async () => ({
       calendarId: entry.calendarId,

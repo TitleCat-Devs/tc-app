@@ -4,11 +4,21 @@ import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import type { BriefItem } from "../ai/briefStore";
 
 import { mrkdwnToPlainText, parseMrkdwn, type MentionNames } from "./mrkdwn";
-import type { SlackMessage } from "./slackApi";
-import { messageBodies, tsToDate, type MessageAuthor } from "./slackLogic";
+import type { SlackConversation, SlackMessage, SlackUser } from "./slackApi";
+import { conversationName, messageBodies, tsToDate, type MessageAuthor } from "./slackLogic";
 
 const MAX_CONTEXT_MESSAGES = 15;
 const MAX_EARLIER_MESSAGES = 10;
+
+/** How prompts name a conversation: "#general", or "a direct message with Ana". */
+export function promptConversationLabel(
+  conversation: SlackConversation,
+  users: ReadonlyMap<string, SlackUser>,
+  myUserId: string,
+) {
+  const name = conversationName(conversation, users, myUserId);
+  return conversation.is_im || conversation.is_mpim ? `a direct message with ${name}` : `#${name}`;
+}
 
 function messageLine(
   message: SlackMessage,

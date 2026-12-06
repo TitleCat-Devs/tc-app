@@ -1,5 +1,6 @@
 import { reloadSharedTitlecatQueries, useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
+  getCompany,
   getTeamOptions,
   listIssues,
   listIssueViews,
@@ -36,6 +37,16 @@ export function reloadCrmLists() {
 export async function fetchViewIssues(view: CrmIssueView, signal: AbortSignal) {
   const viewer = view.state.tab === "mine" ? (await listTasks({ limit: 1 }, signal)).viewer : null;
   return listIssues({ ...viewFilters(view.state, viewer), limit: 100 }, signal);
+}
+
+const MAX_LINKED_COMPANIES = 3;
+
+export function fetchLinkedCompanies(companyIds: ReadonlyArray<string>, signal: AbortSignal) {
+  return Promise.all(
+    companyIds
+      .slice(0, MAX_LINKED_COMPANIES)
+      .map((companyId) => getCompany(companyId, signal).then((response) => response.company)),
+  );
 }
 
 // Team options rarely change; one load per team per session is enough for the editors.

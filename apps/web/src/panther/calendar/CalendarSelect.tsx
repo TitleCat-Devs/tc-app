@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 
-export interface SelectOption<V extends string> {
+interface SelectOption<V extends string> {
   readonly value: V;
   readonly label: ReactNode;
 }
@@ -20,25 +20,23 @@ export function CalendarSelect<V extends string>({
   onChange,
   label,
   className,
-  size = "sm",
 }: {
   readonly value: V;
   readonly options: readonly SelectOption<V>[];
   readonly onChange: (value: V) => void;
   readonly label: string;
   readonly className?: string;
-  readonly size?: "sm" | "xs" | "default";
 }) {
   return (
     <Select
       modal={false}
       value={value}
-      items={options.map((option) => ({ value: option.value, label: option.label }))}
+      items={options}
       onValueChange={(next) => {
         if (next !== null) onChange(next as V);
       }}
     >
-      <SelectTrigger size={size} className={className} aria-label={label}>
+      <SelectTrigger size="sm" className={className} aria-label={label}>
         <SelectValue />
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>

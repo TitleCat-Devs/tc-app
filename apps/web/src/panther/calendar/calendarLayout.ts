@@ -1,24 +1,26 @@
 import type { CalendarEntry, DaySegment } from "./calendarEvents";
 import { type CivilDate, daysBetween } from "./calendarTime";
 
-export interface PlacedSegment extends DaySegment {
+interface PlacedSegment extends DaySegment {
   /** Fraction of the column width before the event. */
   readonly left: number;
   /** Fraction of the column width the event covers. */
   readonly width: number;
 }
 
+const MIN_LAYOUT_MINUTES = 20;
+
 /**
  * Lays out one day's timed events Google-style: events that overlap (directly or through a chain)
  * share the width in columns, and each event widens into free columns to its right. Short events
- * occupy at least `minDuration` minutes so their labels do not collide.
+ * occupy at least `MIN_LAYOUT_MINUTES` so their labels do not collide.
  */
-export function layoutDay(segments: readonly DaySegment[], minDuration = 20): PlacedSegment[] {
+export function layoutDay(segments: readonly DaySegment[]): PlacedSegment[] {
   const sorted = segments
     .map((segment) => ({
       segment,
       top: segment.startMinute,
-      bottom: Math.max(segment.endMinute, segment.startMinute + minDuration),
+      bottom: Math.max(segment.endMinute, segment.startMinute + MIN_LAYOUT_MINUTES),
     }))
     .toSorted(
       (a, b) =>

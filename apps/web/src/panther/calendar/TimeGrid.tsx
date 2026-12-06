@@ -3,7 +3,7 @@ import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useSta
 import { cn } from "~/lib/utils";
 
 import { EventChip, eventTitle } from "./EventChip";
-import { AllDayRow } from "./DayLanes";
+import { AllDayRow, DRAG_THRESHOLD_PX } from "./DayLanes";
 import { type CalendarEntry, daySegments } from "./calendarEvents";
 import { initialScrollMinute, layoutDay } from "./calendarLayout";
 import {
@@ -23,7 +23,6 @@ import {
 } from "./calendarTime";
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
-const DRAG_THRESHOLD_PX = 4;
 const SNAP = 15;
 
 export interface TimeRange {
@@ -162,7 +161,6 @@ export function TimeGrid({
     if (eventsLoaded) scrolledFor.current = rangeKey;
   }, [rangeKey, eventsLoaded, firstStart]);
 
-  const dayIndex = (day: CivilDate) => days.indexOf(day);
   const epochAt = (day: number, minute: number) =>
     zonedTimeToEpoch(days[day] ?? days[0]!, minute, timeZone);
 
@@ -266,8 +264,6 @@ export function TimeGrid({
     }
   };
 
-  const handlePointerCancel = () => setDrag(null);
-
   const preview = (entry: CalendarEntry): CalendarEntry =>
     drag !== null && drag.kind !== "create" && drag.moved && drag.entry.key === entry.key
       ? {
@@ -282,7 +278,7 @@ export function TimeGrid({
   const timed = shown.filter((entry) => !entry.spansDays);
   const allDay = shown.filter((entry) => entry.spansDays);
   const nowMinute = minutesIntoDay(now, timeZone);
-  const todayIndex = dayIndex(today);
+  const todayIndex = days.indexOf(today);
 
   const createPreview = (() => {
     if (drag?.kind !== "create" || !drag.moved) return null;
@@ -351,7 +347,7 @@ export function TimeGrid({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
+          onPointerCancel={() => setDrag(null)}
         >
           <div className="pointer-events-none absolute inset-0 flex flex-col">
             {HOURS.map((hour) => (

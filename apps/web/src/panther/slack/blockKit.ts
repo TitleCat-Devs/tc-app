@@ -1,5 +1,5 @@
 import { emojiFor } from "./emoji";
-import type { MrkdwnNode } from "./mrkdwn";
+import { EMOJI_SHORTCODES, escapeMrkdwn, isSafeUrl, type MrkdwnNode } from "./mrkdwn";
 
 // Block Kit as Slack sends it, typed loosely: apps send block shapes newer than this file, and
 // anything unrecognized is skipped rather than trusted.
@@ -69,9 +69,6 @@ export interface SlackBlock {
   readonly column_settings?: ReadonlyArray<SlackTableColumn | null>;
 }
 
-/** Legacy attachments carry the same blocks as messages. */
-export type SlackAttachmentBlock = SlackBlock;
-
 /** An app's link to its own object (Slack's work objects), shown as an icon chip. */
 export interface EntityNode {
   readonly type: "entity";
@@ -120,13 +117,11 @@ export type RichBlock =
 export const textOf = (text: SlackTextObject | string | undefined) =>
   typeof text === "string" ? text : (text?.text ?? "");
 
-const EMOJI_CODE = /:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/g;
-
 /** Plain text with `:shortcode:` emoji, the only markup Slack applies to plain_text. */
 export function plainTextNodes(text: string): MrkdwnNode[] {
   const nodes: MrkdwnNode[] = [];
   let last = 0;
-  for (const match of text.matchAll(EMOJI_CODE)) {
+  for (const match of text.matchAll(EMOJI_SHORTCODES)) {
     if (match.index > last) nodes.push({ type: "text", text: text.slice(last, match.index) });
     nodes.push({ type: "emoji", name: match[1]!, glyph: emojiFor(match[1]!) ?? null });
     last = match.index + match[0].length;
@@ -186,7 +181,7 @@ function richInline(element: SlackElement): InlineNode | null {
       if (element.url === undefined) return null;
       const label = textOf(element.text) || null;
       return styled(
-        /^(?:https?:|mailto:)/i.test(element.url)
+        isSafeUrl(element.url)
           ? { type: "link", url: element.url, label }
           : { type: "text", text: label ?? element.url },
         style,
@@ -352,9 +347,6 @@ const RENDERED_BLOCKS = new Set([
 export function hasRenderableBlocks(blocks: ReadonlyArray<SlackBlock> | undefined): boolean {
   return (blocks ?? []).some((block) => RENDERED_BLOCKS.has(block.type));
 }
-
-const escapeMrkdwn = (text: string) =>
-  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function inlineToMrkdwn(element: SlackElement): string {
   const style = richStyle(element);

@@ -1,6 +1,6 @@
 import DOMPurify, { type Config, type DOMPurify as Purifier } from "dompurify";
 
-export interface MailHtmlOptions {
+interface MailHtmlOptions {
   readonly showRemoteImages: boolean;
   /** `cid:` references resolved to data URLs. */
   readonly inlineImages: ReadonlyMap<string, string>;

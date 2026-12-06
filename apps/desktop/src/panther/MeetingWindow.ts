@@ -4,9 +4,9 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
-import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import { PANTHER_OPEN_MEETING_CHANNEL } from "./channels.ts";
 import { installGranolaCompanion } from "./GranolaCompanion.ts";
 
 const MEET_HOST = "meet.google.com";
@@ -152,7 +152,7 @@ export const openMeetingWindow = Effect.fn("panther.openMeetingWindow")(function
 });
 
 export const openMeeting = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.PANTHER_OPEN_MEETING_CHANNEL,
+  channel: PANTHER_OPEN_MEETING_CHANNEL,
   payload: Schema.String,
   result: Schema.NullOr(Schema.String),
   handler: openMeetingWindow,

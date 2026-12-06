@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { MailPage } from "../panther/mail/MailPage";
 
-export interface MailSearch {
+interface MailSearch {
   readonly label?: string | undefined;
   readonly q?: string | undefined;
   readonly thread?: string | undefined;

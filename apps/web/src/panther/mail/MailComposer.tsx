@@ -1,5 +1,5 @@
 import { PaperclipIcon, SendIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -17,7 +17,7 @@ import {
 } from "./gmailApi";
 import { formatSize } from "./mailModel";
 import { base64UrlToBytes, formatAddress, parseAddressList } from "./mime";
-import { errorMessage } from "./MailStates";
+import { errorMessage } from "../errorMessage";
 
 export interface ComposeAttachment {
   readonly key: string;
@@ -39,7 +39,6 @@ export interface ComposeRequest {
   readonly placement: "inline" | "standalone";
   readonly seed: ComposeSeed;
   readonly attachments: readonly ComposeAttachment[];
-  readonly draftId?: string;
   /** The saved draft's message, whose draft ID is looked up on first save. */
   readonly draftMessageId?: string;
 }
@@ -77,10 +76,10 @@ export function MailComposer({
   const [text, setText] = useState(request.seed.text);
   const [attachments, setAttachments] = useState(request.attachments);
   const [status, setStatus] = useState<"idle" | "dirty" | "saving" | "saved" | "sending">(
-    request.draftId || request.draftMessageId ? "saved" : "idle",
+    request.draftMessageId ? "saved" : "idle",
   );
   const [error, setError] = useState<string | null>(null);
-  const draftId = useRef(request.draftId);
+  const draftId = useRef<string | undefined>(undefined);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const autosaveTimer = useRef<number | undefined>(undefined);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -155,7 +154,6 @@ export function MailComposer({
       setStatus("dirty");
       setError(errorMessage(cause));
     });
-    return run;
   };
 
   const markDirty = () => {
@@ -261,19 +259,15 @@ export function MailComposer({
           <XIcon />
         </Button>
       </header>
-      <ComposerField label="To">
-        <div className="min-w-0 flex-1">
-          <Input
-            unstyled
-            value={to}
-            autoFocus={request.seed.to.length === 0}
-            aria-label="To"
-            onChange={(event) => {
-              setTo(event.target.value);
-              markDirty();
-            }}
-          />
-        </div>
+      <ComposerField
+        label="To"
+        value={to}
+        autoFocus={request.seed.to.length === 0}
+        onChange={(value) => {
+          setTo(value);
+          markDirty();
+        }}
+      >
         {showCopies ? null : (
           <Button size="xs" variant="ghost-muted" onClick={() => setShowCopies(true)}>
             Cc Bcc
@@ -282,47 +276,32 @@ export function MailComposer({
       </ComposerField>
       {showCopies ? (
         <>
-          <ComposerField label="Cc">
-            <div className="min-w-0 flex-1">
-              <Input
-                unstyled
-                value={cc}
-                aria-label="Cc"
-                onChange={(event) => {
-                  setCc(event.target.value);
-                  markDirty();
-                }}
-              />
-            </div>
-          </ComposerField>
-          <ComposerField label="Bcc">
-            <div className="min-w-0 flex-1">
-              <Input
-                unstyled
-                value={bcc}
-                aria-label="Bcc"
-                onChange={(event) => {
-                  setBcc(event.target.value);
-                  markDirty();
-                }}
-              />
-            </div>
-          </ComposerField>
-        </>
-      ) : null}
-      <ComposerField label="Subject">
-        <div className="min-w-0 flex-1">
-          <Input
-            unstyled
-            value={subject}
-            aria-label="Subject"
-            onChange={(event) => {
-              setSubject(event.target.value);
+          <ComposerField
+            label="Cc"
+            value={cc}
+            onChange={(value) => {
+              setCc(value);
               markDirty();
             }}
           />
-        </div>
-      </ComposerField>
+          <ComposerField
+            label="Bcc"
+            value={bcc}
+            onChange={(value) => {
+              setBcc(value);
+              markDirty();
+            }}
+          />
+        </>
+      ) : null}
+      <ComposerField
+        label="Subject"
+        value={subject}
+        onChange={(value) => {
+          setSubject(value);
+          markDirty();
+        }}
+      />
       <div
         className={cn("flex min-h-0 flex-col p-2", request.placement === "standalone" && "flex-1")}
       >
@@ -413,14 +392,29 @@ export function MailComposer({
 
 function ComposerField({
   label,
+  value,
+  autoFocus,
+  onChange,
   children,
 }: {
   readonly label: string;
-  readonly children: React.ReactNode;
+  readonly value: string;
+  readonly autoFocus?: boolean;
+  readonly onChange: (value: string) => void;
+  readonly children?: ReactNode;
 }) {
   return (
     <div className="flex items-center gap-1 border-b ps-3 pe-2 text-sm">
       <span className="w-14 shrink-0 text-muted-foreground">{label}</span>
+      <div className="min-w-0 flex-1">
+        <Input
+          unstyled
+          value={value}
+          autoFocus={autoFocus}
+          aria-label={label}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </div>
       {children}
     </div>
   );

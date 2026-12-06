@@ -145,7 +145,7 @@ export function SlackFileViewer({
 }: {
   readonly files: ReadonlyArray<SlackFile>;
   readonly index: number;
-  readonly channel: string | undefined;
+  readonly channel: string;
   readonly onIndexChange: (index: number) => void;
   readonly onClose: () => void;
   /** Runs a menu action after the viewer closes, since its dialogs sit below the viewer. */
@@ -162,7 +162,7 @@ export function SlackFileViewer({
   const name = file.title ?? file.name ?? "Image";
   const sharer = file.user === undefined ? undefined : directory.users.get(file.user);
   const sharerName = file.user === undefined ? "Someone" : userLabel(file.user, directory.users);
-  const conversation = channel === undefined ? undefined : directory.conversationsById.get(channel);
+  const conversation = directory.conversationsById.get(channel);
   const where =
     conversation === undefined
       ? null

@@ -10,6 +10,25 @@ export const FORK_EXECUTABLE_NAME = "panther";
 export const FORK_LINUX_DESKTOP_ENTRY = "com.titlecat.Panther";
 
 /**
+ * Replaces T3 Code's product name in every string of a plain value, such as the packaging config's
+ * macOS permission prompts. Identifiers (app IDs, schemes, executable names) are set explicitly.
+ */
+export function rebrandDisplayStrings<Value>(value: Value): Value {
+  if (typeof value === "string") return value.replaceAll("T3 Code", FORK_APP_NAME) as Value;
+  if (Array.isArray(value)) return value.map(rebrandDisplayStrings) as Value;
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, rebrandDisplayStrings(entry)]),
+    ) as Value;
+  }
+  return value;
+}
+
+/**
  * TitleCat's admin server, which Panther signs in to and calls for TitleCat, Google and Slack data.
  * Its CORS checks need the renderer's real `Origin`, so Desktop keeps that header for this host.
  */

@@ -1,6 +1,6 @@
 import type { RichBlock, TableAlign } from "./blockKit";
 import { emojiFor } from "./emoji";
-import { angleToken, type MrkdwnNode } from "./mrkdwn";
+import { EMOJI, angleToken, isSafeUrl, isSpace, isWordChar, type MrkdwnNode } from "./mrkdwn";
 
 // Standard Markdown (CommonMark plus GitHub tables and strikethrough) for Slack's `markdown`
 // block, which apps and agents use for long formatted replies. Like mrkdwn, it parses into nodes
@@ -210,9 +210,6 @@ const LINK = /^\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/;
 const AUTOLINK = /^<((?:https?|mailto):[^>\s]+)>/i;
 const SLACK_TOKEN = /^<([@#!][^<>\n]+)>/;
 const BARE_URL = /^https?:\/\/[^\s<]+/i;
-const EMOJI = /^:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/;
-const SAFE_URL = /^(?:https?:|mailto:)/i;
-const WORD = /[\p{L}\p{N}]/u;
 
 const DELIMITERS = [
   ["**", "bold"],
@@ -223,13 +220,10 @@ const DELIMITERS = [
   ["~", "strike"],
 ] as const;
 
-const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
-const isWord = (char: string | undefined) => char !== undefined && WORD.test(char);
-
 function closingDelimiter(source: string, open: number, delimiter: string): number {
   const after = open + delimiter.length;
   if (isSpace(source[after])) return -1;
-  if (delimiter[0] === "_" && isWord(source[open - 1])) return -1;
+  if (delimiter[0] === "_" && isWordChar(source[open - 1])) return -1;
   const single = delimiter.length === 1;
   for (let index = after + 1; index < source.length; index++) {
     if (source[index] === "`") {
@@ -244,7 +238,7 @@ function closingDelimiter(source: string, open: number, delimiter: string): numb
       while (source[index + 1] === delimiter) index++;
       continue;
     }
-    if (delimiter[0] === "_" && isWord(source[index + delimiter.length])) continue;
+    if (delimiter[0] === "_" && isWordChar(source[index + delimiter.length])) continue;
     return index;
   }
   return -1;
@@ -292,7 +286,7 @@ export function parseMarkdownInline(source: string): MrkdwnNode[] {
       continue;
     }
     const link = char === "[" ? LINK.exec(rest) : char === "!" ? LINK.exec(rest.slice(1)) : null;
-    if (link !== null && SAFE_URL.test(link[2]!)) {
+    if (link !== null && isSafeUrl(link[2]!)) {
       const label = plainLabel(parseMarkdownInline(link[1]!));
       push({ type: "link", url: link[2]!, label: label || null });
       index += link[0].length - (char === "!" ? 0 : 1);
@@ -312,7 +306,7 @@ export function parseMarkdownInline(source: string): MrkdwnNode[] {
         continue;
       }
     }
-    if ((char === "h" || char === "H") && !isWord(source[index - 1])) {
+    if ((char === "h" || char === "H") && !isWordChar(source[index - 1])) {
       const url = BARE_URL.exec(rest);
       if (url !== null) {
         const trimmed = url[0].replace(/[.,;:!?'")\]]+$/, "");

@@ -7,7 +7,6 @@ import {
   type LucideIcon,
   UsersIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
 
 import {
   SidebarGroup,
@@ -16,22 +15,8 @@ import {
   SidebarMenuItem,
   useSidebarMobile,
 } from "../../components/ui/sidebar";
+import { SectionNavCount, SectionNavLabel } from "../PantherNavParts";
 import { MY_ISSUES, useCrmMyIssues, useCrmProjects, useCrmViews } from "./crmData";
-
-function GroupLabel({ children }: { readonly children: ReactNode }) {
-  return (
-    <h3 className="px-(--sidebar-row-content-inset) pt-1 pb-1.5 font-medium text-sidebar-muted-foreground text-xs">
-      {children}
-    </h3>
-  );
-}
-
-function Count({ value }: { readonly value: number | undefined }) {
-  if (!value) return null;
-  return (
-    <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">{value}</span>
-  );
-}
 
 type CrmListPath = "/crm/projects" | "/crm/companies" | "/crm/people";
 
@@ -68,7 +53,7 @@ export function CrmSectionNav() {
         >
           <Icon />
           <span className="min-w-0 flex-1 truncate">{label}</span>
-          <Count value={count} />
+          <SectionNavCount value={count} />
         </SidebarMenuButton>
       </SidebarMenuItem>
     );
@@ -77,7 +62,7 @@ export function CrmSectionNav() {
   return (
     <>
       <SidebarGroup>
-        <GroupLabel>Issues</GroupLabel>
+        <SectionNavLabel>Issues</SectionNavLabel>
         <SidebarMenu aria-label="Issue views">
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -87,7 +72,9 @@ export function CrmSectionNav() {
             >
               <CircleUserIcon />
               <span className="min-w-0 flex-1 truncate">My issues</span>
-              <Count value={myIssues.status === "ready" ? myIssues.data.counts.open : undefined} />
+              <SectionNavCount
+                value={myIssues.status === "ready" ? myIssues.data.counts.open : undefined}
+              />
             </SidebarMenuButton>
           </SidebarMenuItem>
           {views.status === "ready"
@@ -107,7 +94,7 @@ export function CrmSectionNav() {
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup>
-        <GroupLabel>Records</GroupLabel>
+        <SectionNavLabel>Records</SectionNavLabel>
         <SidebarMenu aria-label="CRM records">
           {listRow(
             "/crm/projects",

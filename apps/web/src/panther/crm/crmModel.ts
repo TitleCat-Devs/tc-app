@@ -20,7 +20,7 @@ const STATE_TYPE_ORDER: ReadonlyArray<CrmStateType> = [
   "canceled",
   "duplicate",
 ];
-const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
+export const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 
 export function sortStates<S extends CrmTeamOptions["states"][number]>(states: ReadonlyArray<S>) {
   const rank = (type: CrmStateType) => {
@@ -56,6 +56,17 @@ export function reopenState(options: CrmTeamOptions | null) {
     if (state) return state;
   }
   return null;
+}
+
+/**
+ * `/crm/companies` and `/crm/people` search. The router JSON-parses values, so an all-digit query
+ * arrives as a number.
+ */
+export function parseCrmListSearch(raw: Record<string, unknown>): {
+  readonly q?: string | undefined;
+} {
+  const q = typeof raw.q === "string" || typeof raw.q === "number" ? String(raw.q).trim() : "";
+  return { q: q.length > 0 && q.length <= 160 ? q : undefined };
 }
 
 /** The local calendar day `offsetDays` after `now`, as `YYYY-MM-DD`. */

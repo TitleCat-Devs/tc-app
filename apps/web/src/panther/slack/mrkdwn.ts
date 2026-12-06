@@ -19,10 +19,11 @@ const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", 
 const decodeEntities = (text: string) =>
   text.replace(/&(?:amp|lt|gt);/g, (entity) => ENTITIES[entity] ?? entity);
 
-const SAFE_URL = /^(?:https?:|mailto:)/i;
-
 /** Only web and mail links become anchors; anything else stays text. */
-const isSafeUrl = (url: string) => SAFE_URL.test(url);
+export const isSafeUrl = (url: string) => /^(?:https?:|mailto:)/i.test(url);
+
+export const escapeMrkdwn = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** A `<...>` token: a link, mention, channel, group, broadcast or date. */
 export function angleToken(body: string): MrkdwnNode {
@@ -52,12 +53,15 @@ const FORMAT: Readonly<Record<string, "bold" | "italic" | "strike">> = {
 };
 
 const WORD = /[\p{L}\p{N}]/u;
-const isWordChar = (char: string | undefined) => char !== undefined && WORD.test(char);
-const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
+export const isWordChar = (char: string | undefined) => char !== undefined && WORD.test(char);
+export const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
 
 const ANGLE = /^<([^<>\n]+)>/;
 const INLINE_CODE = /^`([^`\n]+)`/;
-const EMOJI = /^:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/;
+/** A `:shortcode:` at the start of the input. */
+export const EMOJI = /^:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/;
+/** Every `:shortcode:` in a text, for `matchAll`. */
+export const EMOJI_SHORTCODES = /:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/g;
 
 /** End index of an atomic token (angle link or inline code) starting at `index`, if any. */
 function atomicEnd(source: string, index: number) {

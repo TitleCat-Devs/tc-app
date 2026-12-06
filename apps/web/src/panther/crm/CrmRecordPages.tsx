@@ -3,13 +3,10 @@ import { Building2Icon, PaperclipIcon } from "lucide-react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { RefreshIcon } from "../../components/ui/refresh-icon";
 import { HomeSection } from "../home/HomeSection";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
-  getCompany,
   getCompanyTimeline,
   getPerson,
   getProject,
@@ -20,12 +17,14 @@ import {
   type CrmActivity,
   type CrmAddress,
 } from "./crmApi";
-import { CRM_REASON } from "./CrmIssuesPage";
+import { fetchLinkedCompanies } from "./crmData";
+import { CLOSED_STATE_TYPES } from "./crmModel";
 import { KitProposalList } from "./KitProposals";
 import {
   ActivityList,
   addressText,
   AssistantSlot,
+  CRM_REASON,
   CrmEmpty,
   CrmList,
   CrmPageBody,
@@ -34,14 +33,6 @@ import {
   IssueList,
   PersonRow,
 } from "./CrmParts";
-
-function RefreshButton({ onClick }: { readonly onClick: () => void }) {
-  return (
-    <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={onClick}>
-      <RefreshIcon size="md" />
-    </Button>
-  );
-}
 
 /** One row per email thread, newest first; other activity stays separate. */
 function splitActivity(activities: ReadonlyArray<CrmActivity>) {
@@ -105,8 +96,6 @@ export function CrmCompanyPage() {
                   ) : null}
                 </div>
                 <AssistantSlot
-                  kind="company"
-                  id={company.id}
                   item={{
                     id: `crm-company:${company.id}`,
                     kind: "company",
@@ -232,7 +221,6 @@ export function CrmPersonPage() {
                   </dl>
                   {person.summary ? <p className="text-pretty text-sm">{person.summary}</p> : null}
                 </div>
-                <AssistantSlot kind="person" id={person.id} />
                 <OpenIssues filter={{ person: person.id }} />
                 <HomeSection title="Email threads">
                   <ActivityList activities={threads} empty="No email with this person yet." />
@@ -248,8 +236,6 @@ export function CrmPersonPage() {
     </PantherPage>
   );
 }
-
-const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 
 export function CrmProjectPage() {
   const projectId = useParams({
@@ -290,8 +276,7 @@ export function CrmProjectPage() {
                   </Fact>
                 </dl>
               </div>
-              <AssistantSlot kind="project" id={project.id} />
-              {project.description && project.description.trim() ? (
+              {project.description?.trim() ? (
                 <ChatMarkdown text={project.description} cwd={undefined} parseRawHtml={false} />
               ) : null}
               <HomeSection title="Open issues">
@@ -304,8 +289,6 @@ export function CrmProjectPage() {
     </PantherPage>
   );
 }
-
-const MAX_THREAD_COMPANIES = 3;
 
 function addressList(value: ReadonlyArray<CrmAddress | string> | string | null | undefined) {
   if (!value) return null;
@@ -328,12 +311,7 @@ export function CrmThreadPage() {
   });
   const thread = useTitlecatQuery(`crm-thread:${threadId}`, async (signal) => {
     const result = await getThread(threadId, signal);
-    const companies = await Promise.all(
-      result.companyIds
-        .slice(0, MAX_THREAD_COMPANIES)
-        .map((companyId) => getCompany(companyId, signal).then((response) => response.company)),
-    );
-    return { ...result, companies };
+    return { ...result, companies: await fetchLinkedCompanies(result.companyIds, signal) };
   });
   return (
     <PantherPage
@@ -366,7 +344,6 @@ export function CrmThreadPage() {
                   </div>
                 ) : null}
               </div>
-              <AssistantSlot kind="thread" id={threadId} />
               <ol className="flex flex-col gap-3">
                 {/* The CRM returns the newest message first; read top to bottom. */}
                 {data.messages.toReversed().map((message) => (

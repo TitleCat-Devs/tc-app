@@ -3,12 +3,11 @@ import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 
 import type { BriefItem } from "../ai/briefStore";
 
-import { formatMailDate, htmlToText } from "./compose";
+import { formatMailDate, messageText } from "./compose";
 import { formatAddress, type ParsedMessage, splitQuotedText } from "./mime";
 
 function messageBody(message: ParsedMessage) {
-  const text = message.content.text ?? htmlToText(message.content.html ?? "");
-  return splitQuotedText(text).body;
+  return splitQuotedText(messageText(message)).body;
 }
 
 function truncate(text: string, max: number) {

@@ -17,7 +17,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import type { BriefItem } from "../ai/briefStore";
 import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
-import { catchUpBriefItem } from "./agentPrompt";
+import { catchUpBriefItem, promptConversationLabel } from "./agentPrompt";
 import { getReadMark, markKey } from "./readState";
 import { fetchPermalink, type SlackConversation } from "./slackApi";
 import { useSlack } from "./slackContext";
@@ -26,6 +26,7 @@ import {
   buildStreamRows,
   compareTs,
   conversationName,
+  conversationTitle,
   messageAuthor,
   userDisplayName,
 } from "./slackLogic";
@@ -83,6 +84,7 @@ export function SlackConversationView({
   const [lastReadOnOpen] = useState(() => getReadMark(readKey) ?? null);
   const [now] = useState(() => new Date());
   const name = conversationName(conversation, directory.users, directory.identity.user_id);
+  const title = conversationTitle(conversation, directory.users, directory.identity.user_id);
   const newestTs = list.messages.at(-1)?.ts;
   const [freshOnOpen, setFreshOnOpen] = useState(false);
   // Fixed on the first fresh load, so messages arriving while open don't start another digest.
@@ -104,10 +106,7 @@ export function SlackConversationView({
         ? null
         : catchUpBriefItem({
             conversationId: conversation.id,
-            conversation:
-              conversation.is_im || conversation.is_mpim
-                ? `a direct message with ${name}`
-                : `#${name}`,
+            conversation: promptConversationLabel(conversation, directory.users, myUserId),
             me: userDisplayName(directory.users.get(myUserId)) ?? directory.identity.user,
             earlier: list.messages.slice(0, firstUnread),
             unread,
@@ -162,8 +161,6 @@ export function SlackConversationView({
     if (conversation.is_im && conversation.user) openProfile(conversation.user);
     else openDetails(conversation.id);
   };
-  const placeholder =
-    conversation.is_im || conversation.is_mpim ? `Message ${name}` : `Message #${name}`;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -298,9 +295,7 @@ export function SlackConversationView({
                   </div>
                 ) : list.hasMore ? null : (
                   <div className="px-5 pt-6 pb-2">
-                    <p className="font-semibold text-base">
-                      {conversation.is_im || conversation.is_mpim ? name : `#${name}`}
-                    </p>
+                    <p className="font-semibold text-base">{title}</p>
                     <p className="text-muted-foreground text-sm">
                       {list.messages.length === 0
                         ? "No messages yet. Say hello."
@@ -316,7 +311,7 @@ export function SlackConversationView({
             <SlackComposer
               key={`${conversation.id}:${composerSeed}`}
               target={target}
-              placeholder={placeholder}
+              placeholder={`Message ${title}`}
               autoFocus={composerSeed > 0}
             />
           </div>

@@ -42,6 +42,7 @@ import { SlackAvatar } from "./SlackAvatar";
 import { SlackBlocks } from "./SlackBlocks";
 import { MessageFiles } from "./SlackFiles";
 import { SlackMrkdwn } from "./SlackMrkdwn";
+import { errorMessage } from "../errorMessage";
 
 export const formatTime = (ts: string) =>
   tsToDate(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -84,7 +85,7 @@ function reportError(title: string, error: unknown) {
   toastManager.add({
     type: "error",
     title,
-    description: error instanceof Error ? error.message : String(error),
+    description: errorMessage(error),
   });
 }
 
@@ -99,7 +100,6 @@ function ReactionPicker({
 }) {
   return (
     <SlackEmojiPopover
-      side="top"
       align="end"
       onPick={onPick}
       {...(onOpenChange ? { onOpenChange } : {})}

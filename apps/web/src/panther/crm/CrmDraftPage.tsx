@@ -15,7 +15,6 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
-import { RefreshIcon } from "../../components/ui/refresh-icon";
 import {
   Select,
   SelectItem,
@@ -30,7 +29,7 @@ import { reloadHome } from "../home/homeData";
 import { HomeSection } from "../home/HomeSection";
 import { MailHtmlFrame } from "../mail/MailHtmlFrame";
 import { prepareMailHtml } from "../mail/mailHtml";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -43,18 +42,14 @@ import {
   type CrmIssue,
 } from "./crmApi";
 import { reloadCrmLists } from "./crmData";
-import { CRM_REASON } from "./CrmIssuesPage";
 import {
   draftPlaceholders,
   fillPlaceholder,
   splitPlaceholders,
   type DraftPlaceholder,
 } from "./crmModel";
-import { AssistantSlot, CrmPageBody, Fact } from "./CrmParts";
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
+import { CRM_REASON, CrmPageBody, Fact } from "./CrmParts";
+import { errorMessage } from "../errorMessage";
 
 /** `/crm/drafts/$draftId`: review, fill and send an email Kit or a teammate drafted. */
 export function CrmDraftPage() {
@@ -64,14 +59,7 @@ export function CrmDraftPage() {
   });
   const detail = useTitlecatQuery(`crm-draft:${draftId}`, (signal) => getDraft(draftId, signal));
   return (
-    <PantherPage
-      title="Review draft"
-      actions={
-        <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={detail.reload}>
-          <RefreshIcon size="md" />
-        </Button>
-      }
-    >
+    <PantherPage title="Review draft" actions={<RefreshButton onClick={detail.reload} />}>
       <CrmPageBody>
         <TitlecatQueryView state={detail} reason={CRM_REASON}>
           {(data) => (
@@ -115,6 +103,10 @@ function DraftReview({
   const [requestId, setRequestId] = useState(() => randomUUID());
 
   const dirty = subject !== savedSubject || body !== savedBody;
+  const senders = draft.senderOptions.map((sender) => ({
+    value: sender.email,
+    label: sender.name ? `${sender.name} <${sender.email}>` : sender.email,
+  }));
   const placeholders = draftPlaceholders([subject, body], draft.placeholderFormat);
   const pending = draft.sendAttempt !== null && draft.status === "sending";
   const canSend =
@@ -185,10 +177,7 @@ function DraftReview({
       revision,
       requestId,
       fromEmail,
-    }).then(
-      (response) => response,
-      (error: unknown) => ({ state: "failed" as const, message: errorMessage(error) }),
-    );
+    }).catch((error: unknown) => ({ state: "failed" as const, message: errorMessage(error) }));
     setBusy(false);
     // A send that never started, or was refused, is safe to try again as a new attempt.
     if (result.state === "not_started" || result.state === "rejected") {
@@ -267,8 +256,6 @@ function DraftReview({
         ) : null}
       </div>
 
-      <AssistantSlot kind="draft" id={draft.id} />
-
       {placeholders.length > 0 && draft.canEdit ? (
         <HomeSection
           title="Needs your input"
@@ -321,10 +308,7 @@ function DraftReview({
           <Select
             modal={false}
             value={fromEmail}
-            items={draft.senderOptions.map((sender) => ({
-              value: sender.email,
-              label: sender.name ? `${sender.name} <${sender.email}>` : sender.email,
-            }))}
+            items={senders}
             onValueChange={(next) => {
               if (typeof next === "string") setFromEmail(next);
             }}
@@ -333,9 +317,9 @@ function DraftReview({
               <SelectValue />
             </SelectTrigger>
             <SelectPopup align="start" alignItemWithTrigger={false}>
-              {draft.senderOptions.map((sender) => (
-                <SelectItem key={sender.email} value={sender.email}>
-                  {sender.name ? `${sender.name} <${sender.email}>` : sender.email}
+              {senders.map((sender) => (
+                <SelectItem key={sender.value} value={sender.value}>
+                  {sender.label}
                 </SelectItem>
               ))}
             </SelectPopup>

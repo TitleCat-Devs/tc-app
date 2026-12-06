@@ -2,6 +2,7 @@ import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { MailIcon, RotateCwIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { isEditableFocused } from "~/lib/editableFocus";
 import { Button } from "../../components/ui/button";
 import {
   Empty,
@@ -27,15 +28,15 @@ import {
   type LabelChange,
   type MailView,
   SYSTEM_FOLDERS,
-  type ThreadSummary,
   isUnread,
 } from "./mailModel";
 import { MailReader, type ThreadActions } from "./MailReader";
 import { onComposeRequest } from "./mailStore";
-import { errorMessage, MailErrorState, MailPaneSkeleton } from "./MailStates";
+import { MailErrorState, MailPaneSkeleton } from "./MailStates";
 import { MailThreadList, MailThreadListSkeleton } from "./MailThreadList";
 import { displayName, type ParsedMessage, parseMessage } from "./mime";
 import { useMailbox } from "./useMailbox";
+import { errorMessage } from "../errorMessage";
 
 const POLL_MS = 60_000;
 
@@ -97,16 +98,6 @@ function draftRequest(draft: ParsedMessage, messages: readonly ParsedMessage[]):
     attachments: remoteAttachments(draft),
     draftMessageId: draft.id,
   };
-}
-
-function isEditableTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
 }
 
 function MailClient({ myEmail }: { readonly myEmail: string }) {
@@ -388,7 +379,7 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
 
   const onShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (isEditableTarget(event.target)) return;
+    if (isEditableFocused(event.target)) return;
     const index = threadId ? threads.findIndex((thread) => thread.id === threadId) : -1;
     const current = threadId ? actionsFor(threadId) : null;
     const handlers: Record<string, (() => void) | undefined> = {
@@ -522,8 +513,8 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
                 loadingMore={mailbox.loadingMore}
                 fetchedAt={mailbox.list.data.fetchedAt}
                 onLoadMore={() => void mailbox.loadMore()}
-                onOpen={(thread: ThreadSummary) => openThread(thread.id)}
-                onToggleStar={(thread: ThreadSummary) => actionsFor(thread.id).toggleStar()}
+                onOpen={(thread) => openThread(thread.id)}
+                onToggleStar={(thread) => actionsFor(thread.id).toggleStar()}
               />
             )}
           </div>
@@ -564,7 +555,6 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
               actions={actionsFor(detail.id)}
               onBack={() => openThread(undefined)}
               onReply={reply}
-              onReplyWithText={(text) => reply("reply", undefined, text)}
               onEditDraft={(draft) => {
                 setDismissedDraftThread(null);
                 setCompose(draftRequest(draft, messages));

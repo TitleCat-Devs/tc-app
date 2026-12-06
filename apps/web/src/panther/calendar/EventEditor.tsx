@@ -28,7 +28,6 @@ import { Textarea } from "~/components/ui/textarea";
 import { AttendeeInput } from "./AttendeeInput";
 import { CalendarSelect } from "./CalendarSelect";
 import type { CalendarListEntry, EventReminder, SendUpdates } from "./calendarApi";
-import { supportedTimeZones } from "./calendarTime";
 import { type EventDraft, draftError, draftPatch, withStart } from "./eventForm";
 import { type RepeatEnd, type RepeatKind, repeatLabel } from "./recurrence";
 
@@ -70,7 +69,7 @@ function TimeZonePicker({
 }) {
   return (
     <Combobox
-      items={supportedTimeZones()}
+      items={Intl.supportedValuesOf("timeZone")}
       value={value}
       onValueChange={(zone) => {
         if (typeof zone === "string") onChange(zone);

@@ -6,7 +6,9 @@ import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { HomeSection } from "../home/HomeSection";
 import { decideKitProposal, type CrmKitProposal } from "./crmApi";
+
 import { CrmList } from "./CrmParts";
+import { errorMessage } from "../errorMessage";
 
 /**
  * Work Kit proposed, waiting for someone to accept or dismiss it. A decided proposal leaves the
@@ -41,7 +43,7 @@ export function KitProposalList({
       toastManager.add({
         type: "error",
         title: "Couldn’t save your decision",
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error),
       });
     }
     onDecided();

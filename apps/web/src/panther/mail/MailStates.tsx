@@ -12,6 +12,7 @@ import {
 import { Skeleton } from "../../components/ui/skeleton";
 import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import { fetchConnections } from "../titlecat/workspaceApi";
+import { errorMessage } from "../errorMessage";
 
 /** Shown when Gmail calls fail; a 409 from the admin server means Google is not connected. */
 export function MailErrorState({
@@ -80,8 +81,4 @@ export function MailPaneSkeleton() {
       <Skeleton className="h-4 w-1/2" />
     </div>
   );
-}
-
-export function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
 }

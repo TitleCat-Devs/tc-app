@@ -29,7 +29,7 @@ import {
   type SearchMatch,
 } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { conversationName, dayLabel } from "./slackLogic";
+import { conversationTitle, dayLabel } from "./slackLogic";
 import { draftList, draftTarget } from "./slackSidebar";
 import { useSlackSidebar } from "./slackSidebarStore";
 import { EMPTY_SEARCH, SENT, loadSent, useSlackState } from "./slackStore";
@@ -162,9 +162,7 @@ function useDestination() {
     const name =
       conversation === undefined
         ? "Unknown conversation"
-        : conversation.is_im || conversation.is_mpim
-          ? conversationName(conversation, directory.users, directory.identity.user_id)
-          : `#${conversationName(conversation, directory.users, directory.identity.user_id)}`;
+        : conversationTitle(conversation, directory.users, directory.identity.user_id);
     return inThread ? `${name} · in a thread` : name;
   };
 }

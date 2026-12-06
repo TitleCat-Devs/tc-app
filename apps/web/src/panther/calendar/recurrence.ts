@@ -42,7 +42,7 @@ export interface Repeat {
 
 export const NO_REPEAT: Repeat = { kind: "none", end: { kind: "never" }, rule: null };
 
-/** Which occurrence of its weekday `day` is in its month: 1–4, or 5 for the last. */
+/** Which occurrence of its weekday `day` is in its month: 1–4, or -1 for the last. */
 function weekdayOrdinal(day: CivilDate) {
   const { day: date, month, year } = parseCivilDate(day);
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();

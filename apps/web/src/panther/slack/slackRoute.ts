@@ -180,7 +180,8 @@ const isEmpty = (search: SlackSearch) =>
 
 export function useSlackRoute(directory: SlackDirectory) {
   const navigate = useNavigate();
-  const search = useSearch({ from: "/_chat/slack" });
+  // The sidebar follows the address, so it renders a moment before the Slack route matches.
+  const search: SlackSearch = useSearch({ from: "/_chat/slack", shouldThrow: false }) ?? {};
   const stored = isEmpty(search) ? readRemembered() : null;
   const effective =
     stored !== null && (stored.c === undefined || directory.conversationsById.has(stored.c))

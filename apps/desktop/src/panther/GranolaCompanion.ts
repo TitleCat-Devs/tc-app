@@ -12,7 +12,7 @@ import {
   GRANOLA_NATIVE_MESSAGE,
   GRANOLA_NATIVE_OPEN,
   GRANOLA_NATIVE_POST,
-} from "./granolaChannels.ts";
+} from "./channels.ts";
 
 const EXTENSION_ID = "opaadbjlebbbnmjjgdmdllingedoleml";
 const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}/`;

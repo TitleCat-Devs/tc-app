@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { CrmIssuesPage } from "../panther/crm/CrmIssuesPage";
 
-export interface CrmIssuesSearch {
+interface CrmIssuesSearch {
   /** A saved CRM view's id; absent shows "My issues". */
   readonly view?: string | undefined;
 }

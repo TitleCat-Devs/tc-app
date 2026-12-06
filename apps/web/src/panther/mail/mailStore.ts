@@ -8,7 +8,7 @@ import type { UnreadCount } from "./mailModel";
  * Labels and unread counts for the signed-in Gmail account. The page loads them and the sidebar's
  * Mail navigation reads them, so both show the same counts from one fetch.
  */
-export interface MailFolders {
+interface MailFolders {
   readonly email: string;
   readonly labels: ReadonlyMap<string, GmailLabel> | null;
   readonly unread: ReadonlyMap<string, UnreadCount>;

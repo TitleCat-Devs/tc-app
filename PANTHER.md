@@ -1,0 +1,44 @@
+# Panther
+
+Panther is TitleCat's fork of T3 Code. It adds a company workspace (Home, CRM, Mail, Calendar, Slack,
+TitleCat, Google Meet) on top of T3 Code and merges upstream every week
+(`.github/workflows/panther-upstream-sync.yml`). Every Panther change should keep that merge cheap.
+
+## Where Panther code lives
+
+- `apps/web/src/panther/`: the workspace UI, one folder per section. Its routes are the
+  `apps/web/src/routes/_chat.{home,crm.*,mail,calendar,slack,titlecat}.tsx` files.
+- `apps/desktop/src/panther/`: Google Meet windows and the Granola companion bridge.
+- `apps/server/src/panther/` and `packages/contracts/src/pantherAssist.ts`: the `panther.brief` RPC.
+- `packages/shared/src/forkBrand.ts`: every name, ID, scheme and path that differs from T3 Code.
+
+## Rules for changes
+
+- Put new code in a `panther` folder. Change an upstream file only to hook Panther in: an import
+  and a call, a default, or a brand constant. Mark a hook whose reason isn't obvious with a
+  `Panther:` comment.
+- Don't restyle or extend shared components in `apps/web/src/components/ui`. Compose them in
+  `panther/` instead, so upstream changes to them merge cleanly.
+- Branding goes through `forkBrand.ts`. The packaging config's display strings are rewritten
+  by `rebrandDisplayStrings`, so upstream's new "T3 Code" strings need no edit.
+- Panther's own views are English-only; `apps/web/src/panther/**` is outside the
+  translation lint, so upstream's translation catalogs stay untouched.
+- Item briefs add a `generateItemBrief` text-generation operation. A provider that upstream adds
+  must implement it, or the merge fails to typecheck.
+
+## Merging upstream
+
+The sync workflow opens a pull request, or an issue listing the conflicts. To resolve locally:
+
+```sh
+git remote add upstream https://github.com/pingdotgg/t3code.git  # once
+git fetch upstream && git merge upstream/main
+```
+
+Regenerate instead of hand-merging generated files: `vp i` for `pnpm-lock.yaml`,
+`vp run i18n:generate` for translation catalogs; `routeTree.gen.ts` regenerates on the next web
+build or dev run. To see every place Panther touches upstream code:
+
+```sh
+git diff upstream/main --stat -- . ':!**/panther/**' ':!apps/web/src/routes/_chat.*'
+```

@@ -290,7 +290,7 @@ describe("DesktopClerk", () => {
 });
 
 it.effect(
-  "provider auth and TitleCat sign-in deep links navigate and reveal the running desktop without handling Clerk URLs",
+  "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
   () => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });

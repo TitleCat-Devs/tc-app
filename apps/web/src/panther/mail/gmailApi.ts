@@ -1,7 +1,7 @@
 import { workspaceRequest } from "../titlecat/workspaceApi";
 import type { UnreadCount } from "./mailModel";
 
-export interface GmailHeader {
+interface GmailHeader {
   readonly name: string;
   readonly value: string;
 }
@@ -41,11 +41,6 @@ export interface GmailLabel {
   readonly name: string;
   readonly type?: "system" | "user";
   readonly labelListVisibility?: "labelShow" | "labelShowIfUnread" | "labelHide";
-  readonly threadsTotal?: number;
-  readonly threadsUnread?: number;
-  readonly messagesTotal?: number;
-  readonly messagesUnread?: number;
-  readonly color?: { readonly textColor?: string; readonly backgroundColor?: string };
 }
 
 export interface GmailDraft {
@@ -109,7 +104,7 @@ export async function countUnreadThreads(
   return { count: page.threads?.length ?? 0, more: page.nextPageToken !== undefined };
 }
 
-export interface ThreadListQuery {
+interface ThreadListQuery {
   readonly labelIds?: readonly string[];
   readonly q?: string;
   readonly pageToken?: string;

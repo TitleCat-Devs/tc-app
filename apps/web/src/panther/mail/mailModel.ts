@@ -194,8 +194,8 @@ function addDays(date: Date, days: number) {
 }
 
 /** The locale's first day of the week as a `Date#getDay` index (0 is Sunday). */
-export function localeWeekStart(locale?: string) {
-  const info = new Intl.Locale(locale ?? navigator.language) as Intl.Locale & {
+export function localeWeekStart() {
+  const info = new Intl.Locale(navigator.language) as Intl.Locale & {
     readonly getWeekInfo?: () => { readonly firstDay: number };
     readonly weekInfo?: { readonly firstDay: number };
   };

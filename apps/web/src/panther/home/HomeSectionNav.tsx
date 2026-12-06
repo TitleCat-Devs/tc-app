@@ -10,7 +10,6 @@ import {
   MessageCircleQuestionIcon,
   VideoIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -22,6 +21,7 @@ import {
 } from "../../components/ui/sidebar";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { unreadBadge } from "../mail/mailModel";
+import { SectionNavCount, SectionNavLabel } from "../PantherNavParts";
 import { useHomeAttention, useHomeCalendarEvents, useHomeUnreadInbox } from "./homeData";
 import {
   ATTENTION_GROUP_IDS,
@@ -38,21 +38,6 @@ const GROUP_ICONS: Record<AttentionGroupId, LucideIcon> = {
 };
 
 const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-
-function GroupLabel({ children }: { readonly children: ReactNode }) {
-  return (
-    <h3 className="px-(--sidebar-row-content-inset) pt-1 pb-1.5 font-medium text-sidebar-muted-foreground text-xs">
-      {children}
-    </h3>
-  );
-}
-
-function Count({ value }: { readonly value: number | string | null }) {
-  if (value === null || value === 0) return null;
-  return (
-    <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">{value}</span>
-  );
-}
 
 /** Home's views, today's agenda and inbox in the app sidebar, beside the overview page. */
 export function HomeSectionNav() {
@@ -92,7 +77,7 @@ export function HomeSectionNav() {
       </SidebarGroup>
       {shownGroups.length === 0 ? null : (
         <SidebarGroup>
-          <GroupLabel>Attention</GroupLabel>
+          <SectionNavLabel>Attention</SectionNavLabel>
           <SidebarMenu aria-label="Attention">
             {shownGroups.map((id) => {
               const Icon = GROUP_ICONS[id];
@@ -106,7 +91,9 @@ export function HomeSectionNav() {
                   >
                     <Icon />
                     <span className="min-w-0 flex-1 truncate">{GROUP_TITLES[id]}</span>
-                    <Count value={attention.status === "ready" ? (counts.get(id) ?? 0) : null} />
+                    <SectionNavCount
+                      value={attention.status === "ready" ? (counts.get(id) ?? 0) : null}
+                    />
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               );
@@ -131,7 +118,7 @@ function TodayGroup({ onOpen }: { readonly onOpen: (to: "/mail" | "/calendar") =
     events.status === "ready" && events.data.connected ? upcomingEvents(events.data.data, now) : [];
   return (
     <SidebarGroup>
-      <GroupLabel>Today</GroupLabel>
+      <SectionNavLabel>Today</SectionNavLabel>
       <SidebarMenu aria-label="Today">
         {upcoming.map((event) => (
           <SidebarMenuItem key={event.id}>
@@ -169,7 +156,7 @@ function TodayGroup({ onOpen }: { readonly onOpen: (to: "/mail" | "/calendar") =
           <SidebarMenuButton onClick={() => onOpen("/mail")}>
             <InboxIcon />
             <span className="min-w-0 flex-1 truncate">Inbox</span>
-            <Count
+            <SectionNavCount
               value={
                 unread.status === "ready" && unread.data.connected
                   ? unreadBadge(unread.data.data)

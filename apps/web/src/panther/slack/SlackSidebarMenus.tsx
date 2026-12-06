@@ -143,6 +143,14 @@ export function reportFailure(title: string, error: unknown) {
   });
 }
 
+export async function deleteSectionAfterConfirm(id: string, label: string) {
+  const confirmed = await requestConfirmDialog(
+    `Delete the "${label}" section? Its conversations go back to Channels and Direct messages.`,
+    { variant: "destructive" },
+  );
+  if (confirmed === true) updateSlackSidebar({ type: "deleteSection", id });
+}
+
 function copyText(text: string, title: string) {
   void navigator.clipboard.writeText(text).then(
     () => toastManager.add({ type: "success", title }),
@@ -481,13 +489,6 @@ export function SectionMenu({
     section.all.length > 0 && section.all.every((item) => prefs.muted.includes(item.id));
   const manageable = section.custom || section.id === "starred";
 
-  const deleteSection = async () => {
-    const confirmed = await requestConfirmDialog(
-      `Delete the "${section.label}" section? Its conversations go back to Channels and Direct messages.`,
-      { variant: "destructive" },
-    );
-    if (confirmed === true) updateSlackSidebar({ type: "deleteSection", id: section.id });
-  };
   const muteAll = (muted: boolean) => {
     for (const conversation of section.all) {
       updateSlackSidebar({ type: "setMuted", conversation: conversation.id, muted });
@@ -600,7 +601,10 @@ export function SectionMenu({
             {section.custom ? (
               <>
                 <MenuSeparator />
-                <MenuItem variant="destructive" onClick={() => void deleteSection()}>
+                <MenuItem
+                  variant="destructive"
+                  onClick={() => void deleteSectionAfterConfirm(section.id, section.label)}
+                >
                   Delete section
                 </MenuItem>
               </>

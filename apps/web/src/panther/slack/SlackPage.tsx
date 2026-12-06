@@ -18,10 +18,10 @@ import { cn } from "~/lib/utils";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useSharedTitlecatQuery } from "../useTitlecatQuery";
-import { buildAgentPrompt } from "./agentPrompt";
-import { fetchPermalink, type SlackConversation, type SlackMessage } from "./slackApi";
+import { buildAgentPrompt, promptConversationLabel } from "./agentPrompt";
+import { fetchPermalink, type SlackMessage } from "./slackApi";
 import { SlackContext, type SlackActions } from "./slackContext";
-import { conversationName, messageAuthor } from "./slackLogic";
+import { messageAuthor } from "./slackLogic";
 import { useSlackRoute } from "./slackRoute";
 import {
   MENTIONS,
@@ -205,13 +205,10 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
   ) => {
     const permalink = await fetchPermalink(channel, message.ts).catch(() => null);
     const conversation = directory.conversationsById.get(channel);
-    const label = conversation
-      ? conversation.is_im || conversation.is_mpim
-        ? `a direct message with ${conversationName(conversation, directory.users, directory.identity.user_id)}`
-        : `#${conversationName(conversation, directory.users, directory.identity.user_id)}`
-      : "Slack";
     const prompt = buildAgentPrompt({
-      conversation: label,
+      conversation: conversation
+        ? promptConversationLabel(conversation, directory.users, directory.identity.user_id)
+        : "Slack",
       message,
       context,
       permalink,
@@ -235,11 +232,6 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
       route.openPanel({ kind: "card", channel, ts, attachment }),
     askAgent: (channel, message, context) => void askAgent(channel, message, context),
   };
-
-  const conversation: SlackConversation | undefined =
-    view?.kind === "conversation"
-      ? (directory.conversationsById.get(view.channel) ?? { id: view.channel })
-      : undefined;
 
   return (
     <SlackContext value={actions}>
@@ -268,10 +260,10 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
                 </div>
               </EmptyHeader>
             </Empty>
-          ) : view.kind === "conversation" && conversation ? (
+          ) : view.kind === "conversation" ? (
             <SlackConversationView
               key={view.channel}
-              conversation={conversation}
+              conversation={directory.conversationsById.get(view.channel) ?? { id: view.channel }}
               focusTs={view.focusTs}
               tab={route.tab ?? null}
               onTabChange={route.setTab}

@@ -63,7 +63,7 @@ function attachmentHeaders(attachment: OutgoingAttachment) {
   ];
 }
 
-export interface OutgoingAttachment {
+interface OutgoingAttachment {
   readonly filename: string;
   readonly mimeType: string;
   readonly bytes: Uint8Array;
@@ -173,12 +173,12 @@ export function formatMailDate(date: Date, timeZone?: string) {
   }).format(date);
 }
 
-function messageText(message: ParsedMessage) {
+export function messageText(message: ParsedMessage) {
   return message.content.text ?? htmlToText(message.content.html ?? "");
 }
 
 /** Rough text rendering of an HTML body for quoting; DOM-free so it also runs in tests. */
-export function htmlToText(html: string): string {
+function htmlToText(html: string): string {
   return html
     .replace(/<(style|script|head)[^>]*>[\s\S]*?<\/\1>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")

@@ -11,7 +11,6 @@ import {
   TagIcon,
   Trash2Icon,
 } from "lucide-react";
-import type { ReactNode } from "react";
 
 import {
   SidebarGroup,
@@ -22,6 +21,7 @@ import {
 } from "../../components/ui/sidebar";
 import { ALL_MAIL, SYSTEM_FOLDERS, unreadBadge, userLabelsForList } from "./mailModel";
 import { requestCompose, useMailFolders } from "./mailStore";
+import { SectionNavLabel } from "../PantherNavParts";
 
 const FOLDER_ICONS: Readonly<Record<string, LucideIcon>> = {
   INBOX: InboxIcon,
@@ -32,14 +32,6 @@ const FOLDER_ICONS: Readonly<Record<string, LucideIcon>> = {
   SPAM: OctagonAlertIcon,
   TRASH: Trash2Icon,
 };
-
-function GroupLabel({ children }: { readonly children: ReactNode }) {
-  return (
-    <h3 className="px-(--sidebar-row-content-inset) pt-1 pb-1.5 font-medium text-sidebar-muted-foreground text-xs">
-      {children}
-    </h3>
-  );
-}
 
 /** Mail's folders and labels in the app sidebar, in place of the thread list on /mail. */
 export function MailSectionNav() {
@@ -103,7 +95,7 @@ export function MailSectionNav() {
       </SidebarGroup>
       {userLabels.length > 0 ? (
         <SidebarGroup>
-          <GroupLabel>Labels</GroupLabel>
+          <SectionNavLabel>Labels</SectionNavLabel>
           <SidebarMenu aria-label="Labels">
             {userLabels.map((label) => row(label.id, label.name, TagIcon))}
           </SidebarMenu>

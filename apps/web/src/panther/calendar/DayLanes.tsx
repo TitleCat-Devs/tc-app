@@ -16,7 +16,7 @@ import {
   zonedTimeToEpoch,
 } from "./calendarTime";
 
-const DRAG_THRESHOLD_PX = 4;
+export const DRAG_THRESHOLD_PX = 4;
 
 interface DayDrag {
   readonly pointerId: number;

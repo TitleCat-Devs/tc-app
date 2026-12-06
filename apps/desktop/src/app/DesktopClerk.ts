@@ -10,10 +10,10 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t3tools/shared/codexAuthHandoff";
+import { titlecatDesktopCallbackUrl } from "@t3tools/shared/forkBrand";
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
-import { titlecatDesktopCallbackUrl } from "@t3tools/shared/forkBrand";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -198,7 +198,13 @@ export const make = Effect.gen(function* () {
         );
         return true;
       };
-      const loadInMainWindow = (destination: string) =>
+      const resumeProviderAuth = (value: string | undefined) => {
+        // Panther: TitleCat sign-in returns here too; this window's sessionStorage holds its PKCE verifier.
+        const destination =
+          (value && titlecatDesktopCallbackUrl(value, environment.isDevelopment)) ||
+          providerAuthReturnUrl(value);
+        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
+        if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
@@ -207,23 +213,10 @@ export const make = Effect.gen(function* () {
             yield* electronWindow.reveal(mainWindow.value);
           }).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("Could not open the returned sign-in page", cause),
+              Effect.logWarning("Could not return to provider setup", cause),
             ),
           ),
         );
-      const resumeProviderAuth = (value: string | undefined) => {
-        const destination = providerAuthReturnUrl(value);
-        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
-        if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
-        loadInMainWindow(destination);
-        return true;
-      };
-      // TitleCat sign-in runs in the system browser and returns through this deep link. Loading it
-      // in the same window keeps its sessionStorage, which holds the pending PKCE verifier.
-      const resumeTitlecatSignIn = (value: string | undefined) => {
-        const destination = value && titlecatDesktopCallbackUrl(value, environment.isDevelopment);
-        if (!destination) return false;
-        loadInMainWindow(destination);
         return true;
       };
       const openAppLink = (value: string | undefined) => {
@@ -242,7 +235,6 @@ export const make = Effect.gen(function* () {
       handleOpenUrl = (url) =>
         startProviderAuthHandoff(url) ||
         resumeProviderAuth(url) ||
-        resumeTitlecatSignIn(url) ||
         openWebLink(url) ||
         openAppLink(url);
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
@@ -255,10 +247,7 @@ export const make = Effect.gen(function* () {
         if (
           argv?.some(
             (value) =>
-              startProviderAuthHandoff(value) ||
-              resumeProviderAuth(value) ||
-              resumeTitlecatSignIn(value) ||
-              openAppLink(value),
+              startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value),
           )
         )
           return;

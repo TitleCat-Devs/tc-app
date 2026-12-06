@@ -1,5 +1,5 @@
 import type { SlackConversation, SlackUser } from "./slackApi";
-import { SLACKBOT_ID, compareTs, tsToDate, type ComposerToken } from "./slackLogic";
+import { SLACKBOT_ID, compareTs, mpimHandles, tsToDate, type ComposerToken } from "./slackLogic";
 
 // Slack's API doesn't expose the user's own sidebar sections, stars, notification settings, VIPs
 // or drafts, so Panther keeps its own, synced through TitleCat. Ids only where possible, to stay
@@ -354,7 +354,7 @@ export const sectionLabel = (prefs: SlackSidebarPrefs, id: string) =>
     ? DEFAULT_SECTION_LABELS[id]
     : (prefs.sections.find((section) => section.id === id)?.name ?? "");
 
-export const isDm = (conversation: SlackConversation) =>
+const isDm = (conversation: SlackConversation) =>
   conversation.is_im === true || conversation.is_mpim === true;
 
 /** Bots, apps and Slackbot, which Slack lists under Apps instead of Direct messages. */
@@ -410,13 +410,11 @@ export function notifyLevel(prefs: SlackSidebarPrefs, id: string): NotifyLevel |
   return prefs.mentionsOnly.includes(id) ? "mentions" : "all";
 }
 
-/** How many people besides you are in a group DM, from its `mpdm-ana--bo--cy-1` name. */
+/** How many people besides you are in a group DM, from the handles in its name. */
 export function groupDmSize(conversation: SlackConversation, myHandle: string | undefined) {
-  const handles = (conversation.name ?? "")
-    .replace(/^mpdm-/, "")
-    .replace(/-\d+$/, "")
-    .split("--")
-    .filter((handle) => handle !== "" && handle !== myHandle);
+  const handles = mpimHandles(conversation).filter(
+    (handle) => handle !== "" && handle !== myHandle,
+  );
   return Math.max(1, handles.length);
 }
 

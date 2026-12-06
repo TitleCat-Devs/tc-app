@@ -22,18 +22,18 @@ describe("SidebarNavigationSettings", () => {
     await page.viewport(900, 600);
     await using screen = await render(<SidebarNavigationSettings />);
 
-    const trigger = screen.getByRole("button", { name: "Navigation entries: 1 of 1 on" });
+    // Panther starts with GitHub's pull requests and issues hidden.
+    const trigger = screen.getByRole("button", { name: "Navigation entries: 1 of 3 on" });
     await expect.element(trigger).toBeVisible();
     await userEvent.click(trigger);
 
-    // Panther leaves GitHub pull requests and issues out of its sidebar, so only Usage is optional.
-    const usageItem = page.getByRole("menuitemcheckbox", { name: "Usage" });
-    await expect.element(usageItem).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(usageItem);
-    await expect.element(usageItem).toHaveAttribute("aria-checked", "false");
+    const issuesItem = page.getByRole("menuitemcheckbox", { name: "Issues" });
+    await expect.element(issuesItem).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(issuesItem);
+    await expect.element(issuesItem).toHaveAttribute("aria-checked", "true");
 
     await expect
-      .element(screen.getByRole("button", { name: "Navigation entries: 0 of 1 on" }))
+      .element(screen.getByRole("button", { name: "Navigation entries: 2 of 3 on" }))
       .toBeVisible();
 
     await userEvent.keyboard("{Escape}");
@@ -42,7 +42,7 @@ describe("SidebarNavigationSettings", () => {
     await userEvent.click(resetButton);
 
     await expect
-      .element(screen.getByRole("button", { name: "Navigation entries: 1 of 1 on" }))
+      .element(screen.getByRole("button", { name: "Navigation entries: 3 of 3 on" }))
       .toBeVisible();
     await expect.element(resetButton).not.toBeInTheDocument();
   });

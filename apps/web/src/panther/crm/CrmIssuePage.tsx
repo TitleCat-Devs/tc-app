@@ -33,7 +33,7 @@ import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   addIssueComment,
   getCompany,
-  getIssueActivity,
+  getIssueDetail,
   getIssueLinks,
   getTask,
   listIssueComments,
@@ -518,7 +518,7 @@ function eventText(event: CrmIssueEvent) {
 
 function IssueActivity({ issueId }: { readonly issueId: string }) {
   const activity = useTitlecatQuery(`crm-issue-activity:${issueId}`, (signal) =>
-    getIssueActivity(issueId, signal).then((response) => response.events),
+    getIssueDetail(issueId, signal).then((response) => response.activity),
   );
   return (
     <HomeSection title="Activity">

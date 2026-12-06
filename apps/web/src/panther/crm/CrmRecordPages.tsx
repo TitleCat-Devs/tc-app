@@ -13,6 +13,7 @@ import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   decideKitProposal,
   getCompany,
+  getCompanyTimeline,
   getPerson,
   getProject,
   getThread,
@@ -21,7 +22,6 @@ import {
   listTasks,
   type CrmActivity,
   type CrmAddress,
-  type CrmCompany,
 } from "./crmApi";
 import { CRM_REASON } from "./CrmIssuesPage";
 import {
@@ -62,24 +62,6 @@ function splitActivity(activities: ReadonlyArray<CrmActivity>) {
   return { threads: [...threads.values()], notes, other };
 }
 
-/** The plugin's company read inlines recent activity as `{at, text, kind}`. */
-function companyActivities(
-  company: CrmCompany,
-  activities: ReadonlyArray<CrmActivity> | undefined,
-) {
-  if (activities) return activities;
-  return (company.activities ?? []).map((entry, index): CrmActivity => ({
-    id: `${entry.at}:${index}`,
-    kind: entry.kind,
-    subject: entry.text,
-    occurredAt: entry.at,
-    threadId: null,
-    source: null,
-    visibility: "staff",
-    data: {},
-  }));
-}
-
 function OpenIssues({ filter }: { readonly filter: { company: string } | { person: string } }) {
   const issues = useTitlecatQuery(`crm-open-issues:${JSON.stringify(filter)}`, (signal) =>
     listTasks({ ...filter, owner: "all" }, signal),
@@ -99,7 +81,7 @@ export function CrmCompanyPage() {
     select: (params) => params.companyId,
   });
   const detail = useTitlecatQuery(`crm-company:${companyId}`, (signal) =>
-    getCompany(companyId, signal),
+    getCompanyTimeline(companyId, signal),
   );
   return (
     <PantherPage
@@ -109,8 +91,7 @@ export function CrmCompanyPage() {
       <CrmPageBody>
         <TitlecatQueryView state={detail} reason={CRM_REASON}>
           {({ company, people, activities }) => {
-            const { threads, notes, other } = splitActivity(companyActivities(company, activities));
-            const contacts = people ?? company.contacts ?? [];
+            const { threads, notes, other } = splitActivity(activities);
             return (
               <>
                 <div className="flex flex-col gap-3">
@@ -129,11 +110,11 @@ export function CrmCompanyPage() {
                 <KitProposals companyId={company.id} />
                 <OpenIssues filter={{ company: company.id }} />
                 <HomeSection title="People">
-                  {contacts.length === 0 ? (
+                  {people.length === 0 ? (
                     <CrmEmpty>No people at this company yet.</CrmEmpty>
                   ) : (
                     <CrmList>
-                      {contacts.map((person) => (
+                      {people.map((person) => (
                         <PersonRow key={person.id} person={person} />
                       ))}
                     </CrmList>

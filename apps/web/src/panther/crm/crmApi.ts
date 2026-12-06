@@ -282,10 +282,11 @@ export interface CrmIssueEvent {
   }>;
 }
 
-export function getIssueActivity(issueId: string, signal?: AbortSignal) {
-  return crmRequest<{ readonly events: ReadonlyArray<CrmIssueEvent> }>(
+/** The issue with its comments, activity and relations (IssuesController::detail); Panther reads the activity. */
+export function getIssueDetail(issueId: string, signal?: AbortSignal) {
+  return crmRequest<{ readonly activity: ReadonlyArray<CrmIssueEvent> }>(
     "GET",
-    `/issues/${id(issueId)}/activity`,
+    `/issues/${id(issueId)}/detail`,
     { signal },
   );
 }
@@ -302,7 +303,7 @@ export interface CrmTeamOptions {
 }
 
 export function getTeamOptions(teamId: string, signal?: AbortSignal) {
-  return crmRequest<CrmTeamOptions>("GET", `/issues/teams/${id(teamId)}/options`, {
+  return crmRequest<CrmTeamOptions>("GET", `/teams/${id(teamId)}/options`, {
     signal,
   });
 }
@@ -340,13 +341,6 @@ export interface CrmCompany {
   readonly ownerId?: string | null;
   readonly summary?: string | null;
   readonly lastActivityAt?: string | null;
-  readonly contacts?: ReadonlyArray<CrmPerson>;
-  /** The plugin's company read inlines recent activity this way. */
-  readonly activities?: ReadonlyArray<{
-    readonly at: string;
-    readonly text: string;
-    readonly kind: string;
-  }>;
 }
 
 export interface CrmAddress {
@@ -374,19 +368,27 @@ export interface CrmActivity {
   };
 }
 
+/** Every company, or those matching `search` by name, alias, domain or one of their people. */
 export function listCompanies(search: string, signal?: AbortSignal) {
-  return crmRequest<{ readonly companies: ReadonlyArray<CrmCompany> }>("GET", "/companies", {
+  return crmRequest<{ readonly companies: ReadonlyArray<CrmCompany> }>("GET", "/directory", {
     query: { q: search || undefined },
     signal,
   });
 }
 
 export function getCompany(companyId: string, signal?: AbortSignal) {
+  return crmRequest<{ readonly company: CrmCompany }>("GET", `/companies/${id(companyId)}`, {
+    signal,
+  });
+}
+
+/** The company with its people and its timeline of email, meetings and notes. */
+export function getCompanyTimeline(companyId: string, signal?: AbortSignal) {
   return crmRequest<{
     readonly company: CrmCompany;
-    readonly people?: ReadonlyArray<CrmPerson>;
-    readonly activities?: ReadonlyArray<CrmActivity>;
-  }>("GET", `/companies/${id(companyId)}`, { signal });
+    readonly people: ReadonlyArray<CrmPerson>;
+    readonly activities: ReadonlyArray<CrmActivity>;
+  }>("GET", `/companies/${id(companyId)}/timeline`, { signal });
 }
 
 export function listPeople(search: string, page: number, signal?: AbortSignal) {

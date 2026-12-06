@@ -4,9 +4,11 @@ import { requestTitlecat, titlecatErrorStatus } from "../titlecat/titlecatAdmin"
 import {
   DEFAULT_SIDEBAR_PREFS,
   MAX_PREFS_BYTES,
+  SIDEBAR_OP_TYPES,
   applySidebarOp,
   parseSidebarPrefs,
   prefsBytes,
+  queueSidebarOp,
   rebaseSidebarOps,
   type SidebarOp,
   type SlackSidebarPrefs,
@@ -20,17 +22,6 @@ const STORAGE_KEY = "panther:slack:sidebar";
 const ENDPOINT = "/api/preferences/slack-sidebar";
 const FLUSH_DELAY_MS = 600;
 const MAX_PENDING = 200;
-const OP_TYPES = new Set<string>([
-  "createSection",
-  "renameSection",
-  "deleteSection",
-  "moveSection",
-  "setCollapsed",
-  "setSort",
-  "moveConversation",
-  "setMuted",
-  "setHidden",
-]);
 
 /** `local` while the TitleCat endpoint isn't available; edits stay on this device until it is. */
 export type SidebarSync = "local" | "syncing" | "synced" | "error";
@@ -73,7 +64,7 @@ function readStored(): SidebarState {
       pending: Array.isArray(raw.pending)
         ? raw.pending.filter(
             (op): op is SidebarOp =>
-              typeof op === "object" && op !== null && OP_TYPES.has(String(op.type)),
+              typeof op === "object" && op !== null && SIDEBAR_OP_TYPES.has(String(op.type)),
           )
         : [],
       replace: raw.replace === true,
@@ -135,13 +126,21 @@ export function useSlackSidebar<A>(select: (state: SidebarState) => A): A {
   );
 }
 
+/** Whether `userId` is on your Panther VIP list, for badges next to their name. */
+export function useIsVip(userId: string | undefined): boolean {
+  return useSlackSidebar((current) => userId !== undefined && current.prefs.vip.includes(userId));
+}
+
+/** The current layout, for code outside render. */
+export const readSlackSidebarPrefs = () => state.prefs;
+
 /** Applies an edit at once and saves it shortly after. */
 export function updateSlackSidebar(op: SidebarOp) {
   const overflow = state.pending.length >= MAX_PENDING;
   setState({
     ...state,
     prefs: applySidebarOp(state.prefs, op),
-    pending: overflow ? [] : [...state.pending, op],
+    pending: overflow ? [] : queueSidebarOp(state.pending, op),
     replace: state.replace || overflow,
   });
   persist();
@@ -263,8 +262,9 @@ async function save(fetched: Remote | null) {
     setSync("syncing");
     const saved = await putRemote(value, remote?.revision ?? state.revision);
     if (typeof saved === "number") {
-      // Edits made while the save was in flight stay pending on top of the saved value.
-      const rest = state.pending.slice(sent.length);
+      // Edits made while the save was in flight stay pending on top of the saved value. A newer
+      // draft can replace a sent one in the list, so match by identity rather than position.
+      const rest = state.pending.filter((op) => !sent.includes(op));
       setState({
         prefs: rebaseSidebarOps(value, rest),
         revision: saved,

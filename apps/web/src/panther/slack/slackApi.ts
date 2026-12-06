@@ -16,6 +16,7 @@ export interface SlackUser {
   readonly name: string;
   readonly deleted?: boolean;
   readonly is_bot?: boolean;
+  readonly is_app_user?: boolean;
   readonly real_name?: string;
   readonly tz?: string;
   readonly profile?: {
@@ -26,6 +27,8 @@ export interface SlackUser {
     readonly image_72?: string;
     readonly status_emoji?: string;
     readonly status_text?: string;
+    /** Epoch seconds; 0 when the status doesn't expire. */
+    readonly status_expiration?: number;
   };
 }
 
@@ -338,6 +341,25 @@ export async function uploadFile(input: {
   });
 }
 
+/** Messages in `[oldest, latest]`, newest first, up to `maxPages` pages of 200. */
+export function fetchHistoryRange(
+  channel: string,
+  range: { readonly oldest: string; readonly latest?: string },
+  maxPages = 5,
+) {
+  return collectPages(async (cursor) => {
+    const page = await slackGet<HistoryPage>("conversations.history", {
+      channel,
+      oldest: range.oldest,
+      ...(range.latest ? { latest: range.latest } : {}),
+      inclusive: true,
+      limit: 200,
+      ...(cursor ? { cursor } : {}),
+    });
+    return { ...page, items: page.messages };
+  }, maxPages);
+}
+
 export async function fetchLatestMessage(channel: string, signal?: AbortSignal) {
   const page = await fetchHistory(channel, { limit: 1 }, signal);
   return page.messages[0];
@@ -357,6 +379,69 @@ export function leaveConversation(channel: string) {
   return slackPost<unknown>("conversations.leave", { channel });
 }
 
+export function closeConversation(channel: string) {
+  return slackPost<unknown>("conversations.close", { channel });
+}
+
+export async function createConversation(name: string, isPrivate: boolean) {
+  return (
+    await slackPost<{ channel: SlackConversation }>("conversations.create", {
+      name,
+      is_private: isPrivate,
+    })
+  ).channel;
+}
+
+export type SlackPresence = "active" | "away";
+
+export async function fetchPresence(user: string) {
+  return (await slackGet<{ presence: SlackPresence }>("users.getPresence", { user })).presence;
+}
+
+export interface ScheduledMessage {
+  readonly id: string;
+  readonly channel_id: string;
+  /** Epoch seconds. */
+  readonly post_at: number;
+  readonly date_created: number;
+  readonly text?: string;
+}
+
+export function fetchScheduledMessages() {
+  return collectPages(async (cursor) => {
+    const page = await slackGet<Paged & { scheduled_messages: ScheduledMessage[] }>(
+      "chat.scheduledMessages.list",
+      { limit: 100, ...(cursor ? { cursor } : {}) },
+    );
+    return { ...page, items: page.scheduled_messages };
+  }, 5);
+}
+
+export function scheduleMessage(input: {
+  readonly channel: string;
+  readonly text: string;
+  /** Epoch seconds. */
+  readonly postAt: number;
+  readonly threadTs?: string;
+  readonly broadcast?: boolean;
+}) {
+  return slackPost<{ scheduled_message_id: string; post_at: number }>("chat.scheduleMessage", {
+    channel: input.channel,
+    text: input.text,
+    post_at: input.postAt,
+    ...(input.threadTs
+      ? { thread_ts: input.threadTs, reply_broadcast: input.broadcast === true }
+      : {}),
+  });
+}
+
+export function deleteScheduledMessage(channel: string, id: string) {
+  return slackPost<unknown>("chat.deleteScheduledMessage", {
+    channel,
+    scheduled_message_id: id,
+  });
+}
+
 /** The user-token scope Slack wants for writes (mark, join, leave) on this kind of conversation. */
 export function writeScope(conversation: SlackConversation) {
   if (conversation.is_im) return "im:write";
@@ -366,3 +451,7 @@ export function writeScope(conversation: SlackConversation) {
 
 export const isMissingScopeError = (error: unknown) =>
   /missing_scope/.test(error instanceof Error ? error.message : String(error));
+
+/** TitleCat's allowlist refused the method: the backend that proxies it hasn't deployed yet. */
+export const isUnsupportedMethodError = (error: unknown) =>
+  /Unsupported Slack method/i.test(error instanceof Error ? error.message : String(error));

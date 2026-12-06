@@ -10,54 +10,30 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { useNavigate } from "@tanstack/react-router";
 import {
   AtSignIcon,
-  BellIcon,
   BellOffIcon,
-  CheckIcon,
   ChevronDownIcon,
   EyeIcon,
   EyeOffIcon,
-  FolderInputIcon,
+  HashIcon,
   InboxIcon,
   InfoIcon,
-  LinkIcon,
-  LogOutIcon,
+  LockIcon,
   MessagesSquareIcon,
   MoreHorizontalIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
-  StarIcon,
-  StarOffIcon,
+  SendIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type MouseEvent, type ReactNode } from "react";
 
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "~/components/ui/dialog";
-import { Input } from "~/components/ui/input";
-import {
-  Menu,
-  MenuItem,
-  MenuItemDetail,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-  MenuTrigger,
-} from "~/components/ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { Separator } from "~/components/ui/separator";
 import {
   SidebarGroup,
   SidebarInput,
@@ -68,40 +44,53 @@ import {
 } from "~/components/ui/sidebar";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
-import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { requestConfirmDialog } from "~/confirmDialog";
-import { cn, randomUUID } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 
 import { fetchConnections } from "../titlecat/workspaceApi";
-import { reloadSharedTitlecatQueries, useSharedTitlecatQuery } from "../useTitlecatQuery";
-import { isMissingScopeError, writeScope, type SlackConversation } from "./slackApi";
-import { conversationName } from "./slackLogic";
+import { useSharedTitlecatQuery } from "../useTitlecatQuery";
+import type { SlackConversation, SlackUser } from "./slackApi";
+import { conversationName, userDisplayName, userLabel } from "./slackLogic";
+import { usePresence } from "./slackPresence";
 import { useSlackRoute, type SlackView } from "./slackRoute";
 import {
-  MAX_SECTION_NAME,
+  activeStatus,
+  appConversationIds,
   buildSidebarSections,
   canFile,
-  homeSection,
+  groupDmSize,
   isDm,
   sectionOf,
-  type SectionSort,
+  statusUntilLabel,
   type SidebarSectionView,
-  type SlackSidebarPrefs,
 } from "./slackSidebar";
-import { updateSlackSidebar, useSlackSidebar, type SidebarSync } from "./slackSidebarStore";
+import {
+  updateSlackSidebar,
+  useIsVip,
+  useSlackSidebar,
+  type SidebarSync,
+} from "./slackSidebarStore";
 import {
   SLACK_CONNECTIONS,
-  clearRefusedScopes,
-  joinSlackConversation,
-  leaveSlackConversation,
-  markReadEverywhere,
+  useMentionedConversations,
   useSlackState,
   useUnreadConversations,
   useUnreadMentionCount,
   type SlackDirectory,
 } from "./slackStore";
-import { ConversationIcon } from "./SlackAvatar";
+import { SlackAvatar } from "./SlackAvatar";
+import { SlackEmoji } from "./SlackEmoji";
+import { SidebarDialogs } from "./SlackSidebarDialogs";
+import {
+  ConversationMenu,
+  SectionMenu,
+  sectionIcon,
+  type MenuAnchor,
+  type MenuTarget,
+  type SidebarActions,
+  type SidebarDialog,
+} from "./SlackSidebarMenus";
+import { useSummarizeConversation } from "./useSummarizeConversation";
 
 const DM_LIMIT = 12;
 const UNREADS_ONLY_KEY = "panther:slack:unreads-only";
@@ -182,60 +171,9 @@ type DragData =
   | { readonly kind: "conversation"; readonly conversation: SlackConversation }
   | { readonly kind: "section"; readonly section: string };
 
-type MenuAnchor = Element | { readonly getBoundingClientRect: () => DOMRect };
-
-interface MenuTarget {
-  readonly conversationId: string;
-  readonly anchor: MenuAnchor;
-  readonly returnFocus: HTMLElement | null;
-}
-
-type NameDialog =
-  | { readonly mode: "create"; readonly fileConversation: string | null }
-  | { readonly mode: "rename"; readonly id: string; readonly name: string };
-
-const newSectionId = () => `s_${randomUUID().slice(0, 8)}`;
-
-/** Opens Slack's OAuth again so new scopes are granted; the link is fetched fresh since it expires. */
-async function reconnectSlack() {
-  const connections = await fetchConnections().catch(() => null);
-  const url = connections?.slack.connectUrl;
-  if (url !== undefined) window.open(url, "_blank", "noopener");
-  toastManager.add({
-    type: "info",
-    title: url === undefined ? "Reconnect Slack in TitleCat Admin" : "Finish reconnecting Slack",
-    description:
-      url === undefined
-        ? "Disconnect Slack and connect it again there to grant Panther the new permissions."
-        : "Approve the new permissions in the tab that opened, then come back here.",
-    actionProps: {
-      children: "I've reconnected",
-      onClick: () => {
-        clearRefusedScopes();
-        reloadSharedTitlecatQueries(SLACK_CONNECTIONS);
-      },
-    },
-  });
-}
-
-function reportFailure(title: string, error: unknown) {
-  const missingScope = isMissingScopeError(error);
-  toastManager.add({
-    type: "error",
-    title,
-    description: missingScope
-      ? "Your Slack connection needs new permissions. Reconnect Slack to enable this."
-      : error instanceof Error
-        ? error.message
-        : String(error),
-    ...(missingScope
-      ? { actionProps: { children: "Reconnect Slack", onClick: () => void reconnectSlack() } }
-      : {}),
-  });
-}
-
 const SYNC_NOTE: Readonly<Record<SidebarSync, string>> = {
-  synced: "Sections, stars, mutes and hidden conversations follow you to your other devices.",
+  synced:
+    "Sections, stars, notification settings, VIPs and drafts follow you to your other devices.",
   syncing: "Saving your sidebar layout to TitleCat.",
   local: "Your sidebar layout is saved on this device and will sync once TitleCat supports it.",
   error: "Couldn't save your sidebar layout to TitleCat. Panther will retry.",
@@ -243,8 +181,11 @@ const SYNC_NOTE: Readonly<Record<SidebarSync, string>> = {
 
 function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const route = useSlackRoute(directory);
+  const navigate = useNavigate();
+  const summarizeConversation = useSummarizeConversation();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const unread = useUnreadConversations();
+  const mentioned = useMentionedConversations();
   const mentionCount = useUnreadMentionCount();
   const prefs = useSlackSidebar((state) => state.prefs);
   const sync = useSlackSidebar((state) => state.sync);
@@ -253,9 +194,14 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const [query, setQuery] = useState(route.view?.kind === "search" ? route.view.query : "");
   const [unreadsOnly, setUnreadsOnly] = useState(readUnreadsOnly);
   const [showAllDms, setShowAllDms] = useState(false);
-  const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null);
-  const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
+  const [menu, setMenu] = useState<
+    | (MenuTarget & { readonly kind: "conversation"; readonly id: string })
+    | (MenuTarget & { readonly kind: "section"; readonly id: string })
+    | null
+  >(null);
+  const [dialog, setDialog] = useState<SidebarDialog | null>(null);
   const [dragging, setDragging] = useState<DragData | null>(null);
+  const [now] = useState(Date.now);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
   const missingScopes = new Set([
@@ -265,6 +211,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const me = directory.identity.user_id;
   const name = (conversation: SlackConversation) =>
     conversationName(conversation, directory.users, me);
+  const apps = appConversationIds(directory.conversations, directory.users);
   const currentKey = viewKey(route.view);
   const sections = buildSidebarSections({
     conversations: directory.conversations,
@@ -272,10 +219,13 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
     name,
     latest: directory.latest,
     unread,
+    mentioned,
+    apps,
     currentId: route.view?.kind === "conversation" ? route.view.channel : null,
     unreadsOnly,
     showAllDms,
     dmLimit: DM_LIMIT,
+    now,
   });
   const hiddenIds = new Set(prefs.hidden);
   const hiddenConversations = directory.conversations
@@ -291,6 +241,26 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
     writeUnreadsOnly(on);
   };
 
+  const actions: SidebarActions = {
+    directory,
+    prefs,
+    sections,
+    apps,
+    missingScopes,
+    name,
+    openDialog: setDialog,
+    open: (id) => select({ kind: "conversation", channel: id, focusTs: null }),
+    search: (text) => {
+      setQuery(text);
+      select({ kind: "search", query: text });
+    },
+    openPanel: (id, panel) => {
+      void navigate({ to: "/slack", search: { c: id, panel } });
+      if (isMobile) setOpenMobile(false);
+    },
+    summarize: (conversation, range) => void summarizeConversation(directory, conversation, range),
+  };
+
   // Alt+Up/Down walks the sidebar in its visible order; with Shift, only unread rows.
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!event.altKey || event.metaKey || event.ctrlKey) return;
@@ -303,6 +273,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
       { key: "@unreads", view: { kind: "unreads" }, unread: false },
       { key: "@mentions", view: { kind: "mentions" }, unread: mentionCount > 0 },
       { key: "@threads", view: { kind: "threads" }, unread: false },
+      { key: "@drafts", view: { kind: "drafts" }, unread: false },
       ...sections
         .flatMap((section) => section.rows)
         .map((conversation) => ({
@@ -337,8 +308,8 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
     const target = event.over?.data.current?.section as string | undefined;
     if (data === undefined || target === undefined) return;
     if (data.kind === "conversation") {
-      if (sectionOf(prefs, data.conversation) === target) return;
-      if (!canFile(data.conversation, target)) return;
+      if (sectionOf(prefs, data.conversation, apps) === target) return;
+      if (!canFile(data.conversation, target, apps)) return;
       updateSlackSidebar({
         type: "moveConversation",
         conversation: data.conversation.id,
@@ -358,16 +329,23 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
     });
   };
 
-  const openMenu = (conversationId: string, anchor: MenuAnchor, returnFocus: HTMLElement) =>
-    setMenuTarget({ conversationId, anchor, returnFocus });
+  const openConversationMenu = (id: string, anchor: MenuAnchor, returnFocus: HTMLElement) =>
+    setMenu({ kind: "conversation", id, anchor, returnFocus });
+  const openSectionMenu = (id: string, anchor: MenuAnchor, returnFocus: HTMLElement) =>
+    setMenu({ kind: "section", id, anchor, returnFocus });
 
   const visibleSections = sections.filter((section) =>
     unreadsOnly
       ? section.rows.length > 0
-      : section.id !== "starred" || section.total > 0 || dragging?.kind === "conversation",
+      : (section.id !== "starred" && section.id !== "apps") ||
+        section.total > 0 ||
+        (dragging?.kind === "conversation" && canFile(dragging.conversation, section.id, apps)),
   );
   const menuConversation =
-    menuTarget === null ? undefined : directory.conversationsById.get(menuTarget.conversationId);
+    menu?.kind === "conversation" ? directory.conversationsById.get(menu.id) : undefined;
+  const menuSectionIndex =
+    menu?.kind === "section" ? sections.findIndex((section) => section.id === menu.id) : -1;
+  const menuSection = sections[menuSectionIndex];
 
   return (
     <SidebarGroup aria-label="Slack">
@@ -439,7 +417,15 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
           label="Threads"
           onClick={() => select({ kind: "threads" })}
         />
+        <NavRow
+          active={currentKey === "@drafts"}
+          unread={false}
+          icon={<SendIcon />}
+          label="Drafts & sent"
+          onClick={() => select({ kind: "drafts" })}
+        />
       </SidebarMenu>
+      <Separator className="mt-2" />
 
       <DndContext
         sensors={sensors}
@@ -448,59 +434,59 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
         onDragEnd={onDragEnd}
         onDragCancel={() => setDragging(null)}
       >
-        {visibleSections.map((section) => {
-          const index = prefs.sections.findIndex((item) => item.id === section.id);
-          return (
-            <SectionBlock
-              key={section.id}
-              section={section}
-              dragging={dragging}
-              previousId={prefs.sections[index - 1]?.id ?? null}
-              afterNextId={prefs.sections[index + 2]?.id ?? null}
-              isLast={index === prefs.sections.length - 1}
-              unreadsOnly={unreadsOnly}
-              onRename={() =>
-                setNameDialog({ mode: "rename", id: section.id, name: section.label })
-              }
-            >
-              {section.rows.map((conversation) => (
-                <ConversationRow
-                  key={conversation.id}
-                  conversation={conversation}
-                  directory={directory}
-                  label={name(conversation)}
-                  active={conversation.id === currentKey}
-                  unread={conversation.id !== currentKey && unread.has(conversation.id)}
-                  muted={prefs.muted.includes(conversation.id)}
-                  menuOpen={menuTarget?.conversationId === conversation.id}
-                  onSelect={() =>
-                    select({ kind: "conversation", channel: conversation.id, focusTs: null })
-                  }
-                  onOpenMenu={openMenu}
-                />
-              ))}
-              {section.id === "dms" &&
-              (section.overflow > 0 || (showAllDms && !section.collapsed && !unreadsOnly)) &&
-              section.sort === "recent" &&
-              section.total > DM_LIMIT ? (
-                <SidebarMenuItem>
-                  <SidebarMenuButton size="sm" onClick={() => setShowAllDms(!showAllDms)}>
-                    <ChevronDownIcon className={showAllDms ? "rotate-180" : undefined} />
-                    <span>{showAllDms ? "Show fewer" : `Show all ${section.total}`}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ) : null}
-            </SectionBlock>
-          );
-        })}
+        {visibleSections.map((section) => (
+          <SectionBlock
+            key={section.id}
+            section={section}
+            dragging={dragging}
+            apps={apps}
+            unreadsOnly={unreadsOnly}
+            menuOpen={menu?.kind === "section" && menu.id === section.id}
+            onOpenMenu={openSectionMenu}
+          >
+            {section.rows.map((conversation) => (
+              <ConversationRow
+                key={conversation.id}
+                conversation={conversation}
+                directory={directory}
+                label={name(conversation)}
+                isApp={apps.has(conversation.id)}
+                now={now}
+                active={conversation.id === currentKey}
+                unread={conversation.id !== currentKey && unread.has(conversation.id)}
+                muted={prefs.muted.includes(conversation.id)}
+                menuOpen={menu?.kind === "conversation" && menu.id === conversation.id}
+                onSelect={() =>
+                  select({ kind: "conversation", channel: conversation.id, focusTs: null })
+                }
+                onOpenMenu={openConversationMenu}
+              />
+            ))}
+            {section.id === "dms" &&
+            (section.overflow > 0 || (showAllDms && !section.collapsed && !unreadsOnly)) &&
+            section.sort !== "alpha" &&
+            section.total > DM_LIMIT ? (
+              <SidebarMenuItem>
+                <SidebarMenuButton size="sm" onClick={() => setShowAllDms(!showAllDms)}>
+                  <ChevronDownIcon className={showAllDms ? "rotate-180" : undefined} />
+                  <span>{showAllDms ? "Show fewer" : `Show all ${section.total}`}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : null}
+          </SectionBlock>
+        ))}
         <DragOverlay dropAnimation={null}>
           {dragging?.kind === "conversation" ? (
             <div className="flex h-8 items-center gap-2 rounded-md bg-sidebar-row-selected px-(--sidebar-row-content-inset) font-medium text-sidebar-foreground text-sm shadow-md">
-              <ConversationIcon conversation={dragging.conversation} users={directory.users} />
+              <RowIcon
+                conversation={dragging.conversation}
+                directory={directory}
+                isApp={apps.has(dragging.conversation.id)}
+              />
               <span className="truncate">{name(dragging.conversation)}</span>
             </div>
           ) : dragging?.kind === "section" ? (
-            <div className="flex h-6 items-center rounded-md bg-sidebar-row-selected px-(--sidebar-row-content-inset) font-medium text-sidebar-foreground text-xs shadow-md">
+            <div className="flex h-8 items-center rounded-md bg-sidebar-row-selected px-(--sidebar-row-content-inset) font-medium text-sidebar-foreground text-sm shadow-md">
               {sections.find((section) => section.id === dragging.section)?.label}
             </div>
           ) : null}
@@ -517,7 +503,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
         <SidebarMenuItem>
           <SidebarMenuButton
             size="sm"
-            onClick={() => setNameDialog({ mode: "create", fileConversation: null })}
+            onClick={() => setDialog({ kind: "createSection", fileConversation: null })}
           >
             <PlusIcon />
             <span>Add section</span>
@@ -561,52 +547,59 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
             <InfoIcon />
           </TooltipTrigger>
           <TooltipPopup side="top">
+            Slack doesn't share your sidebar with other apps, so these are Panther's own.{" "}
             {SYNC_NOTE[sync]} Unread markers stay on this device. Alt+Up/Down switches
             conversations; Shift+F10 opens a conversation's menu.
           </TooltipPopup>
         </Tooltip>
       </div>
 
-      {menuTarget !== null && menuConversation !== undefined ? (
+      {menu?.kind === "conversation" && menuConversation !== undefined ? (
         <ConversationMenu
-          target={menuTarget}
+          target={menu}
           conversation={menuConversation}
-          directory={directory}
-          label={name(menuConversation)}
-          prefs={prefs}
-          sections={sections}
-          missingScopes={missingScopes}
-          onClose={() => setMenuTarget(null)}
-          onNewSection={() =>
-            setNameDialog({ mode: "create", fileConversation: menuConversation.id })
-          }
+          actions={actions}
+          onClose={() => setMenu(null)}
         />
       ) : null}
-      {nameDialog !== null ? (
-        <SectionNameDialog dialog={nameDialog} onClose={() => setNameDialog(null)} />
+      {menu?.kind === "section" && menuSection !== undefined ? (
+        <SectionMenu
+          target={menu}
+          section={menuSection}
+          actions={actions}
+          previousId={prefs.sections[menuSectionIndex - 1]?.id ?? null}
+          afterNextId={prefs.sections[menuSectionIndex + 2]?.id ?? null}
+          isLast={menuSectionIndex === prefs.sections.length - 1}
+          onClose={() => setMenu(null)}
+        />
+      ) : null}
+      {dialog !== null ? (
+        <SidebarDialogs dialog={dialog} actions={actions} onClose={() => setDialog(null)} />
       ) : null}
     </SidebarGroup>
   );
 }
 
+const pointAnchor = (event: MouseEvent) => {
+  const point = DOMRect.fromRect({ x: event.clientX, y: event.clientY });
+  return { getBoundingClientRect: () => point };
+};
+
 function SectionBlock({
   section,
   dragging,
-  previousId,
-  afterNextId,
-  isLast,
+  apps,
   unreadsOnly,
-  onRename,
+  menuOpen,
+  onOpenMenu,
   children,
 }: {
   readonly section: SidebarSectionView;
   readonly dragging: DragData | null;
-  readonly previousId: string | null;
-  /** The section after the next one, which "Move down" places this one before. */
-  readonly afterNextId: string | null;
-  readonly isLast: boolean;
+  readonly apps: ReadonlySet<string>;
   readonly unreadsOnly: boolean;
-  readonly onRename: () => void;
+  readonly menuOpen: boolean;
+  readonly onOpenMenu: (id: string, anchor: MenuAnchor, returnFocus: HTMLElement) => void;
   readonly children: ReactNode;
 }) {
   const { setNodeRef: setDropRef, isOver } = useDroppable({
@@ -623,18 +616,9 @@ function SectionBlock({
   });
   const accepts =
     dragging?.kind === "conversation"
-      ? canFile(dragging.conversation, section.id)
+      ? canFile(dragging.conversation, section.id, apps)
       : dragging?.kind === "section" && dragging.section !== section.id;
-  const [menuOpen, setMenuOpen] = useState(false);
   const open = !section.collapsed;
-
-  const deleteSection = async () => {
-    const confirmed = await requestConfirmDialog(
-      `Delete the "${section.label}" section? Its conversations go back to Channels and Direct messages.`,
-      { variant: "destructive" },
-    );
-    if (confirmed === true) updateSlackSidebar({ type: "deleteSection", id: section.id });
-  };
 
   return (
     <div
@@ -646,7 +630,11 @@ function SectionBlock({
     >
       <div
         ref={setDragRef}
-        className={cn("group/section mt-3 mb-0.5 flex items-center", isDragging && "opacity-50")}
+        className={cn("group/section mt-3 flex items-center", isDragging && "opacity-50")}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          onOpenMenu(section.id, pointAnchor(event), event.currentTarget);
+        }}
       >
         <button
           type="button"
@@ -654,100 +642,153 @@ function SectionBlock({
           onClick={() =>
             updateSlackSidebar({ type: "setCollapsed", id: section.id, collapsed: open })
           }
+          onKeyDown={(event) => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              onOpenMenu(section.id, event.currentTarget, event.currentTarget);
+            }
+          }}
           {...dragListeners}
-          className="flex h-6 min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left font-medium text-sidebar-muted-foreground text-xs outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left font-medium text-sidebar-muted-foreground text-sm outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
-          <span className="truncate">{section.label}</span>
-          <ChevronDownIcon
+          <span
             aria-hidden
-            className={cn("size-3 shrink-0 transition-transform", !open && "-rotate-90")}
-          />
+            className="flex size-4 shrink-0 items-center justify-center text-(--sidebar-icon-color) [&>svg]:size-4"
+          >
+            <span className={open ? "flex group-hover/section:hidden" : "hidden"}>
+              {sectionIcon(section.id)}
+            </span>
+            <ChevronDownIcon className={open ? "hidden group-hover/section:block" : "-rotate-90"} />
+          </span>
+          <span className="truncate">{section.label}</span>
         </button>
         <span
           data-open={menuOpen ? "" : undefined}
-          className="flex shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover/section:opacity-100 data-open:opacity-100 pointer-coarse:opacity-100"
+          className="flex shrink-0 pe-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/section:opacity-100 data-open:opacity-100 pointer-coarse:opacity-100"
         >
-          <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={`${section.label} section options`}
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {section.custom ? <MenuItem onClick={onRename}>Rename…</MenuItem> : null}
-              <MenuSub>
-                <MenuSubTrigger>Sort</MenuSubTrigger>
-                <MenuSubPopup>
-                  <MenuRadioGroup
-                    value={section.sort}
-                    onValueChange={(value: SectionSort) =>
-                      updateSlackSidebar({ type: "setSort", id: section.id, sort: value })
-                    }
-                  >
-                    <SortOption value="alpha" label="Alphabetically" />
-                    <SortOption value="recent" label="By recent activity" />
-                  </MenuRadioGroup>
-                </MenuSubPopup>
-              </MenuSub>
-              <MenuItem
-                disabled={previousId === null}
-                onClick={() =>
-                  previousId !== null &&
-                  updateSlackSidebar({ type: "moveSection", id: section.id, before: previousId })
-                }
-              >
-                Move up
-              </MenuItem>
-              <MenuItem
-                disabled={isLast}
-                onClick={() =>
-                  updateSlackSidebar({ type: "moveSection", id: section.id, before: afterNextId })
-                }
-              >
-                Move down
-              </MenuItem>
-              {section.custom ? (
-                <>
-                  <MenuSeparator />
-                  <MenuItem variant="destructive" onClick={() => void deleteSection()}>
-                    Delete section…
-                  </MenuItem>
-                </>
-              ) : null}
-            </MenuPopup>
-          </Menu>
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={`${section.label} section options`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(event) => onOpenMenu(section.id, event.currentTarget, event.currentTarget)}
+          >
+            <MoreHorizontalIcon />
+          </Button>
         </span>
       </div>
-      <SidebarMenu aria-label={section.label}>{children}</SidebarMenu>
-      {open && !unreadsOnly && section.total === 0 ? (
-        <p className="px-(--sidebar-row-content-inset) pb-1 text-sidebar-muted-foreground text-xs">
-          {section.id === "channels"
-            ? "You're not in any channels."
-            : section.id === "dms"
-              ? "No direct messages yet."
-              : section.id === "starred"
-                ? "Drop a conversation here to star it."
-                : "Drag conversations here, or use Move to section."}
+      <div className="ps-3">
+        <SidebarMenu aria-label={section.label}>{children}</SidebarMenu>
+      </div>
+      {open && !unreadsOnly && section.rows.length === 0 ? (
+        <p className="ps-9 pe-(--sidebar-row-content-inset) pb-1 text-sidebar-muted-foreground text-xs">
+          {section.total > 0
+            ? "Nothing matches this section's filter."
+            : section.id === "channels"
+              ? "You're not in any channels."
+              : section.id === "dms"
+                ? "No direct messages yet."
+                : section.id === "starred"
+                  ? "Drop a conversation here to star it."
+                  : section.id === "apps"
+                    ? "Drop an app conversation here."
+                    : "Drag conversations here, or use Move conversation."}
         </p>
       ) : null}
     </div>
   );
 }
 
-function SortOption({ value, label }: { readonly value: SectionSort; readonly label: string }) {
+function PresenceAvatar({
+  user,
+  userId,
+  label,
+  bot,
+}: {
+  readonly user: SlackUser | undefined;
+  readonly userId: string | undefined;
+  readonly label: string;
+  readonly bot: boolean;
+}) {
+  const presence = usePresence(bot ? undefined : userId);
   return (
-    <MenuRadioItem value={value} closeOnClick>
-      <span className="flex items-center justify-between gap-3">
-        {label}
-        <MenuRadioItemIndicator />
+    <span className="relative flex shrink-0">
+      <SlackAvatar size="sm" name={label} image={user?.profile?.image_48} bot={bot} />
+      {presence !== undefined ? (
+        <span
+          className={cn(
+            "absolute -end-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-sidebar",
+            presence === "active" ? "bg-success" : "bg-sidebar-muted-foreground",
+          )}
+        >
+          <span className="sr-only">{presence === "active" ? ", active" : ", away"}</span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function RowIcon({
+  conversation,
+  directory,
+  isApp,
+}: {
+  readonly conversation: SlackConversation;
+  readonly directory: SlackDirectory;
+  readonly isApp: boolean;
+}) {
+  if (conversation.is_im) {
+    return (
+      <PresenceAvatar
+        user={directory.users.get(conversation.user ?? "")}
+        userId={conversation.user}
+        label={userLabel(conversation.user, directory.users)}
+        bot={isApp}
+      />
+    );
+  }
+  if (conversation.is_mpim) {
+    const myHandle = directory.users.get(directory.identity.user_id)?.name;
+    return (
+      <span className="flex size-5 shrink-0 items-center justify-center">
+        <Badge size="sm" variant="secondary">
+          {groupDmSize(conversation, myHandle)}
+        </Badge>
       </span>
-    </MenuRadioItem>
+    );
+  }
+  return (
+    <span className="flex size-5 shrink-0 items-center justify-center">
+      {conversation.is_private ? <LockIcon className="size-4" /> : <HashIcon className="size-4" />}
+    </span>
+  );
+}
+
+function StatusEmoji({
+  user,
+  now,
+}: {
+  readonly user: SlackUser | undefined;
+  readonly now: number;
+}) {
+  const status = activeStatus(user, now);
+  if (status === null) return null;
+  const emoji = status.emoji || "speech_balloon";
+  const until = statusUntilLabel(status.expiration, new Date(now));
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="flex shrink-0 text-xs" />}>
+        <SlackEmoji name={emoji} />
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        <span className="flex items-center gap-1.5 font-semibold">
+          <SlackEmoji name={emoji} />
+          {status.text}
+        </span>
+        {until !== null ? <span className="block text-muted-foreground">{until}</span> : null}
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -755,6 +796,8 @@ function ConversationRow({
   conversation,
   directory,
   label,
+  isApp,
+  now,
   active,
   unread,
   muted,
@@ -765,6 +808,8 @@ function ConversationRow({
   readonly conversation: SlackConversation;
   readonly directory: SlackDirectory;
   readonly label: string;
+  readonly isApp: boolean;
+  readonly now: number;
   readonly active: boolean;
   readonly unread: boolean;
   readonly muted: boolean;
@@ -776,6 +821,10 @@ function ConversationRow({
     id: conversation.id,
     data: { kind: "conversation", conversation } satisfies DragData,
   });
+  const person =
+    conversation.is_im && !isApp ? directory.users.get(conversation.user ?? "") : undefined;
+  const isSelf = conversation.is_im === true && conversation.user === directory.identity.user_id;
+  const vip = useIsVip(person === undefined ? undefined : conversation.user);
   return (
     <SidebarMenuItem ref={setNodeRef}>
       <SidebarMenuButton
@@ -784,8 +833,7 @@ function ConversationRow({
         onClick={onSelect}
         onContextMenu={(event) => {
           event.preventDefault();
-          const point = DOMRect.fromRect({ x: event.clientX, y: event.clientY });
-          onOpenMenu(conversation.id, { getBoundingClientRect: () => point }, event.currentTarget);
+          onOpenMenu(conversation.id, pointAnchor(event), event.currentTarget);
         }}
         onKeyDown={(event) => {
           if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -796,16 +844,25 @@ function ConversationRow({
         {...listeners}
       >
         <span className={cn("flex shrink-0", (muted || isDragging) && "opacity-50")}>
-          <ConversationIcon conversation={conversation} users={directory.users} />
+          <RowIcon conversation={conversation} directory={directory} isApp={isApp} />
         </span>
         <span
           className={cn(
-            "min-w-0 flex-1 truncate",
+            "flex min-w-0 flex-1 items-center gap-1.5",
             unread && "font-semibold text-sidebar-foreground",
             (muted || isDragging) && "opacity-50",
           )}
         >
-          {label}
+          <span className="truncate">
+            {isSelf ? (userDisplayName(person) ?? directory.identity.user) : label}
+          </span>
+          {isSelf ? <span className="shrink-0 font-normal opacity-70">you</span> : null}
+          {person !== undefined ? <StatusEmoji user={person} now={now} /> : null}
+          {vip ? (
+            <Badge size="sm" variant="secondary">
+              VIP
+            </Badge>
+          ) : null}
         </span>
         <span
           className={cn(
@@ -841,238 +898,6 @@ function ConversationRow({
         </Button>
       </span>
     </SidebarMenuItem>
-  );
-}
-
-function ConversationMenu({
-  target,
-  conversation,
-  directory,
-  label,
-  prefs,
-  sections,
-  missingScopes,
-  onClose,
-  onNewSection,
-}: {
-  readonly target: MenuTarget;
-  readonly conversation: SlackConversation;
-  readonly directory: SlackDirectory;
-  readonly label: string;
-  readonly prefs: SlackSidebarPrefs;
-  readonly sections: ReadonlyArray<SidebarSectionView>;
-  readonly missingScopes: ReadonlySet<string>;
-  readonly onClose: () => void;
-  readonly onNewSection: () => void;
-}) {
-  const id = conversation.id;
-  const starred = prefs.starred.includes(id);
-  const muted = prefs.muted.includes(id);
-  const hidden = prefs.hidden.includes(id);
-  const current = sectionOf(prefs, conversation);
-  const isChannel = !isDm(conversation);
-  const title = isChannel ? `#${label}` : label;
-  const canWrite = !missingScopes.has(writeScope(conversation));
-  const destinations = sections.filter(
-    (section) => section.id !== current && canFile(conversation, section.id),
-  );
-
-  const markRead = () =>
-    void markReadEverywhere(id, canWrite).catch((error: unknown) =>
-      reportFailure("Marked read in Panther, but Slack didn't update", error),
-    );
-  const copyLink = () => {
-    const base = directory.identity.url.replace(/\/?$/, "/");
-    void navigator.clipboard.writeText(`${base}archives/${id}`).then(
-      () => toastManager.add({ type: "success", title: "Link copied" }),
-      (error: unknown) => reportFailure("Couldn't copy the link", error),
-    );
-  };
-  const leave = async () => {
-    if (conversation.is_private) {
-      const confirmed = await requestConfirmDialog(
-        `Leave ${title}? It's private, so someone will need to add you back.`,
-        { variant: "destructive" },
-      );
-      if (confirmed !== true) return;
-    }
-    const left = await leaveSlackConversation(id).then(
-      () => true,
-      (error: unknown) => {
-        reportFailure(`Couldn't leave ${title}`, error);
-        return false;
-      },
-    );
-    if (!left) return;
-    toastManager.add({
-      type: "success",
-      title: `Left ${title}`,
-      ...(conversation.is_private
-        ? {}
-        : {
-            actionProps: {
-              children: "Undo",
-              onClick: () =>
-                void joinSlackConversation(id).catch((error: unknown) =>
-                  reportFailure(`Couldn't rejoin ${title}`, error),
-                ),
-            },
-          }),
-    });
-  };
-
-  return (
-    <Menu open modal={false} onOpenChange={(open) => !open && onClose()}>
-      <MenuPopup
-        anchor={target.anchor}
-        align="start"
-        finalFocus={() => target.returnFocus}
-        aria-label={`${title} options`}
-      >
-        <MenuItem
-          onClick={() =>
-            updateSlackSidebar({
-              type: "moveConversation",
-              conversation: id,
-              section: starred ? homeSection(conversation) : "starred",
-            })
-          }
-        >
-          {starred ? <StarOffIcon /> : <StarIcon />}
-          {starred ? "Unstar" : "Star"}
-        </MenuItem>
-        <MenuSub>
-          <MenuSubTrigger>
-            <FolderInputIcon />
-            Move to section
-          </MenuSubTrigger>
-          <MenuSubPopup>
-            {destinations.map((section) => (
-              <MenuItem
-                key={section.id}
-                onClick={() =>
-                  updateSlackSidebar({
-                    type: "moveConversation",
-                    conversation: id,
-                    section: section.id,
-                  })
-                }
-              >
-                {section.label}
-              </MenuItem>
-            ))}
-            {destinations.length > 0 ? <MenuSeparator /> : null}
-            <MenuItem onClick={onNewSection}>
-              <PlusIcon />
-              New section…
-            </MenuItem>
-          </MenuSubPopup>
-        </MenuSub>
-        <MenuItem
-          onClick={() => updateSlackSidebar({ type: "setMuted", conversation: id, muted: !muted })}
-        >
-          {muted ? <BellIcon /> : <BellOffIcon />}
-          {muted ? "Unmute" : "Mute"}
-        </MenuItem>
-        <MenuItem
-          onClick={() =>
-            updateSlackSidebar({ type: "setHidden", conversation: id, hidden: !hidden })
-          }
-        >
-          {hidden ? <EyeIcon /> : <EyeOffIcon />}
-          {hidden ? "Show in sidebar" : "Hide from sidebar"}
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem onClick={markRead}>
-          <CheckIcon />
-          Mark as read
-          {canWrite ? null : <MenuItemDetail>Panther only</MenuItemDetail>}
-        </MenuItem>
-        <MenuItem onClick={copyLink}>
-          <LinkIcon />
-          Copy link
-        </MenuItem>
-        {isChannel ? (
-          <>
-            <MenuSeparator />
-            <MenuItem variant="destructive" disabled={!canWrite} onClick={() => void leave()}>
-              <LogOutIcon />
-              Leave channel
-            </MenuItem>
-          </>
-        ) : null}
-        {canWrite ? null : (
-          <MenuItem onClick={() => void reconnectSlack()}>
-            <RefreshCwIcon />
-            Reconnect Slack to enable
-            <MenuItemDetail>{writeScope(conversation)}</MenuItemDetail>
-          </MenuItem>
-        )}
-      </MenuPopup>
-    </Menu>
-  );
-}
-
-function SectionNameDialog({
-  dialog,
-  onClose,
-}: {
-  readonly dialog: NameDialog;
-  readonly onClose: () => void;
-}) {
-  const [value, setValue] = useState(dialog.mode === "rename" ? dialog.name : "");
-  const trimmed = value.trim();
-  const submit = () => {
-    if (trimmed === "") return;
-    if (dialog.mode === "rename") {
-      updateSlackSidebar({ type: "renameSection", id: dialog.id, name: trimmed });
-    } else {
-      const id = newSectionId();
-      updateSlackSidebar({ type: "createSection", id, name: trimmed });
-      if (dialog.fileConversation !== null) {
-        updateSlackSidebar({
-          type: "moveConversation",
-          conversation: dialog.fileConversation,
-          section: id,
-        });
-      }
-    }
-    onClose();
-  };
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="sm:max-w-sm">
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{dialog.mode === "rename" ? "Rename section" : "New section"}</DialogTitle>
-          </DialogHeader>
-          <DialogPanel>
-            <Input
-              autoFocus
-              aria-label="Section name"
-              placeholder="e.g. Customers"
-              maxLength={MAX_SECTION_NAME}
-              value={value}
-              onChange={(event) => setValue(event.currentTarget.value)}
-            />
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={trimmed === ""}>
-              {dialog.mode === "rename" ? "Save" : "Create"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogPopup>
-    </Dialog>
   );
 }
 

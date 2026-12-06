@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 
 import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import {
+  closeConversation,
+  createConversation,
   deleteMessage,
   fetchBot,
   fetchConversation,
@@ -38,7 +40,7 @@ import {
   tsToDate,
   unresolvedUserIds,
 } from "./slackLogic";
-import { syncSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
+import { syncSlackSidebar, updateSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
 
 // One store for the Slack page, kept across navigation so returning to a conversation renders
 // its cached history at once while a refresh runs.
@@ -430,19 +432,48 @@ export async function joinSlackConversation(channel: string) {
   }));
 }
 
-/** Unread conversations; muted and hidden ones never count, like Slack's muted channels. */
+function mentionedIn(
+  matches: ReadonlyArray<SearchMatch>,
+  marks: Readonly<Record<string, string>>,
+  team: string,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const match of matches) {
+    const id = match.channel?.id;
+    if (id !== undefined && isUnread(match.ts, marks[markKey(team, id)])) ids.add(id);
+  }
+  return ids;
+}
+
+/** Conversations with a mention of you after their read mark, from the Mentions search. */
+export function useMentionedConversations(): ReadonlySet<string> {
+  const marks = useReadMarks();
+  const directory = useSlackState((current) => current.directory);
+  const mentions = useSlackState((current) => current.searches[MENTIONS] ?? EMPTY_SEARCH);
+  if (directory.status !== "ready") return new Set();
+  return mentionedIn(mentions.matches, marks, directory.directory.identity.team_id);
+}
+
+/**
+ * Unread conversations; muted and hidden ones never count, like Slack's muted channels, and
+ * "Just mentions" ones count only with an unread mention.
+ */
 export function useUnreadConversations(): ReadonlySet<string> {
   const marks = useReadMarks();
   const directory = useSlackState((current) => current.directory);
+  const mentions = useSlackState((current) => current.searches[MENTIONS] ?? EMPTY_SEARCH);
   const prefs = useSlackSidebar((current) => current.prefs);
   if (directory.status !== "ready") return new Set();
   const team = directory.directory.identity.team_id;
   const quiet = new Set([...prefs.muted, ...prefs.hidden]);
+  const mentionsOnly = new Set(prefs.mentionsOnly);
+  const mentioned = mentionsOnly.size > 0 ? mentionedIn(mentions.matches, marks, team) : null;
   return new Set(
     directory.directory.conversations
       .filter(
         (conversation) =>
           !quiet.has(conversation.id) &&
+          (!mentionsOnly.has(conversation.id) || mentioned?.has(conversation.id) === true) &&
           isUnread(
             directory.directory.latest.get(conversation.id),
             marks[markKey(team, conversation.id)],
@@ -450,6 +481,32 @@ export function useUnreadConversations(): ReadonlySet<string> {
       )
       .map((conversation) => conversation.id),
   );
+}
+
+/**
+ * Closes a direct message in Slack and hides it here. If Slack refuses (an older TitleCat, or
+ * a missing scope) it stays hidden in Panther and the error is rethrown for the caller to report.
+ */
+export async function closeSlackConversation(channel: string) {
+  updateSlackSidebar({ type: "setHidden", conversation: channel, hidden: true });
+  const conversation = readyDirectory()?.conversationsById.get(channel) ?? { id: channel };
+  await closeConversation(channel).catch((error: unknown) => {
+    noteRefusedScope(error, writeScope(conversation));
+    throw error;
+  });
+}
+
+export async function createSlackChannel(name: string, isPrivate: boolean) {
+  const created = await createConversation(name, isPrivate).catch((error: unknown) => {
+    noteRefusedScope(error, isPrivate ? "groups:write" : "channels:write");
+    throw error;
+  });
+  updateDirectory((current) => ({
+    ...current,
+    conversations: [...current.conversations.filter((item) => item.id !== created.id), created],
+    conversationsById: new Map(current.conversationsById).set(created.id, created),
+  }));
+  return created;
 }
 
 export interface ListTarget {
@@ -751,6 +808,7 @@ export const SLACK_CONNECTIONS = "slack-connections";
 export const MENTIONS = "mentions";
 export const THREADS = "threads";
 export const SEARCH = "search";
+export const SENT = "sent";
 
 export async function loadMentions() {
   const directory = readyDirectory();
@@ -779,4 +837,8 @@ export function loadThreads() {
   const directory = readyDirectory();
   if (directory === null) return Promise.resolve();
   return runSearch(THREADS, `from:<@${directory.identity.user_id}> is:thread`);
+}
+
+export function loadSent() {
+  return runSearch(SENT, "from:me");
 }

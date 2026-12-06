@@ -1,12 +1,42 @@
-import { ArrowUpIcon, FileIcon, HashIcon, LockIcon, PaperclipIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpIcon,
+  ClockIcon,
+  FileIcon,
+  HashIcon,
+  LockIcon,
+  PaperclipIcon,
+  XIcon,
+} from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
+import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 
 import { searchEmoji } from "./emoji";
+import { scheduleMessage } from "./slackApi";
 import { useSlack } from "./slackContext";
 import {
   autocompleteAt,
@@ -15,21 +45,79 @@ import {
   userDisplayName,
   type ComposerToken,
 } from "./slackLogic";
+import { readSlackSidebarPrefs, updateSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
 import { listKey, sendMessage, type ListTarget } from "./slackStore";
 import { SlackAvatar } from "./SlackAvatar";
+import { reportFailure } from "./SlackSidebarMenus";
 
 interface Draft {
   readonly text: string;
   readonly tokens: ReadonlyArray<ComposerToken>;
 }
 
-// Unsent text per conversation and thread, kept while the page stays loaded.
+const EMPTY_DRAFT: Draft = { text: "", tokens: [] };
+
+// Unsent text per conversation and thread, kept while the page stays loaded. A copy is saved to
+// the synced sidebar preference once typing pauses, for Drafts & sent on any device.
 const drafts = new Map<string, Draft>();
+const persistTimers = new Map<string, number>();
+const PERSIST_DELAY_MS = 800;
 
 /** Replaces a composer's unsent text; a composer mounted after this starts with it. */
 export function seedComposerDraft(target: ListTarget, text: string) {
   drafts.set(listKey(target), { text, tokens: [] });
 }
+
+function persistDraft(key: string, draft: Draft) {
+  window.clearTimeout(persistTimers.get(key));
+  persistTimers.set(
+    key,
+    window.setTimeout(() => {
+      persistTimers.delete(key);
+      updateSlackSidebar({
+        type: "setDraft",
+        key,
+        text: draft.text,
+        tokens: draft.tokens,
+        updatedAt: Date.now(),
+      });
+    }, PERSIST_DELAY_MS),
+  );
+}
+
+/** Forgets a composer's unsent text here and in the synced drafts, as after sending. */
+export function discardComposerDraft(key: string) {
+  window.clearTimeout(persistTimers.get(key));
+  persistTimers.delete(key);
+  drafts.delete(key);
+  if (key in readSlackSidebarPrefs().drafts) {
+    updateSlackSidebar({ type: "setDraft", key, text: "", tokens: [], updatedAt: Date.now() });
+  }
+}
+
+/** Slack caps scheduling at 120 days ahead. */
+const MAX_SCHEDULE_MS = 120 * 86_400_000;
+
+const atNine = (from: Date, days: number) =>
+  new Date(from.getFullYear(), from.getMonth(), from.getDate() + days, 9);
+
+/** Slack's quick picks: tomorrow at 9, and next Monday at 9 unless that's tomorrow. */
+function schedulePresets(now: Date) {
+  const toMonday = (8 - now.getDay()) % 7 || 7;
+  return [
+    { label: "Tomorrow", date: atNine(now, 1) },
+    ...(toMonday === 1 ? [] : [{ label: "Monday", date: atNine(now, toMonday) }]),
+  ];
+}
+
+const scheduleLabel = (date: Date) =>
+  date.toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 
 interface Attachment {
   readonly id: number;
@@ -67,18 +155,31 @@ export function SlackComposer({
 }) {
   const { directory } = useSlack();
   const key = listKey(target);
-  const [draft, setDraftState] = useState<Draft>(() => drafts.get(key) ?? { text: "", tokens: [] });
+  const saved = useSlackSidebar((state) => state.prefs.drafts[key]);
+  const [draft, setDraftState] = useState<Draft>(
+    () => drafts.get(key) ?? (saved ? { text: saved.text, tokens: saved.tokens } : EMPTY_DRAFT),
+  );
   const [caret, setCaret] = useState(draft.text.length);
   const [highlight, setHighlight] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [files, setFiles] = useState<ReadonlyArray<Attachment>>([]);
   const [broadcast, setBroadcast] = useState(false);
+  const [scheduleNow, setScheduleNow] = useState<Date | null>(null);
+  const [customSchedule, setCustomSchedule] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const setDraft = (next: Draft) => {
     drafts.set(key, next);
     setDraftState(next);
+    persistDraft(key, next);
+  };
+  const resetComposer = () => {
+    setDraftState(EMPTY_DRAFT);
+    discardComposerDraft(key);
+    setFiles([]);
+    setBroadcast(false);
+    setCaret(0);
   };
 
   const query = autocompleteAt(draft.text, caret);
@@ -166,10 +267,35 @@ export function SlackComposer({
     } else {
       sendMessage(target, { text: encoded, broadcast });
     }
-    setDraft({ text: "", tokens: [] });
-    setFiles([]);
-    setBroadcast(false);
-    setCaret(0);
+    resetComposer();
+  };
+
+  const schedule = async (date: Date) => {
+    const text = draft.text.trim();
+    if (text === "") return;
+    const unsent = draft;
+    resetComposer();
+    const scheduled = await scheduleMessage({
+      channel: target.channel,
+      text: encodeOutgoing(text, unsent.tokens),
+      postAt: Math.floor(date.getTime() / 1000),
+      ...(target.threadTs ? { threadTs: target.threadTs, broadcast } : {}),
+    }).then(
+      () => true,
+      (error: unknown) => {
+        reportFailure("Couldn't schedule the message", error);
+        return false;
+      },
+    );
+    if (!scheduled) {
+      setDraft(unsent);
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: `Scheduled for ${scheduleLabel(date)}`,
+      description: "Find it under Drafts & sent, in Scheduled.",
+    });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -335,6 +461,35 @@ export function SlackComposer({
             <kbd className="font-sans font-medium">Shift+Enter</kbd> for a new line
           </span>
         ) : null}
+        <Menu onOpenChange={(open) => setScheduleNow(open ? new Date() : null)}>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label="Schedule message"
+                disabled={draft.text.trim() === "" || files.length > 0}
+              />
+            }
+          >
+            <ClockIcon />
+          </MenuTrigger>
+          <MenuPopup align="end" side="top">
+            <MenuGroup>
+              <MenuGroupLabel>Schedule message</MenuGroupLabel>
+              {scheduleNow === null
+                ? null
+                : schedulePresets(scheduleNow).map((preset) => (
+                    <MenuItem key={preset.label} onClick={() => void schedule(preset.date)}>
+                      {preset.label}
+                      <MenuItemDetail>{scheduleLabel(preset.date)}</MenuItemDetail>
+                    </MenuItem>
+                  ))}
+            </MenuGroup>
+            <MenuSeparator />
+            <MenuItem onClick={() => setCustomSchedule(true)}>Custom time…</MenuItem>
+          </MenuPopup>
+        </Menu>
         <Button
           size="icon-xs"
           aria-label="Send"
@@ -344,6 +499,79 @@ export function SlackComposer({
           <ArrowUpIcon />
         </Button>
       </div>
+      {customSchedule ? (
+        <ScheduleDialog
+          onSubmit={(date) => void schedule(date)}
+          onClose={() => setCustomSchedule(false)}
+        />
+      ) : null}
     </div>
+  );
+}
+
+const localInputValue = (date: Date) => {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+function ScheduleDialog({
+  onSubmit,
+  onClose,
+}: {
+  readonly onSubmit: (date: Date) => void;
+  readonly onClose: () => void;
+}) {
+  const [opened] = useState(() => new Date());
+  const [value, setValue] = useState(() => {
+    const start = new Date(opened);
+    start.setHours(start.getHours() + 1, 0, 0, 0);
+    return localInputValue(start);
+  });
+  const date = value === "" ? null : new Date(value);
+  const valid =
+    date !== null &&
+    !Number.isNaN(date.getTime()) &&
+    date.getTime() > opened.getTime() + 60_000 &&
+    date.getTime() < opened.getTime() + MAX_SCHEDULE_MS;
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogPopup className="sm:max-w-sm">
+        <form
+          className="contents"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!valid || date === null) return;
+            onSubmit(date);
+            onClose();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Schedule message</DialogTitle>
+            <DialogDescription>
+              Slack sends it at this time, up to 120 days ahead.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <Input
+              autoFocus
+              type="datetime-local"
+              nativeInput
+              aria-label="Send at"
+              min={localInputValue(opened)}
+              value={value}
+              onChange={(event) => setValue(event.currentTarget.value)}
+            />
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!valid}>
+              Schedule
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }

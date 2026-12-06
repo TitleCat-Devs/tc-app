@@ -12,11 +12,16 @@ import {
   fetchReplies,
   fetchUser,
   fetchUsers,
+  isMissingScopeError,
+  joinConversation,
+  leaveConversation,
+  markConversation,
   postMessage,
   searchMessages,
   setReaction,
   updateMessage,
   uploadFile,
+  writeScope,
   type SearchMatch,
   type SlackBot,
   type SlackConversation,
@@ -33,6 +38,7 @@ import {
   tsToDate,
   unresolvedUserIds,
 } from "./slackLogic";
+import { syncSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
 
 // One store for the Slack page, kept across navigation so returning to a conversation renders
 // its cached history at once while a refresh runs.
@@ -84,6 +90,8 @@ interface SlackState {
   readonly directory: DirectoryState;
   readonly lists: Readonly<Record<string, ListState>>;
   readonly searches: Readonly<Record<string, SearchState>>;
+  /** Scopes Slack refused at call time, beyond what TitleCat reports missing. */
+  readonly refusedScopes: ReadonlyArray<string>;
 }
 
 export const EMPTY_LIST: ListState = {
@@ -99,7 +107,12 @@ export const EMPTY_LIST: ListState = {
 
 export const EMPTY_SEARCH: SearchState = { status: "idle", error: null, query: "", matches: [] };
 
-let state: SlackState = { directory: { status: "idle" }, lists: {}, searches: {} };
+let state: SlackState = {
+  directory: { status: "idle" },
+  lists: {},
+  searches: {},
+  refusedScopes: [],
+};
 const listeners = new Set<() => void>();
 
 function setState(next: (current: SlackState) => SlackState) {
@@ -234,6 +247,7 @@ export async function loadDirectory() {
     void ensureUsers(visible.map((conversation) => conversation.user));
     void refreshLatest(directory, true);
     void loadMentions();
+    void syncSlackSidebar();
   } catch (error) {
     setState((current) => ({
       ...current,
@@ -267,6 +281,7 @@ export async function refreshSidebar() {
       };
     });
   }
+  void syncSlackSidebar();
   const current = readyDirectory();
   if (current !== null) await refreshLatest(current, refreshTick % 10 === 0);
   await loadMentions();
@@ -348,26 +363,90 @@ function noteLatest(channel: string, ts: string) {
   });
 }
 
+const newestTs = (directory: SlackDirectory, channel: string) => {
+  const loaded = state.lists[channel]?.messages.at(-1)?.ts;
+  const latest = directory.latest.get(channel);
+  if (loaded === undefined || latest === undefined) return loaded ?? latest;
+  return compareTs(loaded, latest) >= 0 ? loaded : latest;
+};
+
 /** Marks a conversation read up to its newest loaded message. */
 export function markConversationRead(channel: string) {
   const directory = readyDirectory();
   if (directory === null) return;
-  const newest = state.lists[channel]?.messages.at(-1)?.ts ?? directory.latest.get(channel);
+  const newest = newestTs(directory, channel);
   if (newest !== undefined) markRead(markKey(directory.identity.team_id, channel), newest);
 }
 
+/** Notes a scope Slack refused so the sidebar offers a reconnect instead of failing again. */
+function noteRefusedScope(error: unknown, scope: string) {
+  if (!isMissingScopeError(error) || state.refusedScopes.includes(scope)) return;
+  setState((current) => ({ ...current, refusedScopes: [...current.refusedScopes, scope] }));
+}
+
+/** Forgets refused scopes after a reconnect, so the actions are offered again. */
+export function clearRefusedScopes() {
+  setState((current) => ({ ...current, refusedScopes: [] }));
+}
+
+/** Marks read here and, with `inSlack`, moves Slack's own read cursor too. */
+export async function markReadEverywhere(channel: string, inSlack: boolean) {
+  const directory = readyDirectory();
+  if (directory === null) return;
+  const newest = newestTs(directory, channel);
+  if (newest === undefined) return;
+  markRead(markKey(directory.identity.team_id, channel), newest);
+  if (!inSlack) return;
+  const conversation = directory.conversationsById.get(channel) ?? { id: channel };
+  await markConversation(channel, newest).catch((error: unknown) => {
+    noteRefusedScope(error, writeScope(conversation));
+    throw error;
+  });
+}
+
+export async function leaveSlackConversation(channel: string) {
+  const conversation = readyDirectory()?.conversationsById.get(channel) ?? { id: channel };
+  await leaveConversation(channel).catch((error: unknown) => {
+    noteRefusedScope(error, writeScope(conversation));
+    throw error;
+  });
+  updateDirectory((current) => ({
+    ...current,
+    conversations: current.conversations.filter((item) => item.id !== channel),
+  }));
+}
+
+export async function joinSlackConversation(channel: string) {
+  const joined = await joinConversation(channel).catch((error: unknown) => {
+    noteRefusedScope(error, "channels:write");
+    throw error;
+  });
+  updateDirectory((current) => ({
+    ...current,
+    conversations: current.conversations.some((item) => item.id === joined.id)
+      ? current.conversations
+      : [...current.conversations, joined],
+    conversationsById: new Map(current.conversationsById).set(joined.id, joined),
+  }));
+}
+
+/** Unread conversations; muted and hidden ones never count, like Slack's muted channels. */
 export function useUnreadConversations(): ReadonlySet<string> {
   const marks = useReadMarks();
   const directory = useSlackState((current) => current.directory);
+  const prefs = useSlackSidebar((current) => current.prefs);
   if (directory.status !== "ready") return new Set();
   const team = directory.directory.identity.team_id;
+  const quiet = new Set([...prefs.muted, ...prefs.hidden]);
   return new Set(
     directory.directory.conversations
-      .filter((conversation) =>
-        isUnread(
-          directory.directory.latest.get(conversation.id),
-          marks[markKey(team, conversation.id)],
-        ),
+      .filter(
+        (conversation) =>
+          !quiet.has(conversation.id) &&
+          isUnread(
+            directory.directory.latest.get(conversation.id),
+            marks[markKey(team, conversation.id)],
+          ),
       )
       .map((conversation) => conversation.id),
   );
@@ -665,6 +744,9 @@ export async function runSearch(key: string, query: string) {
     );
   }
 }
+
+/** Shared query key, so the page and its sidebar nav read one connections request. */
+export const SLACK_CONNECTIONS = "slack-connections";
 
 export const MENTIONS = "mentions";
 export const THREADS = "threads";

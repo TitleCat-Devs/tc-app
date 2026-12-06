@@ -206,58 +206,6 @@ export function unresolvedUserIds(
   return [...missing];
 }
 
-export interface SidebarGroupsInput {
-  readonly conversations: ReadonlyArray<SlackConversation>;
-  readonly name: (conversation: SlackConversation) => string;
-  readonly latest: ReadonlyMap<string, string>;
-  readonly unread: ReadonlySet<string>;
-  readonly currentId: string | null;
-  readonly collapsed: { readonly channels: boolean; readonly dms: boolean };
-  readonly showAllDms: boolean;
-  readonly dmLimit: number;
-}
-
-export interface SidebarGroups {
-  readonly channels: ReadonlyArray<SlackConversation>;
-  readonly dms: ReadonlyArray<SlackConversation>;
-  readonly totalDms: number;
-  /** DMs hidden by the recent-DM limit (not by collapsing), offered as "Show all". */
-  readonly hiddenDms: number;
-}
-
-/**
- * The sidebar's rows. Channels sort by name and DMs by most recent message, like Slack. A
- * collapsed group keeps only unread and current rows; an open DM group shows the most recent
- * `dmLimit` plus any unread or current DM until "Show all".
- */
-export function sidebarGroups(input: SidebarGroupsInput): SidebarGroups {
-  const keep = (conversation: SlackConversation) =>
-    conversation.id === input.currentId || input.unread.has(conversation.id);
-  const channels = input.conversations
-    .filter((conversation) => !conversation.is_im && !conversation.is_mpim)
-    .toSorted((a, b) => input.name(a).localeCompare(input.name(b)));
-  const dms = input.conversations
-    .filter((conversation) => conversation.is_im || conversation.is_mpim)
-    .toSorted((a, b) => {
-      const aTs = input.latest.get(a.id);
-      const bTs = input.latest.get(b.id);
-      if (aTs !== undefined && bTs !== undefined && aTs !== bTs) return compareTs(bTs, aTs);
-      if (aTs !== bTs) return aTs === undefined ? 1 : -1;
-      return input.name(a).localeCompare(input.name(b));
-    });
-  const visibleDms = input.collapsed.dms
-    ? dms.filter(keep)
-    : input.showAllDms
-      ? dms
-      : dms.filter((conversation, index) => index < input.dmLimit || keep(conversation));
-  return {
-    channels: input.collapsed.channels ? channels.filter(keep) : channels,
-    dms: visibleDms,
-    totalDms: dms.length,
-    hiddenDms: input.collapsed.dms ? 0 : dms.length - visibleDms.length,
-  };
-}
-
 /** Slack message timestamps in URLs, written like Slack permalinks (`p` + digits, no dot). */
 export function tsToParam(ts: string): string {
   const [seconds = "0", micros = ""] = ts.split(".");

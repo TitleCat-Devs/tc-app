@@ -60,6 +60,8 @@ export interface AttentionItem {
   }>;
   /** Email drafts naming this employee as sender, waiting for review. */
   readonly drafts?: ReadonlyArray<{
+    /** The CRM draft id; drafts from the legacy Linear backend have none. */
+    readonly id?: string;
     readonly subject?: string | null;
     readonly to?: string | null;
   }>;

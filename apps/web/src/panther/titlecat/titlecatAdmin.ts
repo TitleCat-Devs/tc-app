@@ -276,7 +276,7 @@ interface RequestFailure {
 }
 
 /** HTTP status of a failed admin server request; 409 means the Google or Slack account is not connected. */
-function titlecatErrorStatus(error: unknown): number | null {
+export function titlecatErrorStatus(error: unknown): number | null {
   const cause = error instanceof Error ? error.cause : null;
   return typeof cause === "object" &&
     cause !== null &&

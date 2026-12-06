@@ -3,21 +3,26 @@ import {
   BotIcon,
   Building2Icon,
   CircleDotIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   HourglassIcon,
   MailIcon,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import type { AttentionItem } from "../titlecat/workspaceApi";
 import {
   attentionChip,
   attentionPrompt,
   attentionSource,
+  attentionTarget,
   newThreadHref,
   type AttentionGroup,
   type AttentionSource,
+  type AttentionTarget,
 } from "./homeLogic";
 
 const ROWS_PER_GROUP = 6;
@@ -106,28 +111,63 @@ function attentionDetail(item: AttentionItem) {
   return [companies, detail].filter(Boolean).join(" · ");
 }
 
+function TargetLink({
+  target,
+  className,
+  children,
+}: {
+  readonly target: AttentionTarget | null;
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  if (target?.kind === "draft") {
+    return (
+      <Link to="/crm/drafts/$draftId" params={{ draftId: target.draftId }} className={className}>
+        {children}
+      </Link>
+    );
+  }
+  if (target?.kind === "issue") {
+    return (
+      <Link to="/crm/issues/$issueId" params={{ issueId: target.issueId }} className={className}>
+        {children}
+      </Link>
+    );
+  }
+  return <div className={className}>{children}</div>;
+}
+
 function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly now: Date }) {
   const navigate = useNavigate();
   const Icon = SOURCE_ICONS[attentionSource(item)];
   const chip = attentionChip(item, now);
   const source = item.sources?.[0]?.url;
   const detail = attentionDetail(item);
+  const target = attentionTarget(item);
+  // When the row opens a draft, its issue is one menu item away.
+  const issue = target?.kind === "draft" ? attentionTarget({ ...item, drafts: [] }) : null;
+  const issueId = issue?.kind === "issue" ? issue.issueId : null;
   return (
-    <li className="group flex items-center gap-3 px-4 py-2.5 hover:bg-accent/40">
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
-        <Icon className="size-3.5" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-sm">
-          {item.identifier ? (
-            <span className="me-1.5 font-normal text-muted-foreground tabular-nums">
-              {item.identifier}
-            </span>
-          ) : null}
-          {item.title}
-        </p>
-        {detail ? <p className="truncate text-muted-foreground text-xs">{detail}</p> : null}
-      </div>
+    <li className="group flex items-center gap-3 pe-4 hover:bg-accent/40">
+      <TargetLink
+        target={target}
+        className="flex min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2"
+      >
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+          <Icon className="size-3.5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-sm">
+            {item.identifier ? (
+              <span className="me-1.5 font-normal text-muted-foreground tabular-nums">
+                {item.identifier}
+              </span>
+            ) : null}
+            {item.title}
+          </p>
+          {detail ? <p className="truncate text-muted-foreground text-xs">{detail}</p> : null}
+        </div>
+      </TargetLink>
       <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
         <Button
           size="xs"
@@ -137,15 +177,28 @@ function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly no
           <BotIcon />
           Ask agent
         </Button>
-        {source ? (
-          <Button
-            size="xs"
-            variant="outline"
-            render={<a href={source} target="_blank" rel="noreferrer" />}
-          >
-            Open
-            <ExternalLinkIcon />
-          </Button>
+        {source || issueId ? (
+          <Menu>
+            <MenuTrigger
+              render={<Button size="icon-xs" variant="ghost-muted" aria-label="More actions" />}
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {issueId ? (
+                <MenuItem render={<Link to="/crm/issues/$issueId" params={{ issueId }} />}>
+                  <CircleDotIcon />
+                  Open issue
+                </MenuItem>
+              ) : null}
+              {source ? (
+                <MenuItem render={<a href={source} target="_blank" rel="noreferrer" />}>
+                  <ExternalLinkIcon />
+                  Open in TitleCat
+                </MenuItem>
+              ) : null}
+            </MenuPopup>
+          </Menu>
         ) : null}
       </div>
       {chip ? (

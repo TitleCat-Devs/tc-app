@@ -7,6 +7,7 @@ import {
   attentionChip,
   attentionPrompt,
   attentionSummary,
+  attentionTarget,
   firstNameFrom,
   greetingFor,
   groupAttention,
@@ -169,5 +170,25 @@ describe("upcomingEvents", () => {
       ["allday", null],
       ["meet", "https://meet.google.com/abc"],
     ]);
+  });
+});
+
+describe("attentionTarget", () => {
+  const issueId = "0b6c7d6e-5f0a-4a51-9d0f-0c9a3c1f2e11";
+  const draftId = "6f1d2c3b-4a5e-4f60-8a7b-9c8d7e6f5a4b";
+
+  it("opens a draft's review before its issue, and the issue otherwise", () => {
+    expect(attentionTarget(item({ id: issueId, drafts: [{ id: draftId }] }))).toEqual({
+      kind: "draft",
+      draftId,
+    });
+    expect(attentionTarget(item({ id: issueId, drafts: [{ subject: "Legacy" }] }))).toEqual({
+      kind: "issue",
+      issueId,
+    });
+  });
+
+  it("has no native view for a follow-up without an issue", () => {
+    expect(attentionTarget(item({ id: "work:12" }))).toBeNull();
   });
 });

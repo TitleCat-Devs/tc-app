@@ -106,7 +106,38 @@ export function CrmCompanyPage() {
                     <p className="text-pretty text-sm">{company.summary}</p>
                   ) : null}
                 </div>
-                <AssistantSlot kind="company" id={company.id} />
+                <AssistantSlot
+                  kind="company"
+                  id={company.id}
+                  item={{
+                    id: `crm-company:${company.id}`,
+                    kind: "company",
+                    title: company.name,
+                    context: [
+                      `Company: ${company.name}`,
+                      company.stage ? `Stage: ${company.stage}` : null,
+                      company.status ? `Status: ${company.status}` : null,
+                      company.summary ? `Summary: ${company.summary}` : null,
+                      people.length > 0
+                        ? `People: ${people
+                            .map((person) =>
+                              [person.name ?? person.email, person.title]
+                                .filter(Boolean)
+                                .join(", "),
+                            )
+                            .join("; ")}`
+                        : null,
+                      ...activities
+                        .slice(0, 25)
+                        .map(
+                          (activity) =>
+                            `${activity.occurredAt.slice(0, 10)} ${activity.kind}: ${activity.subject ?? ""} ${activity.data.summary ?? activity.data.text?.slice(0, 400) ?? ""}`,
+                        ),
+                    ]
+                      .filter((line) => line !== null)
+                      .join("\n"),
+                  }}
+                />
                 <KitProposals companyId={company.id} />
                 <OpenIssues filter={{ company: company.id }} />
                 <HomeSection title="People">

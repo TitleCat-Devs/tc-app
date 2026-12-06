@@ -267,7 +267,27 @@ function IssueDetail({
         </div>
       </div>
 
-      <AssistantSlot kind="issue" id={issue.id} />
+      <AssistantSlot
+        kind="issue"
+        id={issue.id}
+        item={{
+          id: `crm-issue:${issue.id}`,
+          kind: "issue",
+          title: `${issue.identifier} ${issue.title}`,
+          context: [
+            `Issue ${issue.identifier}: ${issue.title}`,
+            `Status: ${issue.state.name ?? "none"}`,
+            issue.dueDate ? `Due: ${issue.dueDate}` : null,
+            issue.project?.name ? `Project: ${issue.project.name}` : null,
+            issue.labels.nodes.length > 0
+              ? `Labels: ${issue.labels.nodes.map((label) => label.name).join(", ")}`
+              : null,
+            description ? `Description:\n${description}` : null,
+          ]
+            .filter((line) => line !== null)
+            .join("\n"),
+        }}
+      />
 
       {description ? (
         <ChatMarkdown text={description} cwd={undefined} parseRawHtml={false} />

@@ -1,0 +1,160 @@
+import type { GmailLabel, GmailThread } from "./gmailApi";
+import { decodeEncodedWords, decodeHtmlEntities, getHeader, parseAddressList } from "./mime";
+
+export const ALL_MAIL = "ALL";
+
+export const SYSTEM_FOLDERS = [
+  { id: "INBOX", name: "Inbox" },
+  { id: "STARRED", name: "Starred" },
+  { id: "SENT", name: "Sent" },
+  { id: "DRAFT", name: "Drafts" },
+  { id: ALL_MAIL, name: "All Mail" },
+  { id: "SPAM", name: "Spam" },
+  { id: "TRASH", name: "Trash" },
+] as const;
+
+export type MailView =
+  | { readonly kind: "label"; readonly labelId: string }
+  | { readonly kind: "search"; readonly q: string };
+
+export function threadListQuery(view: MailView) {
+  if (view.kind === "search") return { q: view.q };
+  if (view.labelId === ALL_MAIL) return {};
+  return {
+    labelIds: [view.labelId],
+    includeSpamTrash: view.labelId === "SPAM" || view.labelId === "TRASH",
+  };
+}
+
+/** Whether a thread with these labels still belongs in the list it is shown in. */
+export function belongsInView(view: MailView, labelIds: readonly string[]) {
+  if (view.kind === "search") return true;
+  const trashed = labelIds.includes("TRASH") || labelIds.includes("SPAM");
+  if (view.labelId === ALL_MAIL) return !trashed;
+  if (view.labelId !== "TRASH" && view.labelId !== "SPAM" && trashed) return false;
+  return labelIds.includes(view.labelId);
+}
+
+export interface ThreadSummary {
+  readonly id: string;
+  readonly historyId: string;
+  readonly subject: string;
+  readonly participants: string;
+  readonly messageCount: number;
+  readonly snippet: string;
+  readonly date: number;
+  readonly labelIds: readonly string[];
+  readonly hasAttachment: boolean;
+  readonly lastMessageId: string;
+}
+
+export function isUnread(labelIds: readonly string[]) {
+  return labelIds.includes("UNREAD");
+}
+
+function firstName(name: string) {
+  return name.split(/\s+/)[0] ?? name;
+}
+
+/** Gmail's list row: senders ("me, Jordan, Priya"), latest snippet and the union of labels. */
+export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSummary {
+  const messages = thread.messages ?? [];
+  const visible = messages.filter((message) => !message.labelIds?.includes("DRAFT"));
+  const last = messages.at(-1);
+  const lastVisible = visible.at(-1) ?? last;
+  const senders: { readonly key: string; readonly label: string; readonly short: string }[] = [];
+  for (const message of visible) {
+    const from = parseAddressList(getHeader(message.payload, "From"))[0];
+    if (!from) continue;
+    const key = from.email.toLowerCase();
+    if (senders.some((sender) => sender.key === key)) continue;
+    const mine = key === myEmail.toLowerCase();
+    const label = mine ? "me" : from.name || from.email;
+    senders.push({ key, label, short: mine ? "me" : firstName(label) });
+  }
+  const hasDraft = messages.some((message) => message.labelIds?.includes("DRAFT"));
+  const names = senders.length === 1 ? [senders[0]!.label] : senders.map((sender) => sender.short);
+  const participants = [names.join(", "), hasDraft ? "Draft" : ""].filter(Boolean).join(", ");
+  const labelIds = [...new Set(messages.flatMap((message) => message.labelIds ?? []))];
+  const subject = decodeEncodedWords(getHeader(messages[0]?.payload, "Subject") ?? "");
+  return {
+    id: thread.id,
+    historyId: thread.historyId ?? "",
+    subject,
+    participants: participants || "(no sender)",
+    messageCount: visible.length,
+    snippet: decodeHtmlEntities(lastVisible?.snippet ?? thread.snippet ?? ""),
+    date: Number(lastVisible?.internalDate ?? 0),
+    labelIds,
+    hasAttachment: messages.some(
+      (message) => message.payload?.mimeType?.toLowerCase() === "multipart/mixed",
+    ),
+    lastMessageId: last?.id ?? "",
+  };
+}
+
+export interface LabelChange {
+  readonly add: readonly string[];
+  readonly remove: readonly string[];
+}
+
+export function applyLabelChange(labelIds: readonly string[], change: LabelChange) {
+  const next = labelIds.filter((label) => !change.remove.includes(label));
+  for (const label of change.add) if (!next.includes(label)) next.push(label);
+  return next;
+}
+
+/** The part of a change that actually alters `labelIds`, so a rollback undoes only that. */
+export function effectiveChange(labelIds: readonly string[], change: LabelChange): LabelChange {
+  return {
+    add: change.add.filter((label) => !labelIds.includes(label)),
+    remove: change.remove.filter((label) => labelIds.includes(label)),
+  };
+}
+
+export function invertChange(change: LabelChange): LabelChange {
+  return { add: change.remove, remove: change.add };
+}
+
+/** Per-label change in unread-thread counts when a thread's labels go from `before` to `after`. */
+export function unreadCountDelta(before: readonly string[], after: readonly string[]) {
+  const delta = new Map<string, number>();
+  const count = (labels: readonly string[], sign: number) => {
+    if (!isUnread(labels)) return;
+    for (const label of labels) delta.set(label, (delta.get(label) ?? 0) + sign);
+  };
+  count(before, -1);
+  count(after, 1);
+  for (const [label, value] of delta) if (value === 0) delta.delete(label);
+  return delta;
+}
+
+export function folderCount(label: GmailLabel | undefined) {
+  if (!label) return 0;
+  if (label.id === "DRAFT") return label.messagesTotal ?? 0;
+  if (label.id === "SENT" || label.id === "TRASH" || label.id === "STARRED") return 0;
+  return label.threadsUnread ?? 0;
+}
+
+export function userLabelsForList(labels: readonly GmailLabel[]) {
+  return labels
+    .filter((label) => label.type === "user" && label.labelListVisibility !== "labelHide")
+    .toSorted((left, right) => left.name.localeCompare(right.name));
+}
+
+export function formatListDate(timestamp: number, now: Date) {
+  const date = new Date(timestamp);
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+  return date.toLocaleDateString(undefined, { year: "numeric", month: "numeric", day: "numeric" });
+}
+
+export function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

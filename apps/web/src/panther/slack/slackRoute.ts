@@ -11,6 +11,7 @@ export type SlackView =
   | { readonly kind: "unreads" }
   | { readonly kind: "mentions" }
   | { readonly kind: "threads" }
+  | { readonly kind: "drafts" }
   | { readonly kind: "search"; readonly query: string };
 
 export interface ThreadTarget {
@@ -30,11 +31,19 @@ export interface SlackSearch {
   readonly thread?: string | undefined;
   /** Reply to scroll to in the open thread. */
   readonly reply?: string | undefined;
+  /** Right-hand panel: `profile:<user ID>` or `details:<conversation ID>`. */
+  readonly panel?: string | undefined;
+  /** Conversation header tab; absent means messages. */
+  readonly tab?: ConversationTab | undefined;
 }
 
-type ListView = "unreads" | "mentions" | "threads";
+export type ConversationTab = "files" | "about";
+const isConversationTab = (value: unknown): value is ConversationTab =>
+  value === "files" || value === "about";
+
+type ListView = "unreads" | "mentions" | "threads" | "drafts";
 const isListView = (value: unknown): value is ListView =>
-  value === "unreads" || value === "mentions" || value === "threads";
+  value === "unreads" || value === "mentions" || value === "threads" || value === "drafts";
 
 // The router JSON-parses search values, so a numeric query arrives as a number.
 function searchText(value: unknown, max: number) {
@@ -57,6 +66,11 @@ export function parseSlackSearch(raw: Record<string, unknown>): SlackSearch {
     at: c === undefined ? undefined : tsParam(raw.at),
     thread: c === undefined ? undefined : tsParam(raw.thread),
     reply: c === undefined ? undefined : tsParam(raw.reply),
+    panel:
+      typeof raw.panel === "string" && /^(profile|details):[A-Z0-9]{2,32}$/.test(raw.panel)
+        ? raw.panel
+        : undefined,
+    tab: c !== undefined && isConversationTab(raw.tab) ? raw.tab : undefined,
   };
 }
 

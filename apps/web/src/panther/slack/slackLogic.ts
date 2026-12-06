@@ -440,13 +440,11 @@ export function localTime(tz: string | undefined, now: Date): string | null {
   }
 }
 
-const IMAGE_THUMB_MAX = 360;
-
-/** Display size for an image file in the message list, fitted inside Slack's 360px box. */
-export function imageBox(file: SlackFile, max = IMAGE_THUMB_MAX) {
-  const width = file.original_w ?? max;
-  const height = file.original_h ?? max;
-  const scale = Math.min(1, max / width, max / height);
+/** Slack's inline image bounds: wide images run to 540px, tall ones stop at 360px. */
+export function imageBox(file: SlackFile, maxWidth = 540, maxHeight = 360) {
+  const width = file.original_w ?? maxWidth;
+  const height = file.original_h ?? maxHeight;
+  const scale = Math.min(1, maxWidth / width, maxHeight / height);
   return {
     width: Math.max(1, Math.round(width * scale)),
     height: Math.max(1, Math.round(height * scale)),

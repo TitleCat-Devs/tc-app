@@ -605,24 +605,35 @@ async function pageToFocus(target: ListTarget, focusTs: string) {
   updateList(key, (list) => ({ ...list, missingFocusTs: found ? null : focusTs }));
 }
 
-export async function loadOlder(target: ListTarget) {
+// One older-page request per list. Scrolling to the top and a jump to an old message both page
+// back at once; sharing the request makes the jump wait for it instead of giving up early.
+const olderInFlight = new Map<string, Promise<void>>();
+
+export function loadOlder(target: ListTarget): Promise<void> {
   const key = listKey(target);
+  const running = olderInFlight.get(key);
+  if (running !== undefined) return running;
   const list = state.lists[key];
-  if (list === undefined || list.loadingOlder || !list.hasMore || list.cursor === null) return;
+  if (list === undefined || !list.hasMore || list.cursor === null) return Promise.resolve();
+  const cursor = list.cursor;
   updateList(key, (current) => ({ ...current, loadingOlder: true }));
-  try {
-    const page = await fetchHistory(target.channel, { cursor: list.cursor, limit: OLDER_PAGE });
-    updateList(key, (current) => ({
-      ...current,
-      loadingOlder: false,
-      messages: mergeMessages(current.messages, page.messages),
-      cursor: page.response_metadata?.next_cursor ?? null,
-      hasMore: page.has_more === true,
-    }));
-    receive(target, page.messages);
-  } catch {
-    updateList(key, (current) => ({ ...current, loadingOlder: false }));
-  }
+  const request = fetchHistory(target.channel, { cursor, limit: OLDER_PAGE })
+    .then(
+      (page) => {
+        updateList(key, (current) => ({
+          ...current,
+          loadingOlder: false,
+          messages: mergeMessages(current.messages, page.messages),
+          cursor: page.response_metadata?.next_cursor ?? null,
+          hasMore: page.has_more === true,
+        }));
+        receive(target, page.messages);
+      },
+      () => updateList(key, (current) => ({ ...current, loadingOlder: false })),
+    )
+    .finally(() => olderInFlight.delete(key));
+  olderInFlight.set(key, request);
+  return request;
 }
 
 export function dismissMissingFocus(target: ListTarget) {

@@ -147,6 +147,7 @@ export function FilesTab({
   const shownLinks = allLinks.filter((link) => matches(link.url));
   const media = shownFiles.filter(isMedia);
   const documents = shownFiles.filter((file) => !isMedia(file));
+  const gallery = media.filter(isImageFile);
   const rows = [
     ...(filter === "all" || filter === "files"
       ? documents.map((file) => ({ kind: "file" as const, file, at: file.created ?? 0 }))
@@ -200,7 +201,12 @@ export function FilesTab({
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
               {(filter === "media" ? media : media.slice(0, 6)).map((file) =>
                 isImageFile(file) ? (
-                  <FileThumbnail key={file.id} file={file} />
+                  <FileThumbnail
+                    key={file.id}
+                    file={file}
+                    gallery={gallery}
+                    channel={conversation.id}
+                  />
                 ) : (
                   <a
                     key={file.id}

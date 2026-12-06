@@ -443,7 +443,9 @@ export function SlackMessageRow({
           </div>
         )}
         <MessageAttachments channel={channel} message={message} />
-        {message.files && message.files.length > 0 ? <MessageFiles files={message.files} /> : null}
+        {message.files && message.files.length > 0 ? (
+          <MessageFiles files={message.files} channel={channel} />
+        ) : null}
         {message.reactions && message.reactions.length > 0 ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
             {message.reactions.map((reaction) => {

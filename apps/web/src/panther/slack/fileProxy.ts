@@ -105,3 +105,21 @@ export function thumbnailUrl(file: SlackFile, size: "list" | "full"): string | n
       : (file.thumb_720 ?? file.thumb_480 ?? file.thumb_360)) ?? null
   );
 }
+
+async function asPng(blob: Blob): Promise<Blob> {
+  if (blob.type === "image/png") return blob;
+  const bitmap = await createImageBitmap(blob);
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return canvas.convertToBlob({ type: "image/png" });
+}
+
+/** Copies the image itself; the clipboard only takes PNG, so other formats are converted. */
+export function copySlackImage(file: SlackFile) {
+  const source = file.url_private ?? thumbnailUrl(file, "full");
+  if (source === null) return Promise.reject(new Error("This file has no image to copy."));
+  // Pass the promise straight to ClipboardItem so the copy stays tied to the click.
+  const png = fetchSlackFile(source).then(asPng);
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}

@@ -600,3 +600,21 @@ export async function fetchConversationFiles(channel: string, signal?: AbortSign
     )
   ).files;
 }
+
+export interface SlackFileInfo extends SlackFile {
+  readonly permalink_public?: string;
+  readonly public_url_shared?: boolean;
+  readonly shares?: {
+    readonly public?: Readonly<Record<string, ReadonlyArray<{ readonly ts: string }>>>;
+    readonly private?: Readonly<Record<string, ReadonlyArray<{ readonly ts: string }>>>;
+  };
+}
+
+export async function fetchFileInfo(file: string, signal?: AbortSignal) {
+  return (await slackGet<{ file: SlackFileInfo }>("files.info", { file }, signal)).file;
+}
+
+/** Turns on the file's public link; Slack refuses when the workspace disables public sharing. */
+export async function createPublicFileLink(file: string) {
+  return (await slackPost<{ file: SlackFileInfo }>("files.sharedPublicURL", { file })).file;
+}

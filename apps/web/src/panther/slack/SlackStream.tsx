@@ -1,6 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { AlertCircleIcon, ArrowDownIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -116,25 +116,25 @@ export function SlackStream({
       ? -1
       : rows.findIndex((row) => row.kind === "message" && row.message.ts === focusTs);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized list to a search or mention jump target
-  useEffect(() => {
-    if (focusIndex < 0) return;
-    void listRef.current?.scrollToIndex({ index: focusIndex, animated: false, viewPosition: 0.4 });
-  }, [focusIndex]);
-
   const contextBefore = (ts: string) => () =>
     messages.filter((message) => compareTs(message.ts, ts) <= 0);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <LegendList<SlackStreamRow>
+        // A jump target mounts a fresh list that opens on it: the initial scroll keeps correcting
+        // as rows get measured, where a later scrollToIndex lands by estimated heights.
+        key={focusIndex < 0 ? "end" : `focus-${focusTs}`}
         ref={listRef}
         data={[...rows]}
         extraData={{ directory, focusTs }}
         keyExtractor={(row) => row.key}
         getItemType={(row) => row.kind}
         estimatedItemSize={64}
-        initialScrollAtEnd={focusTs === null}
+        initialScrollAtEnd={focusIndex < 0}
+        {...(focusIndex < 0
+          ? {}
+          : { initialScrollIndex: { index: focusIndex, viewPosition: 0.4 } })}
         maintainScrollAtEnd
         maintainVisibleContentPosition
         alignItemsAtEnd={anchorEnd}
@@ -145,8 +145,10 @@ export function SlackStream({
           if (state) setAwayFromEnd(state.distanceFromEnd > JUMP_THRESHOLD_PX);
         }}
         className="h-full min-h-0 flex-1"
-        contentContainerClassName="pb-3"
+        // Spacing lives in measured header/footer rows: the list's end-of-content math ignores
+        // container padding and would scroll by that much right after the first render.
         ListHeaderComponent={<div className="pt-3">{header}</div>}
+        ListFooterComponent={<div className="h-3" />}
         renderItem={({ item }) => {
           switch (item.kind) {
             case "day":

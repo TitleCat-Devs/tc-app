@@ -1,4 +1,9 @@
+import { BotIcon, HashIcon, LockIcon, UsersIcon } from "lucide-react";
+
 import { cn } from "~/lib/utils";
+
+import type { SlackConversation, SlackUser } from "./slackApi";
+import { SLACKBOT_ID, userLabel } from "./slackLogic";
 
 const initials = (name: string) =>
   name
@@ -17,10 +22,13 @@ const SIZE = {
 export function SlackAvatar({
   name,
   image,
+  bot = false,
   size = "md",
 }: {
   readonly name: string;
   readonly image: string | undefined;
+  /** Shows a bot glyph instead of initials when there's no image. */
+  readonly bot?: boolean;
   readonly size?: keyof typeof SIZE;
 }) {
   if (image) {
@@ -39,10 +47,36 @@ export function SlackAvatar({
       className={cn(
         "grid shrink-0 place-items-center bg-accent font-semibold text-muted-foreground",
         SIZE[size],
-        size === "xs" && "text-transparent",
+        size === "xs" && !bot && "text-transparent",
       )}
     >
-      {initials(name)}
+      {bot ? <BotIcon className={size === "md" ? "size-4.5" : "size-3"} /> : initials(name)}
     </span>
   );
+}
+
+export function ConversationIcon({
+  conversation,
+  users,
+  size = "xs",
+}: {
+  readonly conversation: SlackConversation;
+  readonly users: ReadonlyMap<string, SlackUser>;
+  readonly size?: "xs" | "sm";
+}) {
+  const iconSize = size === "xs" ? "size-4 shrink-0" : "size-4.5 shrink-0";
+  if (conversation.is_im) {
+    const user = users.get(conversation.user ?? "");
+    return (
+      <SlackAvatar
+        size={size}
+        name={userLabel(conversation.user, users)}
+        image={user?.profile?.image_48}
+        bot={conversation.user === SLACKBOT_ID || user?.is_bot === true}
+      />
+    );
+  }
+  if (conversation.is_mpim) return <UsersIcon className={iconSize} />;
+  if (conversation.is_private) return <LockIcon className={iconSize} />;
+  return <HashIcon className={iconSize} />;
 }

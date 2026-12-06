@@ -1,11 +1,5 @@
 import { LegendList } from "@legendapp/list/react";
-import {
-  ArrowLeftIcon,
-  AtSignIcon,
-  MessagesSquareIcon,
-  RefreshCwIcon,
-  SearchIcon,
-} from "lucide-react";
+import { AtSignIcon, MessagesSquareIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -19,12 +13,18 @@ import {
 
 import type { SearchMatch } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { dayLabel, threadTsFromPermalink, tsToDate, userDisplayName } from "./slackLogic";
+import {
+  dayLabel,
+  threadTsFromPermalink,
+  tsToDate,
+  userDisplayName,
+  userLabel,
+} from "./slackLogic";
 import { EMPTY_SEARCH, useSlackState } from "./slackStore";
 import { SlackAvatar } from "./SlackAvatar";
 import { formatTime } from "./SlackMessageRow";
 import { SlackMrkdwn } from "./SlackMrkdwn";
-import { StreamLoading } from "./SlackStream";
+import { StreamSkeleton } from "./SlackStream";
 
 export type ResultsKind = "mentions" | "threads" | "search";
 
@@ -57,9 +57,9 @@ function latestPerThread(matches: ReadonlyArray<SearchMatch>) {
 }
 
 function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: Date }) {
-  const { directory, openConversation, openThread } = useSlack();
+  const { directory, openConversation } = useSlack();
   const user = match.user ? directory.users.get(match.user) : undefined;
-  const name = userDisplayName(user) ?? match.username ?? "Unknown";
+  const name = userDisplayName(user) ?? match.username ?? userLabel(match.user, directory.users);
   const channel = match.channel;
   const known = channel ? directory.conversationsById.get(channel.id) : undefined;
   const where = channel?.is_im
@@ -72,8 +72,7 @@ function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: 
   const open = () => {
     if (!channel) return;
     if (threadTs !== null && threadTs !== match.ts) {
-      openConversation(channel.id, threadTs);
-      openThread(channel.id, threadTs, match.ts);
+      openConversation(channel.id, threadTs, { threadTs, focusTs: match.ts });
     } else {
       openConversation(channel.id, match.ts);
     }
@@ -82,7 +81,7 @@ function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: 
     <button
       type="button"
       onClick={open}
-      className="flex w-full gap-3 border-b px-5 py-3 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+      className="flex w-full gap-3 border-b px-5 py-3 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
     >
       <SlackAvatar name={name} image={user?.profile?.image_48} />
       <span className="min-w-0 flex-1 text-sm">
@@ -105,14 +104,15 @@ function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: 
 export function SlackResultsView({
   kind,
   searchKey,
+  query,
   onRefresh,
-  onBack,
   onSeen,
 }: {
   readonly kind: ResultsKind;
   readonly searchKey: string;
+  /** The search this view shows; a different stored query is refetched. */
+  readonly query: string | null;
   readonly onRefresh: () => void;
-  readonly onBack: () => void;
   /** Called with the newest result's ts while it's on screen, to mark mentions seen. */
   readonly onSeen?: (ts: string) => void;
 }) {
@@ -122,11 +122,11 @@ export function SlackResultsView({
   const newest = search.matches[0]?.ts;
   const [now] = useState(() => new Date());
 
-  const refreshIfIdle = useEffectEvent(() => {
-    if (search.status === "idle") onRefresh();
+  const refreshIfStale = useEffectEvent((expected: string | null) => {
+    if (search.status === "idle" || (expected !== null && search.query !== expected)) onRefresh();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the Slack search when the view is restored without results
-  useEffect(() => refreshIfIdle(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the Slack search when the view opens from a link or reload without matching results
+  useEffect(() => refreshIfStale(query), [query]);
 
   const markSeen = useEffectEvent((ts: string) => onSeen?.(ts));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the local "seen" mark (localStorage) when newer results show
@@ -137,15 +137,6 @@ export function SlackResultsView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Back to conversations"
-          className="md:hidden"
-          onClick={onBack}
-        >
-          <ArrowLeftIcon />
-        </Button>
         <h2 className="truncate font-semibold text-sm">
           {kind === "search" && search.query ? `Results for “${search.query}”` : copy.title}
         </h2>
@@ -161,8 +152,8 @@ export function SlackResultsView({
             <EmptyDescription>{search.error}</EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : search.status !== "ready" ? (
-        <StreamLoading />
+      ) : search.status !== "ready" || (query !== null && search.query !== query) ? (
+        <StreamSkeleton />
       ) : matches.length === 0 ? (
         <Empty className="flex-1">
           <EmptyHeader className="max-w-md">

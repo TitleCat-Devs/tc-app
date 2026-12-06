@@ -321,9 +321,12 @@ export function SlackComposer({
           </Label>
         ) : null}
         <span className="flex-1" />
-        <span className="hidden text-muted-foreground text-xs sm:inline">
-          Enter to send · Shift+Enter for a new line
-        </span>
+        {draft.text !== "" ? (
+          <span className="hidden text-2xs text-muted-foreground sm:inline">
+            <kbd className="font-sans font-medium">Enter</kbd> to send ·{" "}
+            <kbd className="font-sans font-medium">Shift+Enter</kbd> for a new line
+          </span>
+        ) : null}
         <Button
           size="icon-xs"
           aria-label="Send"

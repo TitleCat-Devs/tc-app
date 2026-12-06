@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { SlackMessage } from "./slackApi";
+import type { SlackConversation, SlackMessage, SlackUser } from "./slackApi";
 import {
   applyNewestPage,
   autocompleteAt,
   buildStreamRows,
   compareTs,
+  conversationName,
   decodeForEditing,
   encodeOutgoing,
   isUnread,
+  messageAuthor,
   seedReadMarks,
+  sidebarGroups,
   tsBefore,
+  tsFromParam,
+  tsToParam,
+  unresolvedUserIds,
 } from "./slackLogic";
+import { parseSlackSearch, slackRouteState, slackSearchFor } from "./slackRoute";
 
 // Local-time timestamps, so day boundaries hold in any test time zone.
 const at = (day: number, hour: number, minute: number) =>
@@ -145,5 +152,115 @@ describe("composer", () => {
     });
     expect(decoded.text).toBe("@Dana & #ops <3");
     expect(encodeOutgoing(decoded.text, decoded.tokens)).toBe("<@U1> &amp; <#C1> &lt;3");
+  });
+});
+
+describe("names", () => {
+  const users = new Map<string, SlackUser>([
+    ["U1", { id: "U1", name: "ana", profile: { display_name: "Ana" } }],
+  ]);
+  const im = (user: string): SlackConversation => ({ id: `D-${user}`, is_im: true, user });
+
+  it("never shows a raw user ID for a DM or an author", () => {
+    expect(conversationName(im("USLACKBOT"), users, "U1")).toBe("Slackbot");
+    expect(conversationName(im("U404"), users, "U1")).toBe("Unknown user");
+    expect(conversationName(im("U1"), users, "U1")).toBe("Ana (you)");
+    expect(messageAuthor({ ts: "1.0", user: "USLACKBOT" }, users)).toMatchObject({
+      name: "Slackbot",
+      isBot: true,
+    });
+    expect(
+      messageAuthor(
+        { ts: "1.0", bot_id: "B1" },
+        users,
+        new Map([["B1", { id: "B1", name: "Deploys", icons: { image_48: "deploys.png" } }]]),
+      ),
+    ).toEqual({ name: "Deploys", image: "deploys.png", isBot: true });
+    expect(messageAuthor({ ts: "1.0", bot_id: "B2" }, users).name).toBe("App");
+  });
+
+  it("asks users.info only for unknown person IDs", () => {
+    expect(unresolvedUserIds(["U1", "U2", "U2", "USLACKBOT", undefined, "B1"], users)).toEqual([
+      "U2",
+    ]);
+  });
+});
+
+describe("sidebarGroups", () => {
+  const channel = (id: string, name: string): SlackConversation => ({ id, name, is_channel: true });
+  const dm = (id: string): SlackConversation => ({ id, is_im: true, user: `U${id}` });
+  const conversations = [
+    channel("C2", "sales"),
+    channel("C1", "general"),
+    dm("D1"),
+    dm("D2"),
+    dm("D3"),
+    dm("D4"),
+  ];
+  const latest = new Map([
+    ["D1", "100.000000"],
+    ["D2", "300.000000"],
+    ["D3", "200.000000"],
+  ]);
+  const base = {
+    conversations,
+    name: (conversation: SlackConversation) => conversation.name ?? conversation.id,
+    latest,
+    unread: new Set<string>(),
+    currentId: null,
+    collapsed: { channels: false, dms: false },
+    showAllDms: false,
+    dmLimit: 2,
+  };
+  const ids = (items: ReadonlyArray<SlackConversation>) => items.map((item) => item.id);
+
+  it("sorts channels by name and DMs by newest message, limiting DMs until Show all", () => {
+    const groups = sidebarGroups(base);
+    expect(ids(groups.channels)).toEqual(["C1", "C2"]);
+    expect(ids(groups.dms)).toEqual(["D2", "D3"]);
+    expect(groups).toMatchObject({ totalDms: 4, hiddenDms: 2 });
+    expect(ids(sidebarGroups({ ...base, showAllDms: true }).dms)).toEqual(["D2", "D3", "D1", "D4"]);
+  });
+
+  it("keeps unread and current rows past the limit and in collapsed groups", () => {
+    const input = { ...base, unread: new Set(["D4", "C2"]), currentId: "D1" };
+    expect(ids(sidebarGroups(input).dms)).toEqual(["D2", "D3", "D1", "D4"]);
+    const collapsed = sidebarGroups({ ...input, collapsed: { channels: true, dms: true } });
+    expect(ids(collapsed.channels)).toEqual(["C2"]);
+    expect(ids(collapsed.dms)).toEqual(["D1", "D4"]);
+    expect(collapsed.hiddenDms).toBe(0);
+  });
+});
+
+describe("slack route", () => {
+  it("writes timestamps like Slack permalinks and reads either form", () => {
+    expect(tsToParam("1712345678.000100")).toBe("p1712345678000100");
+    expect(tsFromParam("p1712345678000100")).toBe("1712345678.000100");
+    expect(tsFromParam("1712345678.000100")).toBe("1712345678.000100");
+    // The router JSON-parses a bare decimal into a lossy number; only strings are trusted.
+    expect(tsFromParam(1712345678.0001)).toBeNull();
+    expect(tsFromParam("p12")).toBeNull();
+  });
+
+  it("round-trips a conversation with an open thread through search params", () => {
+    const view = { kind: "conversation", channel: "C1", focusTs: "1712345678.000100" } as const;
+    const thread = { channel: "C1", threadTs: "1712345600.000200", focusTs: null };
+    const search = slackSearchFor(view, thread);
+    expect(search).toEqual({ c: "C1", at: "p1712345678000100", thread: "p1712345600000200" });
+    expect(slackRouteState(parseSlackSearch({ ...search }))).toEqual({ view, thread });
+  });
+
+  it("drops a thread that belongs to another conversation and ignores junk", () => {
+    expect(
+      slackSearchFor({ kind: "mentions" }, { channel: "C1", threadTs: "1.000000", focusTs: null }),
+    ).toEqual({ view: "mentions" });
+    expect(slackRouteState(parseSlackSearch({ c: "bad id", thread: "p1", view: "nope" }))).toEqual({
+      view: null,
+      thread: null,
+    });
+    expect(slackRouteState(parseSlackSearch({ q: 42 })).view).toEqual({
+      kind: "search",
+      query: "42",
+    });
   });
 });

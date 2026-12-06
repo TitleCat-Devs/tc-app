@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 
+import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import {
   deleteMessage,
+  fetchBot,
   fetchConversation,
   fetchHistory,
   fetchIdentity,
@@ -16,13 +18,21 @@ import {
   updateMessage,
   uploadFile,
   type SearchMatch,
+  type SlackBot,
   type SlackConversation,
   type SlackIdentity,
   type SlackMessage,
   type SlackUser,
 } from "./slackApi";
 import { markKey, markRead, seedMarks, useReadMarks } from "./readState";
-import { applyNewestPage, compareTs, isUnread, mergeMessages, tsToDate } from "./slackLogic";
+import {
+  applyNewestPage,
+  compareTs,
+  isUnread,
+  mergeMessages,
+  tsToDate,
+  unresolvedUserIds,
+} from "./slackLogic";
 
 // One store for the Slack page, kept across navigation so returning to a conversation renders
 // its cached history at once while a refresh runs.
@@ -30,6 +40,8 @@ import { applyNewestPage, compareTs, isUnread, mergeMessages, tsToDate } from ".
 export interface SlackDirectory {
   readonly identity: SlackIdentity;
   readonly users: ReadonlyMap<string, SlackUser>;
+  /** Apps looked up with bots.info for messages that carry only a bot_id. */
+  readonly bots: ReadonlyMap<string, SlackBot>;
   readonly conversations: ReadonlyArray<SlackConversation>;
   readonly conversationsById: ReadonlyMap<string, SlackConversation>;
   readonly latest: ReadonlyMap<string, string>;
@@ -37,7 +49,7 @@ export interface SlackDirectory {
 
 export type DirectoryState =
   | { readonly status: "idle" | "loading" }
-  | { readonly status: "error"; readonly message: string }
+  | { readonly status: "error"; readonly message: string; readonly needsConnection: boolean }
   | { readonly status: "ready"; readonly directory: SlackDirectory };
 
 export interface PendingMessage {
@@ -110,11 +122,10 @@ export function useSlackState<A>(select: (state: SlackState) => A): A {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The admin server's wording when the employee hasn't connected Slack or the grant expired. */
-export const needsSlackConnection = (message: string) =>
-  /connect your personal slack|reconnect your slack|connection expired|invalid_auth|token_revoked|not_authed/i.test(
-    message,
-  );
+/** 409 from the admin server means Slack isn't connected; Slack's own auth errors mean the grant lapsed. */
+const needsSlackConnection = (error: unknown) =>
+  isTitlecatNotConnected(error) ||
+  /invalid_auth|token_revoked|token_expired|not_authed|account_inactive/.test(errorMessage(error));
 
 async function mapLimit<A, B>(
   items: ReadonlyArray<A>,
@@ -199,17 +210,23 @@ export async function loadDirectory() {
     const directory: SlackDirectory = {
       identity,
       users: userMap,
+      bots: new Map(),
       conversations: visible,
       conversationsById: new Map(visible.map((conversation) => [conversation.id, conversation])),
       latest: new Map(),
     };
     setState((current) => ({ ...current, directory: { status: "ready", directory } }));
+    void ensureUsers(visible.map((conversation) => conversation.user));
     void refreshLatest(directory, true);
     void loadMentions();
   } catch (error) {
     setState((current) => ({
       ...current,
-      directory: { status: "error", message: errorMessage(error) },
+      directory: {
+        status: "error",
+        message: errorMessage(error),
+        needsConnection: needsSlackConnection(error),
+      },
     }));
   }
 }
@@ -242,13 +259,11 @@ export async function refreshSidebar() {
 
 const requestedUsers = new Set<string>();
 
-/** Fetches people a message mentions who weren't in users.list (Slack Connect guests, bots). */
-async function ensureUsers(ids: Iterable<string>) {
+/** Fetches people users.list missed (Slack Connect guests, bots, DM partners from other teams). */
+async function ensureUsers(ids: Iterable<string | undefined>) {
   const directory = readyDirectory();
   if (directory === null) return;
-  const missing = [...new Set(ids)].filter(
-    (id) => !directory.users.has(id) && !requestedUsers.has(id),
-  );
+  const missing = unresolvedUserIds(ids, directory.users).filter((id) => !requestedUsers.has(id));
   if (missing.length === 0) return;
   for (const id of missing) requestedUsers.add(id);
   const fetched = await mapLimit(missing.slice(0, 40), 4, (id) => fetchUser(id).catch(() => null));
@@ -257,6 +272,36 @@ async function ensureUsers(ids: Iterable<string>) {
   updateDirectory((current) => ({
     ...current,
     users: new Map([...current.users, ...users.map((user) => [user.id, user] as const)]),
+  }));
+}
+
+const requestedBots = new Set<string>();
+
+/** Names and icons for app messages that carry only a bot_id. */
+async function ensureBots(messages: ReadonlyArray<SlackMessage>) {
+  const directory = readyDirectory();
+  if (directory === null) return;
+  const missing = [
+    ...new Set(
+      messages.flatMap((message) =>
+        message.bot_id !== undefined &&
+        message.username === undefined &&
+        message.bot_profile?.name === undefined &&
+        !directory.bots.has(message.bot_id) &&
+        !requestedBots.has(message.bot_id)
+          ? [message.bot_id]
+          : [],
+      ),
+    ),
+  ];
+  if (missing.length === 0) return;
+  for (const id of missing) requestedBots.add(id);
+  const fetched = await mapLimit(missing.slice(0, 20), 4, (id) => fetchBot(id).catch(() => null));
+  const bots = fetched.filter((bot): bot is SlackBot => bot !== null);
+  if (bots.length === 0) return;
+  updateDirectory((current) => ({
+    ...current,
+    bots: new Map([...current.bots, ...bots.map((bot) => [bot.id, bot] as const)]),
   }));
 }
 
@@ -337,6 +382,7 @@ const mentionedIds = (messages: ReadonlyArray<SlackMessage>) =>
 
 function receive(target: ListTarget, messages: ReadonlyArray<SlackMessage>) {
   void ensureUsers(mentionedIds(messages));
+  void ensureBots(messages);
   const newest = messages.at(-1);
   if (target.threadTs === null && newest !== undefined) noteLatest(target.channel, newest.ts);
 }

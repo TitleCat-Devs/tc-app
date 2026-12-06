@@ -1,10 +1,10 @@
-import { Children, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
 import { parseMrkdwn, type MrkdwnNode } from "./mrkdwn";
 import { useSlack } from "./slackContext";
-import { userDisplayName } from "./slackLogic";
+import { userDisplayName, userLabel } from "./slackLogic";
 
 function MentionChip({
   highlighted,
@@ -17,7 +17,7 @@ function MentionChip({
 }) {
   const className = cn(
     "rounded-sm px-0.5 font-medium",
-    highlighted ? "bg-warning/16 text-warning-foreground" : "bg-primary/10 text-primary",
+    highlighted ? "bg-warning/16 text-warning-foreground" : "bg-info/10 text-info-foreground",
     onClick && "cursor-pointer hover:underline",
   );
   return onClick ? (
@@ -29,9 +29,9 @@ function MentionChip({
   );
 }
 
-// Parsed nodes have no identity beyond their position and never reorder, so toArray's keys fit.
 function renderNodes(nodes: ReadonlyArray<MrkdwnNode>): ReactNode[] {
-  return Children.toArray(nodes.map((node) => <MrkdwnPart node={node} />));
+  // oxlint-disable-next-line react/no-array-index-key -- parsed nodes have no identity besides position and never reorder
+  return nodes.map((node, index) => <MrkdwnPart key={index} node={node} />);
 }
 
 function MrkdwnPart({ node }: { readonly node: MrkdwnNode }) {
@@ -47,19 +47,19 @@ function MrkdwnPart({ node }: { readonly node: MrkdwnNode }) {
       return <s>{renderNodes(node.children)}</s>;
     case "code":
       return (
-        <code className="rounded-sm border bg-muted px-1 font-mono text-xs text-destructive-foreground">
+        <code className="rounded-sm border bg-muted px-1 py-px font-mono text-xs text-destructive-foreground">
           {node.text}
         </code>
       );
     case "pre":
       return (
-        <pre className="my-1 overflow-x-auto rounded-md border bg-muted px-3 py-2 font-mono text-xs whitespace-pre">
+        <pre className="my-1.5 max-h-96 overflow-auto rounded-lg border bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
           {node.text}
         </pre>
       );
     case "quote":
       return (
-        <blockquote className="my-0.5 border-l-4 border-border pl-3 text-foreground/80">
+        <blockquote className="my-0.5 border-muted-foreground/35 border-l-2 pl-3 text-foreground/80">
           {renderNodes(node.children)}
         </blockquote>
       );
@@ -69,20 +69,23 @@ function MrkdwnPart({ node }: { readonly node: MrkdwnNode }) {
           href={node.url}
           target="_blank"
           rel="noreferrer noopener"
-          className="text-primary hover:underline"
+          className="text-info-foreground underline-offset-2 hover:underline"
         >
           {node.label ?? node.url}
         </a>
       );
     case "user": {
-      const name = userDisplayName(directory.users.get(node.id)) ?? node.label ?? node.id;
+      const name =
+        userDisplayName(directory.users.get(node.id)) ??
+        node.label ??
+        userLabel(node.id, directory.users);
       return (
         <MentionChip highlighted={node.id === directory.identity.user_id}>@{name}</MentionChip>
       );
     }
     case "channel": {
       const known = directory.conversationsById.get(node.id);
-      const name = known?.name ?? node.label ?? node.id;
+      const name = known?.name ?? node.label ?? "private channel";
       return (
         <MentionChip
           highlighted={false}
@@ -93,7 +96,7 @@ function MrkdwnPart({ node }: { readonly node: MrkdwnNode }) {
       );
     }
     case "usergroup":
-      return <MentionChip highlighted={false}>{node.label ?? `@${node.id}`}</MentionChip>;
+      return <MentionChip highlighted={false}>{node.label ?? "@group"}</MentionChip>;
     case "broadcast":
       return <MentionChip highlighted>@{node.name}</MentionChip>;
     case "emoji":

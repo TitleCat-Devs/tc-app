@@ -1,17 +1,12 @@
-import {
-  ArrowLeftIcon,
-  ExternalLinkIcon,
-  HashIcon,
-  LockIcon,
-  BotMessageSquareIcon,
-  UsersIcon,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+import { BotMessageSquareIcon, ExternalLinkIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { Spinner } from "~/components/ui/spinner";
+import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { getReadMark, markKey } from "./readState";
 import { fetchPermalink, type SlackConversation } from "./slackApi";
@@ -27,29 +22,12 @@ import {
   useSlackState,
   type ListTarget,
 } from "./slackStore";
-import { SlackAvatar } from "./SlackAvatar";
+import { ConversationIcon } from "./SlackAvatar";
 import { SlackComposer } from "./SlackComposer";
-import { SlackStream, StreamLoading, type SlackStreamRow } from "./SlackStream";
+import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
 
 const CONVERSATION_POLL_MS = 10_000;
-
-export function ConversationIcon({ conversation }: { readonly conversation: SlackConversation }) {
-  const { directory } = useSlack();
-  if (conversation.is_im) {
-    const user = directory.users.get(conversation.user ?? "");
-    return (
-      <SlackAvatar
-        size="sm"
-        name={user?.real_name ?? user?.name ?? "?"}
-        image={user?.profile?.image_48}
-      />
-    );
-  }
-  if (conversation.is_mpim) return <UsersIcon className="size-4 shrink-0" />;
-  if (conversation.is_private) return <LockIcon className="size-4 shrink-0" />;
-  return <HashIcon className="size-4 shrink-0" />;
-}
 
 async function openPermalink(channel: string, ts: string) {
   try {
@@ -66,11 +44,9 @@ async function openPermalink(channel: string, ts: string) {
 export function SlackConversationView({
   conversation,
   focusTs,
-  onBack,
 }: {
   readonly conversation: SlackConversation;
   readonly focusTs: string | null;
-  readonly onBack: () => void;
 }) {
   const { directory, askAgent } = useSlack();
   const target: ListTarget = { channel: conversation.id, threadTs: null };
@@ -112,24 +88,24 @@ export function SlackConversationView({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Back to conversations"
-          className="md:hidden"
-          onClick={onBack}
-        >
-          <ArrowLeftIcon />
-        </Button>
-        <ConversationIcon conversation={conversation} />
-        <h2 className="truncate font-semibold text-sm">{name}</h2>
-        {topic ? (
-          <span className="hidden min-w-0 truncate text-muted-foreground text-xs lg:inline">
-            {topic}
-          </span>
-        ) : null}
-        <span className="min-w-0 flex-1" />
+      <ConversationHeader>
+        <ConversationIcon conversation={conversation} users={directory.users} size="sm" />
+        <h2 className="min-w-0 truncate font-semibold text-sm">{name}</h2>
+        <span className="flex min-w-0 flex-1 max-lg:hidden">
+          {topic ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="min-w-0 truncate text-muted-foreground text-xs" />}
+              >
+                {topic}
+              </TooltipTrigger>
+              <TooltipPopup side="bottom" className="max-w-md">
+                {topic}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+        </span>
+        <span className="flex-1 lg:hidden" />
         <Button
           size="xs"
           variant="ghost"
@@ -156,7 +132,7 @@ export function SlackConversationView({
         >
           <ExternalLinkIcon />
         </Button>
-      </div>
+      </ConversationHeader>
 
       {list.missingFocusTs !== null ? (
         <div className="flex items-center gap-3 border-b bg-muted px-4 py-2 text-xs">
@@ -189,7 +165,7 @@ export function SlackConversationView({
           </EmptyHeader>
         </Empty>
       ) : list.status !== "ready" && list.messages.length === 0 ? (
-        <StreamLoading />
+        <StreamSkeleton />
       ) : (
         <SlackStream
           key={conversation.id}
@@ -219,8 +195,28 @@ export function SlackConversationView({
         />
       )}
 
-      <div className="shrink-0 px-4 pb-4">
+      <div className="shrink-0 px-5 pb-4">
         <SlackComposer key={conversation.id} target={target} placeholder={placeholder} />
+      </div>
+    </div>
+  );
+}
+
+function ConversationHeader({ children }: { readonly children: ReactNode }) {
+  return <div className="flex h-12 shrink-0 items-center gap-2 border-b px-5">{children}</div>;
+}
+
+/** Placeholder while the Slack directory loads: header, a few message shapes and the composer. */
+export function SlackConversationSkeleton() {
+  return (
+    <div aria-busy aria-label="Loading Slack" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <ConversationHeader>
+        <Skeleton className="size-5" />
+        <Skeleton className="h-3.5 w-32" />
+      </ConversationHeader>
+      <StreamSkeleton />
+      <div className="shrink-0 px-5 pb-4">
+        <Skeleton shape="card" className="h-21 w-full" />
       </div>
     </div>
   );

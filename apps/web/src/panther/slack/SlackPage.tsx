@@ -39,6 +39,7 @@ import {
   type SlackDirectory,
 } from "./slackStore";
 import { SlackConversationView, SlackConversationSkeleton } from "./SlackConversationView";
+import { SlackDraftsView } from "./SlackDraftsView";
 import { SlackResultsView } from "./SlackResultsView";
 import { SlackThreadPanel } from "./SlackThreadPanel";
 import { SlackUnreadsView } from "./SlackUnreadsView";
@@ -280,6 +281,8 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
               query={null}
               onRefresh={() => void loadThreads()}
             />
+          ) : view.kind === "drafts" ? (
+            <SlackDraftsView />
           ) : view.kind === "search" ? (
             <SlackResultsView
               key="search"

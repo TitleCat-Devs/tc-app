@@ -1,0 +1,101 @@
+import { useEffect, useSyncExternalStore } from "react";
+
+import {
+  fetchPresence,
+  isMissingScopeError,
+  isUnsupportedMethodError,
+  type SlackPresence,
+} from "./slackApi";
+
+// Slack has no batch presence call for user tokens: users.getPresence is one request per person.
+// So only people whose DM row is on screen are checked, a couple at a time, each at most every
+// few minutes, and only while the tab is visible.
+
+const STALE_MS = 4 * 60_000;
+const TICK_MS = 60_000;
+const BATCH = 6;
+const CONCURRENCY = 2;
+/** After TitleCat refuses the method (not deployed yet, or no scope), wait before trying again. */
+const REFUSED_BACKOFF_MS = 30 * 60_000;
+
+let presence: ReadonlyMap<string, SlackPresence> = new Map();
+const checkedAt = new Map<string, number>();
+const watched = new Map<string, number>();
+const listeners = new Set<() => void>();
+let refusedUntil = 0;
+let running = false;
+let interval: number | undefined;
+let soon: number | undefined;
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+async function refresh() {
+  const now = Date.now();
+  if (running || now < refusedUntil || document.visibilityState !== "visible") return;
+  const due = [...watched.keys()]
+    .filter((id) => now - (checkedAt.get(id) ?? 0) > STALE_MS)
+    .slice(0, BATCH);
+  if (due.length === 0) return;
+  running = true;
+  for (const id of due) checkedAt.set(id, now);
+  const found: Array<readonly [string, SlackPresence]> = [];
+  for (let index = 0; index < due.length && Date.now() >= refusedUntil; index += CONCURRENCY) {
+    const results = await Promise.all(
+      due.slice(index, index + CONCURRENCY).map((id) =>
+        fetchPresence(id).then(
+          (value) => [id, value] as const,
+          (error: unknown) => {
+            if (isUnsupportedMethodError(error) || isMissingScopeError(error)) {
+              refusedUntil = Date.now() + REFUSED_BACKOFF_MS;
+            }
+            return null;
+          },
+        ),
+      ),
+    );
+    for (const result of results) if (result !== null) found.push(result);
+  }
+  running = false;
+  if (found.length === 0) return;
+  presence = new Map([...presence, ...found]);
+  for (const listener of listeners) listener();
+}
+
+function watch(userId: string) {
+  watched.set(userId, (watched.get(userId) ?? 0) + 1);
+  interval ??= window.setInterval(() => void refresh(), TICK_MS);
+  // Rows mount together; one short delay lets a whole render register before the first batch.
+  if (soon === undefined) {
+    soon = window.setTimeout(() => {
+      soon = undefined;
+      void refresh();
+    }, 300);
+  }
+  return () => {
+    const count = (watched.get(userId) ?? 1) - 1;
+    if (count > 0) watched.set(userId, count);
+    else watched.delete(userId);
+    if (watched.size === 0 && interval !== undefined) {
+      window.clearInterval(interval);
+      interval = undefined;
+    }
+  };
+}
+
+/** The person's Slack presence while this component is mounted; undefined until known. */
+export function usePresence(userId: string | undefined): SlackPresence | undefined {
+  const map = useSyncExternalStore(
+    subscribe,
+    () => presence,
+    () => presence,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an on-screen DM row's person for Slack presence polling
+  useEffect(() => {
+    if (userId === undefined) return;
+    return watch(userId);
+  }, [userId]);
+  return userId === undefined ? undefined : map.get(userId);
+}

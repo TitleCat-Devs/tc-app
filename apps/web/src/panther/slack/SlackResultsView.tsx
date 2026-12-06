@@ -56,7 +56,7 @@ function latestPerThread(matches: ReadonlyArray<SearchMatch>) {
   });
 }
 
-function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: Date }) {
+export function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: Date }) {
   const { directory, openConversation } = useSlack();
   const user = match.user ? directory.users.get(match.user) : undefined;
   const name = userDisplayName(user) ?? match.username ?? userLabel(match.user, directory.users);

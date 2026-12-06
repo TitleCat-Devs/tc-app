@@ -11,8 +11,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { isElectron } from "../../env";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { PantherPage } from "../PantherPage";
-
-const TITLECAT_URL = "https://app.titlecat.com/";
+import { TITLECAT_URL } from "./titlecatUrl";
 
 type TitlecatWebview = HTMLElementTagNameMap["webview"] & {
   readonly canGoBack: () => boolean;

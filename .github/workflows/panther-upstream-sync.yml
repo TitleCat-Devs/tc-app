@@ -1,0 +1,61 @@
+name: Panther upstream sync
+
+# Merges T3 Code's main into Panther every Monday and opens a pull request for review.
+# When the merge conflicts it opens an issue instead, so a person or agent can resolve it.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: panther-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'TitleCat-Devs/tc-app'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Merge upstream main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "panther-upstream-sync"
+          git config user.email "panther-upstream-sync@users.noreply.github.com"
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch --no-tags upstream main
+
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date with upstream."
+            exit 0
+          fi
+
+          branch="upstream-sync/$(date -u +%Y-%m-%d)"
+          upstream_sha="$(git rev-parse --short upstream/main)"
+          count="$(git rev-list --count HEAD..upstream/main)"
+          git switch -c "$branch"
+
+          if git merge --no-edit upstream/main; then
+            git push --force-with-lease origin "$branch"
+            if ! gh pr view "$branch" >/dev/null 2>&1; then
+              gh pr create --base main --head "$branch" \
+                --title "chore: merge upstream T3 Code ($upstream_sha)" \
+                --body "Merges $count upstream commits from pingdotgg/t3code main at $upstream_sha. Review CI before merging."
+            fi
+          else
+            conflicts="$(git diff --name-only --diff-filter=U | sed 's/^/- /')"
+            git merge --abort
+            gh issue create \
+              --title "Upstream sync conflicts ($upstream_sha)" \
+              --body "$(printf 'Merging %s upstream commits from pingdotgg/t3code main at %s conflicts in:\n\n%s\n\nResolve locally with `git fetch upstream && git merge upstream/main`.' "$count" "$upstream_sha" "$conflicts")"
+          fi

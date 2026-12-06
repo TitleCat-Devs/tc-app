@@ -1,0 +1,110 @@
+/* Panther's stock look: titlecat.com palette and Figtree, applied only when no built-in or custom
+   theme is selected (those set data-theme-id), so T3's theme picker keeps working unchanged.
+   Kept in its own file so upstream edits to index.css merge cleanly. */
+:root:not([data-theme-id]) {
+  --font-sans:
+    "Figtree Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+
+  --background: #fbfcfe;
+  --foreground: #142137;
+  --card: #ffffff;
+  --card-foreground: #142137;
+  --popover: #ffffff;
+  --popover-foreground: #142137;
+  --primary: #168dd8;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f5fa;
+  --secondary-foreground: #1d2c45;
+  --muted: #f2f5fa;
+  --muted-foreground: #586880;
+  --accent: #eaf0f7;
+  --accent-foreground: #142137;
+  --border: #dde4ee;
+  --input: #cdd6e3;
+  --ring: #23a5ff;
+  --info: #23a5ff;
+  --info-foreground: #0877be;
+  --message-surface: #e6edf6;
+  --update: #168dd8;
+  --update-foreground: #0877be;
+  --sidebar: #edf1f7;
+  --sidebar-foreground: #142137;
+  --sidebar-muted-foreground: #586880;
+  --sidebar-control-surface: #e1e8f1;
+  --sidebar-row-hover: rgb(20 33 55 / 4.5%);
+  --sidebar-row-active: #ffffff;
+  --sidebar-row-selected: #ffffff;
+  --sidebar-border: #dde4ee;
+  --sidebar-stage-fade: var(--sidebar);
+}
+
+:root:not([data-theme-id]).dark {
+  --background: #000000;
+  --foreground: #eef2f7;
+  --card: #0a0b0d;
+  --card-foreground: #eef2f7;
+  --popover: #0d0f12;
+  --popover-foreground: #eef2f7;
+  --primary: #1e94e2;
+  --primary-foreground: #ffffff;
+  --secondary: rgb(255 255 255 / 3%);
+  --secondary-foreground: #eef2f7;
+  --muted: rgb(255 255 255 / 3%);
+  --muted-foreground: #9aa3b0;
+  --accent: rgb(255 255 255 / 5%);
+  --accent-foreground: #eef2f7;
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 12%);
+  --ring: #23a5ff;
+  --info-foreground: #6cc4ff;
+  --message-surface: #121418;
+  --update-foreground: #6cc4ff;
+  --sidebar: #060708;
+  --sidebar-muted-foreground: #9aa3b0;
+  --sidebar-control-surface: rgb(255 255 255 / 3%);
+  --sidebar-row-hover: rgb(255 255 255 / 4.5%);
+  --sidebar-row-active: rgb(255 255 255 / 7%);
+  --sidebar-row-selected: rgb(255 255 255 / 5%);
+  --sidebar-border: rgb(255 255 255 / 8%);
+  --sidebar-stage-fade: #060708;
+}
+
+/* index.css re-declares sidebar tokens on [data-app-sidebar]; mirror the overrides there. */
+:root:not([data-theme-id]) [data-app-sidebar] {
+  --background: #edf1f7;
+  --foreground: #142137;
+  --card: #ffffff;
+  --accent: #e1e8f1;
+  --muted: #f2f5fa;
+  --muted-foreground: #586880;
+  --border: #dde4ee;
+  --input: #cdd6e3;
+  --sidebar: #edf1f7;
+  --sidebar-foreground: #142137;
+  --sidebar-muted-foreground: #586880;
+  --sidebar-control-surface: #e1e8f1;
+  --sidebar-row-hover: rgb(20 33 55 / 4.5%);
+  --sidebar-row-active: #ffffff;
+  --sidebar-row-selected: #ffffff;
+  --sidebar-border: #dde4ee;
+}
+
+:root:not([data-theme-id]).dark [data-app-sidebar] {
+  --background: #060708;
+  --foreground: #eef2f7;
+  --card: #060708;
+  --accent: rgb(255 255 255 / 6%);
+  --muted: rgb(255 255 255 / 3%);
+  --muted-foreground: #9aa3b0;
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 14%);
+  --sidebar: #060708;
+  --sidebar-foreground: #eef2f7;
+  --sidebar-muted-foreground: #9aa3b0;
+  --sidebar-control-surface: rgb(255 255 255 / 3%);
+  --sidebar-row-hover: rgb(255 255 255 / 4.5%);
+  --sidebar-row-active: rgb(255 255 255 / 7%);
+  --sidebar-row-selected: rgb(255 255 255 / 5%);
+  --sidebar-border: rgb(255 255 255 / 8%);
+  --sidebar-stage-fade: #060708;
+}

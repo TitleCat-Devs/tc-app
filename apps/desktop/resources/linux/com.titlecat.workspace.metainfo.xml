@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.titlecat.workspace</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Panther</name>
+  <summary>TitleCat's workspace for coding agents</summary>
+  <developer id="com.titlecat">
+    <name>TitleCat</name>
+  </developer>
+  <description>
+    <p>
+      Panther is TitleCat's workspace for coding agents and company work,
+      built on the open-source T3 Code.
+    </p>
+  </description>
+  <launchable type="desktop-id">panther.desktop</launchable>
+  <icon type="stock">panther</icon>
+  <provides>
+    <binary>panther</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://titlecat.com</url>
+</component>

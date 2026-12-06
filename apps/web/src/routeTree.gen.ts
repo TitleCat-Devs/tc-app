@@ -30,6 +30,7 @@ import { Route as ChatMailRouteImport } from './routes/_chat.mail'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatHomeRouteImport } from './routes/_chat.home'
 import { Route as ChatCalendarRouteImport } from './routes/_chat.calendar'
+import { Route as ChatCrmIndexRouteImport } from './routes/_chat.crm.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
@@ -61,6 +62,15 @@ import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatCrmProjectsIndexRouteImport } from './routes/_chat.crm.projects.index'
+import { Route as ChatCrmPeopleIndexRouteImport } from './routes/_chat.crm.people.index'
+import { Route as ChatCrmCompaniesIndexRouteImport } from './routes/_chat.crm.companies.index'
+import { Route as ChatCrmThreadsThreadIdRouteImport } from './routes/_chat.crm.threads.$threadId'
+import { Route as ChatCrmProjectsProjectIdRouteImport } from './routes/_chat.crm.projects.$projectId'
+import { Route as ChatCrmPeoplePersonIdRouteImport } from './routes/_chat.crm.people.$personId'
+import { Route as ChatCrmIssuesIssueIdRouteImport } from './routes/_chat.crm.issues.$issueId'
+import { Route as ChatCrmDraftsDraftIdRouteImport } from './routes/_chat.crm.drafts.$draftId'
+import { Route as ChatCrmCompaniesCompanyIdRouteImport } from './routes/_chat.crm.companies.$companyId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -165,6 +175,11 @@ const ChatHomeRoute = ChatHomeRouteImport.update({
 const ChatCalendarRoute = ChatCalendarRouteImport.update({
   id: '/calendar',
   path: '/calendar',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmIndexRoute = ChatCrmIndexRouteImport.update({
+  id: '/crm/',
+  path: '/crm/',
   getParentRoute: () => ChatRoute,
 } as any)
 const ThreadsEnvironmentIdThreadIdRoute =
@@ -328,6 +343,53 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatCrmProjectsIndexRoute = ChatCrmProjectsIndexRouteImport.update({
+  id: '/crm/projects/',
+  path: '/crm/projects/',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmPeopleIndexRoute = ChatCrmPeopleIndexRouteImport.update({
+  id: '/crm/people/',
+  path: '/crm/people/',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmCompaniesIndexRoute = ChatCrmCompaniesIndexRouteImport.update({
+  id: '/crm/companies/',
+  path: '/crm/companies/',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmThreadsThreadIdRoute = ChatCrmThreadsThreadIdRouteImport.update({
+  id: '/crm/threads/$threadId',
+  path: '/crm/threads/$threadId',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmProjectsProjectIdRoute =
+  ChatCrmProjectsProjectIdRouteImport.update({
+    id: '/crm/projects/$projectId',
+    path: '/crm/projects/$projectId',
+    getParentRoute: () => ChatRoute,
+  } as any)
+const ChatCrmPeoplePersonIdRoute = ChatCrmPeoplePersonIdRouteImport.update({
+  id: '/crm/people/$personId',
+  path: '/crm/people/$personId',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmIssuesIssueIdRoute = ChatCrmIssuesIssueIdRouteImport.update({
+  id: '/crm/issues/$issueId',
+  path: '/crm/issues/$issueId',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmDraftsDraftIdRoute = ChatCrmDraftsDraftIdRouteImport.update({
+  id: '/crm/drafts/$draftId',
+  path: '/crm/drafts/$draftId',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmCompaniesCompanyIdRoute =
+  ChatCrmCompaniesCompanyIdRouteImport.update({
+    id: '/crm/companies/$companyId',
+    path: '/crm/companies/$companyId',
+    getParentRoute: () => ChatRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -389,6 +451,16 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/crm/': typeof ChatCrmIndexRoute
+  '/crm/companies/$companyId': typeof ChatCrmCompaniesCompanyIdRoute
+  '/crm/drafts/$draftId': typeof ChatCrmDraftsDraftIdRoute
+  '/crm/issues/$issueId': typeof ChatCrmIssuesIssueIdRoute
+  '/crm/people/$personId': typeof ChatCrmPeoplePersonIdRoute
+  '/crm/projects/$projectId': typeof ChatCrmProjectsProjectIdRoute
+  '/crm/threads/$threadId': typeof ChatCrmThreadsThreadIdRoute
+  '/crm/companies/': typeof ChatCrmCompaniesIndexRoute
+  '/crm/people/': typeof ChatCrmPeopleIndexRoute
+  '/crm/projects/': typeof ChatCrmProjectsIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -443,6 +515,16 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/crm': typeof ChatCrmIndexRoute
+  '/crm/companies/$companyId': typeof ChatCrmCompaniesCompanyIdRoute
+  '/crm/drafts/$draftId': typeof ChatCrmDraftsDraftIdRoute
+  '/crm/issues/$issueId': typeof ChatCrmIssuesIssueIdRoute
+  '/crm/people/$personId': typeof ChatCrmPeoplePersonIdRoute
+  '/crm/projects/$projectId': typeof ChatCrmProjectsProjectIdRoute
+  '/crm/threads/$threadId': typeof ChatCrmThreadsThreadIdRoute
+  '/crm/companies': typeof ChatCrmCompaniesIndexRoute
+  '/crm/people': typeof ChatCrmPeopleIndexRoute
+  '/crm/projects': typeof ChatCrmProjectsIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -499,6 +581,16 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/_chat/crm/': typeof ChatCrmIndexRoute
+  '/_chat/crm/companies/$companyId': typeof ChatCrmCompaniesCompanyIdRoute
+  '/_chat/crm/drafts/$draftId': typeof ChatCrmDraftsDraftIdRoute
+  '/_chat/crm/issues/$issueId': typeof ChatCrmIssuesIssueIdRoute
+  '/_chat/crm/people/$personId': typeof ChatCrmPeoplePersonIdRoute
+  '/_chat/crm/projects/$projectId': typeof ChatCrmProjectsProjectIdRoute
+  '/_chat/crm/threads/$threadId': typeof ChatCrmThreadsThreadIdRoute
+  '/_chat/crm/companies/': typeof ChatCrmCompaniesIndexRoute
+  '/_chat/crm/people/': typeof ChatCrmPeopleIndexRoute
+  '/_chat/crm/projects/': typeof ChatCrmProjectsIndexRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -555,6 +647,16 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/crm/'
+    | '/crm/companies/$companyId'
+    | '/crm/drafts/$draftId'
+    | '/crm/issues/$issueId'
+    | '/crm/people/$personId'
+    | '/crm/projects/$projectId'
+    | '/crm/threads/$threadId'
+    | '/crm/companies/'
+    | '/crm/people/'
+    | '/crm/projects/'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -609,6 +711,16 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/crm'
+    | '/crm/companies/$companyId'
+    | '/crm/drafts/$draftId'
+    | '/crm/issues/$issueId'
+    | '/crm/people/$personId'
+    | '/crm/projects/$projectId'
+    | '/crm/threads/$threadId'
+    | '/crm/companies'
+    | '/crm/people'
+    | '/crm/projects'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -664,6 +776,16 @@ export interface FileRouteTypes {
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/_chat/crm/'
+    | '/_chat/crm/companies/$companyId'
+    | '/_chat/crm/drafts/$draftId'
+    | '/_chat/crm/issues/$issueId'
+    | '/_chat/crm/people/$personId'
+    | '/_chat/crm/projects/$projectId'
+    | '/_chat/crm/threads/$threadId'
+    | '/_chat/crm/companies/'
+    | '/_chat/crm/people/'
+    | '/_chat/crm/projects/'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -826,6 +948,13 @@ declare module '@tanstack/react-router' {
       path: '/calendar'
       fullPath: '/calendar'
       preLoaderRoute: typeof ChatCalendarRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/': {
+      id: '/_chat/crm/'
+      path: '/crm'
+      fullPath: '/crm/'
+      preLoaderRoute: typeof ChatCrmIndexRouteImport
       parentRoute: typeof ChatRoute
     }
     '/threads/$environmentId/$threadId': {
@@ -1045,6 +1174,69 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/crm/projects/': {
+      id: '/_chat/crm/projects/'
+      path: '/crm/projects'
+      fullPath: '/crm/projects/'
+      preLoaderRoute: typeof ChatCrmProjectsIndexRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/people/': {
+      id: '/_chat/crm/people/'
+      path: '/crm/people'
+      fullPath: '/crm/people/'
+      preLoaderRoute: typeof ChatCrmPeopleIndexRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/companies/': {
+      id: '/_chat/crm/companies/'
+      path: '/crm/companies'
+      fullPath: '/crm/companies/'
+      preLoaderRoute: typeof ChatCrmCompaniesIndexRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/threads/$threadId': {
+      id: '/_chat/crm/threads/$threadId'
+      path: '/crm/threads/$threadId'
+      fullPath: '/crm/threads/$threadId'
+      preLoaderRoute: typeof ChatCrmThreadsThreadIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/projects/$projectId': {
+      id: '/_chat/crm/projects/$projectId'
+      path: '/crm/projects/$projectId'
+      fullPath: '/crm/projects/$projectId'
+      preLoaderRoute: typeof ChatCrmProjectsProjectIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/people/$personId': {
+      id: '/_chat/crm/people/$personId'
+      path: '/crm/people/$personId'
+      fullPath: '/crm/people/$personId'
+      preLoaderRoute: typeof ChatCrmPeoplePersonIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/issues/$issueId': {
+      id: '/_chat/crm/issues/$issueId'
+      path: '/crm/issues/$issueId'
+      fullPath: '/crm/issues/$issueId'
+      preLoaderRoute: typeof ChatCrmIssuesIssueIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/drafts/$draftId': {
+      id: '/_chat/crm/drafts/$draftId'
+      path: '/crm/drafts/$draftId'
+      fullPath: '/crm/drafts/$draftId'
+      preLoaderRoute: typeof ChatCrmDraftsDraftIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/companies/$companyId': {
+      id: '/_chat/crm/companies/$companyId'
+      path: '/crm/companies/$companyId'
+      fullPath: '/crm/companies/$companyId'
+      preLoaderRoute: typeof ChatCrmCompaniesCompanyIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -1137,6 +1329,16 @@ interface ChatRouteChildren {
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
+  ChatCrmIndexRoute: typeof ChatCrmIndexRoute
+  ChatCrmCompaniesCompanyIdRoute: typeof ChatCrmCompaniesCompanyIdRoute
+  ChatCrmDraftsDraftIdRoute: typeof ChatCrmDraftsDraftIdRoute
+  ChatCrmIssuesIssueIdRoute: typeof ChatCrmIssuesIssueIdRoute
+  ChatCrmPeoplePersonIdRoute: typeof ChatCrmPeoplePersonIdRoute
+  ChatCrmProjectsProjectIdRoute: typeof ChatCrmProjectsProjectIdRoute
+  ChatCrmThreadsThreadIdRoute: typeof ChatCrmThreadsThreadIdRoute
+  ChatCrmCompaniesIndexRoute: typeof ChatCrmCompaniesIndexRoute
+  ChatCrmPeopleIndexRoute: typeof ChatCrmPeopleIndexRoute
+  ChatCrmProjectsIndexRoute: typeof ChatCrmProjectsIndexRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 
@@ -1156,6 +1358,16 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
+  ChatCrmIndexRoute: ChatCrmIndexRoute,
+  ChatCrmCompaniesCompanyIdRoute: ChatCrmCompaniesCompanyIdRoute,
+  ChatCrmDraftsDraftIdRoute: ChatCrmDraftsDraftIdRoute,
+  ChatCrmIssuesIssueIdRoute: ChatCrmIssuesIssueIdRoute,
+  ChatCrmPeoplePersonIdRoute: ChatCrmPeoplePersonIdRoute,
+  ChatCrmProjectsProjectIdRoute: ChatCrmProjectsProjectIdRoute,
+  ChatCrmThreadsThreadIdRoute: ChatCrmThreadsThreadIdRoute,
+  ChatCrmCompaniesIndexRoute: ChatCrmCompaniesIndexRoute,
+  ChatCrmPeopleIndexRoute: ChatCrmPeopleIndexRoute,
+  ChatCrmProjectsIndexRoute: ChatCrmProjectsIndexRoute,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
 }

@@ -181,6 +181,22 @@ export function attentionSource(item: AttentionItem): AttentionSource {
   return "task";
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type AttentionTarget =
+  | { readonly kind: "draft"; readonly draftId: string }
+  | { readonly kind: "issue"; readonly issueId: string };
+
+/**
+ * Where a row opens in Panther: its first draft's review, else its CRM issue. A follow-up with
+ * no issue behind it (`work:…`) has no native view.
+ */
+export function attentionTarget(item: AttentionItem): AttentionTarget | null {
+  const draftId = item.drafts?.find((draft) => draft.id && UUID.test(draft.id))?.id;
+  if (draftId) return { kind: "draft", draftId };
+  return UUID.test(item.id) ? { kind: "issue", issueId: item.id } : null;
+}
+
 export type SessionState = "needs-you" | "working";
 
 export interface ActiveSession {

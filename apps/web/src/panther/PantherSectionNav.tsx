@@ -5,6 +5,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { SidebarGroup } from "../components/ui/sidebar";
 import { cn } from "../lib/utils";
 import { CalendarSectionNav } from "./calendar/CalendarSectionNav";
+import { CrmSectionNav } from "./crm/CrmSectionNav";
 import { HomeSectionNav } from "./home/HomeSectionNav";
 import { MailSectionNav } from "./mail/MailSectionNav";
 import { PantherWorkspaceNav } from "./PantherWorkspaceNav";
@@ -13,6 +14,7 @@ import { SlackSectionNav } from "./slack/SlackSectionNav";
 
 const SECTIONS = [
   { path: "/home", Nav: HomeSectionNav },
+  { path: "/crm", Nav: CrmSectionNav },
   { path: "/mail", Nav: MailSectionNav },
   { path: "/calendar", Nav: CalendarSectionNav },
   { path: "/slack", Nav: SlackSectionNav },

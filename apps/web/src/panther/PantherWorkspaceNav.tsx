@@ -1,5 +1,12 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { CalendarIcon, CatIcon, HashIcon, HouseIcon, MailIcon } from "lucide-react";
+import {
+  BriefcaseBusinessIcon,
+  CalendarIcon,
+  CatIcon,
+  HashIcon,
+  HouseIcon,
+  MailIcon,
+} from "lucide-react";
 
 import {
   SidebarMenu,
@@ -12,6 +19,12 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 /** Panther's Workspace pages; `terms` also find them in the command palette. */
 export const WORKSPACE_PAGES = [
   { to: "/home", label: "Home", Icon: HouseIcon, terms: ["today", "attention", "tasks"] },
+  {
+    to: "/crm",
+    label: "CRM",
+    Icon: BriefcaseBusinessIcon,
+    terms: ["issues", "projects", "companies", "people", "customers", "drafts"],
+  },
   { to: "/mail", label: "Mail", Icon: MailIcon, terms: ["email", "gmail", "inbox"] },
   {
     to: "/calendar",
@@ -20,7 +33,7 @@ export const WORKSPACE_PAGES = [
     terms: ["events", "meetings", "schedule", "agenda"],
   },
   { to: "/slack", label: "Slack", Icon: HashIcon, terms: ["messages", "channels", "dms"] },
-  { to: "/titlecat", label: "TitleCat", Icon: CatIcon, terms: ["website", "app", "admin", "crm"] },
+  { to: "/titlecat", label: "TitleCat", Icon: CatIcon, terms: ["website", "app", "admin"] },
 ] as const;
 
 /** Panther's Workspace switcher: one row of icons at the top of the app sidebar. */

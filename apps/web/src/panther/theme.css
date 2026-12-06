@@ -63,6 +63,9 @@
   --message-surface: #121418;
   --update-foreground: #6cc4ff;
   --sidebar: #060708;
+  /* The light block's value would otherwise win here: the sidebar's outer wrapper sits outside
+     [data-app-sidebar] and passes this color down to rows that set none, like outline buttons. */
+  --sidebar-foreground: #eef2f7;
   --sidebar-muted-foreground: #9aa3b0;
   --sidebar-control-surface: rgb(255 255 255 / 3%);
   --sidebar-row-hover: rgb(255 255 255 / 4.5%);

@@ -26,7 +26,7 @@ export interface ConnectionStatus {
   readonly connected: boolean;
   readonly email?: string | null;
   readonly missingScopes?: readonly string[];
-  /** Admin page that starts the provider's OAuth flow for this employee. */
+  /** Starts the provider's OAuth flow; sent only while disconnected and expires in ~10 minutes. */
   readonly connectUrl?: string;
 }
 

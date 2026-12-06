@@ -168,6 +168,16 @@ async function accessToken(): Promise<string> {
   });
 }
 
+interface RequestFailure {
+  readonly status: number;
+  readonly provider: string | null;
+}
+
+/** The admin server answers 409 when the employee hasn't connected that Google or Slack account. */
+export function isTitlecatNotConnected(error: unknown) {
+  return error instanceof Error && (error.cause as RequestFailure | undefined)?.status === 409;
+}
+
 export interface TitlecatRequestOptions {
   readonly method?: "GET" | "POST";
   readonly query?: Readonly<Record<string, string>>;
@@ -193,8 +203,17 @@ export async function requestTitlecat<A>(
   });
   if (response.status === 401) throw signInRequired();
   if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(payload?.error ?? `TitleCat request failed (${response.status}).`);
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+      provider?: string;
+    } | null;
+    const failure: RequestFailure = {
+      status: response.status,
+      provider: payload?.provider ?? null,
+    };
+    throw new Error(payload?.error ?? `TitleCat request failed (${response.status}).`, {
+      cause: failure,
+    });
   }
   return (await response.json()) as A;
 }

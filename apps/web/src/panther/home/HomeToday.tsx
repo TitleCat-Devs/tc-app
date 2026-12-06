@@ -4,68 +4,111 @@ import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
+import { toastManager } from "../../components/ui/toast";
+import { readLocalApi } from "../../localApi";
+import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
+import { fetchConnections, workspaceRequest } from "../titlecat/workspaceApi";
 import { useTitlecatQuery, type TitlecatQueryState } from "../useTitlecatQuery";
-import { workspaceRequest, type ConnectionStatus } from "../titlecat/workspaceApi";
 import { HomeCard, HomeCardKicker, HomeSection } from "./HomeSection";
 import { upcomingEvents, type CalendarEvent, type TodayEvent } from "./homeLogic";
 
 const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 
+type GoogleResult<A> =
+  | { readonly connected: true; readonly data: A }
+  | { readonly connected: false };
+
+function whenConnected<A>(request: Promise<A>): Promise<GoogleResult<A>> {
+  return request.then(
+    (data) => ({ connected: true, data }),
+    (error: unknown) => {
+      if (isTitlecatNotConnected(error)) return { connected: false };
+      throw error;
+    },
+  );
+}
+
 function fetchTodayEvents(signal: AbortSignal) {
   const now = new Date();
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  return workspaceRequest<{ readonly items?: ReadonlyArray<CalendarEvent> }>({
-    service: "calendar",
-    path: "/calendar/v3/calendars/primary/events",
-    query: {
-      timeMin: startOfDay.toISOString(),
-      timeMax: endOfDay.toISOString(),
-      singleEvents: true,
-      orderBy: "startTime",
-      maxResults: 25,
-    },
-    signal,
-  }).then((response) => response.items ?? []);
+  return whenConnected(
+    workspaceRequest<{ readonly items?: ReadonlyArray<CalendarEvent> }>({
+      service: "calendar",
+      path: "/calendar/v3/calendars/primary/events",
+      query: {
+        timeMin: startOfDay.toISOString(),
+        timeMax: endOfDay.toISOString(),
+        singleEvents: true,
+        orderBy: "startTime",
+        maxResults: 25,
+      },
+      signal,
+    }).then((response) => response.items ?? []),
+  );
 }
 
+// The Gmail allowlist has no labels.get, so the count is the search's estimate.
 function fetchUnreadInboxCount(signal: AbortSignal) {
-  return workspaceRequest<{ readonly messagesUnread?: number }>({
-    service: "gmail",
-    path: "/gmail/v1/users/me/labels/INBOX",
-    signal,
-  }).then((label) => label.messagesUnread ?? 0);
+  return whenConnected(
+    workspaceRequest<{ readonly resultSizeEstimate?: number }>({
+      service: "gmail",
+      path: "/gmail/v1/users/me/messages",
+      query: { q: "in:inbox is:unread", maxResults: 1 },
+      signal,
+    }).then((response) => response.resultSizeEstimate ?? 0),
+  );
 }
 
-/** Calendar and inbox at a glance; Google-backed, so it steps aside when Google isn't linked. */
+/** Calendar and inbox at a glance, or a way to connect Google when it isn't. */
 export function HomeToday({
-  google,
+  googleConnected,
   now,
   refreshKey,
+  onRefresh,
 }: {
-  readonly google: ConnectionStatus;
+  readonly googleConnected: boolean;
   readonly now: Date;
   readonly refreshKey: number;
+  readonly onRefresh: () => void;
 }) {
-  if (google.connected && (google.missingScopes?.length ?? 0) === 0) {
-    return <TodayCards connectUrl={google.connectUrl} now={now} refreshKey={refreshKey} />;
+  if (!googleConnected) return <ConnectGoogleCard onRefresh={onRefresh} />;
+  return <TodayCards now={now} refreshKey={refreshKey} onRefresh={onRefresh} />;
+}
+
+// connectUrl expires after about ten minutes, so it is fetched when the user asks to connect.
+async function openGoogleConnect(onRefresh: () => void) {
+  const google = (await fetchConnections().catch(() => null))?.google;
+  if (google?.connected) {
+    onRefresh();
+    return;
   }
-  if (!google.connectUrl) return null;
+  const shell = readLocalApi()?.shell;
+  const opened =
+    google?.connectUrl !== undefined &&
+    shell !== undefined &&
+    (await shell.openExternal(google.connectUrl).then(
+      () => true,
+      () => false,
+    ));
+  if (!opened) {
+    toastManager.add({ type: "error", title: "Couldn't open the Google connection page." });
+  }
+}
+
+function ConnectGoogleCard({ onRefresh }: { readonly onRefresh: () => void }) {
   return (
     <HomeSection title="Today">
       <HomeCard>
         <p className="text-muted-foreground text-sm">
-          {google.connected
-            ? "Reconnect Google to see today's meetings and your inbox here."
-            : "Connect Google to see today's meetings and your inbox here."}
+          Connect Google to see today's meetings and your inbox here.
         </p>
-        <div>
-          <Button
-            size="sm"
-            variant="outline"
-            render={<a href={google.connectUrl} target="_blank" rel="noreferrer" />}
-          >
-            {google.connected ? "Reconnect Google" : "Connect Google"}
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => void openGoogleConnect(onRefresh)}>
+            Connect Google
+          </Button>
+          <Button size="sm" variant="ghost-muted" onClick={onRefresh}>
+            Check again
           </Button>
         </div>
       </HomeCard>
@@ -74,17 +117,23 @@ export function HomeToday({
 }
 
 function TodayCards({
-  connectUrl,
   now,
   refreshKey,
+  onRefresh,
 }: {
-  readonly connectUrl: string | undefined;
   readonly now: Date;
   readonly refreshKey: number;
+  readonly onRefresh: () => void;
 }) {
   const events = useTitlecatQuery(`home-calendar#${refreshKey}`, fetchTodayEvents);
   const unread = useTitlecatQuery(`home-inbox#${refreshKey}`, fetchUnreadInboxCount);
   if (events.status === "signed-out" || unread.status === "signed-out") return null;
+  if (
+    (events.status === "ready" && !events.data.connected) ||
+    (unread.status === "ready" && !unread.data.connected)
+  ) {
+    return <ConnectGoogleCard onRefresh={onRefresh} />;
+  }
   return (
     <HomeSection title="Today">
       <div className="grid gap-3 sm:grid-cols-3">
@@ -101,7 +150,7 @@ function TodayCards({
             >
               Next on your calendar
             </HomeCardKicker>
-            <TodayQueryBody state={events} connectUrl={connectUrl} what="your calendar">
+            <TodayQueryBody state={events} what="your calendar">
               {(list) => <EventList events={upcomingEvents(list, now)} />}
             </TodayQueryBody>
           </HomeCard>
@@ -118,7 +167,7 @@ function TodayCards({
           >
             Inbox
           </HomeCardKicker>
-          <TodayQueryBody state={unread} connectUrl={connectUrl} what="your inbox">
+          <TodayQueryBody state={unread} what="your inbox">
             {(count) => (
               <Link to="/mail" className="flex items-baseline gap-2 rounded-md outline-ring">
                 <span className="font-medium text-3xl tabular-nums tracking-tight">{count}</span>
@@ -134,31 +183,16 @@ function TodayCards({
 
 function TodayQueryBody<A>({
   state,
-  connectUrl,
   what,
   children,
 }: {
-  readonly state: TitlecatQueryState<A>;
-  readonly connectUrl: string | undefined;
+  readonly state: TitlecatQueryState<GoogleResult<A>>;
   readonly what: string;
   readonly children: (data: A) => ReactNode;
 }) {
-  if (state.status === "ready") return children(state.data);
+  if (state.status === "ready") return state.data.connected ? children(state.data.data) : null;
   if (state.status === "error") {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-muted-foreground text-sm">Couldn't load {what}.</p>
-        {connectUrl ? (
-          <Button
-            size="xs"
-            variant="outline"
-            render={<a href={connectUrl} target="_blank" rel="noreferrer" />}
-          >
-            Reconnect Google
-          </Button>
-        ) : null}
-      </div>
-    );
+    return <p className="text-muted-foreground text-sm">Couldn't load {what}.</p>;
   }
   return (
     <div className="flex py-2">

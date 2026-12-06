@@ -99,7 +99,12 @@ export function HomePage() {
           <YourSessions />
 
           {connections.status === "ready" ? (
-            <HomeToday google={connections.data.google} now={now} refreshKey={refreshKey} />
+            <HomeToday
+              googleConnected={connections.data.google.connected}
+              now={now}
+              refreshKey={refreshKey}
+              onRefresh={refresh}
+            />
           ) : null}
 
           <TeamLiveSlot />

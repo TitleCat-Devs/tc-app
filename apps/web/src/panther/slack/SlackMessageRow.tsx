@@ -208,20 +208,8 @@ function LinkUnfurl({ attachment }: { readonly attachment: SlackAttachment }) {
   const color = ATTACHMENT_COLOR.exec(attachment.color ?? "")?.[1];
   const title = attachment.title;
   const text = attachment.text;
-  if (!title && !text && !attachment.image_url) {
-    const label = attachment.fallback ?? url;
-    if (!label) return null;
-    return (
-      <a
-        href={url}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="mt-1 block max-w-xl truncate text-info-foreground text-xs hover:underline"
-      >
-        {label}
-      </a>
-    );
-  }
+  // Slack's bare unfurls only repeat the message's own link, often as "[no preview available]".
+  if (!title && !text && !attachment.image_url) return null;
   return (
     <div
       className="mt-1.5 flex max-w-xl gap-3 border-l-2 border-muted-foreground/30 pl-3"
@@ -315,7 +303,7 @@ function ReactionPill({
       </TooltipTrigger>
       <TooltipPopup side="top" className="max-w-64">
         {who.join(", ")}
-        {others > 0 ? ` and ${others} more` : ""} reacted with :{reaction.name}:
+        {others > 0 ? ` and ${others} more` : ""} reacted with <SlackEmoji name={reaction.name} />
       </TooltipPopup>
     </Tooltip>
   );
@@ -448,7 +436,7 @@ export function SlackMessageRow({
     >
       <div className="w-9 shrink-0">
         {grouped ? (
-          <span className="invisible block pt-1 text-right text-3xs text-muted-foreground tabular-nums group-focus-within:visible group-hover:visible">
+          <span className="invisible block whitespace-nowrap pt-1 text-right text-3xs text-muted-foreground tabular-nums group-hover:visible group-has-focus-visible:visible">
             {formatTime(message.ts)}
           </span>
         ) : (
@@ -543,7 +531,8 @@ export function SlackMessageRow({
         ) : null}
       </div>
 
-      <div className="absolute -top-3 right-4 z-10 hidden items-center gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-focus-within:flex group-hover:flex">
+      {/* Inside the row: virtualized rows clip anything drawn above them. */}
+      <div className="absolute top-0.5 right-4 z-10 hidden items-center gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-hover:flex group-has-focus-visible:flex">
         <ReactionPicker onPick={react} />
         {inThread ? null : (
           <ToolbarButton

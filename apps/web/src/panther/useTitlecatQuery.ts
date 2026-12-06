@@ -63,6 +63,8 @@ interface SharedEntry {
   readonly controller: AbortController;
   readonly state: TitlecatQueryState<unknown>;
   readonly loadedAt: number;
+  /** A refetch keeps the old result on screen; it must never count as stale, or views refetch forever. */
+  readonly inFlight: boolean;
 }
 
 /** Older results are refetched when a view mounts; they stay on screen until the new ones land. */
@@ -97,11 +99,12 @@ function startShared(
     controller: new AbortController(),
     state: sameSession && previous?.state.status === "ready" ? previous.state : LOADING,
     loadedAt: previous?.loadedAt ?? 0,
+    inFlight: true,
   };
   sharedEntries.set(key, entry);
   const settle = (state: TitlecatQueryState<unknown>) => {
     if (sharedEntries.get(key)?.requestKey !== requestKey) return;
-    sharedEntries.set(key, { ...entry, state, loadedAt: Date.now() });
+    sharedEntries.set(key, { ...entry, state, loadedAt: Date.now(), inFlight: false });
     notifyShared();
   };
   load(entry.controller.signal).then(
@@ -144,6 +147,7 @@ export function useSharedTitlecatQuery<A>(
     if (
       current?.requestKey === requestKey &&
       current.state.status !== "loading" &&
+      !current.inFlight &&
       Date.now() - current.loadedAt > SHARED_STALE_MS
     ) {
       reloadSharedTitlecatQueries(key);

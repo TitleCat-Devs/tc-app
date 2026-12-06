@@ -1,4 +1,5 @@
 import { workspaceRequest } from "../titlecat/workspaceApi";
+import type { UnreadCount } from "./mailModel";
 
 export interface GmailHeader {
   readonly name: string;
@@ -85,21 +86,27 @@ export async function listLabels(signal?: AbortSignal) {
   return result.labels ?? [];
 }
 
-/** Gmail's estimate of how many threads carry every one of `labelIds` (labels.get is not proxied). */
-export async function countThreads(labelIds: readonly string[], signal?: AbortSignal) {
-  const result = await gmail<{ readonly resultSizeEstimate?: number }>("/threads", {
-    signal,
-    query: { maxResults: 1, labelIds, fields: "resultSizeEstimate" },
-  });
-  return result.resultSizeEstimate ?? 0;
-}
+const UNREAD_PAGE_SIZE = 100;
 
-export async function countDrafts(signal?: AbortSignal) {
-  const result = await gmail<{ readonly resultSizeEstimate?: number }>("/drafts", {
+/** Unread threads under `labelId`, counted from one page of IDs instead of Gmail's estimate. */
+export async function countUnreadThreads(
+  labelId: string,
+  signal?: AbortSignal,
+): Promise<UnreadCount> {
+  const page = await gmail<{
+    readonly threads?: ReadonlyArray<{ readonly id: string }>;
+    readonly nextPageToken?: string;
+  }>("/threads", {
     signal,
-    query: { maxResults: 1, fields: "resultSizeEstimate" },
+    query: {
+      maxResults: UNREAD_PAGE_SIZE,
+      labelIds: [labelId],
+      q: "is:unread",
+      fields: "threads/id,nextPageToken",
+      ...(labelId === "SPAM" ? { includeSpamTrash: true } : {}),
+    },
   });
-  return result.resultSizeEstimate ?? 0;
+  return { count: page.threads?.length ?? 0, more: page.nextPageToken !== undefined };
 }
 
 export interface ThreadListQuery {

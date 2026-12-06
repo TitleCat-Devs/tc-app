@@ -6,7 +6,15 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../componen
 import { Skeleton } from "../../components/ui/skeleton";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
-import { formatListDate, isUnread, type MailView, type ThreadSummary } from "./mailModel";
+import { SenderAvatar } from "./MailMessageView";
+import {
+  formatListDate,
+  isUnread,
+  listDateGroup,
+  localeWeekStart,
+  type MailView,
+  type ThreadSummary,
+} from "./mailModel";
 
 function emptyCopy(view: MailView) {
   if (view.kind === "search")
@@ -29,14 +37,29 @@ export function MailThreadListSkeleton() {
   return (
     <ul aria-busy="true" aria-label="Loading conversations">
       {Array.from({ length: 8 }, (_, index) => (
-        <li key={index} className="flex flex-col gap-2 border-b px-4 py-3">
-          <Skeleton className="h-3.5 w-1/2" />
-          <Skeleton className="h-3 w-4/5" />
-          <Skeleton className="h-3 w-3/5" />
+        <li key={index} className="flex gap-3 border-b px-3 py-3">
+          <Skeleton shape="pill" className="size-8 shrink-0" />
+          <span className="flex min-w-0 flex-1 flex-col gap-2 pt-0.5">
+            <Skeleton className="h-3.5 w-1/2" />
+            <Skeleton className="h-3 w-4/5" />
+            <Skeleton className="h-3 w-3/5" />
+          </span>
         </li>
       ))}
     </ul>
   );
+}
+
+function groupByDate(threads: readonly ThreadSummary[], now: Date) {
+  const weekStart = localeWeekStart();
+  const groups: { label: string; threads: ThreadSummary[] }[] = [];
+  for (const thread of threads) {
+    const label = listDateGroup(thread.date, now, weekStart);
+    const last = groups.at(-1);
+    if (last?.label === label) last.threads.push(thread);
+    else groups.push({ label, threads: [thread] });
+  }
+  return groups;
 }
 
 export function MailThreadList({
@@ -74,81 +97,118 @@ export function MailThreadList({
 
   const now = new Date(fetchedAt);
   return (
-    <ul aria-label="Conversations">
-      {threads.map((thread) => {
-        const unread = isUnread(thread.labelIds);
-        const starred = thread.labelIds.includes("STARRED");
-        const selected = thread.id === selectedId;
-        return (
-          <li
-            key={thread.id}
-            data-thread-id={thread.id}
-            className={cn(
-              "group relative border-b",
-              selected ? "bg-primary/8" : "hover:bg-accent/60",
-            )}
-          >
-            <button
-              type="button"
-              aria-current={selected ? "true" : undefined}
-              onClick={() => onOpen(thread)}
-              className="flex w-full flex-col gap-0.5 py-2.5 ps-4 pe-10 text-left text-sm outline-none focus-visible:bg-accent"
-            >
-              <span className="flex items-center gap-1.5">
-                {unread ? (
-                  <span aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-primary" />
-                ) : null}
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate",
-                    unread ? "font-semibold" : "font-medium",
-                  )}
-                >
-                  {thread.participants}
-                  {thread.messageCount > 1 ? (
-                    <span className="ms-1 font-normal text-muted-foreground text-xs">
-                      {thread.messageCount}
-                    </span>
-                  ) : null}
-                </span>
-                {thread.hasAttachment ? (
-                  <PaperclipIcon
-                    aria-label="Has attachments"
-                    className="size-3 shrink-0 text-muted-foreground"
-                  />
-                ) : null}
-                <span
-                  className={cn(
-                    "shrink-0 text-xs tabular-nums",
-                    unread ? "font-semibold text-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  {formatListDate(thread.date, now)}
-                </span>
-              </span>
-              <span className={cn("truncate", unread ? "font-semibold" : undefined)}>
-                {thread.subject || "(no subject)"}
-              </span>
-              <span className="truncate text-muted-foreground text-xs">{thread.snippet}</span>
-            </button>
-            <span className="absolute end-2 bottom-2">
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={starred ? "Unstar" : "Star"}
-                aria-pressed={starred}
-                onClick={() => onToggleStar(thread)}
-              >
-                <StarIcon className={starred ? "fill-warning text-warning" : undefined} />
-              </Button>
-            </span>
-          </li>
-        );
-      })}
+    <div>
+      {groupByDate(threads, now).map((group) => (
+        <section key={group.threads[0]!.id} aria-label={group.label}>
+          <h3 className="sticky top-0 z-10 border-b bg-background px-4 py-1.5 font-medium text-muted-foreground text-xs">
+            {group.label}
+          </h3>
+          <ul>
+            {group.threads.map((thread) => (
+              <ThreadRow
+                key={thread.id}
+                thread={thread}
+                now={now}
+                selected={thread.id === selectedId}
+                onOpen={onOpen}
+                onToggleStar={onToggleStar}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
       {hasMore ? (
         <LoadMoreSentinel key={threads.length} loading={loadingMore} onVisible={onLoadMore} />
       ) : null}
-    </ul>
+    </div>
+  );
+}
+
+function ThreadRow({
+  thread,
+  now,
+  selected,
+  onOpen,
+  onToggleStar,
+}: {
+  readonly thread: ThreadSummary;
+  readonly now: Date;
+  readonly selected: boolean;
+  readonly onOpen: (thread: ThreadSummary) => void;
+  readonly onToggleStar: (thread: ThreadSummary) => void;
+}) {
+  const unread = isUnread(thread.labelIds);
+  const starred = thread.labelIds.includes("STARRED");
+  return (
+    <li
+      data-thread-id={thread.id}
+      className={cn(
+        "group relative border-b",
+        selected
+          ? "bg-accent before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-primary"
+          : "hover:bg-accent/50",
+      )}
+    >
+      <button
+        type="button"
+        aria-current={selected ? "true" : undefined}
+        onClick={() => onOpen(thread)}
+        className="flex w-full gap-3 py-2.5 ps-3 pe-10 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <SenderAvatar address={thread.avatar} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center gap-1.5">
+            {unread ? (
+              <span className="size-1.5 shrink-0 rounded-full bg-primary">
+                <span className="sr-only">Unread</span>
+              </span>
+            ) : null}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate",
+                unread ? "font-semibold text-foreground" : "font-medium text-foreground/85",
+              )}
+            >
+              {thread.participants}
+              {thread.messageCount > 1 ? (
+                <span className="ms-1 font-normal text-muted-foreground text-xs">
+                  {thread.messageCount}
+                </span>
+              ) : null}
+            </span>
+            {thread.hasAttachment ? (
+              <PaperclipIcon
+                aria-label="Has attachments"
+                className="size-3 shrink-0 text-muted-foreground"
+              />
+            ) : null}
+            <span
+              className={cn(
+                "shrink-0 text-xs tabular-nums",
+                unread ? "font-semibold text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {formatListDate(thread.date, now)}
+            </span>
+          </span>
+          <span className={cn("truncate", unread ? "font-semibold" : "text-foreground/85")}>
+            {thread.subject || "(no subject)"}
+          </span>
+          <span className="truncate text-muted-foreground text-xs">{thread.snippet}</span>
+        </span>
+      </button>
+      <span className="absolute end-2 bottom-2">
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={starred ? "Unstar" : "Star"}
+          aria-pressed={starred}
+          onClick={() => onToggleStar(thread)}
+        >
+          <StarIcon className={starred ? "fill-warning text-warning" : undefined} />
+        </Button>
+      </span>
+    </li>
   );
 }
 
@@ -160,7 +220,7 @@ function LoadMoreSentinel({
   readonly loading: boolean;
   readonly onVisible: () => void;
 }) {
-  const sentinel = useRef<HTMLLIElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
   const visible = useEffectEvent(onVisible);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages in more threads when the end of the list scrolls into view
   useEffect(() => {
@@ -176,8 +236,8 @@ function LoadMoreSentinel({
     return () => observer.disconnect();
   }, []);
   return (
-    <li ref={sentinel} className="flex justify-center py-4">
+    <div ref={sentinel} className="flex justify-center py-4">
       {loading ? <Spinner /> : null}
-    </li>
+    </div>
   );
 }

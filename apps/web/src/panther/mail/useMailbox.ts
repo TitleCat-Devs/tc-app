@@ -1,10 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
-  type GmailLabel,
   type GmailThread,
-  countDrafts,
-  countThreads,
+  countUnreadThreads,
   getThread,
   getThreadMetadata,
   listLabels,
@@ -14,6 +12,7 @@ import {
 } from "./gmailApi";
 import {
   applyLabelChange,
+  applyUnreadDelta,
   belongsInView,
   effectiveChange,
   invertChange,
@@ -25,6 +24,7 @@ import {
   unreadCountDelta,
   userLabelsForList,
 } from "./mailModel";
+import { updateMailFolders, useMailFolders } from "./mailStore";
 
 type Loaded<A> =
   | { readonly key: string; readonly status: "ready"; readonly data: A }
@@ -89,10 +89,10 @@ export function useMailbox({
   const listKey = `${viewKey}#${listGeneration}`;
   const [list, setList] = useState<Loaded<ThreadPage> | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [labels, setLabels] = useState<Loaded<ReadonlyMap<string, GmailLabel>> | null>(null);
   const [detailGeneration, setDetailGeneration] = useState(0);
   const detailKey = `${threadId ?? ""}#${detailGeneration}`;
   const [detail, setDetail] = useState<Loaded<GmailThread> | null>(null);
+  const folders = useMailFolders();
   const summaries = useRef(new Map<string, ThreadSummary>());
   const pending = useRef(new Map<string, LabelChange[]>());
 
@@ -123,23 +123,18 @@ export function useMailbox({
     };
   };
 
-  const loadLabels = async (signal: AbortSignal) => {
+  /** Loads labels, then unread counts for Inbox, Spam and user labels into the shared store. */
+  const syncFolders = async (signal: AbortSignal) => {
     const all = await listLabels(signal);
+    const labels = new Map(all.map((label) => [label.id, label]));
+    updateMailFolders(myEmail, (current) => ({ ...current, labels }));
     const counted = [
-      ...all.filter((label) => label.id === "INBOX" || label.id === "SPAM"),
-      ...userLabelsForList(all),
+      ...["INBOX", "SPAM"].filter((id) => labels.has(id)),
+      ...userLabelsForList(all).map((label) => label.id),
     ];
-    const [unread, drafts] = await Promise.all([
-      mapLimit(counted, 6, (label) => countThreads([label.id, "UNREAD"], signal)),
-      countDrafts(signal),
-    ]);
-    const byId = new Map(all.map((label) => [label.id, label]));
-    counted.forEach((label, index) =>
-      byId.set(label.id, { ...label, threadsUnread: unread[index] ?? 0 }),
-    );
-    const draftLabel = byId.get("DRAFT");
-    if (draftLabel) byId.set("DRAFT", { ...draftLabel, messagesTotal: drafts });
-    return byId;
+    const counts = await mapLimit(counted, 6, (labelId) => countUnreadThreads(labelId, signal));
+    const unread = new Map(counted.map((labelId, index) => [labelId, counts[index]!]));
+    updateMailFolders(myEmail, (current) => ({ ...current, unread }));
   };
 
   const startList = useEffectEvent((key: string, signal: AbortSignal) => {
@@ -157,23 +152,18 @@ export function useMailbox({
     return () => controller.abort();
   }, [listKey]);
 
-  const startLabels = useEffectEvent((signal: AbortSignal) => {
-    loadLabels(signal).then(
-      (data) => setLabels({ key: "labels", status: "ready", data }),
-      (error: unknown) => {
-        if (!signal.aborted) setLabels({ key: "labels", status: "error", error });
-      },
-    );
+  const startFolders = useEffectEvent((signal: AbortSignal) => {
+    // Folders are secondary to the thread list, whose own error state covers a failing account.
+    syncFolders(signal).catch(() => undefined);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Gmail labels and their counts once
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Gmail labels and unread counts once per mount
   useEffect(() => {
     const controller = new AbortController();
-    startLabels(controller.signal);
+    startFolders(controller.signal);
     return () => controller.abort();
   }, []);
 
   const listState = current(list, listKey);
-  const labelState = current(labels, "labels");
   const detailState = threadId === undefined ? null : current(detail, detailKey);
 
   const loadMore = async () => {
@@ -206,11 +196,10 @@ export function useMailbox({
   const refresh = async () => {
     const key = listKey;
     const signal = new AbortController().signal;
-    const [fresh, nextLabels] = await Promise.all([
+    const [fresh] = await Promise.all([
       loadPage(undefined, signal).catch(() => null),
-      loadLabels(signal).catch(() => null),
+      syncFolders(signal).catch(() => undefined),
     ]);
-    if (nextLabels) setLabels({ key: "labels", status: "ready", data: nextLabels });
     if (fresh) {
       setList((previous) => {
         if (previous?.key !== key) return previous;
@@ -242,23 +231,11 @@ export function useMailbox({
     }
   };
 
-  const adjustCounts = (delta: ReadonlyMap<string, number>) => {
-    if (delta.size === 0) return;
-    setLabels((previous) => {
-      if (previous?.status !== "ready") return previous;
-      const next = new Map(previous.data);
-      for (const [labelId, change] of delta) {
-        const label = next.get(labelId);
-        if (label) {
-          next.set(labelId, {
-            ...label,
-            threadsUnread: Math.max(0, (label.threadsUnread ?? 0) + change),
-          });
-        }
-      }
-      return { ...previous, data: next };
-    });
-  };
+  const adjustCounts = (delta: ReadonlyMap<string, number>) =>
+    updateMailFolders(myEmail, (current) => ({
+      ...current,
+      unread: applyUnreadDelta(current.unread, delta),
+    }));
 
   const applyLocally = (action: Omit<LabelAction, "run">, change: LabelChange) => {
     setList((previous) => {
@@ -388,7 +365,7 @@ export function useMailbox({
     list: listState,
     loadingMore,
     loadMore,
-    labels: labelState,
+    labels: folders?.email === myEmail ? folders.labels : null,
     detail: detailState,
     changeLabels,
     refresh,

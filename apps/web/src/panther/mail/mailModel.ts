@@ -1,5 +1,11 @@
 import type { GmailLabel, GmailThread } from "./gmailApi";
-import { decodeEncodedWords, decodeHtmlEntities, getHeader, parseAddressList } from "./mime";
+import {
+  decodeEncodedWords,
+  decodeHtmlEntities,
+  getHeader,
+  type MailAddress,
+  parseAddressList,
+} from "./mime";
 
 export const ALL_MAIL = "ALL";
 
@@ -40,6 +46,8 @@ export interface ThreadSummary {
   readonly historyId: string;
   readonly subject: string;
   readonly participants: string;
+  /** Whose initials the row shows: the latest sender who isn't me, else the latest recipient. */
+  readonly avatar: MailAddress | null;
   readonly messageCount: number;
   readonly snippet: string;
   readonly date: number;
@@ -62,13 +70,16 @@ export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSum
   const visible = messages.filter((message) => !message.labelIds?.includes("DRAFT"));
   const last = messages.at(-1);
   const lastVisible = visible.at(-1) ?? last;
+  const me = myEmail.toLowerCase();
   const senders: { readonly key: string; readonly label: string; readonly short: string }[] = [];
+  let avatar: MailAddress | null = null;
   for (const message of visible) {
     const from = parseAddressList(getHeader(message.payload, "From"))[0];
     if (!from) continue;
     const key = from.email.toLowerCase();
+    if (key !== me) avatar = from;
     if (senders.some((sender) => sender.key === key)) continue;
-    const mine = key === myEmail.toLowerCase();
+    const mine = key === me;
     const label = mine ? "me" : from.name || from.email;
     senders.push({ key, label, short: mine ? "me" : firstName(label) });
   }
@@ -82,6 +93,7 @@ export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSum
     historyId: thread.historyId ?? "",
     subject,
     participants: participants || "(no sender)",
+    avatar: avatar ?? parseAddressList(getHeader(lastVisible?.payload, "To"))[0] ?? null,
     messageCount: visible.length,
     snippet: decodeHtmlEntities(lastVisible?.snippet ?? thread.snippet ?? ""),
     date: Number(lastVisible?.internalDate ?? 0),
@@ -129,11 +141,35 @@ export function unreadCountDelta(before: readonly string[], after: readonly stri
   return delta;
 }
 
-export function folderCount(label: GmailLabel | undefined) {
-  if (!label) return 0;
-  if (label.id === "DRAFT") return label.messagesTotal ?? 0;
-  if (label.id === "SENT" || label.id === "TRASH" || label.id === "STARRED") return 0;
-  return label.threadsUnread ?? 0;
+/**
+ * Unread threads under a label, counted from listed IDs because Gmail's resultSizeEstimate rounds
+ * and caps (it reads "201" for most mailboxes). `more` means there are more than one page.
+ */
+export interface UnreadCount {
+  readonly count: number;
+  readonly more: boolean;
+}
+
+/** Sidebar badge for an unread count, or null when nothing is unread. */
+export function unreadBadge(unread: UnreadCount | undefined) {
+  if (!unread || (unread.count === 0 && !unread.more)) return null;
+  return unread.more || unread.count > 99 ? "99+" : String(unread.count);
+}
+
+/** Applies an optimistic change; counts past one page stay as they are until the next refresh. */
+export function applyUnreadDelta(
+  unread: ReadonlyMap<string, UnreadCount>,
+  delta: ReadonlyMap<string, number>,
+) {
+  if (delta.size === 0) return unread;
+  const next = new Map(unread);
+  for (const [labelId, change] of delta) {
+    const entry = next.get(labelId);
+    if (entry && !entry.more) {
+      next.set(labelId, { count: Math.max(0, entry.count + change), more: false });
+    }
+  }
+  return next;
 }
 
 export function userLabelsForList(labels: readonly GmailLabel[]) {
@@ -151,6 +187,38 @@ export function formatListDate(timestamp: number, now: Date) {
     return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
   return date.toLocaleDateString(undefined, { year: "numeric", month: "numeric", day: "numeric" });
+}
+
+function addDays(date: Date, days: number) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+/** The locale's first day of the week as a `Date#getDay` index (0 is Sunday). */
+export function localeWeekStart(locale?: string) {
+  const info = new Intl.Locale(locale ?? navigator.language) as Intl.Locale & {
+    readonly getWeekInfo?: () => { readonly firstDay: number };
+    readonly weekInfo?: { readonly firstDay: number };
+  };
+  return ((info.getWeekInfo?.() ?? info.weekInfo)?.firstDay ?? 7) % 7;
+}
+
+/** The thread list's section for a date: Today, Yesterday, This week, Last week, then by month. */
+export function listDateGroup(timestamp: number, now: Date, weekStart: number, locale?: string) {
+  const date = new Date(timestamp);
+  const day = addDays(date, 0).getTime();
+  const today = addDays(now, 0);
+  if (day >= today.getTime()) return "Today";
+  if (day >= addDays(today, -1).getTime()) return "Yesterday";
+  const thisWeek = addDays(today, -((today.getDay() - weekStart + 7) % 7));
+  if (day >= thisWeek.getTime()) return "This week";
+  if (day >= addDays(thisWeek, -7).getTime()) return "Last week";
+  if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()) {
+    return "Earlier this month";
+  }
+  return date.toLocaleDateString(locale, {
+    month: "long",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
 }
 
 export function formatSize(bytes: number) {

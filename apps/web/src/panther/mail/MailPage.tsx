@@ -1,29 +1,37 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { RotateCwIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { MailIcon, RotateCwIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../../components/ui/empty";
 import { Kbd } from "../../components/ui/kbd";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
-import {
-  Menu,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuTrigger,
-} from "../../components/ui/menu";
+import { useSidebar } from "../../components/ui/sidebar";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { cn, randomUUID } from "../../lib/utils";
 import { PantherPage, SignOutButton, TitlecatQueryView } from "../PantherPage";
-import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
+import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { buildAgentDraftPrompt } from "./agentPrompt";
 import { deriveReply, draftSeed, type ReplyMode } from "./compose";
 import { getProfile, modifyThread, trashThread, untrashThread } from "./gmailApi";
 import { type ComposeAttachment, type ComposeRequest, MailComposer } from "./MailComposer";
-import { MailFolders, mailFolders } from "./MailFolders";
-import { type LabelChange, type MailView, type ThreadSummary, isUnread } from "./mailModel";
+import {
+  invertChange,
+  type LabelChange,
+  type MailView,
+  SYSTEM_FOLDERS,
+  type ThreadSummary,
+  isUnread,
+} from "./mailModel";
 import { MailReader, type ThreadActions } from "./MailReader";
+import { clearMailFolders, onComposeRequest } from "./mailStore";
 import { errorMessage, MailErrorState, MailPaneSkeleton } from "./MailStates";
 import { MailThreadList, MailThreadListSkeleton } from "./MailThreadList";
 import { displayName, type ParsedMessage, parseMessage } from "./mime";
@@ -32,14 +40,33 @@ import { useMailbox } from "./useMailbox";
 const POLL_MS = 60_000;
 
 export function MailPage() {
-  const profile = useTitlecatQuery("gmail-profile", (signal) => getProfile(signal));
-  if (profile.status === "ready") {
-    return <MailClient myEmail={profile.data.emailAddress} onSignedOut={profile.reload} />;
+  const profile = useTitlecatQuery("gmail-profile", (signal) =>
+    getProfile(signal).then(
+      (data) => ({ email: data.emailAddress, error: null }),
+      (error: unknown) => {
+        if (isTitlecatNotConnected(error)) return { email: null, error };
+        throw error;
+      },
+    ),
+  );
+  if (profile.status === "ready" && profile.data.email !== null) {
+    return (
+      <MailClient
+        myEmail={profile.data.email}
+        onSignedOut={() => {
+          clearMailFolders();
+          profile.reload();
+        }}
+      />
+    );
   }
   return (
     <PantherPage title="Mail">
-      {profile.status === "error" ? (
-        <MailErrorState message={profile.message} onRetry={profile.reload} />
+      {profile.status === "ready" || profile.status === "error" ? (
+        <MailErrorState
+          error={profile.status === "ready" ? profile.data.error : profile.message}
+          onRetry={profile.reload}
+        />
       ) : (
         <TitlecatQueryView
           state={profile}
@@ -99,6 +126,8 @@ function MailClient({
 }) {
   const search = useSearch({ from: "/_chat/mail" });
   const navigate = useNavigate();
+  const router = useRouter();
+  const sidebar = useSidebar();
   const view: MailView = search.q
     ? { kind: "search", q: search.q }
     : { kind: "label", labelId: search.label ?? "INBOX" };
@@ -113,13 +142,13 @@ function MailClient({
   const threads = mailbox.list.status === "ready" ? mailbox.list.data.threads : [];
   const detail = mailbox.detail?.status === "ready" ? mailbox.detail.data : undefined;
   const messages = (detail?.messages ?? []).map(parseMessage);
-  const labels = mailbox.labels.status === "ready" ? mailbox.labels.data : null;
-  const folders = mailFolders(labels);
-  const selectedFolder = view.kind === "label" ? view.labelId : undefined;
+  const labels = mailbox.labels;
   const folderName =
     view.kind === "search"
       ? "Search results"
-      : (folders.find((folder) => folder.id === view.labelId)?.name ?? "Mail");
+      : (SYSTEM_FOLDERS.find((folder) => folder.id === view.labelId)?.name ??
+        labels?.get(view.labelId)?.name ??
+        "Mail");
 
   const lastDraft = messages.findLast((message) => message.labelIds.includes("DRAFT"));
   const autoDraft =
@@ -246,7 +275,10 @@ function MailClient({
       },
       moveToInbox: () => {
         const change = { add: ["INBOX"], remove: [] };
-        act(id, change, modify(id, change));
+        act(id, change, modify(id, change), {
+          title: "Moved to Inbox",
+          run: modify(id, invertChange(change)),
+        });
       },
       trash: () => {
         act(id, { add: ["TRASH"], remove: [] }, () => trashThread(id), {
@@ -254,12 +286,20 @@ function MailClient({
           run: () => untrashThread(id),
         });
       },
-      restore: () => act(id, { add: [], remove: ["TRASH"] }, () => untrashThread(id)),
+      restore: () =>
+        act(id, { add: [], remove: ["TRASH"] }, () => untrashThread(id), {
+          title: "Restored from Trash",
+          run: () => trashThread(id),
+        }),
       toggleSpam: () => {
-        const change = has("SPAM")
+        const spam = has("SPAM");
+        const change = spam
           ? { add: ["INBOX"], remove: ["SPAM"] }
           : { add: ["SPAM"], remove: ["INBOX"] };
-        act(id, change, modify(id, change));
+        act(id, change, modify(id, change), {
+          title: spam ? "Moved to Inbox" : "Reported as spam",
+          run: modify(id, invertChange(change)),
+        });
       },
       toggleRead: () => {
         const unread = has("UNREAD");
@@ -276,7 +316,8 @@ function MailClient({
       message ?? messages.findLast((candidate) => !candidate.labelIds.includes("DRAFT"));
     if (!target) return;
     const seed = deriveReply(target, mode, [myEmail]);
-    const name = target.from ? displayName(target.from) : "";
+    const recipient = seed.to[0];
+    const name = recipient ? displayName(recipient) : "";
     setCompose({
       key: randomUUID(),
       title:
@@ -319,6 +360,20 @@ function MailClient({
     setCompose(null);
     void mailbox.refresh();
   };
+
+  const composeFromSidebar = useEffectEvent(newMessage);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sidebar's Compose button lives outside this page
+  useEffect(() => onComposeRequest(() => composeFromSidebar()), []);
+
+  const closeComposerOnNavigate = useEffectEvent(() => setCompose(null));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sidebar navigates without going through this page, so any route change closes the composer (it autosaves)
+  useEffect(
+    () =>
+      router.subscribe("onBeforeNavigate", (event) => {
+        if (event.hrefChanged) closeComposerOnNavigate();
+      }),
+    [router],
+  );
 
   const poll = useEffectEvent(() => void mailbox.refresh());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls Gmail every minute while the page is visible
@@ -408,29 +463,21 @@ function MailClient({
           >
             <RotateCwIcon />
           </Button>
-          <Button size="sm" variant="outline" onClick={newMessage}>
-            <SquarePenIcon />
-            Compose
-          </Button>
+          {sidebar.isMobile || !sidebar.open ? (
+            <Button size="sm" variant="outline" onClick={newMessage}>
+              <SquarePenIcon />
+              Compose
+            </Button>
+          ) : null}
           <SignOutButton onSignedOut={onSignedOut} />
         </>
       }
     >
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-56 shrink-0 overflow-y-auto border-r lg:block">
-          <MailFolders
-            folders={folders}
-            selectedId={selectedFolder}
-            onSelect={(labelId) => {
-              setCompose(null);
-              setSearch({ label: labelId });
-            }}
-          />
-        </aside>
         <section
           aria-label={folderName}
           className={cn(
-            "flex min-h-0 w-full shrink-0 flex-col border-r md:w-80 xl:w-96",
+            "flex min-h-0 w-full shrink-0 flex-col border-r md:w-80 lg:w-96",
             readerOpen && "max-md:hidden",
           )}
         >
@@ -473,36 +520,13 @@ function MailClient({
                 ) : null}
               </InputGroup>
             </form>
-            <div className="flex items-center gap-2">
-              <h2 className="min-w-0 flex-1 truncate font-medium text-sm">{folderName}</h2>
-              <span className="lg:hidden">
-                <Menu>
-                  <MenuTrigger render={<Button size="xs" variant="outline" />}>Folders</MenuTrigger>
-                  <MenuPopup align="end">
-                    <MenuRadioGroup
-                      value={selectedFolder ?? ""}
-                      onValueChange={(labelId: string) => setSearch({ label: labelId })}
-                    >
-                      {folders.map((folder) => (
-                        <MenuRadioItem key={folder.id} value={folder.id}>
-                          {folder.name}
-                          {folder.count > 0 ? ` (${folder.count})` : ""}
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuPopup>
-                </Menu>
-              </span>
-            </div>
+            <h2 className="truncate px-0.5 font-medium text-sm">{folderName}</h2>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {mailbox.list.status === "loading" ? (
               <MailThreadListSkeleton />
             ) : mailbox.list.status === "error" ? (
-              <MailErrorState
-                message={errorMessage(mailbox.list.error)}
-                onRetry={mailbox.reloadList}
-              />
+              <MailErrorState error={mailbox.list.error} onRetry={mailbox.reloadList} />
             ) : (
               <MailThreadList
                 view={view}
@@ -533,12 +557,9 @@ function MailClient({
               />
             </div>
           ) : threadId === undefined ? (
-            <ReaderPlaceholder count={threads.length} />
+            <ReaderPlaceholder />
           ) : mailbox.detail?.status === "error" ? (
-            <MailErrorState
-              message={errorMessage(mailbox.detail.error)}
-              onRetry={mailbox.reloadDetail}
-            />
+            <MailErrorState error={mailbox.detail.error} onRetry={mailbox.reloadDetail} />
           ) : detail === undefined ? (
             <MailPaneSkeleton />
           ) : (
@@ -573,13 +594,27 @@ function MailClient({
   );
 }
 
-function ReaderPlaceholder({ count }: { readonly count: number }) {
+function ReaderPlaceholder() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-muted-foreground text-sm">
-      <p>{count > 0 ? "Select a conversation to read it." : "No conversation selected."}</p>
-      <p className="text-xs">
-        <Kbd>j</Kbd> <Kbd>k</Kbd> to move, <Kbd>c</Kbd> to compose, <Kbd>/</Kbd> to search
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <MailIcon />
+        </EmptyMedia>
+        <EmptyTitle>No conversation open</EmptyTitle>
+        <EmptyDescription>Choose one from the list to read it here.</EmptyDescription>
+      </EmptyHeader>
+      <p className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
+        <span>
+          <Kbd>j</Kbd> <Kbd>k</Kbd> move
+        </span>
+        <span>
+          <Kbd>c</Kbd> compose
+        </span>
+        <span>
+          <Kbd>/</Kbd> search
+        </span>
       </p>
-    </div>
+    </Empty>
   );
 }

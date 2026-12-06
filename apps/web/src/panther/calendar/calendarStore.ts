@@ -1,4 +1,8 @@
-import { isTitlecatSignInRequired, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { useSyncExternalStore } from "react";
+
+import { toastManager } from "~/components/ui/toast";
+
+import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import {
   type CalendarColors,
@@ -30,6 +34,8 @@ export interface CalendarSnapshot {
   readonly entries: readonly CalendarEntry[];
   readonly fetching: boolean;
   readonly rangeError: string | null;
+  /** The range whose events have arrived, as `timeMin:timeMax`. */
+  readonly loadedRange: string | null;
 }
 
 const DEFAULT_SETTINGS = {
@@ -42,8 +48,6 @@ const DEFAULT_SETTINGS = {
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
-
-const needsGoogle = (error: unknown) => titlecatErrorStatus(error) === 409;
 
 type Override = { readonly calendarId: string; readonly event: GoogleEvent } | null;
 
@@ -68,6 +72,8 @@ export class CalendarStore {
   private snapshot: CalendarSnapshot;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastSyncedAt = 0;
+  private loadedRange: string | null = null;
+  private createHandler: (() => void) | null = null;
 
   constructor(private readonly onError: (title: string, message: string) => void) {
     this.snapshot = this.buildSnapshot();
@@ -123,6 +129,7 @@ export class CalendarStore {
       entries: entries.toSorted(compareEntries),
       fetching: this.fetching,
       rangeError: this.rangeError,
+      loadedRange: this.loadedRange,
     };
   }
 
@@ -132,7 +139,7 @@ export class CalendarStore {
       this.emit();
       return;
     }
-    if (needsGoogle(error)) {
+    if (isTitlecatNotConnected(error)) {
       this.load = { status: "needs-google" };
       this.emit();
       return;
@@ -165,13 +172,15 @@ export class CalendarStore {
       };
       this.colors = colors;
       this.normalized = new WeakMap();
+      this.base = new Map();
+      this.loadedRange = null;
       this.load = { status: "ready" };
       this.emit();
       await this.fetchEvents();
     } catch (error) {
       if (isTitlecatSignInRequired(error)) {
         this.load = { status: "signed-out" };
-      } else if (needsGoogle(error)) {
+      } else if (isTitlecatNotConnected(error)) {
         this.load = { status: "needs-google" };
       } else {
         this.load = { status: "error", message: errorMessage(error) };
@@ -241,7 +250,7 @@ export class CalendarStore {
       if (!calendarIds.includes(calendarId)) this.base.delete(calendarId);
     }
     if (firstError !== null && failures.length === calendarIds.length) {
-      if (isTitlecatSignInRequired(firstError) || needsGoogle(firstError)) {
+      if (isTitlecatSignInRequired(firstError) || isTitlecatNotConnected(firstError)) {
         this.fail(firstError, "Couldn't load events");
         return;
       }
@@ -251,6 +260,7 @@ export class CalendarStore {
         ? null
         : `Couldn't load ${failures.join(", ")}: ${errorMessage(firstError)}`;
     this.lastSyncedAt = Date.now();
+    this.loadedRange = `${range.timeMin}:${range.timeMax}`;
     this.emit();
   }
 
@@ -342,10 +352,45 @@ export class CalendarStore {
     }
   }
 
+  /** The calendar new events go to: the primary one, else the first writable shown one. */
+  defaultCalendarId() {
+    const writable = this.calendars.filter(
+      (calendar) =>
+        calendar.selected && (calendar.accessRole === "owner" || calendar.accessRole === "writer"),
+    );
+    return (
+      (this.calendars.find((calendar) => calendar.primary) ?? writable[0] ?? this.calendars[0])
+        ?.id ?? "primary"
+    );
+  }
+
+  /** The page owns the event editor; the sidebar's Create button reaches it through here. */
+  handleCreate(handler: () => void) {
+    this.createHandler = handler;
+    return () => {
+      if (this.createHandler === handler) this.createHandler = null;
+    };
+  }
+
+  requestCreate() {
+    this.createHandler?.();
+  }
+
   insertFetched(calendarId: string, event: GoogleEvent) {
     const events = this.base.get(calendarId) ?? new Map<string, GoogleEvent>();
     events.set(event.id, event);
     this.base.set(calendarId, events);
     this.emit();
   }
+}
+
+function showError(title: string, description: string) {
+  toastManager.add({ type: "error", title, description });
+}
+
+/** One store for the Calendar page and its sidebar, kept across visits so returning is instant. */
+export const calendarStore = new CalendarStore(showError);
+
+export function useCalendarSnapshot() {
+  return useSyncExternalStore(calendarStore.subscribe, calendarStore.getSnapshot);
 }

@@ -6,12 +6,13 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { Kbd } from "~/components/ui/kbd";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
+import { useSidebarVisibility } from "~/components/ui/sidebar";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
@@ -21,7 +22,6 @@ import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { AgendaView } from "./AgendaView";
-import { CalendarSidebar } from "./CalendarSidebar";
 import { type ChangeChoice, ChangeDialog, type ChangePrompt } from "./ChangeDialog";
 import { type EditorSession, EventEditor } from "./EventEditor";
 import { EventDetails } from "./EventDetails";
@@ -30,14 +30,14 @@ import { type TimeRange, TimeGrid } from "./TimeGrid";
 import {
   type ChangeScope,
   loadSeries,
-  quickAdd,
   removeEvent,
   respondToEvent,
   saveDraft,
 } from "./calendarActions";
 import { type GoogleEvent, type ResponseStatus, type SendUpdates, getEvent } from "./calendarApi";
 import { type CalendarEntry, hasOtherGuests } from "./calendarEvents";
-import { CalendarStore } from "./calendarStore";
+import { useCalendarRoute, useNow } from "./calendarRoute";
+import { calendarStore as store, useCalendarSnapshot } from "./calendarStore";
 import {
   type CalendarView,
   type CivilDate,
@@ -59,16 +59,11 @@ import { describeRule } from "./recurrence";
 
 const VIEW_LABELS = { day: "Day", week: "Week", month: "Month", agenda: "Schedule" } as const;
 const VIEW_KEYS = { d: "day", w: "week", m: "month", a: "agenda" } as const;
-
-function useNow() {
-  const [now, setNow] = useState(Date.now);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the current-time line and "today" follow the wall clock
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
+const EMPTY_HINTS = {
+  day: "No events this day",
+  week: "No events this week",
+  month: "No events this month",
+} as const;
 
 function isTypingTarget(target: EventTarget | null) {
   return (
@@ -126,15 +121,17 @@ const nextEditorSession = () => ++editorSessions;
 
 export function CalendarPage() {
   const navigate = useNavigate();
-  const [store] = useState(() => new CalendarStore(showError));
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const snapshot = useCalendarSnapshot();
   const { settings, calendars, entries, load } = snapshot;
   const timeZone = settings.timeZone;
   const now = useNow();
   const today = epochToCivilDate(now, timeZone);
-  const [view, setView] = useState<CalendarView>("week");
-  const [anchorState, setAnchor] = useState<CivilDate | null>(null);
-  const anchor = anchorState ?? today;
+  const route = useCalendarRoute();
+  const { view } = route;
+  const anchor = route.date ?? today;
+  const setView = (next: CalendarView) => route.show({ view: next });
+  const setAnchor = (day: CivilDate | null) => route.show({ date: day === today ? null : day });
+  const sidebarVisible = useSidebarVisibility();
   const [selected, setSelected] = useState<{
     readonly key: string;
     readonly anchor: Element;
@@ -147,6 +144,7 @@ export function CalendarPage() {
   const days = daysInRange(range);
   const timeMin = startOfDayEpoch(range.start, timeZone);
   const timeMax = startOfDayEpoch(range.end, timeZone);
+  const eventsLoaded = snapshot.loadedRange === `${timeMin}:${timeMax}`;
   const visible = entries.filter((entry) =>
     entry.end === entry.start
       ? entry.start >= timeMin && entry.start < timeMax
@@ -167,16 +165,16 @@ export function CalendarPage() {
   );
   const loadedSeries = series.status === "ready" ? series.data : null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading and the two-minute refresh of the Google data
-  useEffect(() => {
-    void store.start();
-    return store.startPolling();
-  }, [store]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the store which range of Google events to load
   useEffect(() => {
     store.setRange(timeMin, timeMax);
-  }, [store, timeMin, timeMax]);
+  }, [timeMin, timeMax]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads (or on a return visit refreshes) the Google data and polls it every two minutes
+  useEffect(() => {
+    void store.refresh(true);
+    return store.startPolling();
+  }, []);
 
   const ask = (request: Omit<ChangePrompt, "resolve">) =>
     new Promise<ChangeChoice | null>((resolve) => {
@@ -190,16 +188,8 @@ export function CalendarPage() {
       });
     });
 
-  const defaultCalendarId = () => {
-    const writable = calendars.filter(
-      (calendar) =>
-        calendar.selected && (calendar.accessRole === "owner" || calendar.accessRole === "writer"),
-    );
-    return (primary ?? writable[0] ?? calendars[0])?.id ?? "primary";
-  };
-
   const openCreate = (time: TimeRange) => {
-    const calendarId = defaultCalendarId();
+    const calendarId = store.defaultCalendarId();
     setSelected(null);
     setEditor({
       series: null,
@@ -380,27 +370,14 @@ export function CalendarPage() {
     void navigate({ href: `/new?prompt=${encodeURIComponent(text)}` });
   };
 
-  const runQuickAdd = (text: string) =>
-    quickAdd(store, defaultCalendarId(), text)
-      .then((event) => {
-        const day =
-          event.start.date ??
-          (event.start.dateTime
-            ? epochToCivilDate(Date.parse(event.start.dateTime), timeZone)
-            : null);
-        if (day !== null) setAnchor(day);
-        toastManager.add({ type: "success", title: `Added “${event.summary ?? "event"}”` });
-        return true;
-      })
-      .catch((error: unknown) => {
-        showError("Couldn't add the event", error instanceof Error ? error.message : String(error));
-        return false;
-      });
+  const goToDay = (day: CivilDate) => route.show({ date: day === today ? null : day, view: "day" });
 
-  const goToDay = (day: CivilDate) => {
-    setAnchor(day);
-    setView("day");
-  };
+  const onCreateRequest = useEffectEvent(() => {
+    if (load.status === "ready") createAtNextSlot();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sidebar's New event button lives outside this page
+  useEffect(() => store.handleCreate(() => onCreateRequest()), []);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -510,6 +487,7 @@ export function CalendarPage() {
             days={days}
             today={today}
             now={now}
+            eventsLoaded={eventsLoaded}
             defaultEventLength={settings.defaultEventLength}
             onCreate={openCreate}
             onMoveEntry={(entry, start, end) => void moveEntry(entry, start, end)}
@@ -538,22 +516,18 @@ export function CalendarPage() {
   })();
 
   const ready = load.status === "ready";
+  const emptyHint =
+    ready &&
+    eventsLoaded &&
+    view !== "agenda" &&
+    visible.length === 0 &&
+    snapshot.rangeError === null
+      ? EMPTY_HINTS[view]
+      : null;
 
   return (
     <PantherPage title="Calendar">
-      <div className="flex min-h-0 flex-1">
-        {ready ? (
-          <CalendarSidebar
-            anchor={anchor}
-            today={today}
-            weekStart={settings.weekStart}
-            calendars={calendars}
-            onSelectDay={(day) => setAnchor(day)}
-            onCreate={createAtNextSlot}
-            onToggleCalendar={(calendarId) => void store.toggleCalendar(calendarId)}
-            onQuickAdd={runQuickAdd}
-          />
-        ) : null}
+      <div className="relative flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           {ready ? (
             <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
@@ -620,12 +594,25 @@ export function CalendarPage() {
                   </Toggle>
                 ))}
               </ToggleGroup>
-              <div className="lg:hidden">
-                <Button size="sm" onClick={createAtNextSlot}>
-                  <PlusIcon />
-                  New event
-                </Button>
-              </div>
+              {sidebarVisible ? null : (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        aria-label="New event"
+                        onClick={createAtNextSlot}
+                      />
+                    }
+                  >
+                    <PlusIcon />
+                  </TooltipTrigger>
+                  <TooltipPopup>
+                    New event <Kbd>C</Kbd>
+                  </TooltipPopup>
+                </Tooltip>
+              )}
             </div>
           ) : null}
           {ready && snapshot.rangeError !== null ? (
@@ -639,6 +626,13 @@ export function CalendarPage() {
           ) : null}
           {body}
         </div>
+        {emptyHint === null ? null : (
+          <p className="pointer-events-none absolute inset-x-0 bottom-6 z-40 flex justify-center">
+            <span className="rounded-full border bg-background/90 px-3 py-1 text-muted-foreground text-xs shadow-xs/5">
+              {emptyHint}
+            </span>
+          </p>
+        )}
       </div>
 
       <Popover

@@ -8,6 +8,7 @@ import {
   visibleRange,
   zonedTimeToEpoch,
 } from "./calendarTime";
+import { parseCalendarSearch } from "./calendarRoute";
 
 describe("zonedTimeToEpoch", () => {
   it.each([
@@ -76,5 +77,20 @@ describe("month arithmetic", () => {
     expect(addMonths("2026-01-31", 1)).toBe("2026-02-28");
     expect(shiftAnchor("month", "2026-03-31", -1)).toBe("2026-02-28");
     expect(addMonths("2026-12-15", 1)).toBe("2027-01-15");
+  });
+});
+
+describe("parseCalendarSearch", () => {
+  it.each([
+    [
+      "keeps a real date and view",
+      { date: "2026-12-08", view: "day" },
+      { date: "2026-12-08", view: "day" },
+    ],
+    ["drops the default view", { view: "week" }, { date: undefined, view: undefined }],
+    ["drops an impossible date", { date: "2026-02-30" }, { date: undefined, view: undefined }],
+    ["drops junk", { date: 20261208, view: "year" }, { date: undefined, view: undefined }],
+  ])("%s", (_name, raw, expected) => {
+    expect(parseCalendarSearch(raw)).toEqual(expected);
   });
 });

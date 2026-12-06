@@ -163,3 +163,21 @@ export function hiddenCounts(
   }
   return { shown, hidden };
 }
+
+const WORKDAY_START_MINUTE = 8 * 60;
+
+/**
+ * Where the time grid opens: 8 AM, unless the first event of the range starts earlier or below
+ * the fold, then an hour before it. `firstStart` is minutes from midnight; `viewport` is how many
+ * minutes of the grid fit on screen.
+ */
+export function initialScrollMinute(firstStart: number | null, viewport: number) {
+  const latest = Math.max(0, 24 * 60 - viewport);
+  if (
+    firstStart === null ||
+    (firstStart >= WORKDAY_START_MINUTE && firstStart + 30 <= WORKDAY_START_MINUTE + viewport)
+  ) {
+    return Math.min(WORKDAY_START_MINUTE, latest);
+  }
+  return Math.min(Math.max(0, firstStart - 60), latest);
+}

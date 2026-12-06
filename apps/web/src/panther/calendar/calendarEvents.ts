@@ -26,6 +26,8 @@ export interface CalendarEntry {
   readonly endDay: CivilDate;
   readonly editable: boolean;
   readonly selfResponse: ResponseStatus | null;
+  /** From a calendar shared as free/busy only, so Google sends the time and nothing else. */
+  readonly freeBusy: boolean;
 }
 
 export const entryKey = (calendarId: string, eventId: string) => `${calendarId}\u0000${eventId}`;
@@ -88,6 +90,7 @@ export function normalizeEvent(
     endDay,
     editable: canEditEvent(event, calendar),
     selfResponse: event.attendees?.find((attendee) => attendee.self)?.responseStatus ?? null,
+    freeBusy: calendar?.accessRole === "freeBusyReader",
   };
 }
 

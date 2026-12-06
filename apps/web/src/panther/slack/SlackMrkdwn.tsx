@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-import { parseMrkdwn, type MrkdwnNode } from "./mrkdwn";
+import type { InlineNode } from "./blockKit";
+import { parseMrkdwn } from "./mrkdwn";
 import { SlackEmoji } from "./SlackEmoji";
 import { useSlack } from "./slackContext";
 import { userDisplayName, userLabel } from "./slackLogic";
@@ -30,14 +31,29 @@ function MentionChip({
   );
 }
 
-function renderNodes(nodes: ReadonlyArray<MrkdwnNode>): ReactNode[] {
+/** Inline nodes from mrkdwn, rich text or Markdown as React elements. */
+export function renderNodes(nodes: ReadonlyArray<InlineNode>): ReactNode[] {
   // oxlint-disable-next-line react/no-array-index-key -- parsed nodes have no identity besides position and never reorder
   return nodes.map((node, index) => <MrkdwnPart key={index} node={node} />);
 }
 
-function MrkdwnPart({ node }: { readonly node: MrkdwnNode }) {
-  const { directory, openConversation } = useSlack();
+function MrkdwnPart({ node }: { readonly node: InlineNode }) {
+  const { directory, openConversation, openProfile } = useSlack();
   switch (node.type) {
+    case "entity":
+      return (
+        <a
+          href={node.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex max-w-full items-baseline gap-1 rounded-sm bg-info/10 px-0.5 text-info-foreground hover:underline"
+        >
+          {node.icon ? (
+            <img src={node.icon} alt="" className="size-4 shrink-0 self-center rounded-xs" />
+          ) : null}
+          <span className="min-w-0 truncate">{node.label}</span>
+        </a>
+      );
     case "text":
       return node.text;
     case "bold":
@@ -81,7 +97,12 @@ function MrkdwnPart({ node }: { readonly node: MrkdwnNode }) {
         node.label ??
         userLabel(node.id, directory.users);
       return (
-        <MentionChip highlighted={node.id === directory.identity.user_id}>@{name}</MentionChip>
+        <MentionChip
+          highlighted={node.id === directory.identity.user_id}
+          onClick={() => openProfile(node.id)}
+        >
+          @{name}
+        </MentionChip>
       );
     }
     case "channel": {

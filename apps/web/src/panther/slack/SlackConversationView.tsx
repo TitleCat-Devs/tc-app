@@ -1,4 +1,10 @@
-import { BotMessageSquareIcon, ExternalLinkIcon } from "lucide-react";
+import {
+  BotMessageSquareIcon,
+  ExternalLinkIcon,
+  FilesIcon,
+  InfoIcon,
+  MessageCircleIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -33,6 +39,9 @@ import {
   type ListTarget,
 } from "./slackStore";
 import { ConversationIcon } from "./SlackAvatar";
+import { AboutTab, FilesTab, hasAboutTab } from "./SlackConversationTabs";
+import type { ConversationTab } from "./slackRoute";
+import { SlackTabs } from "./SlackTabs";
 import { SlackComposer, seedComposerDraft } from "./SlackComposer";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
@@ -56,11 +65,16 @@ async function openPermalink(channel: string, ts: string) {
 export function SlackConversationView({
   conversation,
   focusTs,
+  tab,
+  onTabChange,
 }: {
   readonly conversation: SlackConversation;
   readonly focusTs: string | null;
+  /** Header tab; null shows the messages. */
+  readonly tab: ConversationTab | null;
+  readonly onTabChange: (tab: ConversationTab | null) => void;
 }) {
-  const { directory, askAgent } = useSlack();
+  const { directory, askAgent, openProfile, openDetails } = useSlack();
   const target: ListTarget = { channel: conversation.id, threadTs: null };
   const list = useSlackState((state) => state.lists[listKey(target)] ?? EMPTY_LIST);
   const readKey = markKey(directory.identity.team_id, conversation.id);
@@ -141,14 +155,44 @@ export function SlackConversationView({
     ...list.pending.map((pending) => ({ kind: "pending" as const, key: pending.id, pending })),
   ];
   const topic = conversation.topic?.value || conversation.purpose?.value;
+  const showAbout = hasAboutTab(conversation, directory.users);
+  const activeTab = tab === "about" && !showAbout ? null : tab;
+  const openNameTarget = () => {
+    if (conversation.is_im && conversation.user) openProfile(conversation.user);
+    else openDetails(conversation.id);
+  };
   const placeholder =
     conversation.is_im || conversation.is_mpim ? `Message ${name}` : `Message #${name}`;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ConversationHeader>
-        <ConversationIcon conversation={conversation} users={directory.users} size="sm" />
-        <h2 className="min-w-0 truncate font-semibold text-sm">{name}</h2>
+      <ConversationHeader
+        tabs={
+          <SlackTabs
+            label="Conversation"
+            value={activeTab ?? "messages"}
+            onChange={(next) => onTabChange(next === "messages" ? null : next)}
+            tabs={[
+              { value: "messages", label: "Messages", icon: <MessageCircleIcon /> },
+              ...(showAbout
+                ? [{ value: "about" as const, label: "About", icon: <InfoIcon /> }]
+                : []),
+              { value: "files", label: "Files & links", icon: <FilesIcon /> },
+            ]}
+          />
+        }
+      >
+        <h2 className="flex min-w-0">
+          <button
+            type="button"
+            onClick={openNameTarget}
+            aria-label={conversation.is_im ? `View ${name}'s profile` : `View details for ${name}`}
+            className="-mx-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 font-semibold text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <ConversationIcon conversation={conversation} users={directory.users} size="sm" />
+            <span className="min-w-0 truncate">{name}</span>
+          </button>
+        </h2>
         <span className="flex min-w-0 flex-1 max-lg:hidden">
           {topic ? (
             <Tooltip>
@@ -192,88 +236,107 @@ export function SlackConversationView({
         </Button>
       </ConversationHeader>
 
-      {list.missingFocusTs !== null ? (
-        <div className="flex items-center gap-3 border-b bg-muted px-4 py-2 text-xs">
-          <span className="flex-1 text-muted-foreground">
-            That message is further back than Panther loads here.
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => void openPermalink(conversation.id, list.missingFocusTs!)}
-          >
-            Open in Slack
-          </Button>
-          <Button size="xs" variant="ghost-muted" onClick={() => dismissMissingFocus(target)}>
-            Dismiss
-          </Button>
-        </div>
-      ) : null}
-
-      {catchUp ? (
-        <div className="flex shrink-0 flex-col gap-2 border-b px-5 py-3">
-          <ItemBrief item={catchUp} label="Catch me up" collapsible onUseReply={fillReply} />
-          <ItemAsk item={catchUp} />
-        </div>
-      ) : null}
-
-      {list.status === "error" ? (
-        <Empty className="flex-1">
-          <EmptyHeader className="max-w-md">
-            <EmptyTitle>Couldn't load {name}</EmptyTitle>
-            <EmptyDescription>{list.error}</EmptyDescription>
-            <div className="mt-4 flex justify-center">
-              <Button size="sm" variant="outline" onClick={() => void loadList(target)}>
-                Try again
+      {activeTab === "files" ? (
+        <FilesTab conversation={conversation} messages={list.messages} />
+      ) : activeTab === "about" ? (
+        <AboutTab conversation={conversation} />
+      ) : (
+        <>
+          {list.missingFocusTs !== null ? (
+            <div className="flex items-center gap-3 border-b bg-muted px-4 py-2 text-xs">
+              <span className="flex-1 text-muted-foreground">
+                That message is further back than Panther loads here.
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void openPermalink(conversation.id, list.missingFocusTs!)}
+              >
+                Open in Slack
+              </Button>
+              <Button size="xs" variant="ghost-muted" onClick={() => dismissMissingFocus(target)}>
+                Dismiss
               </Button>
             </div>
-          </EmptyHeader>
-        </Empty>
-      ) : list.status !== "ready" && list.messages.length === 0 ? (
-        <StreamSkeleton />
-      ) : (
-        <SlackStream
-          key={conversation.id}
-          target={target}
-          rows={rows}
-          messages={list.messages}
-          focusTs={focusTs}
-          onStartReached={() => void loadOlder(target)}
-          header={
-            list.loadingOlder ? (
-              <div className="flex justify-center py-3">
-                <Spinner size="sm" tone="muted" />
-              </div>
-            ) : list.hasMore ? null : (
-              <div className="px-5 pt-6 pb-2">
-                <p className="font-semibold text-base">
-                  {conversation.is_im || conversation.is_mpim ? name : `#${name}`}
-                </p>
-                <p className="text-muted-foreground text-sm">
-                  {list.messages.length === 0
-                    ? "No messages yet. Say hello."
-                    : "This is the very beginning of the conversation."}
-                </p>
-              </div>
-            )
-          }
-        />
-      )}
+          ) : null}
 
-      <div className="shrink-0 px-5 pb-4">
-        <SlackComposer
-          key={`${conversation.id}:${composerSeed}`}
-          target={target}
-          placeholder={placeholder}
-          autoFocus={composerSeed > 0}
-        />
-      </div>
+          {catchUp ? (
+            <div className="flex shrink-0 flex-col gap-2 border-b px-5 py-3">
+              <ItemBrief item={catchUp} label="Catch me up" collapsible onUseReply={fillReply} />
+              <ItemAsk item={catchUp} />
+            </div>
+          ) : null}
+
+          {list.status === "error" ? (
+            <Empty className="flex-1">
+              <EmptyHeader className="max-w-md">
+                <EmptyTitle>Couldn't load {name}</EmptyTitle>
+                <EmptyDescription>{list.error}</EmptyDescription>
+                <div className="mt-4 flex justify-center">
+                  <Button size="sm" variant="outline" onClick={() => void loadList(target)}>
+                    Try again
+                  </Button>
+                </div>
+              </EmptyHeader>
+            </Empty>
+          ) : list.status !== "ready" && list.messages.length === 0 ? (
+            <StreamSkeleton />
+          ) : (
+            <SlackStream
+              key={conversation.id}
+              target={target}
+              rows={rows}
+              messages={list.messages}
+              focusTs={focusTs}
+              onStartReached={() => void loadOlder(target)}
+              header={
+                list.loadingOlder ? (
+                  <div className="flex justify-center py-3">
+                    <Spinner size="sm" tone="muted" />
+                  </div>
+                ) : list.hasMore ? null : (
+                  <div className="px-5 pt-6 pb-2">
+                    <p className="font-semibold text-base">
+                      {conversation.is_im || conversation.is_mpim ? name : `#${name}`}
+                    </p>
+                    <p className="text-muted-foreground text-sm">
+                      {list.messages.length === 0
+                        ? "No messages yet. Say hello."
+                        : "This is the very beginning of the conversation."}
+                    </p>
+                  </div>
+                )
+              }
+            />
+          )}
+
+          <div className="shrink-0 px-5 pb-4">
+            <SlackComposer
+              key={`${conversation.id}:${composerSeed}`}
+              target={target}
+              placeholder={placeholder}
+              autoFocus={composerSeed > 0}
+            />
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
-function ConversationHeader({ children }: { readonly children: ReactNode }) {
-  return <div className="flex h-12 shrink-0 items-center gap-2 border-b px-5">{children}</div>;
+function ConversationHeader({
+  children,
+  tabs,
+}: {
+  readonly children: ReactNode;
+  readonly tabs?: ReactNode;
+}) {
+  return (
+    <div className="shrink-0 border-b">
+      <div className="flex h-12 items-center gap-2 px-5">{children}</div>
+      {tabs ? <div className="-mt-1.5 px-3">{tabs}</div> : null}
+    </div>
+  );
 }
 
 /** Placeholder while the Slack directory loads: header, a few message shapes and the composer. */

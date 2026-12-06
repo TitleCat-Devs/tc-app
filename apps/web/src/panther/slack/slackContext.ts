@@ -11,6 +11,10 @@ export interface SlackActions {
     thread?: { readonly threadTs: string; readonly focusTs: string | null } | null,
   ) => void;
   readonly openThread: (channel: string, threadTs: string, focusTs?: string | null) => void;
+  /** Right-hand panels: a person's profile, a conversation's details, an app card. */
+  readonly openProfile: (userId: string) => void;
+  readonly openDetails: (channel: string) => void;
+  readonly openCard: (channel: string, ts: string, attachment: number) => void;
   readonly askAgent: (
     channel: string,
     message: SlackMessage,

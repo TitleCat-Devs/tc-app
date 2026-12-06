@@ -17,7 +17,13 @@ import {
   tsToParam,
   unresolvedUserIds,
 } from "./slackLogic";
-import { parseSlackSearch, slackRouteState, slackSearchFor } from "./slackRoute";
+import {
+  panelParam,
+  parsePanel,
+  parseSlackSearch,
+  slackRouteState,
+  slackSearchFor,
+} from "./slackRoute";
 
 // Local-time timestamps, so day boundaries hold in any test time zone.
 const at = (day: number, hour: number, minute: number) =>
@@ -201,6 +207,18 @@ describe("slack route", () => {
     const search = slackSearchFor(view, thread);
     expect(search).toEqual({ c: "C1", at: "p1712345678000100", thread: "p1712345600000200" });
     expect(slackRouteState(parseSlackSearch({ ...search }))).toEqual({ view, thread });
+  });
+
+  it("reads side panels, and an app card only inside its conversation", () => {
+    const card = { kind: "card", channel: "C1", ts: "1712345678.000100", attachment: 2 } as const;
+    expect(panelParam(card)).toBe("card:p1712345678000100-2");
+    expect(parsePanel(parseSlackSearch({ c: "C1", panel: panelParam(card) }))).toEqual(card);
+    expect(parsePanel(parseSlackSearch({ panel: panelParam(card) }))).toBeNull();
+    expect(parsePanel(parseSlackSearch({ panel: "profile:U1" }))).toEqual({
+      kind: "profile",
+      user: "U1",
+    });
+    expect(parsePanel(parseSlackSearch({ panel: "profile:<script>" }))).toBeNull();
   });
 
   it("drops a thread that belongs to another conversation and ignores junk", () => {

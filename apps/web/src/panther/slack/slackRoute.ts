@@ -31,7 +31,10 @@ export interface SlackSearch {
   readonly thread?: string | undefined;
   /** Reply to scroll to in the open thread. */
   readonly reply?: string | undefined;
-  /** Right-hand panel: `profile:<user ID>` or `details:<conversation ID>`. */
+  /**
+   * Right-hand panel: `profile:<user ID>`, `details:<conversation ID>`, or
+   * `card:<message ts>-<attachment index>` for an app card in conversation `c`.
+   */
   readonly panel?: string | undefined;
   /** Conversation header tab; absent means messages. */
   readonly tab?: ConversationTab | undefined;
@@ -57,6 +60,34 @@ const tsParam = (value: unknown) => {
   return ts === null ? undefined : tsToParam(ts);
 };
 
+const PANEL = /^(?:(?:profile|details):[A-Z0-9]{2,32}|card:p\d{7,18}-\d{1,2})$/;
+
+export type SlackPanel =
+  | { readonly kind: "profile"; readonly user: string }
+  | { readonly kind: "details"; readonly channel: string }
+  | {
+      readonly kind: "card";
+      readonly channel: string;
+      readonly ts: string;
+      readonly attachment: number;
+    };
+
+export function parsePanel(search: SlackSearch): SlackPanel | null {
+  const [kind, value = ""] = search.panel?.split(":") ?? [];
+  if (kind === "profile") return { kind, user: value };
+  if (kind === "details") return { kind, channel: value };
+  if (kind !== "card" || search.c === undefined) return null;
+  const [tsParam = "", index = "0"] = value.split("-");
+  const ts = tsFromParam(tsParam);
+  return ts === null ? null : { kind, channel: search.c, ts, attachment: Number(index) };
+}
+
+export function panelParam(panel: SlackPanel): string {
+  if (panel.kind === "profile") return `profile:${panel.user}`;
+  if (panel.kind === "details") return `details:${panel.channel}`;
+  return `card:${tsToParam(panel.ts)}-${panel.attachment}`;
+}
+
 export function parseSlackSearch(raw: Record<string, unknown>): SlackSearch {
   const c = typeof raw.c === "string" && /^[A-Z0-9]{2,32}$/.test(raw.c) ? raw.c : undefined;
   return {
@@ -66,10 +97,7 @@ export function parseSlackSearch(raw: Record<string, unknown>): SlackSearch {
     at: c === undefined ? undefined : tsParam(raw.at),
     thread: c === undefined ? undefined : tsParam(raw.thread),
     reply: c === undefined ? undefined : tsParam(raw.reply),
-    panel:
-      typeof raw.panel === "string" && /^(profile|details):[A-Z0-9]{2,32}$/.test(raw.panel)
-        ? raw.panel
-        : undefined,
+    panel: typeof raw.panel === "string" && PANEL.test(raw.panel) ? raw.panel : undefined,
     tab: c !== undefined && isConversationTab(raw.tab) ? raw.tab : undefined,
   };
 }
@@ -159,21 +187,46 @@ export function useSlackRoute(directory: SlackDirectory) {
       ? stored
       : search;
   const { view, thread } = slackRouteState(effective);
+  const panel = parsePanel(effective);
+  const tab = effective.tab;
+  // Profiles and details follow you between conversations; a card belongs to its message.
+  const keptPanel = panel === null || panel.kind === "card" ? {} : { panel: panelParam(panel) };
 
-  const go = (nextView: SlackView | null, nextThread: ThreadTarget | null) => {
+  const go = (
+    nextView: SlackView | null,
+    nextThread: ThreadTarget | null,
+    extra: Pick<SlackSearch, "panel" | "tab"> = {},
+  ) => {
     if (nextView !== null) remember(nextView);
-    void navigate({ to: "/slack", search: slackSearchFor(nextView, nextThread) });
+    void navigate({
+      to: "/slack",
+      search: { ...slackSearchFor(nextView, nextThread), ...extra },
+    });
   };
 
   return {
     view,
     thread,
+    panel,
+    tab,
+    openPanel: (next: SlackPanel) =>
+      go(view, thread, {
+        panel: panelParam(next),
+        ...(tab === undefined ? {} : { tab }),
+      }),
+    /** Closing a panel opened over a thread shows the thread again. */
+    closePanel: () => go(view, thread, tab === undefined ? {} : { tab }),
+    setTab: (next: ConversationTab | null) =>
+      go(view, thread, {
+        ...(effective.panel ? { panel: effective.panel } : {}),
+        ...(next ? { tab: next } : {}),
+      }),
     /** Opens a sidebar destination, refreshing list views so a click always shows fresh results. */
     select: (next: SlackView) => {
       if (next.kind === "mentions") void loadMentions();
       if (next.kind === "threads") void loadThreads();
       if (next.kind === "search") void runSearch(SEARCH, next.query);
-      go(next, null);
+      go(next, null, keptPanel);
     },
     openConversation: (
       channel: string,
@@ -183,6 +236,7 @@ export function useSlackRoute(directory: SlackDirectory) {
       go(
         { kind: "conversation", channel, focusTs },
         openThread === null ? null : { channel, ...openThread },
+        keptPanel,
       ),
     openThread: (channel: string, threadTs: string, focusTs: string | null = null) =>
       go(
@@ -191,6 +245,6 @@ export function useSlackRoute(directory: SlackDirectory) {
           : { kind: "conversation", channel, focusTs: null },
         { channel, threadTs, focusTs },
       ),
-    closeThread: () => go(view, null),
+    closeThread: () => go(view, null, tab === undefined ? {} : { tab }),
   };
 }

@@ -289,19 +289,45 @@ let custom: ReadonlyMap<string, string> | null = null;
 let loading = false;
 const listeners = new Set<() => void>();
 
+export interface EmojiMatch {
+  readonly name: string;
+  readonly glyph: string | null;
+  readonly url: string | null;
+}
+
 export interface SlackEmojiLookup {
   readonly glyph: (name: string) => string | undefined;
   readonly imageUrl: (name: string) => string | undefined;
+  /** Standard and workspace emoji whose name contains the query. */
+  readonly search: (query: string, limit: number) => ReadonlyArray<EmojiMatch>;
 }
 
-// A new object each time more emoji load, so memoized renders that read it recompute.
-let lookup: SlackEmojiLookup = {
+function searchAll(query: string, limit: number): EmojiMatch[] {
+  const matches: EmojiMatch[] = searchEmoji(query, limit).map(([name, glyph]) => ({
+    name,
+    glyph,
+    url: null,
+  }));
+  const needle = query.toLowerCase().replaceAll(":", "");
+  for (const [name, value] of custom ?? []) {
+    if (matches.length >= limit) break;
+    if (value.startsWith("alias:") || !name.includes(needle)) continue;
+    matches.push({ name, glyph: null, url: value });
+  }
+  return matches;
+}
+
+const makeLookup = (): SlackEmojiLookup => ({
   glyph: (name) => emojiFor(name),
   imageUrl: (name) => customEmojiUrl(name),
-};
+  search: searchAll,
+});
+
+// A new object each time more emoji load, so memoized renders that read it recompute.
+let lookup = makeLookup();
 
 function changed() {
-  lookup = { glyph: (name) => emojiFor(name), imageUrl: (name) => customEmojiUrl(name) };
+  lookup = makeLookup();
   for (const listener of listeners) listener();
 }
 
@@ -391,6 +417,126 @@ export function searchEmoji(
     if (results.length === limit) break;
   }
   return results;
+}
+
+export interface PickerEmoji {
+  /** Slack shortcode without a skin tone. */
+  readonly name: string;
+  readonly glyph: string;
+  /** Glyphs for Slack skin tones 2–6, when the emoji takes one. */
+  readonly skins: ReadonlyArray<string> | null;
+}
+
+export interface EmojiCategory {
+  readonly key: string;
+  readonly label: string;
+  readonly emoji: ReadonlyArray<PickerEmoji>;
+}
+
+interface CompactEmoji {
+  readonly group?: number;
+  readonly hexcode: string;
+  readonly order?: number;
+  readonly unicode: string;
+  readonly skins?: ReadonlyArray<{ readonly hexcode: string; readonly unicode: string }>;
+}
+
+// Emojibase groups, merged into Slack's picker tabs; group 2 (skin tone swatches) is left out.
+const CATEGORY_GROUPS: ReadonlyArray<{ key: string; label: string; groups: number[] }> = [
+  { key: "people", label: "Smileys & People", groups: [0, 1] },
+  { key: "nature", label: "Animals & Nature", groups: [3] },
+  { key: "food", label: "Food & Drink", groups: [4] },
+  { key: "travel", label: "Travel & Places", groups: [5] },
+  { key: "activities", label: "Activities", groups: [6] },
+  { key: "objects", label: "Objects", groups: [7] },
+  { key: "symbols", label: "Symbols", groups: [8] },
+  { key: "flags", label: "Flags", groups: [9] },
+];
+
+const TONE_MODIFIERS = ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"];
+
+let catalog: ReadonlyArray<EmojiCategory> | null = null;
+let catalogLoading = false;
+
+/** Picker categories, loaded on first use from emojibase with Slack's (iamcal) shortcodes. */
+function loadCatalog() {
+  if (catalogLoading) return;
+  catalogLoading = true;
+  void Promise.all([
+    import("emojibase-data/en/compact.json"),
+    import("emojibase-data/en/shortcodes/iamcal.json"),
+  ]).then(([{ default: compact }, { default: shortcodes }]) => {
+    const names = shortcodes as Record<string, string | string[]>;
+    const byGroup = new Map<number, Array<PickerEmoji & { order: number }>>();
+    for (const entry of compact as unknown as ReadonlyArray<CompactEmoji>) {
+      if (entry.group === undefined || entry.group === 2) continue;
+      const shortcode = names[entry.hexcode];
+      const name = typeof shortcode === "string" ? shortcode : shortcode?.[0];
+      if (name === undefined) continue;
+      // Slack's skin tones apply one tone to the whole emoji, including two-person ones.
+      const toned = new Map<string, string>();
+      for (const skin of entry.skins ?? []) {
+        const modifiers = new Set(
+          skin.hexcode.split("-").filter((part) => TONE_MODIFIERS.includes(part)),
+        );
+        if (modifiers.size === 1) toned.set([...modifiers][0]!, skin.unicode);
+      }
+      const tones = TONE_MODIFIERS.map((modifier) => toned.get(modifier));
+      const skins = tones.every((tone) => tone !== undefined) ? (tones as string[]) : null;
+      const list = byGroup.get(entry.group) ?? [];
+      list.push({ name, glyph: emojiFor(name) ?? entry.unicode, skins, order: entry.order ?? 0 });
+      byGroup.set(entry.group, list);
+    }
+    catalog = CATEGORY_GROUPS.map(({ key, label, groups }) => ({
+      key,
+      label,
+      emoji: groups
+        .flatMap((group) => byGroup.get(group) ?? [])
+        .sort((a, b) => a.order - b.order)
+        .map(({ order: _order, ...emoji }) => emoji),
+    }));
+    changed();
+  });
+}
+
+export interface EmojiPickerData {
+  readonly categories: ReadonlyArray<EmojiCategory> | null;
+  /** Workspace custom emoji that are images, not aliases, by name. */
+  readonly custom: ReadonlyArray<{ readonly name: string; readonly url: string }>;
+}
+
+let pickerData: EmojiPickerData = { categories: null, custom: [] };
+let pickerCustomSource: ReadonlyMap<string, string> | null = null;
+
+function pickerSnapshot(): EmojiPickerData {
+  if (pickerData.categories !== catalog || pickerCustomSource !== custom) {
+    pickerCustomSource = custom;
+    pickerData = {
+      categories: catalog,
+      custom: [...(custom ?? [])]
+        .filter(([, url]) => !url.startsWith("alias:"))
+        .map(([name, url]) => ({ name, url }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  }
+  return pickerData;
+}
+/** The picker's categories and custom emoji, loading both on first use. */
+export function useEmojiPickerData(): EmojiPickerData {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-time emoji downloads; no React state is set
+  useEffect(() => {
+    loadSlackEmoji();
+    loadCatalog();
+  }, []);
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }, pickerSnapshot);
+}
+
+/** Image URL of a workspace custom emoji, or undefined when it isn't one. */
+export function customEmojiImage(name: string): string | undefined {
+  return customEmojiUrl(name);
 }
 
 export const QUICK_REACTIONS = [

@@ -403,3 +403,65 @@ async function titlecatResponse(
     return response;
   }
 }
+
+/**
+ * Sends a file's bytes to a Panther endpoint, reporting upload progress (0–1). Uses XHR because
+ * fetch can't report upload progress.
+ */
+export async function uploadToTitlecat(
+  path: string,
+  {
+    query = {},
+    body,
+    onProgress,
+    signal,
+  }: {
+    readonly query?: Readonly<Record<string, string>>;
+    readonly body: Blob;
+    readonly onProgress?: (fraction: number) => void;
+    readonly signal?: AbortSignal;
+  },
+): Promise<void> {
+  const url = new URL(`${ADMIN_BASE_URL}${path}`);
+  url.search = new URLSearchParams(query).toString();
+  const token = await accessToken();
+  signal?.throwIfAborted();
+  const request = new XMLHttpRequest();
+  const settled = new Promise<void>((resolve, reject) => {
+    request.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total);
+    });
+    request.addEventListener("load", () => {
+      if (request.status === 401) {
+        clearTokens();
+        reject(signInRequired());
+        return;
+      }
+      if (request.status >= 200 && request.status < 300) {
+        resolve();
+        return;
+      }
+      let message = `TitleCat request failed (${request.status}).`;
+      try {
+        const payload = JSON.parse(request.responseText) as { error?: string };
+        if (payload.error) message = payload.error;
+      } catch {
+        // A proxy error page isn't JSON; keep the status message.
+      }
+      const failure: RequestFailure = { status: request.status, provider: null };
+      reject(new Error(message, { cause: failure }));
+    });
+    request.addEventListener("error", () =>
+      reject(new TypeError("The upload didn't reach TitleCat.")),
+    );
+    request.addEventListener("abort", () =>
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError")),
+    );
+  });
+  signal?.addEventListener("abort", () => request.abort(), { once: true });
+  request.open("POST", url);
+  request.setRequestHeader("Authorization", `Bearer ${token}`);
+  request.setRequestHeader("Content-Type", "application/octet-stream");
+  request.send(body);
+  return settled;
+}

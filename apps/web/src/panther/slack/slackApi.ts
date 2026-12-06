@@ -1,7 +1,9 @@
+import { uploadToTitlecat } from "../titlecat/titlecatAdmin";
 import { workspaceRequest } from "../titlecat/workspaceApi";
 import type { SlackAttachmentBlock, SlackBlock } from "./blockKit";
 
 export type { SlackBlock } from "./blockKit";
+import type { RichTextBlock } from "./slackRichTextCompose";
 
 // Read methods go as GET query strings because Slack ignores JSON bodies on them; write methods
 // that document JSON support go as POST bodies.
@@ -332,12 +334,14 @@ export async function searchMessages(
 export async function postMessage(input: {
   readonly channel: string;
   readonly text: string;
+  readonly blocks?: ReadonlyArray<RichTextBlock>;
   readonly threadTs?: string;
   readonly broadcast?: boolean;
 }) {
   const result = await slackPost<{ message: SlackMessage; ts: string }>("chat.postMessage", {
     channel: input.channel,
     text: input.text,
+    ...(input.blocks ? { blocks: input.blocks } : {}),
     ...(input.threadTs
       ? { thread_ts: input.threadTs, reply_broadcast: input.broadcast === true }
       : {}),
@@ -345,8 +349,18 @@ export async function postMessage(input: {
   return result.message;
 }
 
-export function updateMessage(channel: string, ts: string, text: string) {
-  return slackPost<{ text: string }>("chat.update", { channel, ts, text });
+export function updateMessage(
+  channel: string,
+  ts: string,
+  text: string,
+  blocks?: ReadonlyArray<RichTextBlock>,
+) {
+  return slackPost<{ text: string }>("chat.update", {
+    channel,
+    ts,
+    text,
+    ...(blocks ? { blocks } : {}),
+  });
 }
 
 export function deleteMessage(channel: string, ts: string) {
@@ -366,30 +380,87 @@ export function setReaction(channel: string, ts: string, name: string, on: boole
   });
 }
 
+/** Largest upload TitleCat relays to Slack. */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
 /**
- * Slack's two-step upload: reserve an upload URL, send the bytes straight to Slack, then share.
- * Slack's upload host sends no CORS headers, so the browser can't read the upload response;
- * completeUploadExternal fails if the bytes never arrived.
+ * Uploads a file's bytes to Slack without sharing it, returning its file ID for shareUploads.
+ * Slack's upload host sends no CORS headers, so the bytes go through TitleCat's relay, which lets
+ * the browser see progress and failures.
  */
+export async function uploadToSlack(
+  file: File,
+  options: {
+    readonly snippetType?: string;
+    readonly onProgress?: (fraction: number) => void;
+    readonly signal?: AbortSignal;
+  } = {},
+): Promise<string> {
+  const reserved = await slackGet<{ upload_url: string; file_id: string }>(
+    "files.getUploadURLExternal",
+    {
+      filename: file.name,
+      length: file.size,
+      ...(options.snippetType ? { snippet_type: options.snippetType } : {}),
+    },
+    options.signal,
+  );
+  await uploadToTitlecat("/api/slack/upload", {
+    query: { upload_url: reserved.upload_url },
+    body: file,
+    ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  return reserved.file_id;
+}
+
+/** Shares uploaded files in a conversation as one message, with the composer's text as blocks. */
+export function shareUploads(input: {
+  readonly files: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+  readonly channel: string;
+  readonly threadTs?: string;
+  readonly blocks?: ReadonlyArray<RichTextBlock>;
+  readonly comment?: string;
+}) {
+  // Slack ignores blocks when initial_comment is set, so a plain comment goes only without blocks.
+  const message = input.blocks
+    ? { blocks: input.blocks }
+    : input.comment
+      ? { initial_comment: input.comment }
+      : {};
+  return slackPost<unknown>("files.completeUploadExternal", {
+    files: input.files,
+    channel_id: input.channel,
+    ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
+    ...message,
+  });
+}
+
 export async function uploadFile(input: {
   readonly file: File;
   readonly channel: string;
   readonly threadTs?: string;
   readonly comment?: string;
 }) {
-  const reserved = await slackGet<{ upload_url: string; file_id: string }>(
-    "files.getUploadURLExternal",
-    { filename: input.file.name, length: input.file.size },
-  );
-  const form = new FormData();
-  form.append("file", input.file, input.file.name);
-  await fetch(reserved.upload_url, { method: "POST", body: form, mode: "no-cors" });
-  await slackPost<unknown>("files.completeUploadExternal", {
-    files: [{ id: reserved.file_id, title: input.file.name }],
-    channel_id: input.channel,
-    ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
-    ...(input.comment ? { initial_comment: input.comment } : {}),
+  const id = await uploadToSlack(input.file);
+  await shareUploads({
+    files: [{ id, title: input.file.name }],
+    channel: input.channel,
+    ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+    ...(input.comment ? { comment: input.comment } : {}),
   });
+}
+
+export interface SlackUserGroup {
+  readonly id: string;
+  readonly handle: string;
+  readonly name: string;
+  readonly date_delete?: number;
+}
+
+export async function fetchUserGroups(signal?: AbortSignal) {
+  const result = await slackGet<{ usergroups: SlackUserGroup[] }>("usergroups.list", {}, signal);
+  return result.usergroups.filter((group) => !group.date_delete);
 }
 
 /** Messages in `[oldest, latest]`, newest first, up to `maxPages` pages of 200. */
@@ -472,6 +543,7 @@ export function fetchScheduledMessages() {
 export function scheduleMessage(input: {
   readonly channel: string;
   readonly text: string;
+  readonly blocks?: ReadonlyArray<RichTextBlock>;
   /** Epoch seconds. */
   readonly postAt: number;
   readonly threadTs?: string;
@@ -480,6 +552,7 @@ export function scheduleMessage(input: {
   return slackPost<{ scheduled_message_id: string; post_at: number }>("chat.scheduleMessage", {
     channel: input.channel,
     text: input.text,
+    ...(input.blocks ? { blocks: input.blocks } : {}),
     post_at: input.postAt,
     ...(input.threadTs
       ? { thread_ts: input.threadTs, reply_broadcast: input.broadcast === true }

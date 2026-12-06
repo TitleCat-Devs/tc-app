@@ -22,6 +22,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 
+import { SlackEmoji } from "./SlackEmoji";
 import { QUICK_REACTIONS, emojiFor, searchEmoji } from "./emoji";
 import { mentionsUser, parseMrkdwn } from "./mrkdwn";
 import { markKey, markUnreadFrom } from "./readState";
@@ -308,7 +309,7 @@ function ReactionPill({
         }
       >
         <span className="text-sm leading-none">
-          {emojiFor(reaction.name) ?? `:${reaction.name}:`}
+          <SlackEmoji name={reaction.name} />
         </span>
         <span>{reaction.count}</span>
       </TooltipTrigger>

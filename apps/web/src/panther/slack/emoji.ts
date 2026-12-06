@@ -1,5 +1,9 @@
-// Slack shortcodes for the emoji people use most. Workspace custom emoji need emoji.list, which
-// the connection's scopes don't allow, so unknown names render as `:name:`.
+import { useEffect, useSyncExternalStore } from "react";
+
+import { workspaceRequest } from "../titlecat/workspaceApi";
+
+// The emoji people use most, available before Slack's full shortcode set (iamcal, the set Slack
+// itself uses) and the workspace's custom emoji finish loading.
 const EMOJI: Readonly<Record<string, string>> = {
   "+1": "👍",
   thumbsup: "👍",
@@ -280,13 +284,96 @@ const SKIN_TONES: Readonly<Record<string, string>> = {
   "skin-tone-6": "🏿",
 };
 
+let standard: ReadonlyMap<string, string> | null = null;
+let custom: ReadonlyMap<string, string> | null = null;
+let loading = false;
+const listeners = new Set<() => void>();
+
+export interface SlackEmojiLookup {
+  readonly glyph: (name: string) => string | undefined;
+  readonly imageUrl: (name: string) => string | undefined;
+}
+
+// A new object each time more emoji load, so memoized renders that read it recompute.
+let lookup: SlackEmojiLookup = {
+  glyph: (name) => emojiFor(name),
+  imageUrl: (name) => customEmojiUrl(name),
+};
+
+function changed() {
+  lookup = { glyph: (name) => emojiFor(name), imageUrl: (name) => customEmojiUrl(name) };
+  for (const listener of listeners) listener();
+}
+
+function glyphFromHexcode(hexcode: string): string {
+  const points = hexcode.split("-").map((part) => Number.parseInt(part, 16));
+  const glyph = String.fromCodePoint(...points);
+  // Single BMP symbols like ❤ (2764) default to text style without the emoji variation selector.
+  return points.length === 1 && points[0]! < 0x1f000 ? `${glyph}\uFE0F` : glyph;
+}
+
+/** Loads Slack's full shortcode set and the workspace's custom emoji, once per session. */
+function loadSlackEmoji() {
+  if (loading) return;
+  loading = true;
+  void import("emojibase-data/en/shortcodes/iamcal.json").then(({ default: shortcodes }) => {
+    const map = new Map<string, string>();
+    for (const [hexcode, names] of Object.entries(
+      shortcodes as Record<string, string | string[]>,
+    )) {
+      const glyph = glyphFromHexcode(hexcode);
+      for (const name of typeof names === "string" ? [names] : names) map.set(name, glyph);
+    }
+    standard = map;
+    changed();
+  });
+  // emoji.list needs the emoji:read scope; without it custom names keep rendering as `:name:`.
+  void workspaceRequest<{ readonly ok?: boolean; readonly emoji?: Record<string, string> }>({
+    service: "slack",
+    path: "emoji.list",
+  }).then(
+    (response) => {
+      if (!response.emoji) return;
+      custom = new Map(Object.entries(response.emoji));
+      changed();
+    },
+    () => undefined,
+  );
+}
+
+/** Emoji lookups that update once Slack's full set and the custom emoji have loaded. */
+export function useSlackEmoji(): SlackEmojiLookup {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-time emoji download; no React state is set
+  useEffect(loadSlackEmoji, []);
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => lookup,
+  );
+}
+
 /** Unicode for a Slack shortcode such as `+1` or `+1::skin-tone-3`, or undefined when unknown. */
 export function emojiFor(name: string): string | undefined {
   const [base = "", tone] = name.split("::");
-  const glyph = EMOJI[base];
+  const alias = custom?.get(base);
+  const glyph =
+    EMOJI[base] ??
+    standard?.get(base) ??
+    (alias?.startsWith("alias:") ? emojiFor(alias.slice("alias:".length)) : undefined);
   if (glyph === undefined) return undefined;
   const modifier = tone === undefined ? undefined : SKIN_TONES[tone];
-  return modifier === undefined ? glyph : glyph.replace("️", "") + modifier;
+  return modifier === undefined ? glyph : glyph.replace("\uFE0F", "") + modifier;
+}
+
+/** Image URL of a workspace custom emoji, following Slack's `alias:` entries. */
+function customEmojiUrl(name: string, depth = 0): string | undefined {
+  const value = custom?.get(name.split("::")[0] ?? "");
+  if (value === undefined || depth > 3) return undefined;
+  return value.startsWith("alias:")
+    ? customEmojiUrl(value.slice("alias:".length), depth + 1)
+    : value;
 }
 
 export function searchEmoji(
@@ -296,7 +383,8 @@ export function searchEmoji(
   const needle = query.toLowerCase().replaceAll(":", "");
   const seen = new Set<string>();
   const results: Array<readonly [string, string]> = [];
-  for (const [name, glyph] of Object.entries(EMOJI)) {
+  const entries = [...Object.entries(EMOJI), ...(standard?.entries() ?? [])];
+  for (const [name, glyph] of entries) {
     if (!name.includes(needle) || seen.has(glyph)) continue;
     seen.add(glyph);
     results.push([name, glyph]);

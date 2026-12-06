@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "~/lib/utils";
 
 import { parseMrkdwn, type MrkdwnNode } from "./mrkdwn";
+import { SlackEmoji } from "./SlackEmoji";
 import { useSlack } from "./slackContext";
 import { userDisplayName, userLabel } from "./slackLogic";
 
@@ -100,13 +101,7 @@ function MrkdwnPart({ node }: { readonly node: MrkdwnNode }) {
     case "broadcast":
       return <MentionChip highlighted>@{node.name}</MentionChip>;
     case "emoji":
-      return node.glyph === null ? (
-        <span className="text-muted-foreground">:{node.name}:</span>
-      ) : (
-        <span role="img" aria-label={node.name}>
-          {node.glyph}
-        </span>
-      );
+      return <SlackEmoji name={node.name} />;
   }
 }
 

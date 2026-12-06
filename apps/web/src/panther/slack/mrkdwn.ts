@@ -226,7 +226,7 @@ export function mrkdwnToPlainText(nodes: ReadonlyArray<MrkdwnNode>, names: Menti
         case "broadcast":
           return `@${node.name}`;
         case "emoji":
-          return node.glyph ?? `:${node.name}:`;
+          return emojiFor(node.name) ?? `:${node.name}:`;
       }
     })
     .join("");

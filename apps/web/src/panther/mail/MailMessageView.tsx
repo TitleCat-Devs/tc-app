@@ -1,0 +1,320 @@
+import {
+  DownloadIcon,
+  EllipsisIcon,
+  ForwardIcon,
+  ImageIcon,
+  PaperclipIcon,
+  ReplyAllIcon,
+  ReplyIcon,
+} from "lucide-react";
+import { useEffect, useEffectEvent, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
+import { stackedThreadToast, toastManager } from "../../components/ui/toast";
+import { formatMailDate, type ReplyMode } from "./compose";
+import { getAttachment } from "./gmailApi";
+import { prepareMailHtml } from "./mailHtml";
+import { MailHtmlFrame } from "./MailHtmlFrame";
+import { formatSize } from "./mailModel";
+import { errorMessage } from "./MailStates";
+import {
+  base64UrlToBase64,
+  base64UrlToBytes,
+  decodeBytes,
+  displayName,
+  type MailAddress,
+  type MailAttachment,
+  type ParsedMessage,
+  splitQuotedText,
+} from "./mime";
+
+const NO_INLINE_IMAGES: ReadonlyMap<string, string> = new Map();
+
+interface LoadedParts {
+  readonly messageId: string;
+  readonly inlineImages: ReadonlyMap<string, string>;
+  readonly text: string | null;
+  readonly html: string | null;
+}
+
+function initials(address: MailAddress | null) {
+  const source = address ? displayName(address) : "?";
+  const words = source
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .trim()
+    .split(/\s+/);
+  return (
+    (words[0]?.[0] ?? "?") + (words.length > 1 ? (words.at(-1)?.[0] ?? "") : "")
+  ).toUpperCase();
+}
+
+export function SenderAvatar({ address }: { readonly address: MailAddress | null }) {
+  return (
+    <span
+      aria-hidden
+      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 font-semibold text-primary text-xs"
+    >
+      {initials(address)}
+    </span>
+  );
+}
+
+function recipientLine(message: ParsedMessage, myEmail: string) {
+  const name = (address: MailAddress) =>
+    address.email.toLowerCase() === myEmail.toLowerCase() ? "me" : displayName(address);
+  const to = message.to.map(name).join(", ");
+  const cc = message.cc.map(name).join(", ");
+  return [to && `to ${to}`, cc && `cc ${cc}`].filter(Boolean).join(" · ");
+}
+
+function needsFetch(message: ParsedMessage) {
+  const html = message.content.html ?? "";
+  return (
+    message.content.pendingBodies.length > 0 ||
+    message.content.attachments.some(
+      (attachment) => attachment.contentId && html.includes(`cid:${attachment.contentId}`),
+    )
+  );
+}
+
+async function loadParts(message: ParsedMessage, signal: AbortSignal): Promise<LoadedParts> {
+  let text = message.content.text;
+  let html = message.content.html;
+  for (const pending of message.content.pendingBodies) {
+    const data = await getAttachment(message.id, pending.attachmentId, signal);
+    const decoded = decodeBytes(base64UrlToBytes(data), pending.charset);
+    if (pending.mimeType === "text/html") html ??= decoded;
+    else text ??= decoded;
+  }
+  const inlineImages = new Map<string, string>();
+  for (const attachment of message.content.attachments) {
+    if (!attachment.contentId || !(html ?? "").includes(`cid:${attachment.contentId}`)) continue;
+    const data =
+      attachment.data ??
+      (attachment.attachmentId
+        ? await getAttachment(message.id, attachment.attachmentId, signal)
+        : null);
+    if (data) {
+      inlineImages.set(
+        attachment.contentId,
+        `data:${attachment.mimeType};base64,${base64UrlToBase64(data)}`,
+      );
+    }
+  }
+  return { messageId: message.id, inlineImages, text, html };
+}
+
+async function downloadAttachment(messageId: string, attachment: MailAttachment) {
+  const data =
+    attachment.data ??
+    (await getAttachment(messageId, attachment.attachmentId ?? "").catch((cause: unknown) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: `Could not download ${attachment.filename}`,
+          description: errorMessage(cause),
+        }),
+      );
+      return null;
+    }));
+  if (data === null) return;
+  const bytes = base64UrlToBytes(data);
+  const url = URL.createObjectURL(
+    new Blob([bytes.slice().buffer], { type: attachment.mimeType || "application/octet-stream" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = attachment.filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+export function MailMessageView({
+  message,
+  myEmail,
+  expanded,
+  onToggle,
+  onReply,
+}: {
+  readonly message: ParsedMessage;
+  readonly myEmail: string;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly onReply: (mode: ReplyMode) => void;
+}) {
+  const date = formatMailDate(message.date);
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/60"
+      >
+        <SenderAvatar address={message.from} />
+        <span className="min-w-0 truncate font-medium text-sm max-sm:flex-1 sm:w-40 sm:shrink-0">
+          {message.from ? displayName(message.from) : "Unknown sender"}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm max-sm:hidden">
+          {message.snippet}
+        </span>
+        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{date}</span>
+      </button>
+    );
+  }
+  return (
+    <article className="px-4 py-3">
+      <header className="flex items-start gap-3">
+        <SenderAvatar address={message.from} />
+        <button type="button" onClick={onToggle} className="min-w-0 flex-1 text-left">
+          <span className="block truncate text-sm">
+            <span className="font-semibold">
+              {message.from ? displayName(message.from) : "Unknown sender"}
+            </span>
+            {message.from?.name ? (
+              <span className="text-muted-foreground"> &lt;{message.from.email}&gt;</span>
+            ) : null}
+          </span>
+          <span className="block truncate text-muted-foreground text-xs">
+            {recipientLine(message, myEmail)}
+          </span>
+        </button>
+        <span className="shrink-0 pt-0.5 text-muted-foreground text-xs tabular-nums">{date}</span>
+        <Button size="icon-xs" variant="ghost" aria-label="Reply" onClick={() => onReply("reply")}>
+          <ReplyIcon />
+        </Button>
+        <Menu>
+          <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label="More actions" />}>
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem onClick={() => onReply("reply")}>
+              <ReplyIcon />
+              Reply
+            </MenuItem>
+            <MenuItem onClick={() => onReply("replyAll")}>
+              <ReplyAllIcon />
+              Reply all
+            </MenuItem>
+            <MenuItem onClick={() => onReply("forward")}>
+              <ForwardIcon />
+              Forward
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </header>
+      <div className="mt-3 ps-11">
+        <MessageBody message={message} />
+        <AttachmentList message={message} />
+      </div>
+    </article>
+  );
+}
+
+function MessageBody({ message }: { readonly message: ParsedMessage }) {
+  const [loaded, setLoaded] = useState<LoadedParts | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [showImages, setShowImages] = useState(false);
+  const [showQuoted, setShowQuoted] = useState(false);
+  const fetchParts = needsFetch(message);
+
+  const startLoad = useEffectEvent((messageId: string, signal: AbortSignal) => {
+    if (message.id !== messageId) return;
+    loadParts(message, signal).then(setLoaded, (cause: unknown) => {
+      if (!signal.aborted) setFailed(errorMessage(cause));
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches large bodies and cid images from Gmail
+  useEffect(() => {
+    if (!fetchParts) return;
+    const controller = new AbortController();
+    startLoad(message.id, controller.signal);
+    return () => controller.abort();
+  }, [fetchParts, message.id]);
+
+  const parts =
+    loaded?.messageId === message.id
+      ? loaded
+      : fetchParts && failed === null
+        ? null
+        : {
+            messageId: message.id,
+            inlineImages: NO_INLINE_IMAGES,
+            text: message.content.text,
+            html: message.content.html,
+          };
+  if (parts === null) {
+    return <p className="text-muted-foreground text-sm">Loading message…</p>;
+  }
+  if (parts.html !== null) {
+    const prepared = prepareMailHtml(parts.html, {
+      showRemoteImages: showImages,
+      inlineImages: parts.inlineImages,
+    });
+    return (
+      <>
+        {prepared.remoteImageCount > 0 && !showImages ? (
+          <div className="mb-3 flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">
+            <ImageIcon className="size-3.5" />
+            <span className="flex-1">
+              Images from the sender are hidden to protect your privacy.
+            </span>
+            <Button size="xs" variant="outline" onClick={() => setShowImages(true)}>
+              Show images
+            </Button>
+          </div>
+        ) : null}
+        <MailHtmlFrame prepared={prepared} />
+      </>
+    );
+  }
+  const { body, quoted } = splitQuotedText(parts.text ?? message.snippet);
+  return (
+    <div className="whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere">
+      {body}
+      {quoted ? (
+        <>
+          <div className="mt-2">
+            <Button
+              size="micro"
+              variant="secondary"
+              aria-expanded={showQuoted}
+              aria-label={showQuoted ? "Hide quoted text" : "Show quoted text"}
+              onClick={() => setShowQuoted((value) => !value)}
+            >
+              <EllipsisIcon />
+            </Button>
+          </div>
+          {showQuoted ? <div className="mt-2 text-muted-foreground">{quoted}</div> : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function AttachmentList({ message }: { readonly message: ParsedMessage }) {
+  const files = message.content.attachments.filter(
+    (attachment) =>
+      !attachment.inline ||
+      !(message.content.html ?? "").includes(`cid:${attachment.contentId ?? ""}`),
+  );
+  if (files.length === 0) return null;
+  return (
+    <ul className="mt-4 flex flex-wrap gap-2" aria-label="Attachments">
+      {files.map((attachment) => (
+        <li key={`${attachment.partId}:${attachment.filename}`}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void downloadAttachment(message.id, attachment)}
+          >
+            <PaperclipIcon />
+            <span className="max-w-56 truncate">{attachment.filename}</span>
+            <span className="text-muted-foreground">{formatSize(attachment.size)}</span>
+            <DownloadIcon />
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}

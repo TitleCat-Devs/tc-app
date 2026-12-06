@@ -7,6 +7,7 @@ import {
   SidebarMenuItem,
   useSidebarMobile,
 } from "../components/ui/sidebar";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 
 /** Panther's Workspace pages; `terms` also find them in the command palette. */
 export const WORKSPACE_PAGES = [
@@ -21,34 +22,31 @@ export const WORKSPACE_PAGES = [
   { to: "/slack", label: "Slack", Icon: HashIcon, terms: ["messages", "channels", "dms"] },
 ] as const;
 
-const SECTION_PATHS = ["/mail", "/calendar", "/slack"];
-
-/** Panther's Workspace switcher at the top of the app sidebar. */
+/** Panther's Workspace switcher: one row of icons at the top of the app sidebar. */
 export function PantherWorkspaceNav() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebarMobile();
   return (
-    <SidebarMenu
-      aria-label="Workspace"
-      className="mb-2"
-      data-panther-section-active={
-        SECTION_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`)) ||
-        undefined
-      }
-    >
+    <SidebarMenu aria-label="Workspace" className="mb-1 flex-row items-center justify-between">
       {WORKSPACE_PAGES.map(({ to, label, Icon }) => (
-        <SidebarMenuItem key={to}>
-          <SidebarMenuButton
-            isActive={pathname === to || pathname.startsWith(`${to}/`)}
-            onClick={() => {
-              if (isMobile) setOpenMobile(false);
-              void navigate({ to });
-            }}
-          >
-            <Icon />
-            <span>{label}</span>
-          </SidebarMenuButton>
+        <SidebarMenuItem key={to} className="flex-1">
+          <SharedTooltipTrigger
+            label={label}
+            render={
+              <SidebarMenuButton
+                aria-label={label}
+                isActive={pathname === to || pathname.startsWith(`${to}/`)}
+                className="justify-center"
+                onClick={() => {
+                  if (isMobile) setOpenMobile(false);
+                  void navigate({ to });
+                }}
+              >
+                <Icon />
+              </SidebarMenuButton>
+            }
+          />
         </SidebarMenuItem>
       ))}
     </SidebarMenu>

@@ -7,13 +7,15 @@ const ADMIN_BASE_URL =
   import.meta.env.VITE_TITLECAT_ADMIN_URL?.replace(/\/$/, "") ??
   "https://app.titlecat.com/titlecat-admin";
 const RESOURCE = "https://app.titlecat.com/titlecat-admin/mcp";
-const SCOPE = "sessions:read offline_access";
+const SCOPE = "sessions:read workspace offline_access";
 const STORAGE_KEY = "panther:titlecat-auth";
 const PENDING_KEY = "panther:titlecat-auth-pending";
 
 interface StoredAuth {
   readonly clientId: string;
   readonly redirectUri: string;
+  /** Scope the client was registered with; the server rejects broader scopes for an old client. */
+  readonly scope?: string;
   readonly accessToken?: string;
   readonly refreshToken?: string;
   readonly expiresAt?: number;
@@ -76,7 +78,11 @@ export function subscribeTitlecatAuth(listener: () => void) {
 function clearTokens() {
   const auth = readJson<StoredAuth>(localStorage, STORAGE_KEY);
   if (auth?.accessToken === undefined && auth?.refreshToken === undefined) return;
-  writeAuth({ clientId: auth.clientId, redirectUri: auth.redirectUri });
+  writeAuth({
+    clientId: auth.clientId,
+    redirectUri: auth.redirectUri,
+    ...(auth.scope === undefined ? {} : { scope: auth.scope }),
+  });
   notifyAuthChanged();
 }
 
@@ -106,7 +112,7 @@ async function registerClient(redirectUri: string): Promise<StoredAuth> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      client_name: "TitleCat Workspace",
+      client_name: "Panther",
       redirect_uris: [redirectUri],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
@@ -118,7 +124,7 @@ async function registerClient(redirectUri: string): Promise<StoredAuth> {
     throw new Error(`TitleCat client registration failed (${response.status}).`);
   }
   const body = (await response.json()) as { client_id: string };
-  return { clientId: body.client_id, redirectUri };
+  return { clientId: body.client_id, redirectUri, scope: SCOPE };
 }
 
 /**
@@ -129,7 +135,10 @@ async function registerClient(redirectUri: string): Promise<StoredAuth> {
 export async function startTitlecatSignIn(returnTo?: string) {
   const redirectUri = `${window.location.origin}${TITLECAT_CALLBACK_PATH}`;
   const existing = readJson<StoredAuth>(localStorage, STORAGE_KEY);
-  const auth = existing?.redirectUri === redirectUri ? existing : await registerClient(redirectUri);
+  const auth =
+    existing?.redirectUri === redirectUri && existing.scope === SCOPE
+      ? existing
+      : await registerClient(redirectUri);
   writeAuth(auth);
 
   const verifier = randomToken();
@@ -182,6 +191,7 @@ async function requestToken(auth: StoredAuth, params: Record<string, string>) {
   const next: StoredAuth = {
     clientId: auth.clientId,
     redirectUri: auth.redirectUri,
+    ...(auth.scope === undefined ? {} : { scope: auth.scope }),
     accessToken: body.access_token,
     ...(refreshToken === undefined ? {} : { refreshToken }),
     ...(body.expires_in ? { expiresAt: Date.now() + body.expires_in * 1000 } : {}),

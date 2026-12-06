@@ -11,16 +11,15 @@ const SECTIONS = [
 ] as const;
 
 /**
- * Renders the current workspace section's navigation in the app sidebar. While it renders, the
- * sibling thread list and thread search are hidden by theme.css, so the sidebar is one column of
- * navigation instead of a second sidebar inside the page.
+ * Renders the current workspace section's navigation in the app sidebar, above the agent sessions,
+ * so pages never need a second sidebar. It scrolls on its own so sessions stay in view.
  */
 export function PantherSectionNav() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const section = SECTIONS.find(({ path }) => pathname === path || pathname.startsWith(`${path}/`));
   if (!section) return null;
   return (
-    <div data-panther-section-nav className="flex min-h-0 flex-1 flex-col">
+    <div className="mb-2 flex max-h-[45dvh] min-h-0 flex-col overflow-y-auto border-sidebar-border border-b pb-2">
       <section.Nav />
     </div>
   );

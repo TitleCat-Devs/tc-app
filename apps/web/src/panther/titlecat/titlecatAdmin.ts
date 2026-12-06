@@ -173,9 +173,20 @@ interface RequestFailure {
   readonly provider: string | null;
 }
 
+/** HTTP status of a failed admin server request; 409 means the Google or Slack account is not connected. */
+export function titlecatErrorStatus(error: unknown): number | null {
+  const cause = error instanceof Error ? error.cause : null;
+  return typeof cause === "object" &&
+    cause !== null &&
+    "status" in cause &&
+    typeof cause.status === "number"
+    ? cause.status
+    : null;
+}
+
 /** The admin server answers 409 when the employee hasn't connected that Google or Slack account. */
 export function isTitlecatNotConnected(error: unknown) {
-  return error instanceof Error && (error.cause as RequestFailure | undefined)?.status === 409;
+  return titlecatErrorStatus(error) === 409;
 }
 
 export interface TitlecatRequestOptions {

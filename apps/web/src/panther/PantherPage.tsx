@@ -1,5 +1,4 @@
 import { useLocation } from "@tanstack/react-router";
-import { LogOutIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { isElectron } from "../env";
@@ -10,7 +9,7 @@ import { Spinner } from "../components/ui/spinner";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { signOutOfTitlecat, startTitlecatSignIn } from "./titlecat/titlecatAdmin";
+import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
 /** Shell for every Panther page: T3's page header and inset, with the page's own body. */
@@ -72,23 +71,6 @@ function TitlecatSignInButton() {
         </p>
       ) : null}
     </div>
-  );
-}
-
-/** Signs out of the one TitleCat session; every Panther page and the sidebar follow. */
-export function SignOutButton({ onSignedOut }: { readonly onSignedOut?: () => void }) {
-  return (
-    <Button
-      size="icon-sm"
-      variant="ghost"
-      aria-label="Sign out of TitleCat"
-      onClick={() => {
-        signOutOfTitlecat();
-        onSignedOut?.();
-      }}
-    >
-      <LogOutIcon />
-    </Button>
   );
 }
 

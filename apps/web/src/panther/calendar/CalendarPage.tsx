@@ -424,6 +424,26 @@ export function CalendarPage() {
       current?.key === entry.key ? null : { key: entry.key, anchor: element },
     );
 
+  const openLinkedEvent = useEffectEvent(() => {
+    const entry = visible.find((candidate) => candidate.event.id === route.event);
+    const element =
+      entry === undefined
+        ? null
+        : document.querySelector(`[data-entry-key="${CSS.escape(entry.key)}"]`);
+    if (entry !== undefined && element !== null) {
+      element.scrollIntoView({ block: "nearest" });
+      setSelected({ key: entry.key, anchor: element });
+    }
+    route.clearEvent();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link (Home's Prep) names an event to open; its rendered chip anchors the details
+  useEffect(() => {
+    if (route.event === null || !eventsLoaded) return;
+    const frame = requestAnimationFrame(() => openLinkedEvent());
+    return () => cancelAnimationFrame(frame);
+  }, [route.event, eventsLoaded]);
+
   const body = (() => {
     if (load.status === "signed-out") {
       return (

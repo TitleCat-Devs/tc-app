@@ -4,6 +4,7 @@ import {
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 
+import type { UnreadCount } from "../mail/mailModel";
 import type { AttentionItem } from "../titlecat/workspaceApi";
 
 export function greetingFor(now: Date): string {
@@ -144,15 +145,18 @@ function daysBetween(from: Date, to: Date) {
 
 const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-/** Due date for open work, the next check-in for waiting work, else how long it has sat. */
+/**
+ * Due date for open work, the next check-in for waiting work, else how long it has been open.
+ * Labels spell out what the date means so "35d" never has to be decoded.
+ */
 export function attentionChip(item: AttentionItem, now: Date): AttentionChip | null {
   if (item.waiting) {
     const reviewAt = item.review_at ? new Date(item.review_at) : null;
     if (reviewAt !== null && !Number.isNaN(reviewAt.getTime())) {
       const days = daysBetween(now, reviewAt);
-      if (days <= 0) return { label: "Check today", tone: "warning" };
+      if (days <= 0) return { label: "Waiting · check today", tone: "warning" };
       return {
-        label: `Check ${days === 1 ? "tomorrow" : shortDate.format(reviewAt)}`,
+        label: `Waiting · check ${days === 1 ? "tomorrow" : shortDate.format(reviewAt)}`,
         tone: "outline",
       };
     }
@@ -160,16 +164,17 @@ export function attentionChip(item: AttentionItem, now: Date): AttentionChip | n
   const due = item.due_date ? localDay(item.due_date) : null;
   if (due !== null) {
     const days = daysBetween(now, due);
-    if (days < 0) return { label: "Overdue", tone: "error" };
+    if (days < 0) return { label: `Overdue ${-days}d`, tone: "error" };
     if (days === 0) return { label: "Due today", tone: "warning" };
     if (days === 1) return { label: "Due tomorrow", tone: "outline" };
+    if (days < 14) return { label: `Due in ${days}d`, tone: "outline" };
     return { label: `Due ${shortDate.format(due)}`, tone: "outline" };
   }
   const updatedAt = item.updated_at ? new Date(item.updated_at) : null;
   if (updatedAt === null || Number.isNaN(updatedAt.getTime())) return null;
   const age = daysBetween(updatedAt, now);
   if (age < 1) return null;
-  return { label: `${age}d`, tone: "outline" };
+  return { label: `Open ${age}d`, tone: "outline" };
 }
 
 export type AttentionSource = "draft" | "task" | "company" | "waiting";
@@ -253,19 +258,17 @@ export interface CalendarEvent {
 export interface TodayEvent {
   readonly id: string;
   readonly title: string;
+  /** Local midnight of the first day for all-day events. */
   readonly start: Date | null;
   readonly end: Date | null;
   readonly allDay: boolean;
+  readonly attendees: number;
   readonly joinUrl: string | null;
   readonly url: string | null;
 }
 
-/** Today's remaining events the user hasn't declined, timed events in start order. */
-export function upcomingEvents(
-  events: ReadonlyArray<CalendarEvent>,
-  now: Date,
-  limit = 4,
-): ReadonlyArray<TodayEvent> {
+/** Events the user hasn't declined, all-day events first, then timed ones in start order. */
+function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<TodayEvent> {
   return events
     .filter(
       (event) =>
@@ -277,9 +280,14 @@ export function upcomingEvents(
       return {
         id: event.id,
         title: event.summary?.trim() || "(No title)",
-        start: event.start?.dateTime ? new Date(event.start.dateTime) : null,
+        start: event.start?.dateTime
+          ? new Date(event.start.dateTime)
+          : event.start?.date
+            ? localDay(event.start.date)
+            : null,
         end: event.end?.dateTime ? new Date(event.end.dateTime) : null,
         allDay,
+        attendees: event.attendees?.length ?? 0,
         joinUrl:
           event.hangoutLink ??
           event.conferenceData?.entryPoints?.find((entry) => entry.entryPointType === "video")
@@ -288,11 +296,223 @@ export function upcomingEvents(
         url: event.htmlLink ?? null,
       };
     })
-    .filter((event) => event.allDay || (event.end ?? event.start ?? now) >= now)
     .toSorted(
       (left, right) =>
         Number(right.allDay) - Number(left.allDay) ||
         (left.start?.getTime() ?? 0) - (right.start?.getTime() ?? 0),
+    );
+}
+
+/** Today's remaining events the user hasn't declined, all-day events first. */
+export function upcomingEvents(
+  events: ReadonlyArray<CalendarEvent>,
+  now: Date,
+  limit = 4,
+): ReadonlyArray<TodayEvent> {
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return attendedEvents(events)
+    .filter((event) =>
+      event.allDay
+        ? event.start === null || daysBetween(now, event.start) === 0
+        : event.start !== null && event.start < tomorrow && (event.end ?? event.start) >= now,
     )
     .slice(0, limit);
+}
+
+const NEXT_UP_WINDOW_MS = 36 * 3_600_000;
+
+/** The meeting in progress or starting next within 36 hours; all-day events aren't meetings. */
+export function nextMeeting(events: ReadonlyArray<CalendarEvent>, now: Date): TodayEvent | null {
+  const horizon = now.getTime() + NEXT_UP_WINDOW_MS;
+  return (
+    attendedEvents(events).find(
+      (event) =>
+        !event.allDay &&
+        event.start !== null &&
+        event.start.getTime() <= horizon &&
+        (event.end ?? event.start) > now,
+    ) ?? null
+  );
+}
+
+/** "in 2h 10m", "in 25m", or "now" once it has started. */
+export function startsIn(start: Date, now: Date): string {
+  const minutes = Math.ceil((start.getTime() - now.getTime()) / 60_000);
+  if (minutes <= 0) return "now";
+  const days = Math.floor(minutes / 1_440);
+  const hours = Math.floor((minutes % 1_440) / 60);
+  const rest = minutes % 60;
+  const parts = [days > 0 ? `${days}d` : null, hours > 0 ? `${hours}h` : null];
+  if (days === 0 && rest > 0) parts.push(`${rest}m`);
+  return `in ${parts.filter((part) => part !== null).join(" ")}`;
+}
+
+/** "Today", "Tomorrow", or a short weekday for later days. */
+export function dayLabel(date: Date, now: Date): string {
+  const days = daysBetween(now, date);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+/** `YYYY-MM-DD` in local time, as the calendar route takes it. */
+export function civilDate(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+const clockFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+const longDate = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+
+function eventTime(event: TodayEvent) {
+  if (event.allDay || event.start === null) return "All day";
+  const start = clockFormat.format(event.start);
+  return event.end === null ? start : `${start}–${clockFormat.format(event.end)}`;
+}
+
+export type SuggestionId = "plan" | "reply" | "prep" | "slack";
+
+export interface HomeSuggestion {
+  readonly id: SuggestionId;
+  readonly label: string;
+  readonly prompt: string;
+}
+
+/** Starters for the composer, built from what is actually on the user's plate today. */
+export function homeSuggestions(input: {
+  readonly groups: ReadonlyArray<AttentionGroup>;
+  readonly next: TodayEvent | null;
+  readonly now: Date;
+  readonly slackUnread: number;
+}): ReadonlyArray<HomeSuggestion> {
+  const reply = input.groups.find((group) => group.id === "replies")?.items[0];
+  const { next } = input;
+  return [
+    {
+      id: "plan" as const,
+      label: "Plan my day",
+      prompt: [
+        "Plan my day.",
+        "Read what needs my attention and my calendar for today, then list what matters in priority order with the next concrete action for each, fitted around my meetings.",
+        "Do not send or change anything without asking me.",
+      ].join("\n"),
+    },
+    reply
+      ? {
+          id: "reply" as const,
+          label: `Reply to ${reply.title}`,
+          prompt: [
+            "Review the draft reply waiting on this item with me and suggest edits before anything is sent.",
+            "",
+            attentionPrompt(reply),
+          ].join("\n"),
+        }
+      : null,
+    next?.start
+      ? {
+          id: "prep" as const,
+          label: `Prep ${next.title}`,
+          prompt: [
+            `Prep me for "${next.title}", ${dayLabel(next.start, input.now).toLowerCase()} at ${clockFormat.format(next.start)}.`,
+            "Tell me who is attending, what we last discussed with them, open items, and what I should bring.",
+            "Use my calendar, email and the TitleCat tools. Do not send or change anything without asking me.",
+          ].join("\n"),
+        }
+      : null,
+    input.slackUnread > 0
+      ? {
+          id: "slack" as const,
+          label: "Catch up on Slack",
+          prompt:
+            "Catch me up on my unread Slack conversations: what was discussed, what is asked of me, and what needs a reply today. Do not post anything without asking me.",
+        }
+      : null,
+  ].filter((suggestion) => suggestion !== null);
+}
+
+const BRIEF_ITEMS_PER_GROUP = 12;
+
+function briefLine(item: AttentionItem, now: Date) {
+  const companies = item.companies?.map((company) => company.name).join(", ");
+  return `- ${[
+    `${item.identifier ? `${item.identifier} ` : ""}${item.title}`,
+    companies,
+    attentionChip(item, now)?.label,
+    item.input_question ? `Question for me: ${item.input_question}` : null,
+    item.next_action ? `Next action: ${item.next_action}` : null,
+    item.waiting && item.waiting_for ? `Waiting for: ${item.waiting_for}` : null,
+    (item.drafts?.length ?? 0) > 0 ? "Draft reply ready for review" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")}`;
+}
+
+/**
+ * What the "Your day" brief is written from. `signature` changes only when the work or the day's
+ * meetings do, so the brief isn't rewritten as each meeting ends or new mail arrives.
+ */
+export function dailyBriefInput(input: {
+  readonly now: Date;
+  readonly groups: ReadonlyArray<AttentionGroup>;
+  readonly events: ReadonlyArray<CalendarEvent> | null;
+  readonly unreadInbox: UnreadCount | null;
+}): {
+  readonly id: string;
+  readonly title: string;
+  readonly context: string;
+  readonly signature: string;
+} {
+  const { now, groups, events, unreadInbox } = input;
+  const today = events === null ? [] : upcomingEvents(events, startOfDay(now), 50);
+  const remaining = events === null ? [] : upcomingEvents(events, now, 50);
+  const drafts = groups.find((group) => group.id === "replies")?.items.length ?? 0;
+  const context = [
+    `Today is ${longDate.format(now)}. It is now ${clockFormat.format(now)}.`,
+    unreadInbox === null
+      ? null
+      : `Unread inbox threads: ${unreadInbox.more ? `more than ${unreadInbox.count}` : unreadInbox.count}.`,
+    `Drafts awaiting my review: ${drafts}.`,
+    "",
+    events === null
+      ? "Calendar: not connected."
+      : remaining.length === 0
+        ? "Remaining meetings today: none."
+        : [
+            "Remaining meetings today:",
+            ...remaining.map(
+              (event) =>
+                `- ${eventTime(event)} ${event.title}${event.attendees > 1 ? ` (${event.attendees} attendees)` : ""}`,
+            ),
+          ].join("\n"),
+    ...groups.flatMap((group) => [
+      "",
+      `${group.title} (${group.items.length}):`,
+      ...group.items.slice(0, BRIEF_ITEMS_PER_GROUP).map((item) => briefLine(item, now)),
+    ]),
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+  const signature = [
+    ...groups.flatMap((group) =>
+      group.items.map(
+        (item) => `${group.id}:${item.id}:${item.due_date ?? ""}:${item.review_at ?? ""}`,
+      ),
+    ),
+    ...today.map((event) => `event:${event.id}:${event.start?.toISOString() ?? ""}`),
+  ].join("\n");
+  return {
+    id: `daily:${civilDate(now)}`,
+    title: `Your day, ${longDate.format(now)}`,
+    context,
+    signature,
+  };
 }

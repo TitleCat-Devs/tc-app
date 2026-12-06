@@ -103,12 +103,14 @@ function NothingNeedsYou() {
   );
 }
 
+// Items often carry their title again as next_action; a detail that repeats it is dropped.
 function attentionDetail(item: AttentionItem) {
   const companies = item.companies?.map((company) => company.name).join(", ");
   const detail = item.waiting
     ? item.waiting_for
     : item.input_question || item.next_action || item.why_you;
-  return [companies, detail].filter(Boolean).join(" · ");
+  const distinct = detail?.trim().toLowerCase() === item.title.trim().toLowerCase() ? null : detail;
+  return [companies, distinct].filter(Boolean).join(" · ");
 }
 
 function TargetLink({
@@ -168,14 +170,14 @@ function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly no
           {detail ? <p className="truncate text-muted-foreground text-xs">{detail}</p> : null}
         </div>
       </TargetLink>
-      <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+      <div className="flex shrink-0 items-center gap-1">
         <Button
           size="xs"
           variant="ghost-muted"
           onClick={() => void navigate({ href: newThreadHref(attentionPrompt(item)) })}
         >
           <BotIcon />
-          Ask agent
+          Hand to agent
         </Button>
         {source || issueId ? (
           <Menu>

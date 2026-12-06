@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 
+import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import type { GmailLabel } from "./gmailApi";
 import type { UnreadCount } from "./mailModel";
 
@@ -29,16 +30,15 @@ function publish(next: MailFolders | null) {
   for (const listener of folderListeners) listener();
 }
 
+/** Null while signed out of TitleCat, so the last account's counts never outlive its session. */
 export function useMailFolders() {
-  return useSyncExternalStore(subscribe, () => folders);
+  const signedIn = useTitlecatSignedIn();
+  const current = useSyncExternalStore(subscribe, () => folders);
+  return signedIn ? current : null;
 }
 
 export function updateMailFolders(email: string, update: (current: MailFolders) => MailFolders) {
   publish(update(folders?.email === email ? folders : { email, labels: null, unread: new Map() }));
-}
-
-export function clearMailFolders() {
-  publish(null);
 }
 
 /** The sidebar's Compose button opens the page's composer, which owns compose state. */

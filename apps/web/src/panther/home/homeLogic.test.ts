@@ -12,7 +12,10 @@ import {
   greetingFor,
   groupAttention,
   newThreadHref,
+  nextMeeting,
+  startsIn,
   upcomingEvents,
+  type CalendarEvent,
 } from "./homeLogic";
 
 const item = (overrides: Partial<AttentionItem> & { id: string }): AttentionItem => ({
@@ -67,22 +70,21 @@ describe("groupAttention", () => {
 
 describe("attentionChip", () => {
   const now = new Date(2026, 11, 6, 9);
+  const label = (overrides: Partial<AttentionItem>) =>
+    attentionChip(item({ id: "a", ...overrides }), now)?.label;
 
-  it("labels due dates relative to today", () => {
-    expect(attentionChip(item({ id: "a", due_date: "2026-12-05" }), now)?.label).toBe("Overdue");
-    expect(attentionChip(item({ id: "a", due_date: "2026-12-06" }), now)?.label).toBe("Due today");
-    expect(attentionChip(item({ id: "a", due_date: "2026-12-09" }), now)?.label).toBe("Due Dec 9");
+  it("says what a due date means relative to today", () => {
+    expect(label({ due_date: "2026-12-03" })).toBe("Overdue 3d");
+    expect(label({ due_date: "2026-12-06" })).toBe("Due today");
+    expect(label({ due_date: "2026-12-08" })).toBe("Due in 2d");
+    expect(label({ due_date: "2026-12-31" })).toBe("Due Dec 31");
   });
 
-  it("uses the check-in date for waiting work and age otherwise", () => {
-    expect(
-      attentionChip(item({ id: "a", waiting: true, review_at: "2026-12-07T15:00:00Z" }), now)
-        ?.label,
-    ).toBe("Check tomorrow");
-    expect(
-      attentionChip(item({ id: "a", updated_at: new Date(2026, 11, 3, 9).toISOString() }), now)
-        ?.label,
-    ).toBe("3d");
+  it("names the check-in for waiting work and the age of other open work", () => {
+    expect(label({ waiting: true, review_at: "2026-12-14T15:00:00Z" })).toBe(
+      "Waiting · check Dec 14",
+    );
+    expect(label({ updated_at: new Date(2026, 10, 1, 9).toISOString() })).toBe("Open 35d");
   });
 });
 
@@ -139,37 +141,49 @@ describe("activeSessions", () => {
   });
 });
 
-describe("upcomingEvents", () => {
+describe("calendar", () => {
+  const now = new Date("2026-12-06T15:00:00Z");
+  const events: ReadonlyArray<CalendarEvent> = [
+    {
+      id: "past",
+      start: { dateTime: "2026-12-06T13:00:00Z" },
+      end: { dateTime: "2026-12-06T14:00:00Z" },
+    },
+    {
+      id: "meet",
+      summary: "Standup",
+      start: { dateTime: "2026-12-06T16:00:00Z" },
+      end: { dateTime: "2026-12-06T16:15:00Z" },
+      hangoutLink: "https://meet.google.com/abc",
+    },
+    {
+      id: "declined",
+      start: { dateTime: "2026-12-06T15:30:00Z" },
+      end: { dateTime: "2026-12-06T18:00:00Z" },
+      attendees: [{ self: true, responseStatus: "declined" }],
+    },
+    { id: "allday", summary: "Offsite", start: { date: "2026-12-06" } },
+    {
+      id: "tomorrow",
+      start: { dateTime: "2026-12-07T17:00:00Z" },
+      end: { dateTime: "2026-12-07T18:00:00Z" },
+    },
+  ];
+
   it("keeps today's remaining events, drops declined ones and finds Meet links", () => {
-    const now = new Date("2026-12-06T15:00:00Z");
-    const events = upcomingEvents(
-      [
-        {
-          id: "past",
-          start: { dateTime: "2026-12-06T13:00:00Z" },
-          end: { dateTime: "2026-12-06T14:00:00Z" },
-        },
-        {
-          id: "meet",
-          summary: "Standup",
-          start: { dateTime: "2026-12-06T16:00:00Z" },
-          end: { dateTime: "2026-12-06T16:15:00Z" },
-          hangoutLink: "https://meet.google.com/abc",
-        },
-        {
-          id: "declined",
-          start: { dateTime: "2026-12-06T17:00:00Z" },
-          end: { dateTime: "2026-12-06T18:00:00Z" },
-          attendees: [{ self: true, responseStatus: "declined" }],
-        },
-        { id: "allday", summary: "Offsite", start: { date: "2026-12-06" } },
-      ],
-      now,
-    );
-    expect(events.map((event) => [event.id, event.joinUrl])).toEqual([
+    expect(upcomingEvents(events, now).map((event) => [event.id, event.joinUrl])).toEqual([
       ["allday", null],
       ["meet", "https://meet.google.com/abc"],
     ]);
+  });
+
+  it("finds the next meeting today, else tomorrow's first within 36 hours", () => {
+    const next = nextMeeting(events, now);
+    expect(next?.id).toBe("meet");
+    expect(startsIn(next!.start!, now)).toBe("in 1h");
+    const evening = new Date("2026-12-06T20:00:00Z");
+    expect(nextMeeting(events, evening)?.id).toBe("tomorrow");
+    expect(nextMeeting(events, new Date("2026-12-08T09:00:00Z"))).toBeNull();
   });
 });
 

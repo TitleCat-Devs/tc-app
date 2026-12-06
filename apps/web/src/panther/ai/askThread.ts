@@ -26,6 +26,7 @@ export const ITEM_NOUN: Record<PantherBriefKind, string> = {
   "slack-catch-up": "conversation",
   issue: "issue",
   company: "company",
+  daily: "day",
 };
 
 /** The first message of an ask thread: the question, how to behave, then the item as quoted data. */

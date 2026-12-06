@@ -54,7 +54,7 @@ const holders = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 // FNV-1a: cheap enough to run on every render of the open item.
-function contentHash(text: string) {
+export function contentHash(text: string) {
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index++) {
     hash ^= text.charCodeAt(index);

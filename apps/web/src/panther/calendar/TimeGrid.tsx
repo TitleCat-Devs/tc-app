@@ -1,11 +1,11 @@
-import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 
 import { EventChip, eventTitle } from "./EventChip";
 import { AllDayRow } from "./DayLanes";
 import { type CalendarEntry, daySegments } from "./calendarEvents";
-import { layoutDay } from "./calendarLayout";
+import { initialScrollMinute, layoutDay } from "./calendarLayout";
 import {
   type CivilDate,
   MINUTES_PER_DAY,
@@ -39,6 +39,8 @@ interface TimeGridProps {
   readonly hour12: boolean;
   readonly today: CivilDate;
   readonly now: number;
+  /** Whether `entries` holds this range's events yet, so the grid can open on them. */
+  readonly eventsLoaded: boolean;
   readonly defaultEventLength: number;
   readonly selectedKey: string | null;
   readonly onSelectEntry: (entry: CalendarEntry, anchor: Element) => void;
@@ -127,6 +129,7 @@ export function TimeGrid({
   hour12,
   today,
   now,
+  eventsLoaded,
   defaultEventLength,
   selectedKey,
   onSelectEntry,
@@ -137,16 +140,27 @@ export function TimeGrid({
   const [drag, setDrag] = useState<Drag | null>(null);
   const suppressClick = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scrolledFor = useRef<string | null>(null);
   const columns = days.length;
+  const rangeKey = `${days[0]}:${columns}`;
+  const firstStart = entries.reduce<number | null>((earliest, entry) => {
+    if (entry.spansDays || !days.includes(entry.startDay)) return earliest;
+    const minute = minutesIntoDay(entry.start, timeZone);
+    return earliest === null ? minute : Math.min(earliest, minute);
+  }, null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the grid to the working day once, after the DOM exists
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens each range on its working day once its events arrive, before paint
+  useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (node === null) return;
-    const minute = Math.max(0, minutesIntoDay(Date.now(), timeZone) - 90);
-    const body = node.querySelector<HTMLElement>("[data-time-body]");
-    node.scrollTop = ((body?.offsetHeight ?? 0) * Math.min(minute, 7 * 60)) / MINUTES_PER_DAY;
-  }, [timeZone]);
+    const body = node?.querySelector<HTMLElement>("[data-time-body]");
+    if (!node || !body || scrolledFor.current === rangeKey) return;
+    const header = body.offsetTop;
+    const viewport = ((node.clientHeight - header) / body.offsetHeight) * MINUTES_PER_DAY;
+    const minute = initialScrollMinute(eventsLoaded ? firstStart : null, viewport);
+    // A little earlier than the hour, so its label is not cut by the sticky header.
+    node.scrollTop = (body.offsetHeight * minute) / MINUTES_PER_DAY - 12;
+    if (eventsLoaded) scrolledFor.current = rangeKey;
+  }, [rangeKey, eventsLoaded, firstStart]);
 
   const dayIndex = (day: CivilDate) => days.indexOf(day);
   const epochAt = (day: number, minute: number) =>
@@ -287,7 +301,7 @@ export function TimeGrid({
   };
 
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+    <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="sticky top-0 z-40 bg-background">
         <div className="flex border-b">
           <div className="flex w-16 shrink-0 items-end justify-end pe-2 pb-1 text-muted-foreground text-xs">

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { GoogleEvent } from "./calendarApi";
 import { type CalendarEntry, daySegments, normalizeEvent } from "./calendarEvents";
-import { hiddenCounts, layoutDay, layoutLanes } from "./calendarLayout";
+import { hiddenCounts, initialScrollMinute, layoutDay, layoutLanes } from "./calendarLayout";
 import { daysInRange } from "./calendarTime";
 
 const ZONE = "America/New_York";
@@ -123,5 +123,38 @@ describe("layoutLanes", () => {
     const { shown, hidden } = hiddenCounts(lanes, 7, 2);
     expect(shown.map((lane) => lane.entry.event.id)).toEqual(["a", "d"]);
     expect(hidden).toEqual([0, 2, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe("initialScrollMinute", () => {
+  it.each([
+    ["opens at 8 AM with no events", null, 600, 8 * 60],
+    ["keeps 8 AM when the first event is on screen", 9 * 60 + 30, 600, 8 * 60],
+    ["starts an hour before an early event", 6 * 60 + 30, 600, 5 * 60 + 30],
+    ["starts an hour before an evening-only week", 18 * 60, 360, 17 * 60],
+    ["never scrolls past the end of the day", 23 * 60, 600, 14 * 60],
+    ["never above midnight", 15, 600, 0],
+  ])("%s", (_name, firstStart, viewport, expected) => {
+    expect(initialScrollMinute(firstStart, viewport)).toBe(expected);
+  });
+});
+
+describe("Google's event shape", () => {
+  it("places an event by its offset, not the organizer's zone", () => {
+    // As events.list returns it: the offset of the calendar's zone plus the organizer's zone.
+    const entry = normalizeEvent(
+      "me@example.com",
+      {
+        id: "abc_20261208T190000Z",
+        start: { dateTime: "2026-12-08T20:00:00+01:00", timeZone: "America/Los_Angeles" },
+        end: { dateTime: "2026-12-08T20:30:00+01:00", timeZone: "America/Los_Angeles" },
+      },
+      undefined,
+      null,
+      "Europe/Stockholm",
+    );
+    expect(daySegments([entry], "2026-12-08", "Europe/Stockholm")).toMatchObject([
+      { startMinute: 20 * 60, endMinute: 20 * 60 + 30 },
+    ]);
   });
 });

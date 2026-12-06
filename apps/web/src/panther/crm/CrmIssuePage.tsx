@@ -471,7 +471,9 @@ function IssueMeta({
 }) {
   // Company labels repeat the linked companies shown just before them.
   const companyNames = new Set(companies.map((company) => company.name.toLowerCase()));
-  const labels = issue.labels.nodes.filter((label) => !companyNames.has(label.name.toLowerCase()));
+  const labels = issue.labels.nodes.filter(
+    (label) => !companyNames.has((label.name ?? "").toLowerCase()),
+  );
   if (companies.length === 0 && issue.project === null && labels.length === 0) {
     return null;
   }

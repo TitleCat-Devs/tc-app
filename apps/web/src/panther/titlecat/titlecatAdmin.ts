@@ -168,6 +168,17 @@ async function accessToken(): Promise<string> {
   });
 }
 
+/** HTTP status of a failed admin server request; 409 means the Google or Slack account is not connected. */
+export function titlecatErrorStatus(error: unknown): number | null {
+  const cause = error instanceof Error ? error.cause : null;
+  return typeof cause === "object" &&
+    cause !== null &&
+    "status" in cause &&
+    typeof cause.status === "number"
+    ? cause.status
+    : null;
+}
+
 export interface TitlecatRequestOptions {
   readonly method?: "GET" | "POST";
   readonly query?: Readonly<Record<string, string>>;
@@ -194,7 +205,9 @@ export async function requestTitlecat<A>(
   if (response.status === 401) throw signInRequired();
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(payload?.error ?? `TitleCat request failed (${response.status}).`);
+    throw new Error(payload?.error ?? `TitleCat request failed (${response.status}).`, {
+      cause: { status: response.status },
+    });
   }
   return (await response.json()) as A;
 }

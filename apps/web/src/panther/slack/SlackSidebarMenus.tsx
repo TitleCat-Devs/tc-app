@@ -351,9 +351,8 @@ export function ConversationMenu({
               {destinations.map((section) => (
                 <MenuItem
                   key={section.id}
-                  onClick={() => {
-                    if (section.id !== current) move(section.id);
-                  }}
+                  // The checked section works as a toggle: clicking it files the conversation back home.
+                  onClick={() => move(section.id === current ? home : section.id)}
                 >
                   {sectionIcon(section.id)}
                   <span className="min-w-0 flex-1 truncate">{section.label}</span>

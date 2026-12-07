@@ -1,0 +1,133 @@
+import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+
+import { Button } from "../../components/ui/button";
+import { stackedThreadToast, toastManager } from "../../components/ui/toast";
+import { errorMessage } from "../errorMessage";
+import { FileViewer, type FileViewerSource } from "../files/FileViewer";
+import { formatMailDate } from "./compose";
+import { getAttachment } from "./gmailApi";
+import { formatSize } from "./mailModel";
+import { base64UrlToBytes, displayName, type MailAttachment, type ParsedMessage } from "./mime";
+
+async function attachmentBlob(messageId: string, attachment: MailAttachment, signal?: AbortSignal) {
+  const data =
+    attachment.data ?? (await getAttachment(messageId, attachment.attachmentId ?? "", signal));
+  return new Blob([base64UrlToBytes(data).slice().buffer], {
+    type: attachment.mimeType || "application/octet-stream",
+  });
+}
+
+// The admin server's Gmail proxy refuses responses over about 2 MB, which base64 reaches at ~1.5 MB.
+const tooLarge = (cause: unknown) => /too large/i.test(errorMessage(cause));
+
+function failureMessage(cause: unknown, attachment: MailAttachment) {
+  return tooLarge(cause)
+    ? `This attachment is ${formatSize(attachment.size)}, too large to open through TitleCat. Open it in Gmail instead.`
+    : errorMessage(cause);
+}
+
+function save(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+export async function downloadAttachment(messageId: string, attachment: MailAttachment) {
+  try {
+    save(await attachmentBlob(messageId, attachment), attachment.filename);
+  } catch (cause) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: `Could not download ${attachment.filename}`,
+        description: failureMessage(cause, attachment),
+      }),
+    );
+  }
+}
+
+/** A mail attachment in the shared file viewer, with who sent it and when. */
+export function MailAttachmentViewer({
+  message,
+  attachment,
+  myEmail,
+  avatar,
+  onClose,
+}: {
+  readonly message: ParsedMessage;
+  readonly myEmail: string;
+  readonly attachment: MailAttachment;
+  readonly avatar: ReactNode;
+  readonly onClose: () => void;
+}) {
+  const [source, setSource] = useState<FileViewerSource>({ status: "loading" });
+  const [refused, setRefused] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the attachment from Gmail and drops the result once the viewer closes
+  useEffect(() => {
+    const controller = new AbortController();
+    attachmentBlob(message.id, attachment, controller.signal).then(
+      (blob) => {
+        if (!controller.signal.aborted) setSource({ status: "ready", blob });
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setRefused(tooLarge(cause));
+        setSource({ status: "error", message: failureMessage(cause, attachment) });
+      },
+    );
+    return () => controller.abort();
+  }, [message.id, attachment]);
+  const sender = message.from ? displayName(message.from) : "Unknown sender";
+  return (
+    <FileViewer
+      name={attachment.filename}
+      mimeType={attachment.mimeType}
+      sizeBytes={attachment.size}
+      source={source}
+      byline={
+        <>
+          {avatar}
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold text-sm">{sender}</p>
+            <p className="truncate text-muted-foreground text-xs">
+              {formatMailDate(message.date)} – {attachment.filename}
+            </p>
+          </div>
+        </>
+      }
+      unavailable={
+        <>
+          {refused ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void downloadAttachment(message.id, attachment)}
+            >
+              <DownloadIcon />
+              Download
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            render={
+              <a
+                href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(myEmail)}#all/${message.threadId}`}
+                target="_blank"
+                rel="noreferrer noopener"
+              />
+            }
+          >
+            <ExternalLinkIcon />
+            Open in Gmail
+          </Button>
+        </>
+      }
+      onClose={onClose}
+    />
+  );
+}

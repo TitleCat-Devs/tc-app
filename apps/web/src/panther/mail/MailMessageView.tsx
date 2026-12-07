@@ -11,10 +11,11 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { usePerson } from "../people/peopleDirectory";
 
 import { Button } from "../../components/ui/button";
+import { Group, GroupSeparator } from "../../components/ui/group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
-import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { formatMailDate, type ReplyMode } from "./compose";
 import { getAttachment } from "./gmailApi";
+import { downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
 import { prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 import { formatSize } from "./mailModel";
@@ -122,31 +123,6 @@ async function loadParts(message: ParsedMessage, signal: AbortSignal): Promise<L
   return { messageId: message.id, inlineImages, text, html };
 }
 
-async function downloadAttachment(messageId: string, attachment: MailAttachment) {
-  const data =
-    attachment.data ??
-    (await getAttachment(messageId, attachment.attachmentId ?? "").catch((cause: unknown) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: `Could not download ${attachment.filename}`,
-          description: errorMessage(cause),
-        }),
-      );
-      return null;
-    }));
-  if (data === null) return;
-  const bytes = base64UrlToBytes(data);
-  const url = URL.createObjectURL(
-    new Blob([bytes.slice().buffer], { type: attachment.mimeType || "application/octet-stream" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = attachment.filename;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
-}
-
 export function MailMessageView({
   message,
   myEmail,
@@ -227,7 +203,7 @@ export function MailMessageView({
       </header>
       <div className="mt-3 sm:ps-11">
         <MessageBody message={message} showImages={showImages} onBlockedImages={onBlockedImages} />
-        <AttachmentList message={message} />
+        <AttachmentList message={message} myEmail={myEmail} />
       </div>
     </article>
   );
@@ -315,7 +291,14 @@ function MessageBody({
   );
 }
 
-function AttachmentList({ message }: { readonly message: ParsedMessage }) {
+function AttachmentList({
+  message,
+  myEmail,
+}: {
+  readonly message: ParsedMessage;
+  readonly myEmail: string;
+}) {
+  const [opened, setOpened] = useState<MailAttachment | null>(null);
   const files = message.content.attachments.filter(
     (attachment) =>
       !attachment.inline ||
@@ -323,21 +306,36 @@ function AttachmentList({ message }: { readonly message: ParsedMessage }) {
   );
   if (files.length === 0) return null;
   return (
-    <ul className="mt-4 flex flex-wrap gap-2" aria-label="Attachments">
-      {files.map((attachment) => (
-        <li key={`${attachment.partId}:${attachment.filename}`}>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void downloadAttachment(message.id, attachment)}
-          >
-            <PaperclipIcon />
-            <span className="max-w-56 truncate">{attachment.filename}</span>
-            <span className="text-muted-foreground">{formatSize(attachment.size)}</span>
-            <DownloadIcon />
-          </Button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="mt-4 flex flex-wrap gap-2" aria-label="Attachments">
+        {files.map((attachment) => (
+          <Group key={`${attachment.partId}:${attachment.filename}`} role="listitem">
+            <Button size="sm" variant="outline" onClick={() => setOpened(attachment)}>
+              <PaperclipIcon />
+              <span className="max-w-56 truncate">{attachment.filename}</span>
+              <span className="text-muted-foreground">{formatSize(attachment.size)}</span>
+            </Button>
+            <GroupSeparator />
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label={`Download ${attachment.filename}`}
+              onClick={() => void downloadAttachment(message.id, attachment)}
+            >
+              <DownloadIcon />
+            </Button>
+          </Group>
+        ))}
+      </ul>
+      {opened === null ? null : (
+        <MailAttachmentViewer
+          message={message}
+          attachment={opened}
+          myEmail={myEmail}
+          avatar={<SenderAvatar address={message.from} />}
+          onClose={() => setOpened(null)}
+        />
+      )}
+    </>
   );
 }

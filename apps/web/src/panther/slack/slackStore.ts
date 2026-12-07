@@ -35,12 +35,21 @@ import {
   type SlackUser,
 } from "./slackApi";
 import type { RichTextBlock } from "./slackRichTextCompose";
-import { getReadMark, markKey, markRead, pruneMarks, seedMarks, useReadMarks } from "./readState";
+import {
+  getReadMark,
+  markKey,
+  markRead,
+  markUnreadFrom,
+  pruneMarks,
+  seedMarks,
+  useReadMarks,
+} from "./readState";
 import {
   applyNewestPage,
   compareTs,
   isUnread,
   mergeMessages,
+  tsBefore,
   tsToDate,
   unresolvedUserIds,
 } from "./slackLogic";
@@ -392,8 +401,12 @@ async function followSlackReads(team: string) {
     )
     .slice(0, SLACK_READS_BATCH);
   await mapLimit(unread, 3, async ({ id }) => {
+    const key = markKey(team, id);
+    const before = getReadMark(key);
     const lastRead = (await fetchConversation(id).catch(() => null))?.last_read;
-    if (lastRead !== undefined && Number(lastRead) > 0) markRead(markKey(team, id), lastRead);
+    // A mark moved meanwhile (such as Mark unread) may postdate this answer from Slack.
+    if (getReadMark(key) !== before) return;
+    if (lastRead !== undefined && Number(lastRead) > 0) markRead(key, lastRead);
   });
 }
 
@@ -641,6 +654,17 @@ export async function markReadEverywhere(channel: string, inSlack: boolean) {
   if (newest === undefined) return;
   markRead(markKey(directory.identity.team_id, channel), newest);
   if (inSlack) await noteRefusedScope(markConversation(channel, newest), writeScopeOf(channel));
+}
+
+/**
+ * Moves Slack's read point back to just before `ts`, then the local mark once Slack agrees, so
+ * followSlackReads doesn't undo it and Slack's apps show the conversation unread too.
+ */
+export async function markUnreadEverywhere(channel: string, ts: string) {
+  const directory = readyDirectory();
+  if (directory === null) return;
+  await noteRefusedScope(markConversation(channel, tsBefore(ts)), writeScopeOf(channel));
+  markUnreadFrom(markKey(directory.identity.team_id, channel), ts);
 }
 
 export async function leaveSlackConversation(channel: string) {

@@ -23,7 +23,6 @@ import { hasRenderableBlocks } from "./blockKit";
 import { SlackEmojiPopover } from "./SlackEmojiPicker";
 import { SlackEmoji } from "./SlackEmoji";
 import { mentionsUser, parseMrkdwn } from "./mrkdwn";
-import { markKey, markUnreadFrom } from "./readState";
 import { fetchPermalink, type SlackMessage, type SlackReaction, type SlackUser } from "./slackApi";
 import { useSlack } from "./slackContext";
 import {
@@ -37,12 +36,13 @@ import {
   tsToDate,
   userLabel,
 } from "./slackLogic";
-import { editMessage, removeMessage, toggleReaction } from "./slackStore";
+import { editMessage, markUnreadEverywhere, removeMessage, toggleReaction } from "./slackStore";
 import { MessageAttachments } from "./SlackAttachments";
 import { SlackAvatar } from "./SlackAvatar";
 import { SlackBlocks } from "./SlackBlocks";
 import { MessageFiles } from "./SlackFiles";
 import { SlackMrkdwn } from "./SlackMrkdwn";
+import { reportFailure } from "./SlackSidebarMenus";
 import { errorMessage } from "../errorMessage";
 
 export const formatTime = (ts: string) =>
@@ -517,10 +517,12 @@ export function SlackMessageRow({
             <MenuPopup align="end">
               {inThread ? null : (
                 <MenuItem
-                  onClick={() => {
-                    markUnreadFrom(markKey(directory.identity.team_id, channel), message.ts);
-                    toastManager.add({ type: "info", title: "Marked unread on this device" });
-                  }}
+                  onClick={() =>
+                    void markUnreadEverywhere(channel, message.ts).then(
+                      () => toastManager.add({ type: "info", title: "Marked unread" }),
+                      (error: unknown) => reportFailure("Couldn't mark unread", error),
+                    )
+                  }
                 >
                   <EyeOffIcon />
                   Mark unread from here

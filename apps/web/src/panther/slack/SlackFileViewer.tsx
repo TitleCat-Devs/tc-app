@@ -17,7 +17,7 @@ import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
-import { downloadSlackFile, thumbnailUrl, useSlackFileUrl } from "./fileProxy";
+import { downloadSlackFile, fitsProxy, thumbnailUrl, useSlackFileUrl } from "./fileProxy";
 import type { SlackFile } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { conversationName, userLabel } from "./slackLogic";
@@ -107,23 +107,29 @@ function ViewerImage({
   readonly rotation: number;
   readonly pan: { readonly x: number; readonly y: number };
 }) {
-  const full = useSlackFileUrl(thumbnailUrl(file, "full"));
+  const [undecodable, setUndecodable] = useState(false);
+  const originalUrl = fitsProxy(file) && !undecodable ? (file.url_private ?? null) : null;
+  const original = useSlackFileUrl(originalUrl);
+  // The largest thumbnail stands in when the original is too big, missing, or won't load.
+  const fallback = useSlackFileUrl(
+    originalUrl === null || original.status === "error" ? thumbnailUrl(file, "full") : null,
+  );
   const preview = useSlackFileUrl(thumbnailUrl(file, "list"));
-  const src =
-    full.status === "ready" ? full.url : preview.status === "ready" ? preview.url : undefined;
+  const shown = [original, fallback, preview].find((state) => state.status === "ready");
   const name = file.title ?? file.name ?? "Image";
   const style: CSSProperties = {
     ...fittedSize(file, rotation),
     transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
   };
-  if (full.status === "error" && preview.status !== "ready") {
+  if (shown === undefined && fallback.status === "error" && preview.status === "error") {
     return <p className="text-sm text-white/80">Couldn't load this image.</p>;
   }
-  return src ? (
+  return shown?.status === "ready" ? (
     <img
-      src={src}
+      src={shown.url}
       alt={name}
       draggable={false}
+      onError={() => shown === original && setUndecodable(true)}
       className="max-w-none select-none transition-transform duration-150 ease-out motion-reduce:transition-none"
       style={style}
     />
@@ -131,6 +137,49 @@ function ViewerImage({
     <div className="grid place-items-center bg-white/5" style={style}>
       <Spinner size="sm" />
     </div>
+  );
+}
+
+/** Who shared a file, and when and where, the way Slack's viewers caption it. */
+export function SlackFileByline({
+  file,
+  channel,
+  position,
+}: {
+  readonly file: SlackFile;
+  readonly channel: string;
+  /** "(2 of 5)" when the viewer pages through several files. */
+  readonly position?: string | undefined;
+}) {
+  const { directory } = useSlack();
+  const sharer = file.user === undefined ? undefined : directory.users.get(file.user);
+  const sharerName = file.user === undefined ? "Someone" : userLabel(file.user, directory.users);
+  const conversation = directory.conversationsById.get(channel);
+  const where =
+    conversation === undefined
+      ? null
+      : conversation.is_im || conversation.is_mpim
+        ? conversationName(conversation, directory.users, directory.identity.user_id)
+        : `#${conversation.name ?? "channel"}`;
+  const meta = [
+    file.created === undefined ? null : sharedAgo(file.created),
+    where === null ? null : `in ${where}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <>
+      <SlackAvatar name={sharerName} image={sharer?.profile?.image_72} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-semibold text-sm">{sharerName}</p>
+        <p className="truncate text-xs opacity-70">
+          {meta}
+          {meta ? " – " : null}
+          {file.title ?? file.name ?? "File"}
+          {position ? ` ${position}` : null}
+        </p>
+      </div>
+    </>
   );
 }
 
@@ -151,30 +200,16 @@ export function SlackFileViewer({
   /** Runs a menu action after the viewer closes, since its dialogs sit below the viewer. */
   readonly onAction: (kind: FileAction, file: SlackFile) => void;
 }) {
-  const { directory } = useSlack();
   const [view, setView] = useState({ index, zoom: 1, rotation: 0, x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  // A pan that ends over the backdrop mustn't count as a click that closes the viewer.
+  const panned = useRef(false);
   // A different image starts unzoomed and upright.
   if (view.index !== index) setView({ index, zoom: 1, rotation: 0, x: 0, y: 0 });
   const file = files[index];
   if (file === undefined) return null;
 
   const name = file.title ?? file.name ?? "Image";
-  const sharer = file.user === undefined ? undefined : directory.users.get(file.user);
-  const sharerName = file.user === undefined ? "Someone" : userLabel(file.user, directory.users);
-  const conversation = directory.conversationsById.get(channel);
-  const where =
-    conversation === undefined
-      ? null
-      : conversation.is_im || conversation.is_mpim
-        ? conversationName(conversation, directory.users, directory.identity.user_id)
-        : `#${conversation.name ?? "channel"}`;
-  const meta = [
-    file.created === undefined ? null : sharedAgo(file.created),
-    where === null ? null : `in ${where}`,
-  ]
-    .filter(Boolean)
-    .join(" ");
 
   const setZoom = (zoom: number) =>
     setView((current) => {
@@ -193,6 +228,7 @@ export function SlackFileViewer({
   };
 
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+    panned.current = false;
     if (view.zoom === MIN_ZOOM || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { x: event.clientX, y: event.clientY, panX: view.x, panY: view.y };
@@ -200,6 +236,9 @@ export function SlackFileViewer({
   const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
     const start = drag.current;
     if (start === null) return;
+    if (Math.abs(event.clientX - start.x) + Math.abs(event.clientY - start.y) > 3) {
+      panned.current = true;
+    }
     setView((current) => ({
       ...current,
       x: start.panX + event.clientX - start.x,
@@ -230,16 +269,11 @@ export function SlackFileViewer({
         >
           <DialogTitle className="sr-only">{name}</DialogTitle>
           <header className="flex shrink-0 items-center gap-3 bg-linear-to-b from-white/8 to-transparent px-4 py-3">
-            <SlackAvatar name={sharerName} image={sharer?.profile?.image_72} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-semibold text-sm">{sharerName}</p>
-              <p className="truncate text-white/70 text-xs">
-                {meta}
-                {meta ? " – " : null}
-                {name}
-                {files.length > 1 ? ` (${index + 1} of ${files.length})` : null}
-              </p>
-            </div>
+            <SlackFileByline
+              file={file}
+              channel={channel}
+              position={files.length > 1 ? `(${index + 1} of ${files.length})` : undefined}
+            />
             <ViewerButton label="Close" onClick={onClose}>
               <XIcon />
             </ViewerButton>
@@ -256,6 +290,10 @@ export function SlackFileViewer({
             onPointerCancel={() => {
               drag.current = null;
             }}
+            // Like Slack, a click on the backdrop around the image closes the viewer.
+            onClick={(event) => {
+              if (event.target === event.currentTarget && !panned.current) onClose();
+            }}
             onDoubleClick={() => setZoom(view.zoom > MIN_ZOOM ? MIN_ZOOM : 2)}
             onWheel={(event) => {
               // Trackpad pinches arrive as ctrl+wheel.
@@ -264,6 +302,7 @@ export function SlackFileViewer({
             }}
           >
             <ViewerImage
+              key={file.id}
               file={file}
               zoom={view.zoom}
               rotation={view.rotation}

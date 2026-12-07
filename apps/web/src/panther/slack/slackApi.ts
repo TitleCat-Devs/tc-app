@@ -108,6 +108,9 @@ export interface SlackFile {
   readonly thumb_720?: string;
   readonly thumb_1024?: string;
   readonly thumb_video?: string;
+  readonly thumb_video_w?: number;
+  readonly thumb_video_h?: number;
+  readonly duration_ms?: number;
 }
 
 export interface SlackAttachment {

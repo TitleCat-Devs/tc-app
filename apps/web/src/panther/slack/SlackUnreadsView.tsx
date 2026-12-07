@@ -1,5 +1,5 @@
 import { CheckCheckIcon, InboxIcon } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -13,7 +13,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 
 import type { SlackConversation } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { compareTs, conversationName, messageAuthor } from "./slackLogic";
+import { buildStreamRows, compareTs, conversationName } from "./slackLogic";
 import { markKey, useReadMarks } from "./readState";
 import {
   EMPTY_LIST,
@@ -22,9 +22,8 @@ import {
   useSlackState,
   useUnreadConversations,
 } from "./slackStore";
-import { ConversationIcon, SlackAvatar } from "./SlackAvatar";
-import { formatTime } from "./SlackMessageRow";
-import { SlackMrkdwn } from "./SlackMrkdwn";
+import { ConversationIcon } from "./SlackAvatar";
+import { SlackMessageRow } from "./SlackMessageRow";
 
 /** Conversations loaded at once; the rest wait until earlier ones are read. */
 const MAX_CONVERSATIONS = 12;
@@ -102,6 +101,7 @@ function UnreadConversation({ conversation }: { readonly conversation: SlackConv
   const list = useSlackState((state) => state.lists[conversation.id] ?? EMPTY_LIST);
   const marks = useReadMarks();
   const lastRead = marks[markKey(directory.identity.team_id, conversation.id)];
+  const [now] = useState(() => new Date());
   const me = directory.identity.user_id;
   const fresh = list.messages
     .filter(
@@ -109,6 +109,7 @@ function UnreadConversation({ conversation }: { readonly conversation: SlackConv
         message.user !== me && (lastRead === undefined || compareTs(message.ts, lastRead) > 0),
     )
     .slice(-MAX_MESSAGES);
+  const rows = buildStreamRows(fresh, { lastReadTs: null, myUserId: me, now });
   const name = conversationName(conversation, directory.users, me);
 
   return (
@@ -131,39 +132,24 @@ function UnreadConversation({ conversation }: { readonly conversation: SlackConv
       ) : fresh.length === 0 ? (
         <p className="text-muted-foreground text-xs">New activity. Open it to catch up.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {fresh.map((message) => {
-            const author = messageAuthor(message, directory.users, directory.bots);
-            return (
-              <li key={message.ts}>
-                <button
-                  type="button"
-                  onClick={() => openConversation(conversation.id, message.ts)}
-                  className="flex w-full gap-3 rounded-md p-1 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
-                >
-                  <SlackAvatar
-                    name={author.name}
-                    image={author.image}
-                    bot={author.isBot}
-                    size="sm"
-                  />
-                  <span className="min-w-0 flex-1 text-sm">
-                    <span className="flex items-baseline gap-2">
-                      <span className="truncate font-semibold">{author.name}</span>
-                      <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                        {formatTime(message.ts)}
-                      </span>
-                    </span>
-                    <SlackMrkdwn
-                      text={message.text ?? ""}
-                      className="line-clamp-3 text-foreground/90"
-                    />
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="-mx-5">
+          {rows.map((row) =>
+            row.kind === "message" ? (
+              <SlackMessageRow
+                key={row.key}
+                channel={conversation.id}
+                message={row.message}
+                grouped={row.grouped}
+                context={() =>
+                  list.messages.filter((message) => compareTs(message.ts, row.message.ts) <= 0)
+                }
+                inThread={false}
+                focused={false}
+                withDay
+              />
+            ) : null,
+          )}
+        </div>
       )}
     </section>
   );

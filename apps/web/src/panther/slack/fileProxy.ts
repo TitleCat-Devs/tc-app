@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 
+import { errorMessage } from "../errorMessage";
 import { requestTitlecatBlob } from "../titlecat/titlecatAdmin";
 import type { SlackFile } from "./slackApi";
 
@@ -10,8 +11,13 @@ import type { SlackFile } from "./slackApi";
 
 export type SlackFileState =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly url: string }
-  | { readonly status: "error" };
+  | { readonly status: "ready"; readonly url: string; readonly blob: Blob }
+  | { readonly status: "error"; readonly message: string };
+
+/** The admin server's proxy refuses anything larger. */
+const SLACK_FILE_MAX_BYTES = 25 * 1024 * 1024;
+
+export const fitsProxy = (file: SlackFile) => (file.size ?? 0) <= SLACK_FILE_MAX_BYTES;
 
 interface Entry {
   state: SlackFileState;
@@ -56,8 +62,8 @@ function subscribe(url: string, listener: () => void) {
   if (!entry.started) {
     entry.started = true;
     fetchSlackFile(url).then(
-      (blob) => settle(url, entry, { status: "ready", url: URL.createObjectURL(blob) }),
-      () => settle(url, entry, { status: "error" }),
+      (blob) => settle(url, entry, { status: "ready", url: URL.createObjectURL(blob), blob }),
+      (error: unknown) => settle(url, entry, { status: "error", message: errorMessage(error) }),
     );
   }
   return () => {
@@ -84,7 +90,9 @@ export function useSlackFileUrl(url: string | null): SlackFileState {
 export async function downloadSlackFile(file: SlackFile) {
   const source = file.url_private_download ?? file.url_private;
   if (source === undefined) return;
-  const blob = await fetchSlackFile(file.url_private ?? source).catch(() => null);
+  const blob = !fitsProxy(file)
+    ? null
+    : await fetchSlackFile(file.url_private ?? source).catch(() => null);
   if (blob === null) {
     window.open(source, "_blank", "noopener");
     return;

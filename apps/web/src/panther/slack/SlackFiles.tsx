@@ -3,6 +3,8 @@ import {
   EllipsisVerticalIcon,
   FileIcon,
   ImageIcon,
+  Maximize2Icon,
+  PlayIcon,
   TriangleIcon,
 } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
@@ -10,12 +12,14 @@ import { useState, type MouseEvent, type ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 import type { SlackFile } from "./slackApi";
-import { downloadSlackFile, thumbnailUrl, useSlackFileUrl } from "./fileProxy";
+import { downloadSlackFile, fitsProxy, thumbnailUrl, useSlackFileUrl } from "./fileProxy";
 import { formatFileSize, imageBox, isImageFile } from "./slackLogic";
+import { SlackDocumentViewer } from "./SlackDocumentViewer";
 import { FileMenuItems, useFileDialogs, type FileAction } from "./SlackFileMenu";
 import { SlackFileViewer } from "./SlackFileViewer";
 import type { MenuAnchor } from "./SlackSidebarMenus";
@@ -85,31 +89,84 @@ function HoverActions({
   );
 }
 
-function DownloadButton({ file }: { readonly file: SlackFile }) {
+function HoverButton({
+  label,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="outline"
-            aria-label="Download"
-            onClick={() => void downloadSlackFile(file)}
-          />
-        }
+        render={<Button size="icon-xs" variant="outline" aria-label={label} onClick={onClick} />}
       >
-        <DownloadIcon />
+        {children}
       </TooltipTrigger>
-      <TooltipPopup side="top">Download</TooltipPopup>
+      <TooltipPopup side="top">{label}</TooltipPopup>
     </Tooltip>
+  );
+}
+
+function DownloadButton({ file }: { readonly file: SlackFile }) {
+  return (
+    <HoverButton label="Download" onClick={() => void downloadSlackFile(file)}>
+      <DownloadIcon />
+    </HoverButton>
+  );
+}
+
+/** Videos Slack transcoded for playback, small enough to stream through the proxy. */
+function isVideoFile(file: SlackFile): boolean {
+  return (
+    file.mode !== "tombstone" &&
+    file.mimetype?.startsWith("video/") === true &&
+    file.url_private !== undefined &&
+    fitsProxy(file)
+  );
+}
+
+function formatDuration(ms: number) {
+  const seconds = Math.round(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const clock = `${Math.floor((seconds % 3600) / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return hours > 0 ? `${hours}:${clock.padStart(5, "0")}` : clock;
+}
+
+/** The file name above inline media, with Slack's show/hide toggle. */
+function MediaName({
+  name,
+  hidden,
+  onToggle,
+}: {
+  readonly name: string;
+  readonly hidden: boolean;
+  readonly onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={!hidden}
+      onClick={onToggle}
+      className="flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
+      <span className="truncate">{name}</span>
+      <TriangleIcon
+        className={cn("size-2 shrink-0 fill-current", hidden ? "rotate-90" : "rotate-180")}
+      />
+    </button>
   );
 }
 
 function FileCard({
   file,
+  onOpen,
   onAction,
 }: {
   readonly file: SlackFile;
+  readonly onOpen: () => void;
   readonly onAction: (kind: FileAction, file: SlackFile) => void;
 }) {
   const menu = useFileMenu(file, onAction);
@@ -123,11 +180,10 @@ function FileCard({
   }
   return (
     <div className="group/file relative w-80 max-w-full" onContextMenu={menu.onContextMenu}>
-      <a
-        href={file.permalink}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 pe-20 hover:bg-accent"
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full cursor-pointer items-center gap-3 rounded-lg border bg-card px-3 py-2 pe-20 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
           <Icon className="size-4" />
@@ -136,11 +192,9 @@ function FileCard({
           <span className="block truncate font-medium text-sm">
             {file.title ?? file.name ?? "File"}
           </span>
-          <span className="block truncate text-muted-foreground text-xs">
-            {details || "Open in Slack"}
-          </span>
+          <span className="block truncate text-muted-foreground text-xs">{details || "File"}</span>
         </span>
-      </a>
+      </button>
       <HoverActions open={menu.open}>
         <DownloadButton file={file} />
         {menu.button}
@@ -155,33 +209,28 @@ function ImageFile({
   file,
   compact,
   onOpen,
+  onOpenFile,
   onAction,
 }: {
   readonly file: SlackFile;
   readonly compact: boolean;
   readonly onOpen: () => void;
+  /** Opens the file viewer when the thumbnail can't load. */
+  readonly onOpenFile: () => void;
   readonly onAction: (kind: FileAction, file: SlackFile) => void;
 }) {
   const thumb = useSlackFileUrl(thumbnailUrl(file, "list"));
   const [hidden, setHidden] = useState(false);
   const menu = useFileMenu(file, onAction);
   const box = compact ? imageBox(file, 240, 240) : imageBox(file);
-  if (thumb.status === "error") return <FileCard file={file} onAction={onAction} />;
+  if (thumb.status === "error") {
+    return <FileCard file={file} onOpen={onOpenFile} onAction={onAction} />;
+  }
   const name = file.title ?? file.name ?? "Image";
   return (
     <div className="flex max-w-full flex-col gap-1">
       {compact ? null : (
-        <button
-          type="button"
-          aria-expanded={!hidden}
-          onClick={() => setHidden(!hidden)}
-          className="flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        >
-          <span className="truncate">{name}</span>
-          <TriangleIcon
-            className={cn("size-2 shrink-0 fill-current", hidden ? "rotate-90" : "rotate-180")}
-          />
-        </button>
+        <MediaName name={name} hidden={hidden} onToggle={() => setHidden(!hidden)} />
       )}
       {hidden ? null : (
         <div
@@ -212,6 +261,92 @@ function ImageFile({
   );
 }
 
+/** Slack's inline player: the poster until clicked, then the video with native controls. */
+function VideoFile({
+  file,
+  onExpand,
+  onAction,
+}: {
+  readonly file: SlackFile;
+  readonly onExpand: () => void;
+  readonly onAction: (kind: FileAction, file: SlackFile) => void;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const poster = useSlackFileUrl(file.thumb_video ?? null);
+  const video = useSlackFileUrl(playing ? (file.url_private ?? null) : null);
+  const menu = useFileMenu(file, onAction);
+  const box = imageBox(
+    file.thumb_video_w && file.thumb_video_h
+      ? { id: file.id, original_w: file.thumb_video_w, original_h: file.thumb_video_h }
+      : { id: file.id, original_w: 16, original_h: 9 },
+  );
+  if (video.status === "error")
+    return <FileCard file={file} onOpen={onExpand} onAction={onAction} />;
+  const name = file.title ?? file.name ?? "Video";
+  const posterUrl = poster.status === "ready" ? poster.url : undefined;
+  return (
+    <div className="flex max-w-full flex-col gap-1">
+      <MediaName name={name} hidden={hidden} onToggle={() => setHidden(!hidden)} />
+      {hidden ? null : (
+        <div
+          className="group/file relative max-w-full overflow-hidden rounded-lg border bg-black"
+          style={{ width: box.width, aspectRatio: `${box.width} / ${box.height}` }}
+          onContextMenu={menu.onContextMenu}
+        >
+          {video.status === "ready" ? (
+            <video
+              src={video.url}
+              poster={posterUrl}
+              aria-label={name}
+              controls
+              autoPlay
+              playsInline
+              className="size-full"
+            />
+          ) : (
+            <button
+              type="button"
+              aria-label={`Play ${name}`}
+              aria-busy={playing}
+              onClick={() => setPlaying(true)}
+              className="relative block size-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              {posterUrl ? (
+                <img src={posterUrl} alt="" className="size-full object-cover" />
+              ) : poster.status === "loading" && file.thumb_video ? (
+                <Skeleton className="size-full" />
+              ) : null}
+              <span className="absolute inset-0 grid place-items-center">
+                <span className="grid size-12 place-items-center rounded-full bg-black/60 text-white">
+                  {playing ? (
+                    <Spinner size="sm" />
+                  ) : (
+                    <PlayIcon className="ms-0.5 size-5 fill-current" />
+                  )}
+                </span>
+              </span>
+              {file.duration_ms ? (
+                <span className="absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 text-white text-xs tabular-nums">
+                  {formatDuration(file.duration_ms)}
+                </span>
+              ) : null}
+            </button>
+          )}
+          <HoverActions open={menu.open}>
+            <HoverButton label="Open in viewer" onClick={onExpand}>
+              <Maximize2Icon />
+            </HoverButton>
+            <DownloadButton file={file} />
+            {menu.button}
+          </HoverActions>
+          {menu.atPoint}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MessageFiles({
   files,
   channel,
@@ -221,8 +356,10 @@ export function MessageFiles({
 }) {
   const dialogs = useFileDialogs();
   const [viewing, setViewing] = useState<number | null>(null);
+  const [opened, setOpened] = useState<SlackFile | null>(null);
   const images = files.filter(isImageFile);
-  const others = files.filter((file) => !isImageFile(file));
+  const videos = files.filter(isVideoFile);
+  const others = files.filter((file) => !isImageFile(file) && !isVideoFile(file));
   return (
     <div className="mt-1.5 flex flex-col gap-2">
       {images.length > 0 ? (
@@ -233,15 +370,29 @@ export function MessageFiles({
               file={file}
               compact={images.length > 1}
               onOpen={() => setViewing(index)}
+              onOpenFile={() => setOpened(file)}
               onAction={dialogs.run}
             />
           ))}
         </div>
       ) : null}
+      {videos.map((file) => (
+        <VideoFile
+          key={file.id}
+          file={file}
+          onExpand={() => setOpened(file)}
+          onAction={dialogs.run}
+        />
+      ))}
       {others.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {others.map((file) => (
-            <FileCard key={file.id} file={file} onAction={dialogs.run} />
+            <FileCard
+              key={file.id}
+              file={file}
+              onOpen={() => setOpened(file)}
+              onAction={dialogs.run}
+            />
           ))}
         </div>
       ) : null}
@@ -252,6 +403,14 @@ export function MessageFiles({
           channel={channel}
           onIndexChange={setViewing}
           onClose={() => setViewing(null)}
+          onAction={dialogs.run}
+        />
+      )}
+      {opened === null ? null : (
+        <SlackDocumentViewer
+          file={opened}
+          channel={channel}
+          onClose={() => setOpened(null)}
           onAction={dialogs.run}
         />
       )}
@@ -307,5 +466,36 @@ export function FileThumbnail({
       )}
       {dialogs.node}
     </div>
+  );
+}
+
+/** A Files tab tile for a video or other media without an image thumbnail. */
+export function MediaTile({
+  file,
+  onOpen,
+}: {
+  readonly file: SlackFile;
+  readonly onOpen: () => void;
+}) {
+  const poster = useSlackFileUrl(file.thumb_video ?? null);
+  const name = file.title ?? file.name ?? "File";
+  return (
+    <button
+      type="button"
+      aria-label={`Open ${name}`}
+      onClick={onOpen}
+      className="relative grid aspect-square w-full cursor-pointer place-items-center overflow-hidden rounded-lg border bg-muted text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
+      {poster.status === "ready" ? (
+        <img src={poster.url} alt="" className="absolute inset-0 size-full object-cover" />
+      ) : null}
+      {file.mimetype?.startsWith("video/") ? (
+        <span className="relative grid size-9 place-items-center rounded-full bg-black/60 text-white">
+          <PlayIcon className="ms-0.5 size-4 fill-current" />
+        </span>
+      ) : (
+        <FileIcon className="size-6" />
+      )}
+    </button>
   );
 }

@@ -20,7 +20,9 @@ import {
   type SlackUser,
 } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { FileThumbnail } from "./SlackFiles";
+import { SlackDocumentViewer } from "./SlackDocumentViewer";
+import { useFileDialogs } from "./SlackFileMenu";
+import { FileThumbnail, MediaTile } from "./SlackFiles";
 import { isImageFile, tsToDate, userLabel } from "./slackLogic";
 import { ConversationDetails } from "./SlackPanels";
 import { SlackAvatar } from "./SlackAvatar";
@@ -109,6 +111,8 @@ export function FilesTab({
   const { directory } = useSlack();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [opened, setOpened] = useState<SlackFile | null>(null);
+  const dialogs = useFileDialogs();
   const files = useTitlecatQuery(`slack-files:${conversation.id}`, (signal) =>
     fetchConversationFiles(conversation.id, signal),
   );
@@ -205,15 +209,7 @@ export function FilesTab({
                     channel={conversation.id}
                   />
                 ) : (
-                  <a
-                    key={file.id}
-                    href={file.permalink}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="grid aspect-square place-items-center rounded-lg border bg-muted text-muted-foreground hover:bg-accent"
-                  >
-                    <FileIcon className="size-6" />
-                  </a>
+                  <MediaTile key={file.id} file={file} onOpen={() => setOpened(file)} />
                 ),
               )}
             </div>
@@ -225,12 +221,11 @@ export function FilesTab({
               if (row.kind === "file") {
                 const { file } = row;
                 return (
-                  <a
+                  <button
                     key={file.id}
-                    href={file.permalink}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="flex items-center gap-3 px-4 py-3 hover:bg-muted/60"
+                    type="button"
+                    onClick={() => setOpened(file)}
+                    className="flex cursor-pointer items-center gap-3 px-4 py-3 text-start outline-none hover:bg-muted/60 focus-visible:bg-muted/60"
                   >
                     <RowIcon>
                       {file.mimetype?.startsWith("image/") ? <ImageIcon /> : <FileIcon />}
@@ -248,7 +243,7 @@ export function FilesTab({
                           .join(" on ")}
                       </span>
                     </span>
-                  </a>
+                  </button>
                 );
               }
               const { host, path } = splitUrl(row.link.url);
@@ -286,6 +281,15 @@ export function FilesTab({
           </Empty>
         ) : null}
       </div>
+      {opened === null ? null : (
+        <SlackDocumentViewer
+          file={opened}
+          channel={conversation.id}
+          onClose={() => setOpened(null)}
+          onAction={dialogs.run}
+        />
+      )}
+      {dialogs.node}
     </div>
   );
 }

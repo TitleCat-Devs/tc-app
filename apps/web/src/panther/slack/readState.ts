@@ -4,7 +4,7 @@ import { compareTs, seedReadMarks, tsBefore } from "./slackLogic";
 
 // Read state lives in this browser: one last-read timestamp per conversation, keyed by workspace.
 // Marks follow Slack's own read point (slackStore's followSlackReads), but reading here only
-// reaches Slack through "Mark as read".
+// reaches Slack through "Mark as read" and "Mark unread from here".
 const STORAGE_KEY = "panther:slack:read-marks";
 
 type Marks = Readonly<Record<string, string>>;

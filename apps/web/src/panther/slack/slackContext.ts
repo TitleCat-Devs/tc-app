@@ -1,6 +1,7 @@
 import { createContext, use } from "react";
 
 import type { SlackMessage } from "./slackApi";
+import type { SlackView } from "./slackRoute";
 import type { SlackDirectory } from "./slackStore";
 
 export interface SlackActions {
@@ -14,6 +15,9 @@ export interface SlackActions {
   /** Right-hand panels: a person's profile, a conversation's details, an app card. */
   readonly openProfile: (userId: string) => void;
   readonly openDetails: (channel: string) => void;
+  readonly openMembers: (channel: string) => void;
+  /** Shows a list view or a search, as the sidebar does. */
+  readonly selectView: (view: SlackView) => void;
   readonly openCard: (channel: string, ts: string, attachment: number) => void;
   readonly askAgent: (
     channel: string,

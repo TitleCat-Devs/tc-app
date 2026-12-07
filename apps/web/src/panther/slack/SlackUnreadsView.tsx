@@ -1,4 +1,4 @@
-import { CheckCheckIcon, InboxIcon } from "lucide-react";
+import { BellIcon, CheckCheckIcon, InboxIcon, MessagesSquareIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -31,7 +31,7 @@ const MAX_MESSAGES = 5;
 
 /** Every unread conversation's new messages in one place, newest conversation first. */
 export function SlackUnreadsView() {
-  const { directory } = useSlack();
+  const { directory, selectView } = useSlack();
   const unread = useUnreadConversations();
   const conversations = directory.conversations
     .filter((conversation) => unread.has(conversation.id))
@@ -77,6 +77,16 @@ export function SlackUnreadsView() {
               New messages in your channels and direct messages show up here. Muted and hidden
               conversations don't.
             </EmptyDescription>
+            <div className="mt-4 flex justify-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => selectView({ kind: "activity" })}>
+                <BellIcon />
+                Show all activity
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => selectView({ kind: "threads" })}>
+                <MessagesSquareIcon />
+                Show threads
+              </Button>
+            </div>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -140,6 +150,7 @@ function UnreadConversation({ conversation }: { readonly conversation: SlackConv
                 channel={conversation.id}
                 message={row.message}
                 grouped={row.grouped}
+                merged={row.merged}
                 context={() =>
                   list.messages.filter((message) => compareTs(message.ts, row.message.ts) <= 0)
                 }

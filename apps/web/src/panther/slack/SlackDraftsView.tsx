@@ -1,10 +1,14 @@
 import { LegendList } from "@legendapp/list/react";
 import {
   ClockIcon,
+  HashIcon,
+  LockIcon,
   PencilLineIcon,
   RefreshCwIcon,
   SendIcon,
+  SquarePenIcon,
   Trash2Icon,
+  UsersIcon,
   XIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -29,13 +33,17 @@ import {
   type SearchMatch,
 } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { conversationTitle, dayLabel } from "./slackLogic";
+import { conversationTitle, dayLabel, tsToDate } from "./slackLogic";
+import { searchSnippet } from "./slackSearchQuery";
 import { draftList, draftTarget } from "./slackSidebar";
 import { useSlackSidebar } from "./slackSidebarStore";
-import { EMPTY_SEARCH, SENT, loadSent, useSlackState } from "./slackStore";
+import { EMPTY_SEARCH, SENT, loadMoreSearch, loadSent, useSlackState } from "./slackStore";
+import { SlackAvatar } from "./SlackAvatar";
 import { discardComposerDraft } from "./SlackComposer";
 import { SlackMrkdwn } from "./SlackMrkdwn";
-import { ResultRow } from "./SlackResultsView";
+import { SlackNewMessageDialog } from "./SlackNewMessageDialog";
+import { formatTime } from "./SlackMessageRow";
+import { ResultsFooter, matchPlace, useOpenMatch } from "./SlackResultsView";
 import { reconnectSlack, reportFailure } from "./SlackSidebarMenus";
 import { StreamSkeleton } from "./SlackStream";
 
@@ -175,6 +183,7 @@ function DraftsTab() {
   const destination = useDestination();
   const prefs = useSlackSidebar((state) => state.prefs);
   const [now] = useState(() => new Date());
+  const [composing, setComposing] = useState(false);
   const drafts = draftList(prefs);
   if (drafts.length === 0) {
     return (
@@ -182,7 +191,15 @@ function DraftsTab() {
         icon={<PencilLineIcon />}
         title="Draft messages to send when you're ready"
         description="Start typing a message anywhere, then find it here. Re-read, revise, and send whenever you'd like. Panther keeps these drafts and syncs them to your other devices; Slack doesn't share its own drafts with other apps."
-      />
+      >
+        <div className="mt-4 flex justify-center">
+          <Button size="sm" onClick={() => setComposing(true)}>
+            <SquarePenIcon />
+            New message
+          </Button>
+        </div>
+        {composing ? <SlackNewMessageDialog onClose={() => setComposing(false)} /> : null}
+      </EmptyState>
     );
   }
   return (
@@ -346,6 +363,10 @@ function ScheduledTab({
   );
 }
 
+type SentRow =
+  | { readonly kind: "day"; readonly key: string; readonly label: string }
+  | { readonly kind: "match"; readonly key: string; readonly match: SearchMatch };
+
 function SentTab() {
   const search = useSlackState((state) => state.searches[SENT] ?? EMPTY_SEARCH);
   const [now] = useState(() => new Date());
@@ -374,13 +395,80 @@ function SentTab() {
       />
     );
   }
+  const rows: SentRow[] = [];
+  let lastDay: string | null = null;
+  for (const match of search.matches) {
+    const day = dayLabel(tsToDate(match.ts), now);
+    if (day !== lastDay) rows.push({ kind: "day", key: `day-${match.ts}`, label: day });
+    lastDay = day;
+    rows.push({ kind: "match", key: `${match.channel?.id}-${match.ts}`, match });
+  }
   return (
-    <LegendList<SearchMatch>
-      data={[...search.matches]}
-      keyExtractor={(match) => `${match.channel?.id}-${match.ts}`}
-      estimatedItemSize={88}
+    <LegendList<SentRow>
+      data={rows}
+      keyExtractor={(row) => row.key}
+      getItemType={(row) => row.kind}
+      estimatedItemSize={72}
       className="h-full min-h-0 flex-1"
-      renderItem={({ item }) => <ResultRow match={item} now={now} />}
+      renderItem={({ item }) =>
+        item.kind === "day" ? (
+          <h3 className="px-5 pt-4 pb-1.5 font-semibold text-xs">{item.label}</h3>
+        ) : (
+          <SentMessageRow match={item.match} />
+        )
+      }
+      onEndReached={() => {
+        if (search.moreError === null) void loadMoreSearch(SENT);
+      }}
+      onEndReachedThreshold={0.5}
+      ListFooterComponent={<ResultsFooter search={search} searchKey={SENT} />}
     />
+  );
+}
+
+/** Slack's Sent row: where it went ("Thread in scot", "#dev"), the message, and the time. */
+function SentMessageRow({ match }: { readonly match: SearchMatch }) {
+  const { directory } = useSlack();
+  const openMatch = useOpenMatch();
+  const place = matchPlace(match, directory);
+  const partner = place.partner === undefined ? undefined : directory.users.get(place.partner);
+  return (
+    <button
+      type="button"
+      onClick={() => openMatch(match, place.threadTs)}
+      className="flex w-full gap-3 border-b px-5 py-2.5 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+    >
+      {place.kind === "im" ? (
+        <SlackAvatar
+          name={place.name}
+          image={partner?.profile?.image_48}
+          bot={partner?.is_bot === true}
+        />
+      ) : (
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-muted-foreground">
+          {place.kind === "mpim" ? (
+            <UsersIcon className="size-4" />
+          ) : place.isPrivate ? (
+            <LockIcon className="size-4" />
+          ) : (
+            <HashIcon className="size-4" />
+          )}
+        </span>
+      )}
+      <span className="min-w-0 flex-1 text-sm">
+        <span className="flex items-baseline gap-2">
+          <span className="truncate font-semibold">
+            {place.threadTs === null ? place.name : `Thread in ${place.name}`}
+          </span>
+          <span className="ml-auto shrink-0 text-muted-foreground text-xs tabular-nums">
+            {formatTime(match.ts)}
+          </span>
+        </span>
+        <SlackMrkdwn
+          text={searchSnippet(match, null)}
+          className="line-clamp-2 text-foreground/90"
+        />
+      </span>
+    </button>
   );
 }

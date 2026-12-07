@@ -16,7 +16,13 @@ const NEW_MEETING_URL = "https://meet.google.com/new";
  * window, with its link posted here once Meet has made it. Desktop only, since only the desktop
  * app can see which meeting `/new` made.
  */
-export function SlackMeetButton({ channel }: { readonly channel: string }) {
+export function SlackMeetButton({
+  channel,
+  size = "xs",
+}: {
+  readonly channel: string;
+  readonly size?: "xs" | "default";
+}) {
   const [starting, setStarting] = useState(false);
   const openMeeting = window.desktopBridge?.openMeeting;
   if (openMeeting === undefined) return null;
@@ -37,7 +43,7 @@ export function SlackMeetButton({ channel }: { readonly channel: string }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button size="xs" variant="outline" disabled={starting} onClick={() => void start()} />
+          <Button size={size} variant="outline" disabled={starting} onClick={() => void start()} />
         }
       >
         {starting ? <Spinner /> : <VideoIcon />}

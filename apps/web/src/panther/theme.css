@@ -29,7 +29,7 @@
   --message-surface: #e6edf6;
   --update: #168dd8;
   --update-foreground: #0877be;
-  --sidebar: #edf1f7;
+  --sidebar: #e9eef5;
   --sidebar-foreground: #142137;
   --sidebar-muted-foreground: #586880;
   --sidebar-control-surface: #e1e8f1;
@@ -62,22 +62,22 @@
   --info-foreground: #6cc4ff;
   --message-surface: #121418;
   --update-foreground: #6cc4ff;
-  --sidebar: #060708;
+  --sidebar: #0d0e11;
   /* The light block's value would otherwise win here: the sidebar's outer wrapper sits outside
      [data-app-sidebar] and passes this color down to rows that set none, like outline buttons. */
   --sidebar-foreground: #eef2f7;
   --sidebar-muted-foreground: #9aa3b0;
   --sidebar-control-surface: rgb(255 255 255 / 3%);
   --sidebar-row-hover: rgb(255 255 255 / 4.5%);
-  --sidebar-row-active: rgb(255 255 255 / 7%);
-  --sidebar-row-selected: rgb(255 255 255 / 5%);
+  --sidebar-row-active: rgb(255 255 255 / 14%);
+  --sidebar-row-selected: rgb(255 255 255 / 11%);
   --sidebar-border: rgb(255 255 255 / 8%);
-  --sidebar-stage-fade: #060708;
+  --sidebar-stage-fade: #0d0e11;
 }
 
 /* index.css re-declares sidebar tokens on [data-app-sidebar]; mirror the overrides there. */
 :root:not([data-theme-id]) [data-app-sidebar] {
-  --background: #edf1f7;
+  --background: #e9eef5;
   --foreground: #142137;
   --card: #ffffff;
   --accent: #e1e8f1;
@@ -85,7 +85,7 @@
   --muted-foreground: #586880;
   --border: #dde4ee;
   --input: #cdd6e3;
-  --sidebar: #edf1f7;
+  --sidebar: #e9eef5;
   --sidebar-foreground: #142137;
   --sidebar-muted-foreground: #586880;
   --sidebar-control-surface: #e1e8f1;
@@ -96,21 +96,21 @@
 }
 
 :root:not([data-theme-id]).dark [data-app-sidebar] {
-  --background: #060708;
+  --background: #0d0e11;
   --foreground: #eef2f7;
-  --card: #060708;
+  --card: #0d0e11;
   --accent: rgb(255 255 255 / 6%);
   --muted: rgb(255 255 255 / 3%);
   --muted-foreground: #9aa3b0;
   --border: rgb(255 255 255 / 8%);
   --input: rgb(255 255 255 / 14%);
-  --sidebar: #060708;
+  --sidebar: #0d0e11;
   --sidebar-foreground: #eef2f7;
   --sidebar-muted-foreground: #9aa3b0;
   --sidebar-control-surface: rgb(255 255 255 / 3%);
   --sidebar-row-hover: rgb(255 255 255 / 4.5%);
-  --sidebar-row-active: rgb(255 255 255 / 7%);
-  --sidebar-row-selected: rgb(255 255 255 / 5%);
+  --sidebar-row-active: rgb(255 255 255 / 14%);
+  --sidebar-row-selected: rgb(255 255 255 / 11%);
   --sidebar-border: rgb(255 255 255 / 8%);
-  --sidebar-stage-fade: #060708;
+  --sidebar-stage-fade: #0d0e11;
 }

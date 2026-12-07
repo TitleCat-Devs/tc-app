@@ -3,7 +3,7 @@ import { BotIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 
 import { unfurlCard, type UnfurlCard } from "./blockKit";
-import { parseMrkdwn } from "./mrkdwn";
+import { decodeEntities, parseMrkdwn } from "./mrkdwn";
 import type { SlackAttachment, SlackMessage } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { isLinkUnfurl } from "./slackLogic";
@@ -20,6 +20,20 @@ const NAMED_COLOR: Readonly<Record<string, string>> = {
 const barColor = (color: string | undefined) =>
   NAMED_COLOR[color ?? ""] ?? ATTACHMENT_COLOR.exec(color ?? "")?.[1];
 
+/** Slack escapes `&`, `<` and `>` in attachment text fields, plain ones included. */
+const plain = (text: string | undefined) => (text ? decodeEntities(text) : undefined);
+
+/** A 4px rounded rail, like Slack's, in the attachment's color or a quiet neutral. */
+function Rail({ color }: { readonly color: string | undefined }) {
+  return (
+    <span
+      aria-hidden
+      className="w-1 shrink-0 self-stretch rounded-full bg-border"
+      style={color ? { backgroundColor: `#${color}` } : undefined}
+    />
+  );
+}
+
 function hostOf(url: string | undefined) {
   if (url === undefined) return undefined;
   try {
@@ -32,31 +46,90 @@ function hostOf(url: string | undefined) {
 /** A link preview Slack attached; nothing when Slack sent no title, text or image. */
 function LinkUnfurl({ attachment }: { readonly attachment: SlackAttachment }) {
   const url = attachment.title_link ?? attachment.from_url ?? attachment.original_url;
-  const source = attachment.is_msg_unfurl
-    ? attachment.author_name
-    : (attachment.service_name ?? hostOf(url));
-  const color = barColor(attachment.color);
-  const title = attachment.title;
+  const title = plain(attachment.title);
   const text = attachment.text;
   // Slack's bare unfurls only repeat the message's own link, often as "[no preview available]".
   if (!title && !text && !attachment.image_url) return null;
+  if (attachment.is_msg_unfurl) return <MessageUnfurl attachment={attachment} url={url} />;
+  const source = plain(attachment.service_name) ?? hostOf(url);
   return (
-    <div
-      className="mt-1.5 flex max-w-xl gap-3 border-l-4 border-muted-foreground/30 pl-3"
-      style={color ? { borderLeftColor: `#${color}` } : undefined}
-    >
+    <div className="mt-1.5 flex max-w-xl flex-col overflow-hidden rounded-lg border">
+      <div className="flex min-w-0">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 p-3">
+          {title ? (
+            url ? (
+              <a
+                href={url}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="line-clamp-2 font-bold text-foreground hover:underline"
+              >
+                {title}
+              </a>
+            ) : (
+              <p className="line-clamp-2 font-bold">{title}</p>
+            )
+          ) : null}
+          {text ? <SlackMrkdwn text={text} className="line-clamp-6 text-foreground/80" /> : null}
+          {source ? (
+            <div className="mt-0.5 flex items-center gap-1.5 text-muted-foreground text-xs">
+              {attachment.service_icon ? (
+                <img
+                  src={attachment.service_icon}
+                  alt=""
+                  loading="lazy"
+                  className="size-4 rounded-xs"
+                />
+              ) : null}
+              <span className="truncate">{source}</span>
+            </div>
+          ) : null}
+        </div>
+        {attachment.thumb_url ? (
+          <img
+            src={attachment.thumb_url}
+            alt=""
+            loading="lazy"
+            className="w-32 shrink-0 self-stretch border-l bg-muted object-cover"
+          />
+        ) : null}
+      </div>
+      {attachment.image_url && !attachment.thumb_url ? (
+        <img
+          src={attachment.image_url}
+          alt=""
+          loading="lazy"
+          className="max-h-80 w-full border-t object-cover object-top"
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** A shared Slack message: its author and text beside a rail, like a quote. */
+function MessageUnfurl({
+  attachment,
+  url,
+}: {
+  readonly attachment: SlackAttachment;
+  readonly url: string | undefined;
+}) {
+  const title = plain(attachment.title);
+  return (
+    <div className="mt-1.5 flex max-w-xl gap-3">
+      <Rail color={undefined} />
       <div className="min-w-0 flex-1">
-        {source ? (
-          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            {attachment.service_icon ? (
+        {attachment.author_name ? (
+          <div className="flex items-center gap-1.5 font-semibold text-xs">
+            {attachment.author_icon ? (
               <img
-                src={attachment.service_icon}
+                src={attachment.author_icon}
                 alt=""
                 loading="lazy"
                 className="size-4 rounded-xs"
               />
             ) : null}
-            <span className="truncate font-semibold">{source}</span>
+            <span className="truncate">{plain(attachment.author_name)}</span>
           </div>
         ) : null}
         {title ? (
@@ -73,24 +146,10 @@ function LinkUnfurl({ attachment }: { readonly attachment: SlackAttachment }) {
             <p className="line-clamp-2 font-semibold">{title}</p>
           )
         ) : null}
-        {text ? <SlackMrkdwn text={text} className="line-clamp-4 text-foreground/80" /> : null}
-        {attachment.image_url && !attachment.thumb_url ? (
-          <img
-            src={attachment.image_url}
-            alt=""
-            loading="lazy"
-            className="mt-1.5 max-h-64 max-w-full rounded-md border object-contain"
-          />
+        {attachment.text ? (
+          <SlackMrkdwn text={attachment.text} className="line-clamp-4 text-foreground/80" />
         ) : null}
       </div>
-      {attachment.thumb_url ? (
-        <img
-          src={attachment.thumb_url}
-          alt=""
-          loading="lazy"
-          className="size-16 shrink-0 rounded-md border object-cover"
-        />
-      ) : null}
     </div>
   );
 }
@@ -181,82 +240,94 @@ function UnfurlCardView({
 
 /** A bot's attachment: a colored bar beside its blocks or its classic fields. */
 function LegacyAttachment({ attachment }: { readonly attachment: SlackAttachment }) {
-  const color = barColor(attachment.color);
+  // Slack draws block attachments with a neutral rail whatever their color.
+  const color = attachment.blocks?.length ? undefined : barColor(attachment.color);
   const fields = attachment.fields ?? [];
+  const title = plain(attachment.title);
   return (
-    <div
-      className="mt-1.5 flex max-w-xl flex-col gap-1 border-l-4 border-muted-foreground/30 pl-3 text-sm"
-      style={color ? { borderLeftColor: `#${color}` } : undefined}
-    >
-      {attachment.pretext ? <SlackMrkdwn text={attachment.pretext} /> : null}
-      {attachment.author_name ? (
-        <div className="flex items-center gap-1.5 font-semibold text-xs">
-          {attachment.author_icon ? (
-            <img src={attachment.author_icon} alt="" loading="lazy" className="size-4 rounded-xs" />
-          ) : null}
-          {attachment.author_name}
-        </div>
-      ) : null}
-      {attachment.title ? (
-        attachment.title_link ? (
-          <a
-            href={attachment.title_link}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="font-semibold text-info-foreground hover:underline"
-          >
-            {attachment.title}
-          </a>
-        ) : (
-          <p className="font-semibold">{attachment.title}</p>
-        )
-      ) : null}
-      {attachment.text ? <SlackMrkdwn text={attachment.text} /> : null}
-      {attachment.blocks && attachment.blocks.length > 0 ? (
-        <SlackBlocks blocks={attachment.blocks} />
-      ) : null}
-      {fields.length > 0 ? (
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2">
-          {fields.map((field, index) => (
-            <div
-              // oxlint-disable-next-line react/no-array-index-key -- fields have no identity besides position
-              key={index}
-              className={cn("min-w-0", field.short ? "col-span-1" : "col-span-2")}
+    <div className="mt-1.5 flex max-w-xl gap-3 text-sm">
+      <Rail color={color} />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {attachment.pretext ? <SlackMrkdwn text={attachment.pretext} /> : null}
+        {attachment.author_name ? (
+          <div className="flex items-center gap-1.5 font-semibold text-xs">
+            {attachment.author_icon ? (
+              <img
+                src={attachment.author_icon}
+                alt=""
+                loading="lazy"
+                className="size-4 rounded-xs"
+              />
+            ) : null}
+            {plain(attachment.author_name)}
+          </div>
+        ) : null}
+        {title ? (
+          attachment.title_link ? (
+            <a
+              href={attachment.title_link}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="font-semibold text-info-foreground hover:underline"
             >
-              {field.title ? <dt className="font-semibold">{field.title}</dt> : null}
-              {field.value ? (
-                <dd>
-                  <SlackMrkdwn text={field.value} />
-                </dd>
-              ) : null}
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      {attachment.image_url ? (
-        <img
-          src={attachment.image_url}
-          alt=""
-          loading="lazy"
-          className="max-h-64 max-w-full self-start rounded-md border object-contain"
-        />
-      ) : null}
-      {attachment.footer ? (
-        <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-          {attachment.footer_icon ? (
-            <img src={attachment.footer_icon} alt="" loading="lazy" className="size-4 rounded-xs" />
-          ) : null}
-          <SlackMrkdwn text={attachment.footer} />
-        </div>
-      ) : null}
-      {!attachment.pretext &&
-      !attachment.title &&
-      !attachment.text &&
-      fields.length === 0 &&
-      !attachment.blocks?.length &&
-      attachment.fallback ? (
-        <SlackMrkdwn text={attachment.fallback} />
-      ) : null}
+              {title}
+            </a>
+          ) : (
+            <p className="font-semibold">{title}</p>
+          )
+        ) : null}
+        {attachment.text ? <SlackMrkdwn text={attachment.text} /> : null}
+        {attachment.blocks && attachment.blocks.length > 0 ? (
+          <SlackBlocks blocks={attachment.blocks} />
+        ) : null}
+        {fields.length > 0 ? (
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-2">
+            {fields.map((field, index) => (
+              <div
+                // oxlint-disable-next-line react/no-array-index-key -- fields have no identity besides position
+                key={index}
+                className={cn("min-w-0", field.short ? "col-span-1" : "col-span-2")}
+              >
+                {field.title ? <dt className="font-semibold">{plain(field.title)}</dt> : null}
+                {field.value ? (
+                  <dd>
+                    <SlackMrkdwn text={field.value} />
+                  </dd>
+                ) : null}
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {attachment.image_url ? (
+          <img
+            src={attachment.image_url}
+            alt=""
+            loading="lazy"
+            className="max-h-64 max-w-full self-start rounded-md border object-contain"
+          />
+        ) : null}
+        {attachment.footer ? (
+          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+            {attachment.footer_icon ? (
+              <img
+                src={attachment.footer_icon}
+                alt=""
+                loading="lazy"
+                className="size-4 rounded-xs"
+              />
+            ) : null}
+            <SlackMrkdwn text={attachment.footer} />
+          </div>
+        ) : null}
+        {!attachment.pretext &&
+        !attachment.title &&
+        !attachment.text &&
+        fields.length === 0 &&
+        !attachment.blocks?.length &&
+        attachment.fallback ? (
+          <SlackMrkdwn text={attachment.fallback} />
+        ) : null}
+      </div>
     </div>
   );
 }

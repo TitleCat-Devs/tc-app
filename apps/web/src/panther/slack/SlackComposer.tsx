@@ -15,6 +15,7 @@ import {
   ListIcon,
   ListOrderedIcon,
   LockIcon,
+  MoonIcon,
   PlusIcon,
   RotateCwIcon,
   SendHorizontalIcon,
@@ -55,7 +56,16 @@ import { MAX_UPLOAD_BYTES, scheduleMessage, uploadToSlack } from "./slackApi";
 import { setShowFormatting, useComposerPrefs } from "./slackComposerPrefs";
 import { useSlack } from "./slackContext";
 import { slackComposerExtensions } from "./slackEditorExtensions";
-import { autocompleteAt, formatFileSize, userDisplayName } from "./slackLogic";
+import {
+  activeStatus,
+  autocompleteAt,
+  formatFileSize,
+  isSlackSystemUser,
+  userDisplayName,
+  userLabel,
+} from "./slackLogic";
+import { useConversationMembers } from "./slackMembers";
+import { usePausedUntil, usePresence } from "./slackPresence";
 import {
   docToDraft,
   docToOutgoing,
@@ -68,6 +78,7 @@ import { listKey, sendMessage, type ListTarget } from "./slackStore";
 import { useSlackUserGroups } from "./slackUserGroups";
 import { SlackAvatar } from "./SlackAvatar";
 import { LinkDialog, ScheduleDialog, SnippetDialog } from "./SlackComposerDialogs";
+import { SlackEmoji } from "./SlackEmoji";
 import { SlackEmojiPopover } from "./SlackEmojiPicker";
 import { reportFailure } from "./SlackSidebarMenus";
 import { errorMessage } from "../errorMessage";
@@ -154,6 +165,14 @@ interface Candidate {
   readonly key: string;
   readonly label: string;
   readonly detail: string | null;
+  /** A person's presence is shown, and their status emoji and text. */
+  readonly person?: {
+    readonly id: string;
+    readonly status: string | null;
+    readonly emoji: string | null;
+  };
+  /** "Not in channel", as Slack tags people outside the conversation. */
+  readonly note?: string;
   readonly node: JSONContent;
   readonly icon:
     | { readonly kind: "user"; readonly image: string | undefined }
@@ -163,6 +182,7 @@ interface Candidate {
 }
 
 const MAX_CANDIDATES = 8;
+const MAX_ROWS = MAX_CANDIDATES + 2;
 
 // Atoms count as one placeholder character, so offsets line up with document positions.
 const textBeforeCaret = ({ $from }: Editor["state"]["selection"]) =>
@@ -258,6 +278,16 @@ export function SlackComposer({
 
   const conversation = directory.conversationsById.get(target.channel);
   const isDirect = conversation?.is_im === true || conversation?.is_mpim === true;
+  const members = useConversationMembers(target.channel);
+  const memberIds = members.status === "ready" && members.data ? new Set(members.data.ids) : null;
+  const [now] = useState(() => new Date());
+  const me = directory.identity.user_id;
+  const partner =
+    conversation?.is_im === true && conversation.user !== me ? conversation.user : undefined;
+  const partnerUser = partner === undefined ? undefined : directory.users.get(partner);
+  const canPause =
+    partner !== undefined && !isSlackSystemUser(partner) && partnerUser?.is_bot !== true;
+  const pausedUntil = usePausedUntil(canPause ? partner : undefined);
   const threadBroadcastLabel =
     target.threadTs === null
       ? undefined
@@ -298,7 +328,7 @@ export function SlackComposer({
         "aria-multiline": "true",
         role: "textbox",
         class:
-          "max-h-60 min-h-6 overflow-y-auto whitespace-pre-wrap break-words px-3.5 py-2 text-sm outline-none",
+          "max-h-60 min-h-6 overflow-y-auto whitespace-pre-wrap break-words px-3.5 py-3 text-sm outline-none",
       },
     },
     onUpdate: ({ editor: updated }) => onDocChange(updated.getJSON()),
@@ -350,32 +380,38 @@ export function SlackComposer({
           icon: { kind: "channel", isPrivate: channel.is_private === true },
         }));
     }
-    const matches: Candidate[] = [];
+    const people: Array<Candidate & { readonly rank: number }> = [];
     for (const user of directory.users.values()) {
       if (user.deleted) continue;
       const name = userDisplayName(user) ?? user.name;
       const haystack = `${name} ${user.real_name ?? ""} ${user.name}`.toLowerCase();
       if (!haystack.includes(needle)) continue;
-      matches.push({
+      const outside = memberIds !== null && !memberIds.has(user.id);
+      const app = user.is_bot === true || isSlackSystemUser(user.id);
+      const status = activeStatus(user, now);
+      // Like Slack: people in the conversation first, then everyone else, apps last.
+      const rank =
+        (outside ? 4 : 0) +
+        (app ? 2 : 0) +
+        (user.id === me || !name.toLowerCase().startsWith(needle) ? 1 : 0);
+      people.push({
         key: user.id,
         label: name,
         detail: user.real_name && user.real_name !== name ? user.real_name : null,
+        person: { id: user.id, status: status?.text || null, emoji: status?.emoji ?? null },
+        ...(outside ? { note: "Not in channel" } : {}),
         node: mentionNode({ kind: "user", id: user.id, label: name }),
         icon: { kind: "user", image: user.profile?.image_48 },
-      });
-      if (matches.length === MAX_CANDIDATES) break;
-    }
-    for (const group of groups) {
-      if (matches.length >= MAX_CANDIDATES + 3) break;
-      if (!`${group.handle} ${group.name}`.toLowerCase().includes(needle)) continue;
-      matches.push({
-        key: group.id,
-        label: group.handle,
-        detail: group.name,
-        node: mentionNode({ kind: "usergroup", id: group.id, label: group.handle }),
-        icon: { kind: "group" },
+        rank,
       });
     }
+    people.sort(
+      (a, b) =>
+        a.rank - b.rank || a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+    );
+    const inside = people.filter((person) => person.note === undefined).slice(0, MAX_CANDIDATES);
+    const outside = people.filter((person) => person.note !== undefined);
+    const broadcasts: Candidate[] = [];
     if (!isDirect) {
       for (const [range, detail] of [
         ["here", "Notify every online member in this channel"],
@@ -383,7 +419,7 @@ export function SlackComposer({
         ["everyone", "Notify everyone in the workspace"],
       ] as const) {
         if (!range.startsWith(needle)) continue;
-        matches.push({
+        broadcasts.push({
           key: range,
           label: range,
           detail,
@@ -392,7 +428,17 @@ export function SlackComposer({
         });
       }
     }
-    return matches;
+    const usergroups: Candidate[] = groups
+      .filter((group) => `${group.handle} ${group.name}`.toLowerCase().includes(needle))
+      .slice(0, 3)
+      .map((group) => ({
+        key: group.id,
+        label: group.handle,
+        detail: group.name,
+        node: mentionNode({ kind: "usergroup", id: group.id, label: group.handle }),
+        icon: { kind: "group" },
+      }));
+    return [...inside, ...broadcasts, ...outside, ...usergroups].slice(0, MAX_ROWS);
   };
 
   const suggestion =
@@ -608,294 +654,350 @@ export function SlackComposer({
       .run();
   };
 
+  const pausedName = partner === undefined ? null : userLabel(partner, directory.users);
+
   return (
-    <div
-      className="relative rounded-xl border bg-card shadow-xs focus-within:border-ring"
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
-      }}
-      onDropCapture={(event) => {
-        if (event.dataTransfer.files.length === 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        addFiles(Array.from(event.dataTransfer.files));
-      }}
-    >
-      {open ? (
-        <div
-          role="listbox"
-          aria-label="Suggestions"
-          className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg"
-        >
-          {candidates.map((candidate, index) => (
-            <div
-              key={candidate.key}
-              role="option"
-              aria-selected={index === highlight}
-              tabIndex={-1}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                pick(candidate);
-              }}
-              onMouseEnter={() => setHighlight(index)}
-              className={cn(
-                "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                index === highlight && "bg-accent",
-              )}
-            >
-              <CandidateIcon candidate={candidate} />
-              <span className="truncate font-medium">{candidate.label}</span>
-              {candidate.detail ? (
-                <span className="truncate text-muted-foreground text-xs">{candidate.detail}</span>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {showFormatting && editor !== null ? (
-        <div
-          role="toolbar"
-          aria-label="Formatting"
-          className="flex flex-wrap items-center gap-0.5 px-2 pt-1.5"
-        >
-          <FormatToggle
-            label="Bold"
-            shortcut={`${MOD}B`}
-            icon={BoldIcon}
-            pressed={state.bold}
-            onPress={() => editor.chain().focus().toggleBold().run()}
-          />
-          <FormatToggle
-            label="Italic"
-            shortcut={`${MOD}I`}
-            icon={ItalicIcon}
-            pressed={state.italic}
-            onPress={() => editor.chain().focus().toggleItalic().run()}
-          />
-          <FormatToggle
-            label="Underline"
-            shortcut={`${MOD}U`}
-            icon={UnderlineIcon}
-            pressed={state.underline}
-            onPress={() => editor.chain().focus().toggleUnderline().run()}
-          />
-          <FormatToggle
-            label="Strikethrough"
-            shortcut={`${MOD}${SHIFT}X`}
-            icon={StrikethroughIcon}
-            pressed={state.strike}
-            onPress={() => editor.chain().focus().toggleStrike().run()}
-          />
-          <ToolbarDivider />
-          <FormatToggle
-            label="Link"
-            shortcut={`${MOD}${SHIFT}U`}
-            icon={LinkIcon}
-            pressed={state.link}
-            onPress={() => setDialog("link")}
-          />
-          <FormatToggle
-            label="Numbered list"
-            shortcut={`${MOD}${SHIFT}7`}
-            icon={ListOrderedIcon}
-            pressed={state.orderedList}
-            onPress={() => editor.chain().focus().toggleOrderedList().run()}
-          />
-          <FormatToggle
-            label="Bulleted list"
-            shortcut={`${MOD}${SHIFT}8`}
-            icon={ListIcon}
-            pressed={state.bulletList}
-            onPress={() => editor.chain().focus().toggleBulletList().run()}
-          />
-          <ToolbarDivider />
-          <FormatToggle
-            label="Blockquote"
-            shortcut={`${MOD}${SHIFT}9`}
-            icon={TextQuoteIcon}
-            pressed={state.blockquote}
-            onPress={() => editor.chain().focus().toggleBlockquote().run()}
-          />
-          <FormatToggle
-            label="Code"
-            shortcut={`${MOD}${SHIFT}C`}
-            icon={CodeIcon}
-            pressed={state.code}
-            onPress={() => editor.chain().focus().toggleCode().run()}
-          />
-          <FormatToggle
-            label="Code block"
-            shortcut={`${MOD}${ALT}${SHIFT}C`}
-            icon={CodeXmlIcon}
-            pressed={state.codeBlock}
-            onPress={() => editor.chain().focus().toggleCodeBlock().run()}
-          />
-        </div>
-      ) : null}
-      {uploads.length > 0 ? (
-        <div className="flex flex-wrap gap-2 px-3 pt-2">
-          {uploads.map((upload) => (
-            <UploadChip
-              key={upload.id}
-              upload={upload}
-              onRemove={() => removeUpload(upload)}
-              onRetry={() => retryUpload(upload)}
-            />
-          ))}
-        </div>
-      ) : null}
-      <div className="relative">
-        {state.empty ? (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-x-3.5 top-2 truncate text-muted-foreground text-sm"
-          >
-            {placeholder}
+    <div>
+      {pausedUntil && pausedName !== null ? (
+        <p className="mx-3 flex items-center gap-1.5 rounded-t-lg border border-b-0 bg-muted px-3 py-1 text-muted-foreground text-xs">
+          <MoonIcon className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">
+            <span className="font-semibold text-foreground">{pausedName}</span> has paused their
+            notifications
           </span>
-        ) : null}
-        <EditorContent
-          editor={editor}
-          onKeyDownCapture={onEditorKeyDownCapture}
-          onPasteCapture={(event) => {
-            if (event.clipboardData.files.length === 0) return;
-            event.preventDefault();
-            event.stopPropagation();
-            addFiles(Array.from(event.clipboardData.files));
-          }}
-        />
-      </div>
-      {threadBroadcastLabel !== undefined && uploads.length === 0 ? (
-        <div className="px-3.5 pb-1">
-          <Label>
-            <Checkbox checked={broadcast} onCheckedChange={(checked) => setBroadcast(checked)} />
-            {threadBroadcastLabel}
-          </Label>
-        </div>
+        </p>
       ) : null}
-      <div className="flex items-center gap-0.5 px-2 pb-2">
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          hidden
-          onChange={(event) => {
-            addFiles(Array.from(event.currentTarget.files ?? []));
-            event.currentTarget.value = "";
-          }}
-        />
-        <Menu open={plusOpen} onOpenChange={setPlusOpen}>
-          <MenuTrigger
-            render={
-              <Button
-                size="icon-xs-pill"
-                variant="ghost-muted"
-                aria-label={plusOpen ? "Close attach menu" : "Attach"}
-              />
-            }
+      <div
+        className="relative rounded-xl border bg-card shadow-xs focus-within:border-ring"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
+        onDropCapture={(event) => {
+          if (event.dataTransfer.files.length === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          addFiles(Array.from(event.dataTransfer.files));
+        }}
+      >
+        {open ? (
+          <div
+            role="listbox"
+            aria-label="Suggestions"
+            className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg"
           >
-            {plusOpen ? <XIcon /> : <PlusIcon />}
-          </MenuTrigger>
-          <MenuPopup side="top" align="start">
-            <MenuItem onClick={() => setDialog("snippet")}>
-              <FileTextIcon />
-              Text snippet
-              <MenuShortcut>{`${MOD}${SHIFT}Enter`}</MenuShortcut>
-            </MenuItem>
-            <MenuItem onClick={() => fileInputRef.current?.click()}>
-              <UploadIcon />
-              Upload from your computer
-              <MenuShortcut>{`${MOD}O`}</MenuShortcut>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-        <BarTooltip label={showFormatting ? "Hide formatting" : "Show formatting"}>
-          <Toggle
-            size="xs"
-            variant="ghost"
+            {candidates.map((candidate, index) => (
+              <div
+                key={candidate.key}
+                role="option"
+                aria-selected={index === highlight}
+                tabIndex={-1}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  pick(candidate);
+                }}
+                onMouseEnter={() => setHighlight(index)}
+                className={cn(
+                  "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
+                  index === highlight && "bg-accent",
+                )}
+              >
+                <CandidateRow candidate={candidate} />
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {showFormatting && editor !== null ? (
+          <div
+            role="toolbar"
             aria-label="Formatting"
-            pressed={showFormatting}
-            onPressedChange={setShowFormatting}
+            className="flex flex-wrap items-center gap-1 px-2 pt-2"
           >
-            <TypeIcon />
-          </Toggle>
-        </BarTooltip>
-        <SlackEmojiPopover
-          onPick={insertEmoji}
-          trigger={<Button size="icon-xs" variant="ghost-muted" aria-label="Emoji" />}
-        >
-          <SmileIcon />
-        </SlackEmojiPopover>
-        <BarTooltip label="Mention someone">
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label="Mention someone"
-            onClick={insertMentionTrigger}
-          >
-            <AtSignIcon />
-          </Button>
-        </BarTooltip>
-        <span className="flex-1" />
-        <div className="flex items-center">
-          <Button size="icon-xs" aria-label="Send now" disabled={!canSend} onClick={send}>
-            <SendHorizontalIcon />
-          </Button>
-          <Menu onOpenChange={(menuOpen) => setScheduleNow(menuOpen ? new Date() : null)}>
+            <FormatToggle
+              label="Bold"
+              shortcut={`${MOD}B`}
+              icon={BoldIcon}
+              pressed={state.bold}
+              onPress={() => editor.chain().focus().toggleBold().run()}
+            />
+            <FormatToggle
+              label="Italic"
+              shortcut={`${MOD}I`}
+              icon={ItalicIcon}
+              pressed={state.italic}
+              onPress={() => editor.chain().focus().toggleItalic().run()}
+            />
+            <FormatToggle
+              label="Underline"
+              shortcut={`${MOD}U`}
+              icon={UnderlineIcon}
+              pressed={state.underline}
+              onPress={() => editor.chain().focus().toggleUnderline().run()}
+            />
+            <FormatToggle
+              label="Strikethrough"
+              shortcut={`${MOD}${SHIFT}X`}
+              icon={StrikethroughIcon}
+              pressed={state.strike}
+              onPress={() => editor.chain().focus().toggleStrike().run()}
+            />
+            <ToolbarDivider />
+            <FormatToggle
+              label="Link"
+              shortcut={`${MOD}${SHIFT}U`}
+              icon={LinkIcon}
+              pressed={state.link}
+              onPress={() => setDialog("link")}
+            />
+            <FormatToggle
+              label="Numbered list"
+              shortcut={`${MOD}${SHIFT}7`}
+              icon={ListOrderedIcon}
+              pressed={state.orderedList}
+              onPress={() => editor.chain().focus().toggleOrderedList().run()}
+            />
+            <FormatToggle
+              label="Bulleted list"
+              shortcut={`${MOD}${SHIFT}8`}
+              icon={ListIcon}
+              pressed={state.bulletList}
+              onPress={() => editor.chain().focus().toggleBulletList().run()}
+            />
+            <ToolbarDivider />
+            <FormatToggle
+              label="Blockquote"
+              shortcut={`${MOD}${SHIFT}9`}
+              icon={TextQuoteIcon}
+              pressed={state.blockquote}
+              onPress={() => editor.chain().focus().toggleBlockquote().run()}
+            />
+            <FormatToggle
+              label="Code"
+              shortcut={`${MOD}${SHIFT}C`}
+              icon={CodeIcon}
+              pressed={state.code}
+              onPress={() => editor.chain().focus().toggleCode().run()}
+            />
+            <FormatToggle
+              label="Code block"
+              shortcut={`${MOD}${ALT}${SHIFT}C`}
+              icon={CodeXmlIcon}
+              pressed={state.codeBlock}
+              onPress={() => editor.chain().focus().toggleCodeBlock().run()}
+            />
+          </div>
+        ) : null}
+        {uploads.length > 0 ? (
+          <div className="flex flex-wrap gap-2 px-3 pt-2">
+            {uploads.map((upload) => (
+              <UploadChip
+                key={upload.id}
+                upload={upload}
+                onRemove={() => removeUpload(upload)}
+                onRetry={() => retryUpload(upload)}
+              />
+            ))}
+          </div>
+        ) : null}
+        <div className="relative">
+          {state.empty ? (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-x-3.5 top-3 truncate text-muted-foreground text-sm"
+            >
+              {placeholder}
+            </span>
+          ) : null}
+          <EditorContent
+            editor={editor}
+            onKeyDownCapture={onEditorKeyDownCapture}
+            onPasteCapture={(event) => {
+              if (event.clipboardData.files.length === 0) return;
+              event.preventDefault();
+              event.stopPropagation();
+              addFiles(Array.from(event.clipboardData.files));
+            }}
+          />
+        </div>
+        {threadBroadcastLabel !== undefined && uploads.length === 0 ? (
+          <div className="px-3.5 pb-1">
+            <Label>
+              <Checkbox checked={broadcast} onCheckedChange={(checked) => setBroadcast(checked)} />
+              {threadBroadcastLabel}
+            </Label>
+          </div>
+        ) : null}
+        <div className="flex items-center gap-1 px-2 pb-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(event) => {
+              addFiles(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = "";
+            }}
+          />
+          <Menu open={plusOpen} onOpenChange={setPlusOpen}>
             <MenuTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-sm-pill"
                   variant="ghost-muted"
-                  aria-label="Schedule for later"
-                  disabled={!state.hasContent || uploads.length > 0}
+                  aria-label={plusOpen ? "Close attach menu" : "Attach"}
                 />
               }
             >
-              <ChevronDownIcon />
+              {plusOpen ? <XIcon /> : <PlusIcon />}
             </MenuTrigger>
-            <MenuPopup align="end" side="top">
-              <MenuGroup>
-                <MenuGroupLabel>Schedule for later</MenuGroupLabel>
-                {scheduleNow === null
-                  ? null
-                  : schedulePresets(scheduleNow).map((preset) => (
-                      <MenuItem key={preset.label} onClick={() => void schedule(preset.date)}>
-                        {preset.label}
-                        <MenuItemDetail>{scheduleLabel(preset.date)}</MenuItemDetail>
-                      </MenuItem>
-                    ))}
-              </MenuGroup>
-              <MenuSeparator />
-              <MenuItem onClick={() => setDialog("schedule")}>Custom time…</MenuItem>
+            <MenuPopup side="top" align="start">
+              <MenuItem onClick={() => setDialog("snippet")}>
+                <FileTextIcon />
+                Text snippet
+                <MenuShortcut>{`${MOD}${SHIFT}Enter`}</MenuShortcut>
+              </MenuItem>
+              <MenuItem onClick={() => fileInputRef.current?.click()}>
+                <UploadIcon />
+                Upload from your computer
+                <MenuShortcut>{`${MOD}O`}</MenuShortcut>
+              </MenuItem>
             </MenuPopup>
           </Menu>
+          <BarTooltip label={showFormatting ? "Hide formatting" : "Show formatting"}>
+            <Toggle
+              size="sm"
+              variant="ghost"
+              aria-label="Formatting"
+              pressed={showFormatting}
+              onPressedChange={setShowFormatting}
+            >
+              <TypeIcon />
+            </Toggle>
+          </BarTooltip>
+          <SlackEmojiPopover
+            onPick={insertEmoji}
+            trigger={<Button size="icon-sm" variant="ghost-muted" aria-label="Emoji" />}
+          >
+            <SmileIcon />
+          </SlackEmojiPopover>
+          <BarTooltip label="Mention someone">
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label="Mention someone"
+              onClick={insertMentionTrigger}
+            >
+              <AtSignIcon />
+            </Button>
+          </BarTooltip>
+          <span className="flex-1" />
+          <div className="flex items-center">
+            <Button
+              size="icon-sm"
+              variant={canSend ? "default" : "ghost-muted"}
+              aria-label="Send now"
+              disabled={!canSend}
+              onClick={send}
+            >
+              <SendHorizontalIcon />
+            </Button>
+            <Menu onOpenChange={(menuOpen) => setScheduleNow(menuOpen ? new Date() : null)}>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    aria-label="Schedule for later"
+                    disabled={!state.hasContent || uploads.length > 0}
+                  />
+                }
+              >
+                <ChevronDownIcon />
+              </MenuTrigger>
+              <MenuPopup align="end" side="top">
+                <MenuGroup>
+                  <MenuGroupLabel>Schedule for later</MenuGroupLabel>
+                  {scheduleNow === null
+                    ? null
+                    : schedulePresets(scheduleNow).map((preset) => (
+                        <MenuItem key={preset.label} onClick={() => void schedule(preset.date)}>
+                          {preset.label}
+                          <MenuItemDetail>{scheduleLabel(preset.date)}</MenuItemDetail>
+                        </MenuItem>
+                      ))}
+                </MenuGroup>
+                <MenuSeparator />
+                <MenuItem onClick={() => setDialog("schedule")}>Custom time…</MenuItem>
+              </MenuPopup>
+            </Menu>
+          </div>
         </div>
+        {dialog === "schedule" ? (
+          <ScheduleDialog
+            onSubmit={(date) => void schedule(date)}
+            onClose={() => setDialog(null)}
+          />
+        ) : null}
+        {dialog === "snippet" ? (
+          <SnippetDialog
+            onSubmit={(title, text) => {
+              const name = `${title.trim() || "Untitled"}.txt`;
+              addFiles(
+                [new File([text], name, { type: "text/plain" })],
+                title.trim() || "Untitled",
+              );
+            }}
+            onClose={() => {
+              setDialog(null);
+              editor?.commands.focus();
+            }}
+          />
+        ) : null}
+        {dialog === "link" && editor !== null ? (
+          <LinkDialog
+            editor={editor}
+            onClose={() => {
+              setDialog(null);
+              editor.commands.focus();
+            }}
+          />
+        ) : null}
       </div>
-      {dialog === "schedule" ? (
-        <ScheduleDialog onSubmit={(date) => void schedule(date)} onClose={() => setDialog(null)} />
-      ) : null}
-      {dialog === "snippet" ? (
-        <SnippetDialog
-          onSubmit={(title, text) => {
-            const name = `${title.trim() || "Untitled"}.txt`;
-            addFiles([new File([text], name, { type: "text/plain" })], title.trim() || "Untitled");
-          }}
-          onClose={() => {
-            setDialog(null);
-            editor?.commands.focus();
-          }}
-        />
-      ) : null}
-      {dialog === "link" && editor !== null ? (
-        <LinkDialog
-          editor={editor}
-          onClose={() => {
-            setDialog(null);
-            editor.commands.focus();
-          }}
-        />
-      ) : null}
     </div>
+  );
+}
+
+function CandidateRow({ candidate }: { readonly candidate: Candidate }) {
+  const person = candidate.person;
+  const presence = usePresence(person?.id);
+  return (
+    <>
+      <CandidateIcon candidate={candidate} />
+      <span className="shrink-0 truncate font-medium">{candidate.label}</span>
+      {presence !== undefined ? (
+        <span
+          role="img"
+          aria-label={presence === "active" ? "Active" : "Away"}
+          className={cn(
+            "size-2 shrink-0 rounded-full border",
+            presence === "active" ? "border-success bg-success" : "border-muted-foreground",
+          )}
+        />
+      ) : null}
+      {candidate.detail ? (
+        <span className="min-w-0 truncate text-muted-foreground text-xs">{candidate.detail}</span>
+      ) : null}
+      {person?.emoji || person?.status ? (
+        <span className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
+          {person.emoji ? <SlackEmoji name={person.emoji} /> : null}
+          {person.status ? <span className="truncate">{person.status}</span> : null}
+        </span>
+      ) : null}
+      {candidate.note ? (
+        <span className="ms-auto shrink-0 ps-3 text-muted-foreground text-xs">
+          {candidate.note}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -952,7 +1054,7 @@ function FormatToggle({
       <TooltipTrigger
         render={
           <Toggle
-            size="xs"
+            size="sm"
             variant="ghost"
             aria-label={label}
             pressed={pressed}

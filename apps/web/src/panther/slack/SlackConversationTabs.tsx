@@ -1,19 +1,30 @@
-import { ExternalLinkIcon, FileIcon, ImageIcon, LinkIcon, SearchIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ExternalLinkIcon,
+  FileIcon,
+  ImageIcon,
+  LinkIcon,
+  ListChecksIcon,
+  NotebookTextIcon,
+  SearchIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 
-import { useTitlecatQuery } from "../useTitlecatQuery";
-import { parseMrkdwn, type MrkdwnNode } from "./mrkdwn";
+import { useSharedTitlecatQuery, useTitlecatQuery } from "../useTitlecatQuery";
+import { decodeEntities, parseMrkdwn, type MrkdwnNode } from "./mrkdwn";
 import {
   fetchBot,
   fetchConversationFiles,
   searchMessages,
+  type SlackAttachment,
   type SlackConversation,
   type SlackFile,
   type SlackMessage,
@@ -22,18 +33,31 @@ import {
 import { useSlack } from "./slackContext";
 import { SlackDocumentViewer } from "./SlackDocumentViewer";
 import { useFileDialogs } from "./SlackFileMenu";
-import { FileThumbnail, MediaTile } from "./SlackFiles";
-import { isImageFile, tsToDate, userLabel } from "./slackLogic";
+import { FileThumbnail, MediaTile, PdfTile } from "./SlackFiles";
+import { isImageFile, isLinkUnfurl, tsToDate, userLabel } from "./slackLogic";
 import { ConversationDetails } from "./SlackPanels";
 import { SlackAvatar } from "./SlackAvatar";
 import { slackFileName } from "./fileProxy";
+import { SlackEmoji } from "./SlackEmoji";
+import { fetchBookmarks, fetchChannelTabs, fetchFileTitle } from "./slackFilesApi";
 
 type Filter = "all" | "files" | "media" | "links";
+type Sort = "newest" | "oldest" | "name";
 
-interface LinkItem {
+const SORTS: ReadonlyArray<{ readonly value: Sort; readonly label: string }> = [
+  { value: "newest", label: "Newest" },
+  { value: "oldest", label: "Oldest" },
+  { value: "name", label: "A to Z" },
+];
+
+interface LinkPreview {
+  readonly title: string | undefined;
+  readonly icon: string | undefined;
+}
+
+interface LinkItem extends LinkPreview {
   readonly url: string;
   readonly ts: string;
-  readonly user: string | undefined;
 }
 
 function collectLinks(nodes: ReadonlyArray<MrkdwnNode>, into: string[]) {
@@ -50,10 +74,29 @@ function collectLinks(nodes: ReadonlyArray<MrkdwnNode>, into: string[]) {
   }
 }
 
-/** Web links in messages, newest first and each URL once. */
+const sameUrl = (url: string) => url.replace(/\/+$/, "");
+
+/** Web links in messages, newest first and each URL once, titled from Slack's link previews. */
 function linksIn(
-  messages: ReadonlyArray<{ readonly ts: string; readonly text?: string; readonly user?: string }>,
+  messages: ReadonlyArray<{
+    readonly ts: string;
+    readonly text?: string;
+    readonly attachments?: ReadonlyArray<SlackAttachment>;
+  }>,
+  /** Links back into this Slack workspace are messages, not shared pages; Slack leaves them out. */
+  workspaceHost: string | undefined,
 ): LinkItem[] {
+  const previews = new Map<string, LinkPreview>();
+  for (const message of messages) {
+    for (const attachment of message.attachments ?? []) {
+      const url = attachment.original_url ?? attachment.from_url ?? attachment.title_link;
+      if (url === undefined || !isLinkUnfurl(attachment)) continue;
+      previews.set(sameUrl(url), {
+        title: attachment.title ? decodeEntities(attachment.title) : attachment.service_name,
+        icon: attachment.service_icon,
+      });
+    }
+  }
   const seen = new Set<string>();
   const links: LinkItem[] = [];
   for (const message of [...messages].toSorted((a, b) => Number(b.ts) - Number(a.ts))) {
@@ -61,8 +104,10 @@ function linksIn(
     collectLinks(parseMrkdwn(message.text ?? ""), urls);
     for (const url of urls) {
       if (!/^https?:/i.test(url) || seen.has(url)) continue;
+      if (workspaceHost && URL.parse(url)?.hostname === workspaceHost) continue;
       seen.add(url);
-      links.push({ url, ts: message.ts, user: message.user });
+      const preview = previews.get(sameUrl(url));
+      links.push({ url, ts: message.ts, title: preview?.title, icon: preview?.icon });
     }
   }
   return links;
@@ -94,10 +139,29 @@ const shortDate = (date: Date) =>
 
 function RowIcon({ children }: { readonly children: ReactNode }) {
   return (
-    <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4.5">
+    <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted text-muted-foreground [&_svg]:size-4.5">
       {children}
     </span>
   );
+}
+
+function LinkIconImage({ src }: { readonly src: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? (
+    <LinkIcon />
+  ) : (
+    <img src={src} alt="" className="size-5 object-contain" onError={() => setFailed(true)} />
+  );
+}
+
+function sortBy<A>(
+  items: ReadonlyArray<A>,
+  sort: Sort,
+  at: (item: A) => number,
+  name: (item: A) => string,
+) {
+  if (sort === "name") return items.toSorted((a, b) => name(a).localeCompare(name(b)));
+  return items.toSorted((a, b) => (sort === "newest" ? at(b) - at(a) : at(a) - at(b)));
 }
 
 /** Files and links shared in a conversation, like Slack's "Files & links" tab. */
@@ -111,6 +175,7 @@ export function FilesTab({
 }) {
   const { directory } = useSlack();
   const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("newest");
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<SlackFile | null>(null);
   const dialogs = useFileDialogs();
@@ -138,26 +203,49 @@ export function FilesTab({
   const allFiles: ReadonlyArray<SlackFile> = (
     files.status === "ready" ? files.data : loadedFiles
   ).filter((file) => file.mode !== "tombstone");
-  const allLinks = linksIn([
-    ...(linkSearch.status === "ready" ? linkSearch.data : []),
-    ...messages,
-  ]);
+  const allLinks = linksIn(
+    [...(linkSearch.status === "ready" ? linkSearch.data : []), ...messages],
+    URL.parse(directory.identity.url)?.hostname,
+  );
   const needle = query.trim().toLowerCase();
   const matches = (text: string | undefined) =>
     needle === "" || (text ?? "").toLowerCase().includes(needle);
-  const shownFiles = allFiles.filter((file) => matches(file.title) || matches(file.name));
-  const shownLinks = allLinks.filter((link) => matches(link.url));
+  const fileName = (file: SlackFile) => slackFileName(file, "File");
+  const linkName = (link: LinkItem) => link.title ?? splitUrl(link.url).host;
+  // files.list doesn't return files newest first, so the gallery and rows sort here.
+  const shownFiles = sortBy(
+    allFiles.filter((file) => matches(file.title) || matches(file.name)),
+    sort,
+    (file) => file.created ?? 0,
+    fileName,
+  );
+  const shownLinks = allLinks.filter((link) => matches(link.url) || matches(link.title));
   const media = shownFiles.filter(isMedia);
   const documents = shownFiles.filter((file) => !isMedia(file));
   const gallery = media.filter(isImageFile);
-  const rows = [
-    ...(filter === "all" || filter === "files"
-      ? documents.map((file) => ({ kind: "file" as const, file, at: file.created ?? 0 }))
-      : []),
-    ...(filter === "all" || filter === "links"
-      ? shownLinks.map((link) => ({ kind: "link" as const, link, at: Number(link.ts) }))
-      : []),
-  ].toSorted((a, b) => b.at - a.at);
+  const rows = sortBy(
+    [
+      ...(filter === "all" || filter === "files"
+        ? documents.map((file) => ({
+            kind: "file" as const,
+            file,
+            at: file.created ?? 0,
+            name: fileName(file),
+          }))
+        : []),
+      ...(filter === "all" || filter === "links"
+        ? shownLinks.map((link) => ({
+            kind: "link" as const,
+            link,
+            at: Number(link.ts),
+            name: linkName(link),
+          }))
+        : []),
+    ],
+    sort,
+    (row) => row.at,
+    (row) => row.name,
+  );
   const showMedia = (filter === "all" || filter === "media") && media.length > 0;
   const loading = files.status === "loading" || linkSearch.status === "loading";
   const partial = files.status === "error" || linkSearch.status === "error";
@@ -191,6 +279,24 @@ export function FilesTab({
             <Toggle value="links">Links</Toggle>
           </ToggleGroup>
           {loading ? <Spinner size="sm" tone="muted" /> : null}
+          <span className="flex-1" />
+          <Menu>
+            <MenuTrigger
+              render={<Button size="xs" variant="outline" aria-label="Sort files and links" />}
+            >
+              {SORTS.find((option) => option.value === sort)?.label}
+              <ChevronDownIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuRadioGroup value={sort} onValueChange={(next: Sort) => setSort(next)}>
+                {SORTS.map((option) => (
+                  <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+                    {option.label}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
         </div>
         {partial ? (
           <p className="text-muted-foreground text-xs">
@@ -199,7 +305,14 @@ export function FilesTab({
         ) : null}
         {showMedia ? (
           <section className="flex flex-col gap-2">
-            <h3 className="font-semibold text-muted-foreground text-sm">Photos and videos</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-muted-foreground text-sm">Photos and videos</h3>
+              {filter === "all" && media.length > 6 ? (
+                <Button size="xs" variant="link" onClick={() => setFilter("media")}>
+                  See all
+                </Button>
+              ) : null}
+            </div>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
               {(filter === "media" ? media : media.slice(0, 6)).map((file) =>
                 isImageFile(file) ? (
@@ -228,13 +341,15 @@ export function FilesTab({
                     onClick={() => setOpened(file)}
                     className="flex cursor-pointer items-center gap-3 px-4 py-3 text-start outline-none hover:bg-muted/60 focus-visible:bg-muted/60"
                   >
-                    <RowIcon>
-                      {file.mimetype?.startsWith("image/") ? <ImageIcon /> : <FileIcon />}
-                    </RowIcon>
+                    {file.filetype === "pdf" ? (
+                      <PdfTile className="size-10" />
+                    ) : (
+                      <RowIcon>
+                        {file.mimetype?.startsWith("image/") ? <ImageIcon /> : <FileIcon />}
+                      </RowIcon>
+                    )}
                     <span className="min-w-0">
-                      <span className="block truncate font-semibold text-sm">
-                        {slackFileName(file, "File")}
-                      </span>
+                      <span className="block truncate font-semibold text-sm">{row.name}</span>
                       <span className="block truncate text-muted-foreground text-xs">
                         {[
                           file.user ? `Shared by ${userLabel(file.user, directory.users)}` : null,
@@ -247,22 +362,21 @@ export function FilesTab({
                   </button>
                 );
               }
-              const { host, path } = splitUrl(row.link.url);
+              const { link } = row;
+              const { host, path } = splitUrl(link.url);
               return (
                 <a
-                  key={row.link.url}
-                  href={row.link.url}
+                  key={link.url}
+                  href={link.url}
                   target="_blank"
                   rel="noreferrer noopener"
                   className="flex items-center gap-3 px-4 py-3 hover:bg-muted/60"
                 >
-                  <RowIcon>
-                    <LinkIcon />
-                  </RowIcon>
+                  <RowIcon>{link.icon ? <LinkIconImage src={link.icon} /> : <LinkIcon />}</RowIcon>
                   <span className="min-w-0">
-                    <span className="block truncate font-semibold text-sm">{host}</span>
+                    <span className="block truncate font-semibold text-sm">{row.name}</span>
                     <span className="block truncate text-muted-foreground text-xs">
-                      {path || shortDate(tsToDate(row.link.ts))}
+                      {link.title ? host : path || shortDate(tsToDate(link.ts))}
                     </span>
                   </span>
                 </a>
@@ -381,4 +495,92 @@ export function hasAboutTab(
 ): boolean {
   if (conversation.is_im) return users.get(conversation.user ?? "")?.is_bot === true;
   return !conversation.is_mpim;
+}
+
+interface LinkTab {
+  readonly id: string;
+  readonly label: string;
+  readonly href: string;
+  readonly kind: "canvas" | "list" | "bookmark";
+  readonly emoji?: string | undefined;
+  readonly iconUrl?: string | undefined;
+}
+
+async function fetchLinkTabs(channel: string, signal: AbortSignal): Promise<LinkTab[]> {
+  const [tabs, bookmarks] = await Promise.all([
+    fetchChannelTabs(channel, signal).catch(() => []),
+    fetchBookmarks(channel, signal).catch(() => []),
+  ]);
+  const fileTabs = await Promise.all(
+    tabs.flatMap((tab) => {
+      const fileId = tab.data?.file_id;
+      if (fileId === undefined || (tab.type !== "canvas" && tab.type !== "list")) return [];
+      return [
+        fetchFileTitle(fileId, signal)
+          .then((file): LinkTab | null =>
+            file.permalink === undefined
+              ? null
+              : {
+                  id: tab.id,
+                  label: tab.label || slackFileName(file, "Untitled"),
+                  href: file.permalink,
+                  kind: tab.type === "list" ? "list" : "canvas",
+                },
+          )
+          .catch(() => null),
+      ];
+    }),
+  );
+  return [
+    ...fileTabs.filter((tab): tab is LinkTab => tab !== null),
+    ...bookmarks.map((bookmark): LinkTab => ({
+      id: bookmark.id,
+      label: decodeEntities(bookmark.title),
+      href: bookmark.link,
+      kind: "bookmark",
+      emoji: bookmark.emoji?.replaceAll(":", "") || undefined,
+      iconUrl: bookmark.icon_url,
+    })),
+  ];
+}
+
+/**
+ * The canvases, lists and bookmarks a channel pins as tabs in Slack. They open in Slack or the
+ * browser, since Panther can't show canvases.
+ */
+export function ConversationLinkTabs({
+  conversation,
+}: {
+  readonly conversation: SlackConversation;
+}) {
+  const tabs = useSharedTitlecatQuery(`slack-link-tabs:${conversation.id}`, (signal) =>
+    fetchLinkTabs(conversation.id, signal),
+  );
+  if (tabs.status !== "ready" || tabs.data.length === 0) return null;
+  return (
+    <nav aria-label="Channel tabs" className="flex min-w-0 shrink gap-1 overflow-x-auto">
+      {tabs.data.map((tab) => (
+        <a
+          key={tab.id}
+          href={tab.href}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="flex h-9 max-w-56 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 font-medium text-muted-foreground text-sm outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&_svg]:size-4 [&_svg]:shrink-0"
+        >
+          {tab.emoji ? (
+            <SlackEmoji name={tab.emoji} />
+          ) : tab.iconUrl ? (
+            <img src={tab.iconUrl} alt="" className="size-4 shrink-0 rounded-xs" />
+          ) : tab.kind === "list" ? (
+            <ListChecksIcon />
+          ) : tab.kind === "canvas" ? (
+            <NotebookTextIcon />
+          ) : (
+            <LinkIcon />
+          )}
+          <span className="truncate">{tab.label}</span>
+        </a>
+      ))}
+    </nav>
+  );
 }

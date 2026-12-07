@@ -27,6 +27,7 @@ import {
   uploadFile,
   writeScope,
   type SearchMatch,
+  type SearchSort,
   type SlackBot,
   type SlackConversation,
   type SlackIdentity,
@@ -34,6 +35,7 @@ import {
   type SlackProfile,
   type SlackUser,
 } from "./slackApi";
+import { recordEmojiUse } from "./slackComposerPrefs";
 import type { RichTextBlock } from "./slackRichTextCompose";
 import {
   getReadMark,
@@ -92,9 +94,12 @@ export interface ListState {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly error: string | null;
   readonly messages: ReadonlyArray<SlackMessage>;
-  readonly cursor: string | null;
   readonly hasMore: boolean;
   readonly loadingOlder: boolean;
+  /** A jump to a date loaded older history that stops short of the newest messages. */
+  readonly hasNewer: boolean;
+  /** The last jump; the stream reopens at `ts` (null: the newest) when `id` changes. */
+  readonly jump: { readonly id: number; readonly ts: string | null } | null;
   readonly pending: ReadonlyArray<PendingMessage>;
   /** A jump target that wasn't within the history this view pages through. */
   readonly missingFocusTs: string | null;
@@ -104,13 +109,22 @@ export interface SearchState {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly error: string | null;
   readonly query: string;
+  readonly sort: SearchSort;
   readonly matches: ReadonlyArray<SearchMatch>;
+  /** Every match Slack found, beyond the pages loaded. */
+  readonly total: number;
+  readonly page: number;
+  readonly pages: number;
+  readonly loadingMore: boolean;
+  readonly moreError: string | null;
 }
 
 interface SlackState {
   readonly directory: DirectoryState;
   readonly lists: Readonly<Record<string, ListState>>;
   readonly searches: Readonly<Record<string, SearchState>>;
+  /** Each conversation's newest message from the unread checks, for Activity's DMs and @channel. */
+  readonly latestMessages: Readonly<Record<string, SlackMessage>>;
   /** Scopes Slack refused at call time, beyond what TitleCat reports missing. */
   readonly refusedScopes: ReadonlyArray<string>;
 }
@@ -119,19 +133,32 @@ export const EMPTY_LIST: ListState = {
   status: "idle",
   error: null,
   messages: [],
-  cursor: null,
   hasMore: false,
   loadingOlder: false,
+  hasNewer: false,
+  jump: null,
   pending: [],
   missingFocusTs: null,
 };
 
-export const EMPTY_SEARCH: SearchState = { status: "idle", error: null, query: "", matches: [] };
+export const EMPTY_SEARCH: SearchState = {
+  status: "idle",
+  error: null,
+  query: "",
+  sort: "timestamp",
+  matches: [],
+  total: 0,
+  page: 0,
+  pages: 0,
+  loadingMore: false,
+  moreError: null,
+};
 
 let state: SlackState = {
   directory: { status: "idle" },
   lists: {},
   searches: {},
+  latestMessages: {},
   refusedScopes: [],
 };
 const listeners = new Set<() => void>();
@@ -388,6 +415,15 @@ async function refreshLatest(directory: SlackDirectory, everything: boolean) {
     ),
   }));
   const found = results.flatMap(({ id, message }) => (message ? [{ id, message }] : []));
+  if (found.length > 0) {
+    setState((current) => ({
+      ...current,
+      latestMessages: {
+        ...current.latestMessages,
+        ...Object.fromEntries(found.map(({ id, message }) => [id, message])),
+      },
+    }));
+  }
   for (const { id, message } of results) {
     if (message === undefined) failedLatest.add(id);
     else failedLatest.delete(id);
@@ -872,6 +908,11 @@ export async function loadList(target: ListTarget, focusTs: string | null = null
   const key = listKey(target);
   touchList(key);
   const existing = state.lists[key] ?? EMPTY_LIST;
+  // A jumped-to stretch of history keeps its place; it catches up by paging forward.
+  const keepsJump =
+    existing.hasNewer &&
+    (focusTs === null || existing.messages.some((message) => message.ts === focusTs));
+  if (keepsJump) return;
   if (existing.status === "idle" || existing.status === "error") {
     updateList(key, (list) => ({ ...list, status: "loading", error: null }));
   }
@@ -891,15 +932,17 @@ export async function loadList(target: ListTarget, focusTs: string | null = null
     const page = await fetchHistory(target.channel, { limit: HISTORY_PAGE });
     const newest = [...page.messages].reverse();
     updateList(key, (list) => {
-      const messages = applyNewestPage(list.messages, newest, page.has_more === true);
-      const keptOlder = list.messages.length > 0 && messages.length > newest.length;
+      if (list.hasNewer && focusTs === null) return list;
+      const current = list.hasNewer ? [] : list.messages;
+      const messages = applyNewestPage(current, newest, page.has_more === true);
+      const keptOlder = current.length > 0 && messages.length > newest.length;
       return {
         ...list,
         status: "ready",
         error: null,
         messages,
-        cursor: keptOlder ? list.cursor : (page.response_metadata?.next_cursor ?? null),
         hasMore: keptOlder ? list.hasMore : page.has_more === true,
+        hasNewer: false,
       };
     });
     receive(target, newest);
@@ -916,42 +959,118 @@ async function pageToFocus(target: ListTarget, focusTs: string) {
   for (let page = 0; page < FOCUS_PAGE_LIMIT; page++) {
     const list = state.lists[key] ?? EMPTY_LIST;
     if (list.messages.some((message) => message.ts === focusTs)) break;
-    if (!list.hasMore || list.cursor === null) break;
+    if (!list.hasMore) break;
     await loadOlder(target);
   }
   const found = (state.lists[key] ?? EMPTY_LIST).messages.some((message) => message.ts === focusTs);
   updateList(key, (list) => ({ ...list, missingFocusTs: found ? null : focusTs }));
 }
 
-// One older-page request per list. Scrolling to the top and a jump to an old message both page
+// One request per list and direction. Scrolling to the top and a jump to an old message both page
 // back at once; sharing the request makes the jump wait for it instead of giving up early.
 const olderInFlight = new Map<string, Promise<void>>();
+const newerInFlight = new Map<string, Promise<void>>();
 
-export function loadOlder(target: ListTarget): Promise<void> {
+/** Pages from the loaded edge, so a jump's window and the newest page page back the same way. */
+function loadBeside(target: ListTarget, direction: "older" | "newer"): Promise<void> {
   const key = listKey(target);
-  const running = olderInFlight.get(key);
+  const inFlight = direction === "older" ? olderInFlight : newerInFlight;
+  const running = inFlight.get(key);
   if (running !== undefined) return running;
   const list = state.lists[key];
-  if (list === undefined || !list.hasMore || list.cursor === null) return Promise.resolve();
-  const cursor = list.cursor;
-  updateList(key, (current) => ({ ...current, loadingOlder: true }));
-  const request = fetchHistory(target.channel, { cursor, limit: OLDER_PAGE })
+  const more = direction === "older" ? list?.hasMore : list?.hasNewer;
+  const edge = direction === "older" ? list?.messages[0]?.ts : list?.messages.at(-1)?.ts;
+  if (!more || edge === undefined) return Promise.resolve();
+  const older = direction === "older";
+  if (older) updateList(key, (current) => ({ ...current, loadingOlder: true }));
+  const range = older ? { latest: edge } : { oldest: edge };
+  const request = fetchHistory(target.channel, { ...range, limit: OLDER_PAGE })
     .then(
       (page) => {
-        updateList(key, (current) => ({
-          ...current,
-          loadingOlder: false,
-          messages: mergeMessages(current.messages, page.messages),
-          cursor: page.response_metadata?.next_cursor ?? null,
-          hasMore: page.has_more === true,
-        }));
+        updateList(key, (current) => {
+          const settled = older ? { ...current, loadingOlder: false } : current;
+          // A jump replaced the history meanwhile; this page belongs to the old one.
+          const currentEdge = older ? current.messages[0]?.ts : current.messages.at(-1)?.ts;
+          if (currentEdge !== edge) return settled;
+          const more = page.has_more === true;
+          return {
+            ...settled,
+            messages: mergeMessages(current.messages, page.messages),
+            ...(older ? { hasMore: more } : { hasNewer: more }),
+          };
+        });
         receive(target, page.messages);
       },
-      () => updateList(key, (current) => ({ ...current, loadingOlder: false })),
+      () => {
+        if (older) updateList(key, (current) => ({ ...current, loadingOlder: false }));
+      },
     )
-    .finally(() => olderInFlight.delete(key));
-  olderInFlight.set(key, request);
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
   return request;
+}
+
+export const loadOlder = (target: ListTarget) => loadBeside(target, "older");
+
+export const loadNewer = (target: ListTarget) => loadBeside(target, "newer");
+
+let jumpSequence = 0;
+// Messages loaded before a jumped-to time, for context above it.
+const JUMP_CONTEXT = 20;
+
+/**
+ * Jumps a conversation to the first message at or after `oldest` (Slack ts; "0" is the very
+ * beginning). History already loaded is reused; otherwise the page around that time replaces it.
+ */
+export async function jumpToTime(target: ListTarget, oldest: string) {
+  const key = listKey(target);
+  const list = state.lists[key] ?? EMPTY_LIST;
+  const first = list.messages[0];
+  const found = list.messages.find((message) => compareTs(message.ts, oldest) >= 0);
+  const loaded =
+    first !== undefined &&
+    (compareTs(first.ts, oldest) <= 0 || !list.hasMore) &&
+    (found !== undefined || !list.hasNewer);
+  if (loaded) {
+    updateList(key, (current) => ({
+      ...current,
+      jump: { id: ++jumpSequence, ts: found?.ts ?? null },
+    }));
+    return;
+  }
+  const [before, after] = await Promise.all([
+    oldest === "0" ? null : fetchHistory(target.channel, { latest: oldest, limit: JUMP_CONTEXT }),
+    fetchHistory(target.channel, { oldest, limit: HISTORY_PAGE }),
+  ]);
+  const messages = mergeMessages(before?.messages ?? [], after.messages);
+  updateList(key, (current) => ({
+    ...current,
+    status: "ready",
+    error: null,
+    messages,
+    hasMore: before?.has_more === true,
+    hasNewer: after.has_more === true,
+    missingFocusTs: null,
+    jump: { id: ++jumpSequence, ts: after.messages.at(-1)?.ts ?? null },
+  }));
+  receive(target, messages);
+}
+
+/** Leaves a jumped-to window for the newest messages. */
+export async function showLatest(target: ListTarget) {
+  const key = listKey(target);
+  const page = await fetchHistory(target.channel, { limit: HISTORY_PAGE });
+  const messages = [...page.messages].reverse();
+  updateList(key, (current) => ({
+    ...current,
+    status: "ready",
+    error: null,
+    messages,
+    hasMore: page.has_more === true,
+    hasNewer: false,
+    jump: { id: ++jumpSequence, ts: null },
+  }));
+  receive(target, messages);
 }
 
 export function dismissMissingFocus(target: ListTarget) {
@@ -982,6 +1101,8 @@ function patchMessage(ts: string, update: (message: SlackMessage) => SlackMessag
 async function deliver(target: ListTarget, pending: PendingMessage) {
   const key = listKey(target);
   try {
+    // Sending from older history returns to the newest messages, like Slack.
+    if (state.lists[key]?.hasNewer) await showLatest(target).catch(() => undefined);
     if (pending.uploads.length > 0 || pending.file !== null) {
       const thread = target.threadTs ? { threadTs: target.threadTs } : {};
       if (pending.uploads.length > 0) {
@@ -1105,6 +1226,7 @@ export async function toggleReaction(channel: string, ts: string, name: string) 
       : [...reactions, { name, count: 1, users: [me] }];
     return { ...message, reactions: next };
   });
+  if (on) recordEmojiUse(name);
   try {
     await setReaction(channel, ts, name, on);
   } catch (error) {
@@ -1135,22 +1257,77 @@ function updateSearch(key: string, update: (search: SearchState) => SearchState)
   }));
 }
 
-export async function runSearch(key: string, query: string) {
+const SEARCH_PAGE = 50;
+
+const authorIds = (matches: ReadonlyArray<SearchMatch>) =>
+  matches.flatMap((match) => (match.user ? [match.user] : []));
+
+/** Runs a search from its first page; without `sort`, keeps the search's current order. */
+export async function runSearch(key: string, query: string, sort?: SearchSort) {
+  const previous = state.searches[key];
+  const order = sort ?? previous?.sort ?? (key === SEARCH ? "score" : "timestamp");
+  const current = (search: SearchState) => search.query === query && search.sort === order;
   updateSearch(key, (search) => ({
     ...search,
     query,
-    status: search.query === query && search.status === "ready" ? "ready" : "loading",
+    sort: order,
+    status: current(search) && search.status === "ready" ? "ready" : "loading",
     error: null,
   }));
   try {
-    const result = await searchMessages(query, { count: 50 });
+    const result = await searchMessages(query, { count: SEARCH_PAGE, sort: order });
     updateSearch(key, (search) =>
-      search.query === query ? { ...search, status: "ready", matches: result.matches } : search,
+      current(search)
+        ? {
+            ...search,
+            status: "ready",
+            matches: result.matches,
+            total: result.total ?? result.matches.length,
+            page: 1,
+            pages: result.paging?.pages ?? 1,
+            loadingMore: false,
+            moreError: null,
+          }
+        : search,
     );
-    void ensureUsers(result.matches.flatMap((match) => (match.user ? [match.user] : [])));
+    void ensureUsers(authorIds(result.matches));
   } catch (error) {
     updateSearch(key, (search) =>
-      search.query === query ? { ...search, status: "error", error: errorMessage(error) } : search,
+      current(search) ? { ...search, status: "error", error: errorMessage(error) } : search,
+    );
+  }
+}
+
+/** The next page of a search, one request at a time to stay under the per-employee rate limit. */
+export async function loadMoreSearch(key: string) {
+  const search = state.searches[key];
+  if (search?.status !== "ready" || search.loadingMore || search.page >= search.pages) return;
+  const { query, sort, page } = search;
+  const current = (next: SearchState) =>
+    next.query === query && next.sort === sort && next.page === page;
+  updateSearch(key, (next) =>
+    current(next) ? { ...next, loadingMore: true, moreError: null } : next,
+  );
+  try {
+    const result = await searchMessages(query, { count: SEARCH_PAGE, page: page + 1, sort });
+    updateSearch(key, (next) => {
+      if (!current(next)) return next;
+      // New messages shift Slack's pages, so a page can repeat the end of the last one.
+      const seen = new Set(next.matches.map((match) => `${match.channel?.id}-${match.ts}`));
+      const added = result.matches.filter((match) => !seen.has(`${match.channel?.id}-${match.ts}`));
+      return {
+        ...next,
+        matches: [...next.matches, ...added],
+        total: result.total ?? next.total,
+        page: page + 1,
+        pages: result.paging?.pages ?? next.pages,
+        loadingMore: false,
+      };
+    });
+    void ensureUsers(authorIds(result.matches));
+  } catch (error) {
+    updateSearch(key, (next) =>
+      current(next) ? { ...next, loadingMore: false, moreError: errorMessage(error) } : next,
     );
   }
 }

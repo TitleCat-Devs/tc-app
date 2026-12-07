@@ -125,6 +125,27 @@ function DownloadButton({ file }: { readonly file: SlackFile }) {
   );
 }
 
+/** Slack's red PDF tile with its looped ribbon mark, drawn here since lucide has none. */
+export function PdfTile({ className }: { readonly className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid size-9 shrink-0 place-items-center rounded-lg bg-destructive text-white",
+        className,
+      )}
+    >
+      <svg viewBox="0 0 24 24" className="size-[55%]" fill="none" stroke="currentColor">
+        <path
+          strokeWidth="2"
+          strokeLinejoin="round"
+          d="M11.6 3.8c-1.4 0-1.2 3 .4 6.6 1.8 3.9 4.7 6.8 7 6.8 1.4 0 1.5-1.6-.2-1.9-3.4-.7-9.6.9-12.4 3.5-1.5 1.4-1.2 2.7 0 2.3 1.8-.6 4.6-6.3 6.2-11.6.7-2.5.4-5.7-1-5.7Z"
+        />
+      </svg>
+    </span>
+  );
+}
+
 /** Videos Slack transcoded for playback, small enough to stream through the proxy. */
 function isVideoFile(file: SlackFile): boolean {
   return (
@@ -232,17 +253,16 @@ function DocumentCard({
         onClick={onOpen}
         className="flex w-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-start outline-none hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        <span className="flex w-full items-center gap-3 px-3 py-2.5 pe-20">
-          <span
-            className={cn(
-              "grid size-9 shrink-0 place-items-center rounded-md",
-              pdf ? "bg-destructive text-white" : "bg-primary/10 text-primary",
-            )}
-          >
-            <FileTextIcon className="size-5" />
-          </span>
+        <span className="flex w-full items-center gap-3 px-3 py-2.5">
+          {pdf ? (
+            <PdfTile />
+          ) : (
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <FileTextIcon className="size-5" />
+            </span>
+          )}
           <span className="min-w-0">
-            <span className="block truncate font-semibold text-sm">
+            <span className="line-clamp-2 font-semibold text-sm [overflow-wrap:anywhere]">
               {slackFileName(file, "File")}
             </span>
             <span className="block truncate text-muted-foreground text-xs">
@@ -350,7 +370,7 @@ function VideoFile({
   const posterUrl = poster.status === "ready" ? poster.url : undefined;
   return (
     <div className="flex max-w-full flex-col gap-1">
-      <MediaName name={name} hidden={hidden} onToggle={() => setHidden(!hidden)} />
+      <MediaName name="Video" hidden={hidden} onToggle={() => setHidden(!hidden)} />
       {hidden ? null : (
         <div
           className="group/file relative max-w-full overflow-hidden rounded-lg border bg-black"
@@ -380,20 +400,10 @@ function VideoFile({
               ) : poster.status === "loading" && file.thumb_video ? (
                 <Skeleton className="size-full" />
               ) : null}
-              <span className="absolute inset-0 grid place-items-center">
-                <span className="grid size-12 place-items-center rounded-full bg-black/60 text-white">
-                  {playing ? (
-                    <Spinner size="sm" />
-                  ) : (
-                    <PlayIcon className="ms-0.5 size-5 fill-current" />
-                  )}
-                </span>
+              <span className="absolute bottom-3 left-3 flex h-8 items-center gap-1.5 rounded-lg bg-black/70 px-2.5 font-semibold text-sm text-white tabular-nums">
+                {playing ? <Spinner size="sm" /> : <PlayIcon className="size-4 fill-current" />}
+                {file.duration_ms ? formatDuration(file.duration_ms) : null}
               </span>
-              {file.duration_ms ? (
-                <span className="absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 text-white text-xs tabular-nums">
-                  {formatDuration(file.duration_ms)}
-                </span>
-              ) : null}
             </button>
           )}
           <HoverActions open={menu.open}>

@@ -23,6 +23,9 @@ export interface SlackUser {
   readonly deleted?: boolean;
   readonly is_bot?: boolean;
   readonly is_app_user?: boolean;
+  readonly is_admin?: boolean;
+  readonly is_owner?: boolean;
+  readonly is_primary_owner?: boolean;
   readonly real_name?: string;
   readonly tz?: string;
   readonly profile?: SlackProfile;
@@ -171,6 +174,28 @@ export interface SlackMessage {
   readonly files?: ReadonlyArray<SlackFile>;
   readonly blocks?: ReadonlyArray<SlackBlock>;
   readonly attachments?: ReadonlyArray<SlackAttachment>;
+  /** Who added the person, on `channel_join` and `group_join`. */
+  readonly inviter?: string;
+  /** The new values on `channel_topic`, `channel_purpose` and `channel_name`. */
+  readonly topic?: string;
+  readonly purpose?: string;
+  readonly name?: string;
+  readonly old_name?: string;
+  /** The call on a `huddle_thread` message. */
+  readonly room?: SlackHuddleRoom;
+}
+
+export interface SlackHuddleRoom {
+  readonly id: string;
+  /** Unix seconds. */
+  readonly date_start?: number;
+  readonly date_end?: number;
+  readonly has_ended?: boolean;
+  /** Who is in the huddle now. */
+  readonly participants?: ReadonlyArray<string>;
+  /** Everyone who was in it. */
+  readonly participant_history?: ReadonlyArray<string>;
+  readonly huddle_link?: string;
 }
 
 interface Paged {
@@ -268,7 +293,16 @@ export interface HistoryPage {
 
 export function fetchHistory(
   channel: string,
-  options: { readonly cursor?: string; readonly limit?: number },
+  /**
+   * With `latest`, the page just before it; with `oldest` alone, Slack returns the page just after
+   * it (still newest first) and `has_more` means newer messages follow.
+   */
+  options: {
+    readonly cursor?: string;
+    readonly limit?: number;
+    readonly oldest?: string;
+    readonly latest?: string;
+  },
   signal?: AbortSignal,
 ) {
   return slackGet<HistoryPage>(
@@ -278,6 +312,8 @@ export function fetchHistory(
       limit: options.limit ?? 50,
       include_all_metadata: true,
       ...(options.cursor ? { cursor: options.cursor } : {}),
+      ...(options.oldest ? { oldest: options.oldest } : {}),
+      ...(options.latest ? { latest: options.latest } : {}),
     },
     signal,
   );
@@ -312,12 +348,23 @@ export interface SearchMatch {
     readonly name?: string;
     readonly is_im?: boolean;
     readonly is_mpim?: boolean;
+    readonly is_private?: boolean;
   };
+  readonly blocks?: ReadonlyArray<SlackBlock>;
+  readonly attachments?: ReadonlyArray<SlackAttachment>;
+  readonly files?: ReadonlyArray<SlackFile>;
 }
+
+/** Slack's "Most relevant" or "Most recent". */
+export type SearchSort = "score" | "timestamp";
 
 export async function searchMessages(
   query: string,
-  options: { readonly count?: number; readonly page?: number } = {},
+  options: {
+    readonly count?: number;
+    readonly page?: number;
+    readonly sort?: SearchSort;
+  } = {},
   signal?: AbortSignal,
 ) {
   const result = await slackGet<{
@@ -330,7 +377,7 @@ export async function searchMessages(
     "search.messages",
     {
       query,
-      sort: "timestamp",
+      sort: options.sort ?? "timestamp",
       sort_dir: "desc",
       count: options.count ?? 40,
       page: options.page ?? 1,
@@ -455,10 +502,16 @@ export interface SlackUserGroup {
   readonly handle: string;
   readonly name: string;
   readonly date_delete?: number;
+  /** Member IDs, so Activity can tell which groups' mentions are yours. */
+  readonly users?: ReadonlyArray<string>;
 }
 
 export async function fetchUserGroups(signal?: AbortSignal) {
-  const result = await slackGet<{ usergroups: SlackUserGroup[] }>("usergroups.list", {}, signal);
+  const result = await slackGet<{ usergroups: SlackUserGroup[] }>(
+    "usergroups.list",
+    { include_users: true },
+    signal,
+  );
   return result.usergroups.filter((group) => !group.date_delete);
 }
 
@@ -587,6 +640,40 @@ export async function fetchProfile(user: string, signal?: AbortSignal) {
 export async function openDirectMessage(user: string) {
   return (await slackPost<{ channel: SlackConversation }>("conversations.open", { users: user }))
     .channel;
+}
+
+/** Member IDs, up to `maxPages` pages of 200; `complete` is false when Slack had more. */
+export async function fetchConversationMembers(
+  channel: string,
+  signal?: AbortSignal,
+  maxPages = 3,
+) {
+  const ids: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const result = await slackGet<Paged & { members: string[] }>(
+      "conversations.members",
+      { channel, limit: 200, ...(cursor ? { cursor } : {}) },
+      signal,
+    );
+    ids.push(...result.members);
+    cursor = nextCursor(result);
+    if (cursor === undefined) break;
+  }
+  return { ids, complete: cursor === undefined };
+}
+
+export interface SlackDnd {
+  readonly dnd_enabled?: boolean;
+  /** Unix seconds of the scheduled pause. */
+  readonly next_dnd_start_ts?: number;
+  readonly next_dnd_end_ts?: number;
+  readonly snooze_enabled?: boolean;
+  readonly snooze_endtime?: number;
+}
+
+export function fetchDnd(user: string, signal?: AbortSignal) {
+  return slackGet<SlackDnd>("dnd.info", { user }, signal);
 }
 
 export async function fetchConversationFiles(channel: string, signal?: AbortSignal) {

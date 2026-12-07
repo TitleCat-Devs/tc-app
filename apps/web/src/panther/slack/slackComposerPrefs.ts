@@ -69,9 +69,17 @@ export function setSkinTone(skinTone: number) {
   update((current) => ({ ...current, skinTone }));
 }
 
-/** Counts a picked emoji toward Frequently Used; the skin tone is kept separately. */
+let lastUse: { readonly name: string; readonly at: number } | null = null;
+
+/**
+ * Counts an emoji used in a message or a reaction toward Frequently Used; the skin tone is kept
+ * separately. A reaction picked in the picker reports twice, so the second report is dropped.
+ */
 export function recordEmojiUse(name: string) {
   const base = name.split("::")[0] ?? name;
+  const now = Date.now();
+  if (lastUse?.name === base && now - lastUse.at < 1000) return;
+  lastUse = { name: base, at: now };
   update((current) => {
     const counts = new Map(current.frequent);
     counts.set(base, (counts.get(base) ?? 0) + 1);

@@ -1,4 +1,4 @@
-import { MessagesSquareIcon, RefreshCwIcon } from "lucide-react";
+import { MessagesSquareIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -10,12 +10,13 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 
 import { useReadMarks } from "./readState";
 import type { SlackConversation } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { buildStreamRows, compareTs, conversationTitle } from "./slackLogic";
+import { buildStreamRows, compareTs, conversationTitle, userLabel } from "./slackLogic";
 import { useSlackSidebar } from "./slackSidebarStore";
 import {
   EMPTY_LIST,
@@ -29,7 +30,9 @@ import {
   hideThread,
   markThreadRead,
   refreshThreads,
+  requestThreads,
   showThread,
+  threadInvolves,
   threadParticipants,
   threadReadKey,
   threadReadTs,
@@ -41,6 +44,7 @@ import { ConversationIcon } from "./SlackAvatar";
 import { SlackComposer } from "./SlackComposer";
 import { SlackMessageRow } from "./SlackMessageRow";
 import { PendingRow, StreamSkeleton } from "./SlackStream";
+import { SlackTabs } from "./SlackTabs";
 
 /** Slack shows the last two replies under the parent; unread ones beyond that show too, up to this. */
 const TAIL_REPLIES = 2;
@@ -48,10 +52,32 @@ const MAX_UNREAD_TAIL = 5;
 /** Cards this far below the screen start loading, so they're ready by the time you scroll to them. */
 const PRELOAD_MARGIN = "800px 0px";
 
+type ThreadsTab = "all" | "vip";
+
+/** The other person in a DM, known before the thread loads. */
+const dmUser = (conversation: SlackConversation | undefined) =>
+  conversation?.is_im ? conversation.user : undefined;
+
 /** Slack's Threads view: one card per thread you've replied in, newest activity first. */
 export function SlackThreadsView() {
+  const { directory } = useSlack();
   const search = useSlackState((state) => state.searches[THREADS] ?? EMPTY_SEARCH);
   const threads = threadsFromReplies(search.matches);
+  const [tab, setTab] = useState<ThreadsTab>("all");
+  const vip = useSlackSidebar((state) => state.prefs.vip);
+  const vips = new Set(vip);
+  // Per thread: "1" involves a VIP, "0" doesn't, "?" isn't loaded yet.
+  const involvement = useSlackState((state) =>
+    threads
+      .map((thread) => {
+        const list = state.lists[thread.key];
+        const dm = dmUser(directory.conversationsById.get(thread.channel));
+        if (dm !== undefined && vips.has(dm)) return "1";
+        if (list?.status !== "ready" && list?.status !== "error") return "?";
+        return threadInvolves(list.messages, vips, dm) ? "1" : "0";
+      })
+      .join(""),
+  );
   // A string, so the view re-sorts only when a thread's newest reply changes.
   const activity = useSlackState((state) =>
     threads.map((thread) => state.lists[thread.key]?.messages.at(-1)?.ts ?? "").join(","),
@@ -65,6 +91,15 @@ export function SlackThreadsView() {
     .map((thread, index) => ({ thread, latest: latest(index) }))
     .toSorted((a, b) => compareTs(b.latest, a.latest))
     .map(({ thread }) => thread);
+  const involves = (thread: ThreadRef) => involvement[threads.indexOf(thread)] ?? "?";
+  const shown = tab === "all" ? sorted : sorted.filter((thread) => involves(thread) === "1");
+  const unchecked = tab === "vip" ? sorted.filter((thread) => involves(thread) === "?").length : 0;
+  const threadKeys = threads.map((thread) => thread.key).join(",");
+  const checkAll = useEffectEvent(() => requestThreads(threads));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the VIP tab loads every thread from Slack to learn who's in it, not just the cards on screen
+  useEffect(() => {
+    if (tab === "vip" && vip.length > 0 && threadKeys !== "") checkAll();
+  }, [tab, vip.length, threadKeys]);
 
   const loadIfIdle = useEffectEvent(() => {
     if (search.status === "idle") void loadThreads();
@@ -79,12 +114,25 @@ export function SlackThreadsView() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-        <h2 className="truncate font-semibold text-sm">Threads</h2>
-        <span className="flex-1" />
-        <Button size="icon-xs" variant="ghost" aria-label="Refresh" onClick={refresh}>
-          <RefreshCwIcon />
-        </Button>
+      <div className="shrink-0 border-b">
+        <div className="flex h-12 items-center gap-2 px-4">
+          <h2 className="truncate font-semibold text-sm">Threads</h2>
+          <span className="flex-1" />
+          <Button size="icon-xs" variant="ghost" aria-label="Refresh" onClick={refresh}>
+            <RefreshCwIcon />
+          </Button>
+        </div>
+        <div className="-mt-1.5 px-2">
+          <SlackTabs
+            label="Threads"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { value: "all", label: "All" },
+              { value: "vip", label: "VIP" },
+            ]}
+          />
+        </div>
       </div>
       {search.status === "error" ? (
         <Empty className="flex-1">
@@ -108,11 +156,33 @@ export function SlackThreadsView() {
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
+      ) : tab === "vip" && (vip.length === 0 || (shown.length === 0 && unchecked === 0)) ? (
+        <Empty className="flex-1">
+          <EmptyHeader className="max-w-md">
+            <EmptyMedia variant="icon">
+              <StarIcon />
+            </EmptyMedia>
+            <EmptyTitle>
+              {vip.length === 0 ? "No VIPs yet" : "No threads with your VIPs"}
+            </EmptyTitle>
+            <EmptyDescription>
+              {vip.length === 0
+                ? "Add people to your VIPs from their profile, and threads with them show here."
+                : "Threads you've replied in show here when one of your VIPs is in them."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto py-2">
-          {sorted.map((thread) => (
+          {shown.map((thread) => (
             <ThreadCard key={thread.key} thread={thread} />
           ))}
+          {unchecked > 0 ? (
+            <p className="flex items-center justify-center gap-2 py-3 text-muted-foreground text-xs">
+              <Spinner size="xs" />
+              Checking {unchecked} more {unchecked === 1 ? "thread" : "threads"}
+            </p>
+          ) : null}
         </div>
       )}
     </div>
@@ -151,6 +221,7 @@ function ThreadCard({ thread }: { readonly thread: ThreadRef }) {
   const conversation: SlackConversation =
     directory.conversationsById.get(channel) ?? thread.channelInfo;
   const title = conversationTitle(conversation, directory.users, me);
+  const dm = dmUser(directory.conversationsById.get(channel));
   const messages = list.messages;
   const [parent, ...replies] = messages;
   const readTs = threadReadTs(messages, me, marks[threadReadKey(team, thread)]);
@@ -202,8 +273,14 @@ function ThreadCard({ thread }: { readonly thread: ThreadRef }) {
               </span>
             ) : null}
           </span>
-          <span className="block truncate text-muted-foreground text-xs">
-            {threadParticipants(messages, directory.users, me)}
+          <span className="block h-4 truncate text-muted-foreground text-xs">
+            {messages.length > 0 ? (
+              threadParticipants(messages, directory.users, me)
+            ) : dm !== undefined ? (
+              `${userLabel(dm, directory.users)} and you`
+            ) : (
+              <Skeleton className="mt-1 h-2.5 w-36" />
+            )}
           </span>
         </span>
       </button>
@@ -221,7 +298,18 @@ function ThreadCard({ thread }: { readonly thread: ThreadRef }) {
             This thread was deleted or isn't available.
           </p>
         ) : (
-          <ThreadCardSkeleton />
+          <>
+            <ParentSkeleton />
+            <SlackMessageRow
+              channel={channel}
+              message={thread.myLatest}
+              grouped={false}
+              context={() => []}
+              inThread
+              focused={false}
+              withDay
+            />
+          </>
         )
       ) : (
         <>
@@ -320,18 +408,15 @@ function ParentMessage({
   );
 }
 
-function ThreadCardSkeleton() {
+/** The parent's place while the thread loads; your reply from search shows below it. */
+function ParentSkeleton() {
   return (
-    <div aria-hidden className="flex flex-col gap-4 px-5 pt-2 pb-3">
-      {[0, 1].map((index) => (
-        <div key={index} className="flex gap-3">
-          <Skeleton shape="card" className="size-9 shrink-0" />
-          <div className="flex min-w-0 max-w-xl flex-1 flex-col gap-2 pt-1">
-            <Skeleton className="h-3 w-28" />
-            <Skeleton className={index === 0 ? "h-3 w-4/5" : "h-3 w-1/2"} />
-          </div>
-        </div>
-      ))}
+    <div aria-hidden className="flex gap-3 px-5 pt-2 pb-3">
+      <Skeleton shape="card" className="size-9 shrink-0" />
+      <div className="flex min-w-0 max-w-xl flex-1 flex-col gap-2 pt-1">
+        <Skeleton className="h-3 w-28" />
+        <Skeleton className="h-3 w-4/5" />
+      </div>
     </div>
   );
 }

@@ -9,7 +9,7 @@ import { SEARCH, loadMentions, loadThreads, runSearch, type SlackDirectory } fro
 export type SlackView =
   | { readonly kind: "conversation"; readonly channel: string; readonly focusTs: string | null }
   | { readonly kind: "unreads" }
-  | { readonly kind: "mentions" }
+  | { readonly kind: "activity" }
   | { readonly kind: "threads" }
   | { readonly kind: "drafts" }
   | { readonly kind: "search"; readonly query: string };
@@ -32,7 +32,7 @@ export interface SlackSearch {
   /** Reply to scroll to in the open thread. */
   readonly reply?: string | undefined;
   /**
-   * Right-hand panel: `profile:<user ID>`, `details:<conversation ID>`, or
+   * Right-hand panel: `profile:<user ID>`, `details:<conversation ID>`, `members:<conversation ID>`, or
    * `card:<message ts>-<attachment index>` for an app card in conversation `c`.
    */
   readonly panel?: string | undefined;
@@ -44,9 +44,9 @@ export type ConversationTab = "files" | "about";
 const isConversationTab = (value: unknown): value is ConversationTab =>
   value === "files" || value === "about";
 
-type ListView = "unreads" | "mentions" | "threads" | "drafts";
+type ListView = "unreads" | "activity" | "threads" | "drafts";
 const isListView = (value: unknown): value is ListView =>
-  value === "unreads" || value === "mentions" || value === "threads" || value === "drafts";
+  value === "unreads" || value === "activity" || value === "threads" || value === "drafts";
 
 // The router JSON-parses search values, so a numeric query arrives as a number.
 function searchText(value: unknown, max: number) {
@@ -60,11 +60,12 @@ const tsParam = (value: unknown) => {
   return ts === null ? undefined : tsToParam(ts);
 };
 
-const PANEL = /^(?:(?:profile|details):[A-Z0-9]{2,32}|card:p\d{7,18}-\d{1,2})$/;
+const PANEL = /^(?:(?:profile|details|members):[A-Z0-9]{2,32}|card:p\d{7,18}-\d{1,2})$/;
 
 export type SlackPanel =
   | { readonly kind: "profile"; readonly user: string }
   | { readonly kind: "details"; readonly channel: string }
+  | { readonly kind: "members"; readonly channel: string }
   | {
       readonly kind: "card";
       readonly channel: string;
@@ -75,7 +76,7 @@ export type SlackPanel =
 export function parsePanel(search: SlackSearch): SlackPanel | null {
   const [kind, value = ""] = search.panel?.split(":") ?? [];
   if (kind === "profile") return { kind, user: value };
-  if (kind === "details") return { kind, channel: value };
+  if (kind === "details" || kind === "members") return { kind, channel: value };
   if (kind !== "card" || search.c === undefined) return null;
   const [tsParam = "", index = "0"] = value.split("-");
   const ts = tsFromParam(tsParam);
@@ -84,15 +85,17 @@ export function parsePanel(search: SlackSearch): SlackPanel | null {
 
 export function panelParam(panel: SlackPanel): string {
   if (panel.kind === "profile") return `profile:${panel.user}`;
-  if (panel.kind === "details") return `details:${panel.channel}`;
+  if (panel.kind === "details" || panel.kind === "members") return `${panel.kind}:${panel.channel}`;
   return `card:${tsToParam(panel.ts)}-${panel.attachment}`;
 }
 
 export function parseSlackSearch(raw: Record<string, unknown>): SlackSearch {
   const c = typeof raw.c === "string" && /^[A-Z0-9]{2,32}$/.test(raw.c) ? raw.c : undefined;
+  // Activity replaced the Mentions view; old links and remembered views land there.
+  const view = raw.view === "mentions" ? "activity" : raw.view;
   return {
     c,
-    view: isListView(raw.view) ? raw.view : undefined,
+    view: isListView(view) ? view : undefined,
     q: searchText(raw.q, 500),
     at: c === undefined ? undefined : tsParam(raw.at),
     thread: c === undefined ? undefined : tsParam(raw.thread),
@@ -224,7 +227,7 @@ export function useSlackRoute(directory: SlackDirectory) {
       }),
     /** Opens a sidebar destination, refreshing list views so a click always shows fresh results. */
     select: (next: SlackView) => {
-      if (next.kind === "mentions") void loadMentions();
+      if (next.kind === "activity") void loadMentions();
       if (next.kind === "threads") void loadThreads();
       if (next.kind === "search") void runSearch(SEARCH, next.query);
       go(next, null, keptPanel);

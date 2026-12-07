@@ -1,11 +1,15 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
+  fetchDnd,
   fetchPresence,
   isMissingScopeError,
   isUnsupportedMethodError,
+  type SlackDnd,
   type SlackPresence,
 } from "./slackApi";
+import { useVisibleInterval } from "./useVisibleInterval";
 
 // Slack has no batch presence call for user tokens: users.getPresence is one request per person.
 // So only people whose DM row is on screen are checked, a couple at a time, each at most every
@@ -98,4 +102,38 @@ export function usePresence(userId: string | undefined): SlackPresence | undefin
     return watch(userId);
   }, [userId]);
   return userId === undefined ? undefined : map.get(userId);
+}
+
+/** The Unix second a person's paused notifications resume, or null when they aren't paused. */
+function pausedUntil(dnd: SlackDnd, nowSeconds: number): number | null {
+  const snoozeEnd = dnd.snooze_endtime ?? 0;
+  if (dnd.snooze_enabled === true && snoozeEnd > nowSeconds) return snoozeEnd;
+  const start = dnd.next_dnd_start_ts ?? 0;
+  const end = dnd.next_dnd_end_ts ?? 0;
+  return dnd.dnd_enabled === true && start <= nowSeconds && nowSeconds < end ? end : null;
+}
+
+const DND_REFRESH_MS = 5 * 60_000;
+const dndReloadedAt = new Map<string, number>();
+
+/**
+ * When the person's Slack notifications are paused (snoozed or in their do-not-disturb hours),
+ * the Unix second they resume; null when not paused, undefined until known. Shared per person and
+ * rechecked every few minutes while a view showing it is open.
+ */
+export function usePausedUntil(userId: string | undefined): number | null | undefined {
+  const key = `slack-dnd:${userId ?? ""}`;
+  const dnd = useSharedTitlecatQuery(key, async (signal) =>
+    userId === undefined
+      ? null
+      : { dnd: await fetchDnd(userId, signal), checkedAt: Math.floor(Date.now() / 1000) },
+  );
+  useVisibleInterval(() => {
+    if (userId === undefined || Date.now() - (dndReloadedAt.get(key) ?? 0) < DND_REFRESH_MS / 2)
+      return;
+    dndReloadedAt.set(key, Date.now());
+    dnd.reload();
+  }, DND_REFRESH_MS);
+  if (dnd.status !== "ready" || dnd.data === null) return undefined;
+  return pausedUntil(dnd.data.dnd, dnd.data.checkedAt);
 }

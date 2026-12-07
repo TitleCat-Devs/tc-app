@@ -4,20 +4,32 @@ import {
   CopyIcon,
   EllipsisVerticalIcon,
   ExternalLinkIcon,
+  FilesIcon,
   HashIcon,
   LockIcon,
   MailIcon,
   MessageCircleIcon,
   PhoneIcon,
+  SearchIcon,
+  StarIcon,
   UserIcon,
   XIcon,
 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  Menu,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -41,6 +53,10 @@ import { ConversationIcon, SlackAvatar } from "./SlackAvatar";
 import { BlockControl } from "./SlackBlocks";
 import { useSlack } from "./slackContext";
 import { SlackEmoji } from "./SlackEmoji";
+import { SlackMeetButton } from "./SlackMeetButton";
+import { useConversationMembers } from "./slackMembers";
+import { usePausedUntil } from "./slackPresence";
+import { updateSlackSidebar, useIsVip } from "./slackSidebarStore";
 import {
   activeStatus,
   conversationName,
@@ -206,6 +222,11 @@ function ProfilePanel({
     return { user, profile, presence };
   });
   const dm = useOpenDirectMessage();
+  const vip = useIsVip(userId);
+  const navigate = useNavigate();
+  const openFiles = (channel: string) =>
+    void navigate({ to: "/slack", search: { c: channel, tab: "files" } });
+  const paused = usePausedUntil(userId);
   const [now] = useState(() => new Date());
   const loaded = details.status === "ready" ? details.data : null;
   const user = loaded?.user ?? known;
@@ -238,6 +259,17 @@ function ProfilePanel({
   const status = activeStatus(merged, now);
   const time = localTime(user.tz, now);
   const isApp = user.is_bot === true;
+  const isSelf = userId === directory.identity.user_id;
+  const role = user.is_primary_owner
+    ? "Workspace Primary Owner"
+    : user.is_owner
+      ? "Workspace Owner"
+      : user.is_admin
+        ? "Workspace Admin"
+        : null;
+  const existingDm = directory.conversations.find(
+    (conversation) => conversation.is_im && conversation.user === userId,
+  );
   const handle = user.name;
   const recent = directory.conversations
     .filter(
@@ -278,7 +310,13 @@ function ProfilePanel({
                 App
               </Badge>
             ) : null}
+            {vip ? (
+              <Badge variant="secondary" size="sm">
+                VIP
+              </Badge>
+            ) : null}
           </div>
+          {role ? <p className="text-muted-foreground text-sm">{role}</p> : null}
           {displayName && displayName !== name ? (
             <p className="text-muted-foreground text-sm">{displayName}</p>
           ) : null}
@@ -293,25 +331,31 @@ function ProfilePanel({
             {status.until ? <span className="text-muted-foreground"> · {status.until}</span> : null}
           </InfoRow>
         ) : null}
-        {loaded?.presence ? (
+        {loaded?.presence || paused ? (
           <InfoRow
             icon={
               <span
                 aria-hidden
                 className={cn(
                   "mx-0.5 size-2.5 rounded-full border-2",
-                  loaded.presence === "active"
+                  loaded?.presence === "active"
                     ? "border-success bg-success"
                     : "border-muted-foreground",
                 )}
               />
             }
           >
-            {loaded.presence === "active" ? "Active" : "Away"}
+            {[
+              loaded?.presence === "active" ? "Active" : loaded?.presence ? "Away" : null,
+              paused ? "notifications snoozed" : null,
+            ]
+              .filter(Boolean)
+              .join(", ")
+              .replace(/^./, (first) => first.toUpperCase())}
           </InfoRow>
         ) : null}
         {time ? <InfoRow icon={<ClockIcon />}>{time} local time</InfoRow> : null}
-        <div className="flex gap-2 pt-1">
+        <div className="flex flex-wrap gap-2 pt-1">
           <Button
             variant="outline"
             className="flex-1"
@@ -321,6 +365,28 @@ function ProfilePanel({
             {dm.opening ? <Spinner /> : <MessageCircleIcon />}
             Message
           </Button>
+          {isSelf || isApp ? null : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    aria-pressed={vip}
+                    onClick={() => updateSlackSidebar({ type: "setVip", user: userId, vip: !vip })}
+                  />
+                }
+              >
+                <StarIcon className={cn(vip && "fill-current")} />
+                VIP
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">
+                {vip ? "Remove from your VIPs" : "Add to your VIPs (Panther only)"}
+              </TooltipPopup>
+            </Tooltip>
+          )}
+          {existingDm && !isSelf && !isApp ? (
+            <SlackMeetButton channel={existingDm.id} size="default" />
+          ) : null}
           <Menu>
             <MenuTrigger
               render={<Button size="icon" variant="outline" aria-label="More profile actions" />}
@@ -341,6 +407,16 @@ function ProfilePanel({
                   <CopyIcon />
                   Copy email address
                 </MenuItem>
+              ) : null}
+              {existingDm ? (
+                <>
+                  <MenuSeparator />
+                  <MenuItem onClick={() => openFiles(existingDm.id)}>
+                    <FilesIcon />
+                    View files
+                    <MenuItemDetail>In your DM</MenuItemDetail>
+                  </MenuItem>
+                </>
               ) : null}
               <MenuItem
                 onClick={() =>
@@ -401,9 +477,17 @@ const formatDay = (seconds: number) =>
   new Date(seconds * 1000).toLocaleDateString(undefined, { dateStyle: "long" });
 
 /** A conversation's name, topic, description, members and age, as in Slack's channel details. */
-export function ConversationDetails({ channel }: { readonly channel: string }) {
+export function ConversationDetails({
+  channel,
+  initialTab = "about",
+}: {
+  readonly channel: string;
+  readonly initialTab?: "about" | "members";
+}) {
   const { directory, openProfile } = useSlack();
+  const [tab, setTab] = useState(initialTab);
   const cached = directory.conversationsById.get(channel);
+  const members = useConversationMembers(cached?.is_im ? undefined : channel);
   const info = useTitlecatQuery(`slack-conversation:${channel}`, () => fetchConversation(channel));
   const conversation: SlackConversation = {
     id: channel,
@@ -437,11 +521,9 @@ export function ConversationDetails({ channel }: { readonly channel: string }) {
     ...(conversation.topic?.value
       ? [["Topic", <SlackMrkdwn key="topic" text={conversation.topic.value} />] as const]
       : []),
-    ...(conversation.purpose?.value
+    // A group DM's purpose is Slack's generated "Group messaging with: @a @b".
+    ...(conversation.purpose?.value && !conversation.is_mpim
       ? [["Description", <SlackMrkdwn key="purpose" text={conversation.purpose.value} />] as const]
-      : []),
-    ...(conversation.num_members !== undefined
-      ? [["Members", `${conversation.num_members}`] as const]
       : []),
     ...(conversation.created
       ? [
@@ -454,9 +536,15 @@ export function ConversationDetails({ channel }: { readonly channel: string }) {
         ]
       : []),
   ];
+  const loadedMembers = members.status === "ready" ? members.data : null;
+  const memberCount =
+    loadedMembers?.complete === true
+      ? loadedMembers.ids.length
+      : (conversation.num_members ?? loadedMembers?.ids.length);
+  const slackLink = `${directory.identity.url}archives/${channel}`;
   return (
-    <div className="flex flex-col gap-4 px-5 py-4">
-      <div className="flex items-center gap-2">
+    <div className="flex flex-col">
+      <div className="flex items-center gap-2 px-5 pt-4">
         {conversation.is_private ? (
           <LockIcon className="size-5 shrink-0" />
         ) : conversation.is_mpim ? null : (
@@ -464,36 +552,160 @@ export function ConversationDetails({ channel }: { readonly channel: string }) {
         )}
         <p className="min-w-0 truncate font-bold text-xl">{name}</p>
       </div>
-      {info.status === "loading" && rows.length === 0 ? <Spinner size="md" /> : null}
-      <dl className="flex flex-col divide-y rounded-lg border">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex flex-col gap-0.5 px-4 py-3 text-sm">
-            <dt className="font-semibold">{label}</dt>
-            <dd className="text-foreground/90">{value}</dd>
-          </div>
-        ))}
-        <div className="flex items-center gap-2 px-4 py-3 text-muted-foreground text-xs">
-          <span className="flex-1">Channel ID: {channel}</span>
-          <Button size="xs" variant="ghost" onClick={() => void copy(channel, "Channel ID")}>
-            <CopyIcon />
-            Copy
+      <div className="border-b px-3 pt-2">
+        <SlackTabs
+          label="Details sections"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: "about", label: "About" },
+            {
+              value: "members",
+              label: "Members",
+              ...(memberCount === undefined ? {} : { count: memberCount }),
+            },
+          ]}
+        />
+      </div>
+      {tab === "members" ? (
+        <MembersList state={members} total={memberCount} slackLink={slackLink} />
+      ) : (
+        <div className="flex flex-col gap-4 px-5 py-4">
+          {info.status === "loading" && rows.length === 0 ? <Spinner size="md" /> : null}
+          <dl className="flex flex-col divide-y rounded-lg border">
+            {rows.map(([label, value]) => (
+              <div key={label} className="flex flex-col gap-0.5 px-4 py-3 text-sm">
+                <dt className="font-semibold">{label}</dt>
+                <dd className="text-foreground/90">{value}</dd>
+              </div>
+            ))}
+            <div className="flex items-center gap-2 px-4 py-3 text-muted-foreground text-xs">
+              <span className="flex-1">Channel ID: {channel}</span>
+              <Button size="xs" variant="ghost" onClick={() => void copy(channel, "Channel ID")}>
+                <CopyIcon />
+                Copy
+              </Button>
+            </div>
+          </dl>
+          <Button
+            variant="outline"
+            className="self-start"
+            render={<a href={slackLink} target="_blank" rel="noreferrer noopener" />}
+          >
+            <ExternalLinkIcon />
+            Open in Slack
           </Button>
         </div>
-      </dl>
-      <Button
-        variant="outline"
-        className="self-start"
-        render={
+      )}
+    </div>
+  );
+}
+
+/** Slack's Members tab: everyone in the conversation, searchable, each opening their profile. */
+function MembersList({
+  state,
+  total,
+  slackLink,
+}: {
+  readonly state: ReturnType<typeof useConversationMembers>;
+  readonly total: number | undefined;
+  readonly slackLink: string;
+}) {
+  const { directory, openProfile } = useSlack();
+  const [query, setQuery] = useState("");
+  const [now] = useState(() => new Date());
+  const me = directory.identity.user_id;
+
+  if (state.status !== "ready" || state.data === null) {
+    return state.status === "error" ? (
+      <Empty size="compact">
+        <EmptyHeader>
+          <EmptyTitle>Couldn't load the members</EmptyTitle>
+          <EmptyDescription>{state.message}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    ) : (
+      <div className="flex justify-center py-6">
+        <Spinner size="sm" tone="muted" />
+      </div>
+    );
+  }
+
+  const needle = query.trim().toLowerCase();
+  const people = state.data.ids
+    .map((id) => {
+      const user = directory.users.get(id);
+      return {
+        id,
+        user,
+        name:
+          id === me ? `${userLabel(id, directory.users)} (you)` : userLabel(id, directory.users),
+      };
+    })
+    .filter(
+      ({ user, name }) =>
+        needle === "" ||
+        `${name} ${user?.real_name ?? ""} ${user?.name ?? ""}`.toLowerCase().includes(needle),
+    )
+    .toSorted((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const missing = total !== undefined ? total - state.data.ids.length : 0;
+
+  return (
+    <div className="flex flex-col gap-3 px-5 py-4">
+      <InputGroup>
+        <InputGroupAddon>
+          <SearchIcon />
+        </InputGroupAddon>
+        <InputGroupInput
+          placeholder="Find members"
+          aria-label="Find members"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      </InputGroup>
+      <ul className="-mx-2 flex flex-col" aria-label="Members">
+        {people.map(({ id, user, name }) => {
+          const status = activeStatus(user, now);
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                onClick={() => openProfile(id)}
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                <SlackAvatar
+                  size="reply"
+                  name={name}
+                  image={user?.profile?.image_48}
+                  bot={user?.is_bot === true}
+                />
+                <span className="min-w-0 truncate font-medium">{name}</span>
+                {status?.emoji ? <SlackEmoji name={status.emoji} /> : null}
+                {user?.real_name && user.real_name !== userDisplayName(user) ? (
+                  <span className="min-w-0 truncate text-muted-foreground">{user.real_name}</span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {people.length === 0 ? (
+        <p className="text-muted-foreground text-sm">No members match “{query.trim()}”.</p>
+      ) : null}
+      {missing > 0 ? (
+        <p className="text-muted-foreground text-xs">
+          Showing {state.data.ids.length} of {total} members.{" "}
           <a
-            href={`${directory.identity.url}archives/${channel}`}
+            href={slackLink}
             target="_blank"
             rel="noreferrer noopener"
-          />
-        }
-      >
-        <ExternalLinkIcon />
-        Open in Slack
-      </Button>
+            className="text-info-foreground hover:underline"
+          >
+            Open in Slack
+          </a>{" "}
+          to see everyone.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -672,9 +884,14 @@ export function SlackSidePanel({
     case "profile":
       return <ProfilePanel key={panel.user} userId={panel.user} onClose={onClose} />;
     case "details":
+    case "members":
       return (
         <PanelFrame key={panel.channel} label="Details" title="Details" onClose={onClose}>
-          <ConversationDetails channel={panel.channel} />
+          <ConversationDetails
+            key={panel.kind}
+            channel={panel.channel}
+            initialTab={panel.kind === "members" ? "members" : "about"}
+          />
         </PanelFrame>
       );
     case "card":

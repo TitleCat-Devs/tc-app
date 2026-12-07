@@ -24,18 +24,16 @@ import { SlackContext, type SlackActions } from "./slackContext";
 import { messageAuthor } from "./slackLogic";
 import { useSlackRoute } from "./slackRoute";
 import {
-  MENTIONS,
   SEARCH,
   SLACK_CONNECTIONS,
   ensureConversation,
   ensureSlackDirectory,
   loadDirectory,
-  loadMentions,
-  markMentionsSeen,
   runSearch,
   useSlackState,
   type SlackDirectory,
 } from "./slackStore";
+import { SlackActivityView } from "./SlackActivityView";
 import { SlackConversationView, SlackConversationSkeleton } from "./SlackConversationView";
 import { SlackDraftsView } from "./SlackDraftsView";
 import { SlackSidePanel } from "./SlackPanels";
@@ -223,6 +221,8 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
     openThread: route.openThread,
     openProfile: (user) => route.openPanel({ kind: "profile", user }),
     openDetails: (channel) => route.openPanel({ kind: "details", channel }),
+    openMembers: (channel) => route.openPanel({ kind: "members", channel }),
+    selectView: route.select,
     openCard: (channel, ts, attachment) =>
       route.openPanel({ kind: "card", channel, ts, attachment }),
     askAgent: (channel, message, context) => void askAgent(channel, message, context),
@@ -265,15 +265,8 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
             />
           ) : view.kind === "unreads" ? (
             <SlackUnreadsView />
-          ) : view.kind === "mentions" ? (
-            <SlackResultsView
-              key="mentions"
-              kind="mentions"
-              searchKey={MENTIONS}
-              query={null}
-              onRefresh={() => void loadMentions()}
-              onSeen={markMentionsSeen}
-            />
+          ) : view.kind === "activity" ? (
+            <SlackActivityView />
           ) : view.kind === "threads" ? (
             <SlackThreadsView />
           ) : view.kind === "drafts" ? (

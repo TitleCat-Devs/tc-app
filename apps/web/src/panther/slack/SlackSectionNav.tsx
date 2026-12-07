@@ -12,7 +12,7 @@ import {
 } from "@dnd-kit/core";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  AtSignIcon,
+  BellIcon,
   BellOffIcon,
   ChevronDownIcon,
   EyeIcon,
@@ -24,9 +24,7 @@ import {
   MessagesSquareIcon,
   MoreHorizontalIcon,
   PlusIcon,
-  SearchIcon,
   SendIcon,
-  XIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type MouseEvent, type ReactNode } from "react";
 
@@ -36,7 +34,6 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Separator } from "~/components/ui/separator";
 import {
   SidebarGroup,
-  SidebarInput,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -79,6 +76,7 @@ import {
 } from "./slackStore";
 import { SlackAvatar } from "./SlackAvatar";
 import { SlackEmoji } from "./SlackEmoji";
+import { SlackSearchBox } from "./SlackSearchBox";
 import { SidebarDialogs } from "./SlackSidebarDialogs";
 import {
   ConversationMenu,
@@ -195,7 +193,6 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const sync = useSlackSidebar((state) => state.sync);
   const refusedScopes = useSlackState((state) => state.refusedScopes);
   const connections = useSharedTitlecatQuery(SLACK_CONNECTIONS, fetchConnections);
-  const [query, setQuery] = useState(route.view?.kind === "search" ? route.view.query : "");
   const [unreadsOnly, setUnreadsOnly] = useState(readUnreadsOnly);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<
@@ -253,10 +250,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
     name,
     openDialog: setDialog,
     open: (id) => select({ kind: "conversation", channel: id, focusTs: null }),
-    search: (text) => {
-      setQuery(text);
-      select({ kind: "search", query: text });
-    },
+    search: (text) => select({ kind: "search", query: text }),
     openPanel: (id, panel) => {
       void navigate({ to: "/slack", search: { c: id, panel } });
       if (isMobile) setOpenMobile(false);
@@ -274,7 +268,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
       readonly unread: boolean;
     }> = [
       { key: "@unreads", view: { kind: "unreads" }, unread: false },
-      { key: "@mentions", view: { kind: "mentions" }, unread: mentionCount > 0 },
+      { key: "@activity", view: { kind: "activity" }, unread: mentionCount > 0 },
       { key: "@threads", view: { kind: "threads" }, unread: false },
       { key: "@drafts", view: { kind: "drafts" }, unread: false },
       ...sections
@@ -354,45 +348,16 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
 
   return (
     <SidebarGroup aria-label="Slack">
-      <form
-        role="search"
-        className="mb-1"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmed = query.trim();
-          if (trimmed !== "") select({ kind: "search", query: trimmed });
+      <SlackSearchBox
+        directory={directory}
+        routeQuery={route.view?.kind === "search" ? route.view.query : null}
+        onSearch={(text) => select({ kind: "search", query: text })}
+        onOpen={(id) => select({ kind: "conversation", channel: id, focusTs: null })}
+        onClear={() => {
+          // Bare /slack reopens the last conversation or list, as Slack's clear does.
+          if (route.view?.kind === "search") void navigate({ to: "/slack", search: {} });
         }}
-      >
-        <div className="flex h-8 min-w-0 items-center gap-2 rounded-md px-2 py-1.5 font-medium text-sidebar-muted-foreground text-sm focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-ring/70 focus-within:ring-inset hover:bg-sidebar-row-hover hover:text-sidebar-foreground">
-          <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
-          <SidebarInput
-            nativeInput
-            type="search"
-            aria-label="Search Slack"
-            placeholder={`Search ${directory.identity.team}`}
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && query !== "") {
-                event.preventDefault();
-                setQuery("");
-              }
-            }}
-          />
-          {query !== "" ? (
-            <Button
-              type="button"
-              size="icon-micro"
-              variant="ghost-muted"
-              className="shrink-0"
-              aria-label="Clear search"
-              onClick={() => setQuery("")}
-            >
-              <XIcon className="size-3" />
-            </Button>
-          ) : null}
-        </div>
-      </form>
+      />
 
       <label className="mb-1 flex h-7 cursor-pointer items-center gap-2 px-(--sidebar-row-content-inset) text-sidebar-muted-foreground text-xs hover:text-sidebar-foreground">
         <span className="min-w-0 flex-1 truncate">Unreads only</span>
@@ -408,12 +373,12 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
           onClick={() => select({ kind: "unreads" })}
         />
         <NavRow
-          active={currentKey === "@mentions"}
+          active={currentKey === "@activity"}
           unread={mentionCount > 0}
           badge={mentionCount}
-          icon={<AtSignIcon />}
-          label="Mentions"
-          onClick={() => select({ kind: "mentions" })}
+          icon={<BellIcon />}
+          label="Activity"
+          onClick={() => select({ kind: "activity" })}
         />
         <NavRow
           active={currentKey === "@threads"}

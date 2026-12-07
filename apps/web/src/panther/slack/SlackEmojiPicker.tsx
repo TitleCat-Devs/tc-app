@@ -21,7 +21,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 
-import { QUICK_REACTIONS, emojiFor, useEmojiPickerData, type PickerEmoji } from "./emoji";
+import { emojiFor, useEmojiPickerData, type PickerEmoji } from "./emoji";
 import { useSlack } from "./slackContext";
 import {
   recordEmojiUse,
@@ -108,13 +108,14 @@ function toCell(emoji: PickerEmoji, tone: number): Cell {
   return { name: emoji.name, glyph: emoji.glyph, url: null };
 }
 
+/** Rows keyed by label: a tab's section can hold several groups, and duplicate keys drop rows. */
 function pushSection(rows: Row[], section: string, label: string, cells: ReadonlyArray<Cell>) {
   if (cells.length === 0) return;
-  rows.push({ kind: "header", key: `${section}-header`, section, label });
+  rows.push({ kind: "header", key: `${label}-header`, section, label });
   for (let index = 0; index < cells.length; index += COLUMNS) {
     rows.push({
       kind: "cells",
-      key: `${section}-${index}`,
+      key: `${label}-${index}`,
       section,
       cells: cells.slice(index, index + COLUMNS),
     });
@@ -337,12 +338,7 @@ function buildRows({
     );
     return rows;
   }
-  const frequent = prefs.frequent.map(([name]) => name);
-  for (const name of QUICK_REACTIONS) {
-    if (frequent.length >= COLUMNS * 2) break;
-    if (!frequent.includes(name)) frequent.push(name);
-  }
-  pushSection(rows, "frequent", "Frequently Used", cellsFor(frequent));
+  pushSection(rows, "frequent", "Frequently Used", cellsFor(prefs.frequent.map(([name]) => name)));
   pushSection(rows, "frequent", "Getting Work Done", cellsFor(WORK_EMOJI));
   for (const category of data.categories ?? []) {
     pushSection(

@@ -2,15 +2,14 @@ import {
   BotIcon,
   BotMessageSquareIcon,
   ChevronRightIcon,
-  CopyIcon,
   EllipsisIcon,
+  LinkIcon,
   MessageSquareTextIcon,
   PencilIcon,
   SmilePlusIcon,
   Trash2Icon,
   EyeOffIcon,
-  UserMinusIcon,
-  UserPlusIcon,
+  TypeIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -24,20 +23,26 @@ import { cn } from "~/lib/utils";
 import { hasRenderableBlocks } from "./blockKit";
 import { SlackEmojiPopover } from "./SlackEmojiPicker";
 import { SlackEmoji } from "./SlackEmoji";
-import { mentionsUser, parseMrkdwn } from "./mrkdwn";
-import { fetchPermalink, type SlackMessage, type SlackReaction, type SlackUser } from "./slackApi";
+import { mentionsUser, mrkdwnToPlainText, parseMrkdwn } from "./mrkdwn";
+import { fetchPermalink, type SlackMessage, type SlackUser } from "./slackApi";
+import { recordEmojiUse, useComposerPrefs } from "./slackComposerPrefs";
 import { useSlack } from "./slackContext";
 import {
   activeStatus,
   dayLabel,
   decodeForEditing,
   encodeOutgoing,
+  groupReactions,
   lastReplyLabel,
   messageAuthor,
   messageBodies,
+  nameList,
+  reactionToToggle,
   tsToDate,
   userLabel,
+  type ReactionGroup,
 } from "./slackLogic";
+import { useIsVip } from "./slackSidebarStore";
 import { editMessage, markUnreadEverywhere, removeMessage, toggleReaction } from "./slackStore";
 import { MessageAttachments } from "./SlackAttachments";
 import { SlackAvatar } from "./SlackAvatar";
@@ -45,6 +50,7 @@ import { SlackBlocks } from "./SlackBlocks";
 import { MessageFiles } from "./SlackFiles";
 import { SlackMrkdwn } from "./SlackMrkdwn";
 import { reportFailure } from "./SlackSidebarMenus";
+import { isSystemMessage, SlackSystemRow } from "./SlackSystemRow";
 import { errorMessage } from "../errorMessage";
 
 export const formatTime = (ts: string) =>
@@ -55,18 +61,8 @@ function timeWithDay(ts: string) {
   return day === "Today" ? formatTime(ts) : `${day} at ${formatTime(ts)}`;
 }
 
-const SYSTEM_SUBTYPES = new Set([
-  "channel_join",
-  "channel_leave",
-  "group_join",
-  "group_leave",
-  "channel_topic",
-  "channel_purpose",
-  "channel_name",
-  "channel_archive",
-  "channel_unarchive",
-  "pinned_item",
-]);
+/** Slack's default quick reactions, before any emoji have been used. */
+const DEFAULT_QUICK_REACTIONS = ["white_check_mark", "eyes", "raised_hands"];
 
 function ToolbarButton({
   label,
@@ -80,7 +76,7 @@ function ToolbarButton({
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Button size="icon-xs" variant="ghost" aria-label={label} onClick={onClick} />}
+        render={<Button size="icon" variant="ghost" aria-label={label} onClick={onClick} />}
       >
         {children}
       </TooltipTrigger>
@@ -113,7 +109,7 @@ function ReactionPicker({
       {...(onOpenChange ? { onOpenChange } : {})}
       trigger={
         <Button
-          size={pill ? "icon-xs-pill" : "icon-xs"}
+          size={pill ? "icon-xs-pill" : "icon"}
           variant={pill ? "ghost-muted" : "ghost"}
           aria-label="Add reaction"
         />
@@ -125,16 +121,14 @@ function ReactionPicker({
 }
 
 /** "You, Ana and Bo" for a reaction tooltip, with a count for people beyond the names Slack sent. */
-function reactorNames(reaction: SlackReaction, users: ReadonlyMap<string, SlackUser>, me: string) {
+function reactorNames(reaction: ReactionGroup, users: ReadonlyMap<string, SlackUser>, me: string) {
   const names = [
     ...(reaction.users.includes(me) ? ["You"] : []),
     ...reaction.users.filter((id) => id !== me).map((id) => userLabel(id, users)),
   ];
   const others = reaction.count - names.length;
   if (others > 0) return `${names.join(", ")} and ${others} ${others === 1 ? "other" : "others"}`;
-  return names.length <= 1
-    ? (names[0] ?? "")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return nameList(names);
 }
 
 function ReactionPill({
@@ -144,7 +138,7 @@ function ReactionPill({
   me,
   onToggle,
 }: {
-  readonly reaction: SlackReaction;
+  readonly reaction: ReactionGroup;
   readonly reacted: boolean;
   readonly users: ReadonlyMap<string, SlackUser>;
   readonly me: string;
@@ -157,33 +151,48 @@ function ReactionPill({
           <button
             type="button"
             aria-pressed={reacted}
-            aria-label={`${reaction.name}, ${reaction.count}`}
+            aria-label={`${reaction.base}, ${reaction.count}`}
             onClick={onToggle}
             className={cn(
               "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               reacted
-                ? "border-info/50 bg-info/10 font-medium text-info-foreground hover:bg-info/16"
-                : "border-border bg-muted/50 text-muted-foreground hover:border-muted-foreground/40 hover:bg-muted",
+                ? "border-info bg-info/24 font-semibold text-info-foreground hover:bg-info/32"
+                : "border-transparent bg-muted text-muted-foreground hover:border-muted-foreground/40",
             )}
           />
         }
       >
         <span className="text-sm leading-none">
-          <SlackEmoji name={reaction.name} />
+          <SlackEmoji name={reaction.variants[0]!.name} />
         </span>
         <span>{reaction.count}</span>
       </TooltipTrigger>
       <TooltipPopup side="top" className="max-w-64">
         <span className="flex flex-col items-center gap-2 py-1 text-center">
           <span className="grid size-16 place-items-center rounded-lg bg-background">
-            <SlackEmoji name={reaction.name} size="large" />
+            <SlackEmoji name={reaction.variants[0]!.name} size="large" />
           </span>
           <span>
             <strong className="font-semibold">{reactorNames(reaction, users, me)}</strong>
-            <span className="opacity-72"> reacted with :{reaction.name}:</span>
+            <span className="opacity-72"> reacted with :{reaction.base}:</span>
           </span>
         </span>
       </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function VipBadge() {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="shrink-0 cursor-default self-center rounded-xs bg-foreground/80 px-0.5 font-bold text-3xs text-background leading-3" />
+        }
+      >
+        VIP
+      </TooltipTrigger>
+      <TooltipPopup side="top">VIP</TooltipPopup>
     </Tooltip>
   );
 }
@@ -306,10 +315,13 @@ export function SlackMessageRow({
   inThread,
   focused,
   withDay = false,
+  merged,
 }: {
   readonly channel: string;
   readonly message: SlackMessage;
   readonly grouped: boolean;
+  /** Joins after this one that Slack shows on the same line. */
+  readonly merged?: ReadonlyArray<SlackMessage> | undefined;
   /** Adds the day to the time, as in Slack's Threads view where there are no day dividers. */
   readonly withDay?: boolean;
   /** Messages before this one, for "Ask my agent". */
@@ -325,7 +337,9 @@ export function SlackMessageRow({
   const [toolbarPopups, setToolbarPopups] = useState(0);
   const trackToolbarPopup = (open: boolean) =>
     setToolbarPopups((count) => Math.max(0, count + (open ? 1 : -1)));
+  const { frequent, skinTone } = useComposerPrefs();
   const me = directory.identity.user_id;
+  const vip = useIsVip(message.bot_id === undefined ? message.user : undefined);
   const author = messageAuthor(message, directory.users, directory.bots);
   const profileId =
     message.user ??
@@ -344,29 +358,14 @@ export function SlackMessageRow({
     channel: (id: string) => directory.conversationsById.get(id)?.name,
   };
 
-  if (SYSTEM_SUBTYPES.has(message.subtype ?? "")) {
-    // Slack shows joins and leaves as one line: an icon, "maggie joined #general.", the time.
-    const joined = message.subtype === "channel_join" || message.subtype === "group_join";
-    const left = message.subtype === "channel_leave" || message.subtype === "group_leave";
-    const where = directory.conversationsById.get(channel)?.name;
-    const who = (message.user && names.user(message.user)) || author.name;
-    const Icon = joined ? UserPlusIcon : left ? UserMinusIcon : null;
+  if (isSystemMessage(message)) {
     return (
-      <div className="flex items-center gap-3 px-5 py-1 text-muted-foreground text-sm">
-        <span className="grid w-9 shrink-0 place-items-center">
-          {Icon ? <Icon className="size-4" /> : null}
-        </span>
-        <span className="min-w-0 wrap-anywhere">
-          {joined || left ? (
-            `${who} ${joined ? "joined" : "left"}${where ? ` #${where}` : ""}.`
-          ) : (
-            <SlackMrkdwn text={message.text ?? ""} className="inline" />
-          )}{" "}
-          <span className="whitespace-nowrap text-xs tabular-nums">
-            {withDay ? timeWithDay(message.ts) : formatTime(message.ts)}
-          </span>
-        </span>
-      </div>
+      <SlackSystemRow
+        channel={channel}
+        message={message}
+        merged={merged ?? []}
+        time={withDay ? timeWithDay(message.ts) : formatTime(message.ts)}
+      />
     );
   }
 
@@ -374,6 +373,20 @@ export function SlackMessageRow({
     toggleReaction(channel, message.ts, name).catch((error: unknown) =>
       reportError("Couldn't update the reaction", error),
     );
+  };
+  const quickReactions = [
+    ...new Set([...frequent.map(([name]) => name), ...DEFAULT_QUICK_REACTIONS]),
+  ].slice(0, 3);
+  const copyMessage = async () => {
+    const text = messageBodies(message)
+      .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      toastManager.add({ type: "success", title: "Message copied" });
+    } catch (error) {
+      reportError("Couldn't copy the message", error);
+    }
   };
   const copyLink = async () => {
     try {
@@ -448,6 +461,7 @@ export function SlackMessageRow({
             ) : (
               <span className="truncate font-semibold text-foreground">{author.name}</span>
             )}
+            {vip ? <VipBadge /> : null}
             <StatusEmoji user={authorUser} />
             {author.isBot ? (
               <span className="inline-flex items-center gap-0.5 rounded-sm bg-muted px-1 text-3xs text-muted-foreground uppercase">
@@ -463,7 +477,8 @@ export function SlackMessageRow({
         {editing !== null ? (
           <EditBox initial={editing.text} onCancel={() => setEditing(null)} onSave={save} />
         ) : (
-          <div className="text-foreground/95 leading-normal">
+          // oxlint-disable-next-line shadcn/no-arbitrary-values -- Slack sets message text at 15px, between text-sm and text-base
+          <div className="text-[15px] text-foreground/95 leading-5.5">
             {message.blocks && hasRenderableBlocks(message.blocks) ? (
               <SlackBlocks blocks={message.blocks} trailing={edited} />
             ) : message.text ? (
@@ -479,19 +494,16 @@ export function SlackMessageRow({
         ) : null}
         {message.reactions && message.reactions.length > 0 ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
-            {message.reactions.map((reaction) => {
-              const reacted = reaction.users.includes(me);
-              return (
-                <ReactionPill
-                  key={reaction.name}
-                  reaction={reaction}
-                  reacted={reacted}
-                  users={directory.users}
-                  me={me}
-                  onToggle={() => react(reaction.name)}
-                />
-              );
-            })}
+            {groupReactions(message.reactions).map((group) => (
+              <ReactionPill
+                key={group.base}
+                reaction={group}
+                reacted={group.users.includes(me)}
+                users={directory.users}
+                me={me}
+                onToggle={() => react(reactionToToggle(group, me, skinTone))}
+              />
+            ))}
             <ReactionPicker onPick={react} pill />
           </div>
         ) : null}
@@ -510,6 +522,20 @@ export function SlackMessageRow({
         data-open={toolbarPopups > 0 ? "" : undefined}
         className="absolute top-0.5 right-4 z-10 hidden items-center gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-hover:flex group-has-focus-visible:flex data-open:flex"
       >
+        {quickReactions.map((name) => (
+          <ToolbarButton
+            key={name}
+            label={`React with :${name}:`}
+            onClick={() => {
+              recordEmojiUse(name);
+              react(name);
+            }}
+          >
+            <span className="text-base leading-none">
+              <SlackEmoji name={name} />
+            </span>
+          </ToolbarButton>
+        ))}
         <ReactionPicker onPick={react} onOpenChange={trackToolbarPopup} />
         {inThread ? null : (
           <ToolbarButton
@@ -519,22 +545,25 @@ export function SlackMessageRow({
             <MessageSquareTextIcon />
           </ToolbarButton>
         )}
-        <ToolbarButton label="Copy link" onClick={() => void copyLink()}>
-          <CopyIcon />
-        </ToolbarButton>
-        <Button size="xs" variant="ghost" onClick={() => askAgent(channel, message, context())}>
+        <ToolbarButton label="Ask my agent" onClick={() => askAgent(channel, message, context())}>
           <BotMessageSquareIcon />
-          Ask my agent
-        </Button>
-        {inThread && !mine ? null : (
-          <Menu onOpenChange={trackToolbarPopup}>
-            <MenuTrigger
-              render={<Button size="icon-xs" variant="ghost" aria-label="More actions" />}
+        </ToolbarButton>
+        <Menu onOpenChange={trackToolbarPopup}>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MenuTrigger
+                  render={<Button size="icon" variant="ghost" aria-label="More actions" />}
+                />
+              }
             >
               <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {inThread ? null : (
+            </TooltipTrigger>
+            <TooltipPopup side="top">More actions</TooltipPopup>
+          </Tooltip>
+          <MenuPopup align="end">
+            {inThread ? null : (
+              <>
                 <MenuItem
                   onClick={() =>
                     void markUnreadEverywhere(channel, message.ts).then(
@@ -544,25 +573,34 @@ export function SlackMessageRow({
                   }
                 >
                   <EyeOffIcon />
-                  Mark unread from here
+                  Mark unread
                 </MenuItem>
-              )}
-              {mine ? (
-                <>
-                  {inThread ? null : <MenuSeparator />}
-                  <MenuItem onClick={() => setEditing(decodeForEditing(message.text ?? "", names))}>
-                    <PencilIcon />
-                    Edit message
-                  </MenuItem>
-                  <MenuItem variant="destructive" onClick={() => void remove()}>
-                    <Trash2Icon />
-                    Delete message
-                  </MenuItem>
-                </>
-              ) : null}
-            </MenuPopup>
-          </Menu>
-        )}
+                <MenuSeparator />
+              </>
+            )}
+            <MenuItem onClick={() => void copyLink()}>
+              <LinkIcon />
+              Copy link
+            </MenuItem>
+            <MenuItem onClick={() => void copyMessage()}>
+              <TypeIcon />
+              Copy message
+            </MenuItem>
+            {mine ? (
+              <>
+                <MenuSeparator />
+                <MenuItem onClick={() => setEditing(decodeForEditing(message.text ?? "", names))}>
+                  <PencilIcon />
+                  Edit message
+                </MenuItem>
+                <MenuItem variant="destructive" onClick={() => void remove()}>
+                  <Trash2Icon />
+                  Delete message
+                </MenuItem>
+              </>
+            ) : null}
+          </MenuPopup>
+        </Menu>
       </div>
     </div>
   );

@@ -30,10 +30,17 @@ import {
   type ListTarget,
 } from "./slackStore";
 import { ConversationIcon } from "./SlackAvatar";
-import { AboutTab, FilesTab, hasAboutTab } from "./SlackConversationTabs";
+import { AboutTab, ConversationLinkTabs, FilesTab, hasAboutTab } from "./SlackConversationTabs";
 import type { ConversationTab } from "./slackRoute";
 import { SlackTabs } from "./SlackTabs";
 import { SlackComposer } from "./SlackComposer";
+import {
+  DmPresence,
+  MembersButton,
+  NotifyMenu,
+  SearchInConversation,
+  StarToggle,
+} from "./SlackConversationHeader";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
 
@@ -98,7 +105,10 @@ export function SlackConversationView({
     }),
     ...list.pending.map((pending) => ({ kind: "pending" as const, key: pending.id, pending })),
   ];
-  const topic = conversation.topic?.value || conversation.purpose?.value;
+  // Slack fills a group DM's purpose with "Group messaging with: @a @b"; members show instead.
+  const topic =
+    conversation.topic?.value || (conversation.is_mpim ? undefined : conversation.purpose?.value);
+  const inSidebar = directory.conversationsById.has(conversation.id);
   const showAbout = hasAboutTab(conversation, directory.users);
   const activeTab = tab === "about" && !showAbout ? null : tab;
   const openNameTarget = () => {
@@ -110,20 +120,24 @@ export function SlackConversationView({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ConversationHeader
         tabs={
-          <SlackTabs
-            label="Conversation"
-            value={activeTab ?? "messages"}
-            onChange={(next) => onTabChange(next === "messages" ? null : next)}
-            tabs={[
-              { value: "messages", label: "Messages", icon: <MessageCircleIcon /> },
-              ...(showAbout
-                ? [{ value: "about" as const, label: "About", icon: <InfoIcon /> }]
-                : []),
-              { value: "files", label: "Files & links", icon: <FilesIcon /> },
-            ]}
-          />
+          <div className="flex min-w-0 gap-1">
+            <SlackTabs
+              label="Conversation"
+              value={activeTab ?? "messages"}
+              onChange={(next) => onTabChange(next === "messages" ? null : next)}
+              tabs={[
+                { value: "messages", label: "Messages", icon: <MessageCircleIcon /> },
+                ...(showAbout
+                  ? [{ value: "about" as const, label: "About", icon: <InfoIcon /> }]
+                  : []),
+                { value: "files", label: "Files & links", icon: <FilesIcon /> },
+              ]}
+            />
+            <ConversationLinkTabs conversation={conversation} />
+          </div>
         }
       >
+        {inSidebar ? <StarToggle conversation={conversation} /> : null}
         <h2 className="flex min-w-0">
           <button
             type="button"
@@ -135,6 +149,7 @@ export function SlackConversationView({
             <span className="min-w-0 truncate">{name}</span>
           </button>
         </h2>
+        {conversation.is_im && conversation.user ? <DmPresence userId={conversation.user} /> : null}
         <span className="flex min-w-0 flex-1 max-lg:hidden">
           {topic ? (
             <Tooltip>
@@ -162,7 +177,10 @@ export function SlackConversationView({
           <BotMessageSquareIcon />
           <span className="hidden sm:inline">Summarize with agent</span>
         </Button>
+        {conversation.is_im ? null : <MembersButton conversation={conversation} />}
         <SlackMeetButton channel={conversation.id} />
+        {inSidebar && !conversation.is_im ? <NotifyMenu conversation={conversation} /> : null}
+        <SearchInConversation conversation={conversation} />
         <Button
           size="icon-xs"
           variant="ghost"

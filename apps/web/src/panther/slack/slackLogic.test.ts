@@ -9,8 +9,12 @@ import {
   conversationName,
   decodeForEditing,
   encodeOutgoing,
+  groupReactions,
+  huddleLine,
   isUnread,
+  membershipLine,
   messageAuthor,
+  reactionToToggle,
   seedReadMarks,
   tsBefore,
   tsFromParam,
@@ -87,6 +91,88 @@ describe("buildStreamRows", () => {
     );
     expect(rows.map((row) => row.kind)).toEqual(["day", "message", "message", "unread", "message"]);
     expect(rows.at(-1)).toMatchObject({ kind: "message", grouped: false });
+  });
+});
+
+describe("membership notices", () => {
+  const now = new Date(2026, 11, 20, 12, 0);
+  const join = (ts: string, user: string, inviter?: string) =>
+    message(ts, user, { subtype: "channel_join", ...(inviter ? { inviter } : {}) });
+  const names: Record<string, string> = {
+    J: "Jill",
+    C: "Chris",
+    B: "Claude",
+    L: "Lauren",
+    S: "scot",
+  };
+  const name = (id: string | undefined) => names[id ?? ""] ?? "Unknown user";
+
+  it("folds consecutive joins into the first one's row, across days", () => {
+    const rows = buildStreamRows(
+      [join(at(12, 17, 38), "J"), join(at(18, 9, 0), "C"), message(at(19, 19, 56), "S")],
+      { lastReadTs: null, myUserId: "ME", now },
+    );
+    expect(rows.map((row) => row.kind)).toEqual(["day", "message", "day", "message"]);
+    expect(rows[1]).toMatchObject({ merged: [{ user: "C" }] });
+  });
+
+  it("reads like Slack", () => {
+    expect(membershipLine([join("1", "J"), join("2", "C")], name, "all-title-cat")).toBe(
+      "Jill and Chris joined #all-title-cat.",
+    );
+    expect(membershipLine([join("1", "B", "S"), join("2", "L")], name, "all-title-cat")).toBe(
+      "Claude was added to #all-title-cat by scot. Also, Lauren joined.",
+    );
+    expect(
+      membershipLine(
+        ["J", "C", "B", "L", "S"].map((user, index) => join(String(index), user)),
+        name,
+        "general",
+      ),
+    ).toBe("Jill, Chris and 3 others joined #general.");
+  });
+});
+
+describe("reactions", () => {
+  const reactions = [
+    { name: "raised_hands", count: 3, users: ["A", "B", "C"] },
+    { name: "+1", count: 1, users: ["A"] },
+    { name: "raised_hands::skin-tone-2", count: 2, users: ["ME", "D"] },
+  ];
+
+  it("merges skin tones into one pill with the summed count", () => {
+    const groups = groupReactions(reactions);
+    expect(groups.map((group) => [group.variants[0]!.name, group.count])).toEqual([
+      ["raised_hands", 5],
+      ["+1", 1],
+    ]);
+    expect(groups[0]!.users).toEqual(["A", "B", "C", "ME", "D"]);
+  });
+
+  it("toggles my own variant", () => {
+    const [hands, thumbs] = groupReactions(reactions);
+    expect(reactionToToggle(hands!, "ME", 4)).toBe("raised_hands::skin-tone-2");
+    expect(reactionToToggle(hands!, "E", 4)).toBe("raised_hands::skin-tone-4");
+    expect(reactionToToggle(hands!, "E", 1)).toBe("raised_hands");
+    expect(reactionToToggle(thumbs!, "E", 4)).toBe("+1");
+  });
+});
+
+describe("huddleLine", () => {
+  it("says who was in an ended huddle and for how long", () => {
+    const room = {
+      id: "R",
+      date_start: 1796404232,
+      date_end: 1796407049,
+      has_ended: true,
+      participant_history: ["ME", "S"],
+    };
+    expect(huddleLine(room, () => "Sam", "ME")).toBe(
+      "A huddle happened. You and Sam were in the huddle for 46m.",
+    );
+    expect(huddleLine({ ...room, has_ended: false }, () => "Sam", "ME")).toBe(
+      "A huddle is happening.",
+    );
   });
 });
 
@@ -170,6 +256,8 @@ describe("names", () => {
     expect(conversationName(im("USLACKBOT"), users, "U1")).toBe("Slackbot");
     expect(conversationName(im("U404"), users, "U1")).toBe("Unknown user");
     expect(conversationName(im("U1"), users, "U1")).toBe("Ana (you)");
+    const group = { id: "G1", is_mpim: true, name: "mpdm-sam--ana--maggie-1" };
+    expect(conversationName(group, users, "U1")).toBe("maggie, sam");
     expect(messageAuthor({ ts: "1.0", user: "USLACKBOT" }, users)).toMatchObject({
       name: "Slackbot",
       isBot: true,
@@ -223,8 +311,9 @@ describe("slack route", () => {
 
   it("drops a thread that belongs to another conversation and ignores junk", () => {
     expect(
-      slackSearchFor({ kind: "mentions" }, { channel: "C1", threadTs: "1.000000", focusTs: null }),
-    ).toEqual({ view: "mentions" });
+      slackSearchFor({ kind: "activity" }, { channel: "C1", threadTs: "1.000000", focusTs: null }),
+    ).toEqual({ view: "activity" });
+    expect(parseSlackSearch({ view: "mentions" }).view).toBe("activity");
     expect(slackRouteState(parseSlackSearch({ c: "bad id", thread: "p1", view: "nope" }))).toEqual({
       view: null,
       thread: null,

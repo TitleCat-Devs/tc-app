@@ -4,7 +4,9 @@ import type {
   SlackBot,
   SlackConversation,
   SlackFile,
+  SlackHuddleRoom,
   SlackMessage,
+  SlackReaction,
   SlackUser,
 } from "./slackApi";
 
@@ -57,6 +59,8 @@ export type StreamRow =
       readonly key: string;
       readonly message: SlackMessage;
       readonly grouped: boolean;
+      /** Joins (or leaves) right after this one, which Slack shows on its line. */
+      readonly merged?: ReadonlyArray<SlackMessage>;
     };
 
 const GROUP_WINDOW_SECONDS = 5 * 60;
@@ -70,6 +74,16 @@ const UNGROUPED_SUBTYPES = new Set([
   "group_leave",
 ]);
 
+const JOIN_SUBTYPES = new Set(["channel_join", "group_join"]);
+const LEAVE_SUBTYPES = new Set(["channel_leave", "group_leave"]);
+
+/** "join" or "leave" for membership notices, which Slack collapses into one line when consecutive. */
+export function membershipKind(message: SlackMessage): "join" | "leave" | null {
+  const subtype = message.subtype ?? "";
+  if (JOIN_SUBTYPES.has(subtype)) return "join";
+  return LEAVE_SUBTYPES.has(subtype) ? "leave" : null;
+}
+
 const authorKey = (message: SlackMessage) =>
   message.user ?? message.bot_id ?? message.username ?? "unknown";
 
@@ -81,12 +95,15 @@ export function dayLabel(date: Date, now: Date): string {
   const days = Math.round((today.getTime() - day.getTime()) / 86_400_000);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
-  return date.toLocaleDateString(undefined, {
+  return new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
     day: "numeric",
     ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
+  })
+    .formatToParts(date)
+    .map((part) => (part.type === "day" ? ordinal(date.getDate()) : part.value))
+    .join("");
 }
 
 /**
@@ -102,7 +119,15 @@ export function buildStreamRows(
   let previous: SlackMessage | null = null;
   let previousDay = "";
   let unreadPlaced = options.lastReadTs === null;
+  let membership = null as { kind: "join" | "leave"; merged: SlackMessage[] } | null;
   for (const message of messages) {
+    const kind = membershipKind(message);
+    // Slack folds consecutive joins into the first one's line, even across days.
+    if (kind !== null && membership?.kind === kind) {
+      membership.merged.push(message);
+      previous = message;
+      continue;
+    }
     const date = tsToDate(message.ts);
     const day = dayKey(date);
     let breaksGroup = false;
@@ -128,7 +153,13 @@ export function buildStreamRows(
       !UNGROUPED_SUBTYPES.has(previous.subtype ?? "") &&
       tsToDate(message.ts).getTime() - tsToDate(previous.ts).getTime() <=
         GROUP_WINDOW_SECONDS * 1000;
-    rows.push({ kind: "message", key: message.ts, message, grouped });
+    if (kind === null) {
+      membership = null;
+      rows.push({ kind: "message", key: message.ts, message, grouped });
+    } else {
+      membership = { kind, merged: [] };
+      rows.push({ kind: "message", key: message.ts, message, grouped, merged: membership.merged });
+    }
     previous = message;
   }
   return rows;
@@ -202,6 +233,7 @@ export function conversationName(
     return mpimHandles(conversation)
       .filter((handle) => handle !== me)
       .map((handle) => userDisplayName(byHandle.get(handle)) ?? handle)
+      .toSorted((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
       .join(", ");
   }
   return conversation.name ?? "channel";
@@ -498,4 +530,116 @@ export function parseSlackPermalink(url: string): SlackPermalink | null {
     ts: match[2] && match[3] ? `${match[2]}.${match[3]}` : null,
     threadTs: threadTs && /^\d{10}\.\d{6}$/.test(threadTs) ? threadTs : null,
   };
+}
+
+export interface ReactionGroup {
+  /** The shortcode without a skin tone, which all variants share. */
+  readonly base: string;
+  /** The variants in Slack's order; the first one's glyph shows on the pill. */
+  readonly variants: ReadonlyArray<SlackReaction>;
+  readonly count: number;
+  readonly users: ReadonlyArray<string>;
+}
+
+const emojiBase = (name: string) => name.split("::")[0] ?? name;
+
+/** Slack shows skin-tone variants of one emoji as a single pill with their summed count. */
+export function groupReactions(reactions: ReadonlyArray<SlackReaction>): ReactionGroup[] {
+  const groups = new Map<string, SlackReaction[]>();
+  for (const reaction of reactions) {
+    const base = emojiBase(reaction.name);
+    groups.set(base, [...(groups.get(base) ?? []), reaction]);
+  }
+  return [...groups].map(([base, variants]) => ({
+    base,
+    variants,
+    count: variants.reduce((sum, variant) => sum + variant.count, 0),
+    users: [...new Set(variants.flatMap((variant) => variant.users))],
+  }));
+}
+
+/**
+ * The reaction a click on a pill toggles: the variant I reacted with, else my own skin tone when
+ * the emoji takes one (some variant has a tone), else the variant on the pill.
+ */
+export function reactionToToggle(group: ReactionGroup, me: string, skinTone: number): string {
+  const mine = group.variants.find((variant) => variant.users.includes(me));
+  if (mine !== undefined) return mine.name;
+  const toned = group.variants.some((variant) => variant.name.includes("::skin-tone-"));
+  if (toned) return skinTone > 1 ? `${group.base}::skin-tone-${skinTone}` : group.base;
+  return group.variants[0]!.name;
+}
+
+/** "Ana", "Ana and Bo", "Ana, Bo and Cy", "Ana, Bo and 3 others". */
+export function nameList(names: ReadonlyArray<string>): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length <= 3) return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const others = names.length - 2;
+  return `${names.slice(0, 2).join(", ")} and ${others} others`;
+}
+
+/**
+ * Slack's line for consecutive joins or leaves: "Jill and Chris joined #general.",
+ * "Claude was added to #general by scot. Also, Lauren joined."
+ */
+export function membershipLine(
+  messages: ReadonlyArray<SlackMessage>,
+  name: (id: string | undefined) => string,
+  where: string | undefined,
+): string {
+  const place = where ? ` #${where}` : "";
+  if (messages.length > 0 && membershipKind(messages[0]!) === "leave") {
+    const people = [...new Set(messages.map((message) => message.user))];
+    return `${nameList(people.map(name))} left${place}.`;
+  }
+  // One clause per inviter, plus one for people who joined on their own, in order of appearance.
+  const clauses = new Map<string, string[]>();
+  const seen = new Set<string | undefined>();
+  for (const message of messages) {
+    if (seen.has(message.user)) continue;
+    seen.add(message.user);
+    const key = message.inviter ?? "";
+    clauses.set(key, [...(clauses.get(key) ?? []), name(message.user)]);
+  }
+  return [...clauses]
+    .map(([inviter, people], index) => {
+      const who = nameList(people);
+      const to = index === 0 ? (inviter ? ` to${place}` : place) : "";
+      const sentence =
+        inviter === ""
+          ? `${who} joined${to}.`
+          : `${who} ${people.length === 1 ? "was" : "were"} added${to} by ${name(inviter)}.`;
+      return index === 0 ? sentence : `Also, ${sentence}`;
+    })
+    .join(" ");
+}
+
+/** "46m", "1h 5m", for how long a huddle ran. */
+function huddleDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return "under a minute";
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) return `${minutes}m`;
+  return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
+}
+
+/** Slack's huddle line: "A huddle happened. You and Sam were in the huddle for 46m." */
+export function huddleLine(
+  room: SlackHuddleRoom,
+  name: (id: string) => string,
+  me: string,
+): string {
+  if (room.has_ended !== true) return "A huddle is happening.";
+  const people = room.participant_history ?? [];
+  const names = [
+    ...(people.includes(me) ? ["You"] : []),
+    ...people.filter((id) => id !== me).map(name),
+  ];
+  const duration =
+    room.date_start !== undefined && room.date_end !== undefined
+      ? ` for ${huddleDuration(room.date_end - room.date_start)}`
+      : "";
+  if (names.length === 0) return "A huddle happened.";
+  const were = names.length === 1 && names[0] !== "You" ? "was" : "were";
+  return `A huddle happened. ${nameList(names)} ${were} in the huddle${duration}.`;
 }

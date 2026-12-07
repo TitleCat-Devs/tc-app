@@ -516,14 +516,3 @@ export function useEmojiPickerData(): EmojiPickerData {
   }, []);
   return useSyncExternalStore(subscribe, pickerSnapshot);
 }
-
-export const QUICK_REACTIONS = [
-  "+1",
-  "white_check_mark",
-  "eyes",
-  "pray",
-  "raised_hands",
-  "joy",
-  "heart",
-  "tada",
-] as const;

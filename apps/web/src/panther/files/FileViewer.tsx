@@ -1,6 +1,13 @@
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { DownloadIcon, XIcon } from "lucide-react";
-import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { AttachmentFilePreview } from "~/components/files/AttachmentFilePreview";
 import { Button } from "~/components/ui/button";
@@ -10,6 +17,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 import { formatFileSize } from "../slack/slackLogic";
+
+const PdfPagesViewer = lazy(() => import("./PdfPagesViewer"));
 
 export type FileViewerSource =
   | { readonly status: "loading" }
@@ -65,6 +74,8 @@ export function FileViewerFrame({
   byline,
   actions,
   footer,
+  aside,
+  overlayChrome = false,
   onClose,
   onKeyDown,
   children,
@@ -73,6 +84,10 @@ export function FileViewerFrame({
   readonly byline: ReactNode;
   readonly actions?: ReactNode;
   readonly footer?: ReactNode;
+  /** A side panel beside the stage, full height like Slack's Thread / Details. */
+  readonly aside?: ReactNode;
+  /** The header and footer float over the stage, so an image can use the whole height. */
+  readonly overlayChrome?: boolean;
   readonly onClose: () => void;
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   readonly children: ReactNode;
@@ -87,33 +102,42 @@ export function FileViewerFrame({
         className="row-start-1 size-full max-h-none max-w-none"
       >
         <div
-          className="flex size-full flex-col overflow-hidden rounded-xl bg-black shadow-2xl ring-1 ring-white/10"
+          className="flex size-full overflow-hidden rounded-xl bg-black shadow-2xl ring-1 ring-white/10"
           onKeyDown={onKeyDown}
         >
-          <DialogTitle className="sr-only">{title}</DialogTitle>
-          <header
-            className={cn(
-              "flex h-16 shrink-0 items-center gap-3 bg-linear-to-b from-white/8 to-transparent px-4",
-              ON_BLACK,
-            )}
-          >
-            {byline}
-            <div className="flex shrink-0 items-center gap-0.5">
-              {actions}
-              <ViewerButton label="Close" onClick={onClose}>
-                <XIcon />
-              </ViewerButton>
-            </div>
-          </header>
-          {children}
-          <footer
-            className={cn(
-              "flex h-14 shrink-0 items-center gap-2 bg-linear-to-t from-white/8 to-transparent px-4",
-              ON_BLACK,
-            )}
-          >
-            {footer}
-          </footer>
+          <div className="relative flex min-w-0 flex-1 flex-col">
+            <DialogTitle className="sr-only">{title}</DialogTitle>
+            <header
+              className={cn(
+                "flex h-16 shrink-0 items-center gap-3 px-4",
+                overlayChrome
+                  ? "pointer-events-none absolute inset-x-0 top-0 z-10 bg-linear-to-b from-black/70 to-transparent *:pointer-events-auto"
+                  : "bg-linear-to-b from-white/8 to-transparent",
+                ON_BLACK,
+              )}
+            >
+              {byline}
+              <div className="flex shrink-0 items-center gap-0.5">
+                {actions}
+                <ViewerButton label="Close" onClick={onClose}>
+                  <XIcon />
+                </ViewerButton>
+              </div>
+            </header>
+            {children}
+            <footer
+              className={cn(
+                "flex h-14 shrink-0 items-center gap-2 px-4",
+                overlayChrome
+                  ? "pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-linear-to-t from-black/70 to-transparent *:pointer-events-auto"
+                  : "bg-linear-to-t from-white/8 to-transparent",
+                ON_BLACK,
+              )}
+            >
+              {footer}
+            </footer>
+          </div>
+          {aside}
         </div>
       </DialogPopup>
     </Dialog>
@@ -168,9 +192,10 @@ function fileType(name: string, mimeType: string) {
 }
 
 /**
- * A Slack file or mail attachment in the viewer frame. Videos play on the black stage; other files
- * go through upstream's attachment preview (PDF, Office, tables, Markdown, text), whose actions
- * land in the header. The host supplies who sent the file and its own actions.
+ * A Slack file or mail attachment in the viewer frame. Videos play on the black stage, PDFs get
+ * Slack's page rail beside upstream's PDF viewer, and other files go through upstream's attachment
+ * preview (Office, tables, Markdown, text), whose actions land in the header. The host supplies
+ * who sent the file and its own actions.
  */
 export function FileViewer({
   name,
@@ -181,6 +206,8 @@ export function FileViewer({
   actions,
   onDownload,
   unavailable,
+  aside,
+  footerActions,
   onClose,
 }: {
   readonly name: string;
@@ -193,15 +220,19 @@ export function FileViewer({
   readonly onDownload?: (() => void) | undefined;
   /** Ways to reach the file when it can't be loaded here, such as opening it in Slack. */
   readonly unavailable?: ReactNode;
+  readonly aside?: ReactNode;
+  /** Controls at the end of the bottom bar, such as a side panel toggle. */
+  readonly footerActions?: ReactNode;
   readonly onClose: () => void;
 }) {
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [videoFailed, setVideoFailed] = useState(false);
-  const video = filePreviewKind({ name, mimeType }) === "video";
+  const kind = filePreviewKind({ name, mimeType });
+  const video = kind === "video";
   const shown: FileViewerSource = videoFailed
     ? { status: "error", message: "This video can't be played here. Download it to watch it." }
     : source;
-  const previewing = shown.status === "ready" && !video;
+  const previewing = shown.status === "ready" && !video && kind !== "pdf";
   return (
     <FileViewerFrame
       title={name}
@@ -218,12 +249,16 @@ export function FileViewer({
         </>
       }
       footer={
-        <span className="text-xs opacity-70">
-          {[fileType(name, mimeType), formatFileSize(sizeBytes || undefined)]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
+        <>
+          <span className="flex-1 text-xs opacity-70">
+            {[fileType(name, mimeType), formatFileSize(sizeBytes || undefined)]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          {footerActions}
+        </>
       }
+      aside={aside}
       onClose={onClose}
     >
       {shown.status === "error" ? (
@@ -248,6 +283,16 @@ export function FileViewer({
           onError={() => setVideoFailed(true)}
           onClose={onClose}
         />
+      ) : kind === "pdf" ? (
+        <Suspense
+          fallback={
+            <div className="grid min-h-0 flex-1 place-items-center text-white/70">
+              <Spinner size="lg" />
+            </div>
+          }
+        >
+          <PdfPagesViewer url={shown.url} blob={shown.blob} title={name} />
+        </Suspense>
       ) : (
         <AttachmentFilePreview
           name={name}

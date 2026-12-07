@@ -11,6 +11,8 @@ export interface ThreadRef extends ListTarget {
   readonly key: string;
   /** Your newest reply, the thread's activity until its replies load. */
   readonly myLatestTs: string;
+  /** That reply as search returned it, shown while the thread loads. */
+  readonly myLatest: SlackMessage;
   readonly channelInfo: NonNullable<SearchMatch["channel"]>;
 }
 
@@ -24,7 +26,14 @@ export function threadsFromReplies(matches: ReadonlyArray<SearchMatch>): ThreadR
     const key = listKey(target);
     const known = threads.get(key);
     if (known !== undefined && compareTs(known.myLatestTs, match.ts) >= 0) continue;
-    threads.set(key, { ...target, key, myLatestTs: match.ts, channelInfo: match.channel });
+    const { channel, permalink: _permalink, ...reply } = match;
+    threads.set(key, {
+      ...target,
+      key,
+      myLatestTs: match.ts,
+      myLatest: reply,
+      channelInfo: channel,
+    });
   }
   return [...threads.values()];
 }
@@ -66,18 +75,32 @@ export function markThreadRead(team: string, thread: ListTarget, latestTs: strin
   markRead(threadReadKey(team, thread), latestTs);
 }
 
+const participantIds = (messages: ReadonlyArray<SlackMessage>) => {
+  const [parent] = messages;
+  return new Set([
+    ...(parent?.user ? [parent.user] : []),
+    ...(parent?.reply_users ?? []),
+    ...messages.flatMap((message) => (message.user ? [message.user] : [])),
+  ]);
+};
+
+/** Whether someone in `people` wrote in the thread, or is the other person in its DM. */
+export function threadInvolves(
+  messages: ReadonlyArray<SlackMessage>,
+  people: ReadonlySet<string>,
+  dmUser: string | undefined,
+): boolean {
+  if (dmUser !== undefined && people.has(dmUser)) return true;
+  return [...participantIds(messages)].some((id) => people.has(id));
+}
+
 /** "Ana, Bo and you", like the header of a Slack thread card. */
 export function threadParticipants(
   messages: ReadonlyArray<SlackMessage>,
   users: ReadonlyMap<string, SlackUser>,
   me: string,
 ): string {
-  const [parent] = messages;
-  const ids = new Set([
-    ...(parent?.user ? [parent.user] : []),
-    ...(parent?.reply_users ?? []),
-    ...messages.flatMap((message) => (message.user ? [message.user] : [])),
-  ]);
+  const ids = participantIds(messages);
   ids.delete(me);
   const names = [...ids].map((id) => userLabel(id, users));
   const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} others`] : names;
@@ -132,6 +155,11 @@ export function hideThread(target: ListTarget) {
   if (index === -1) return;
   queue.splice(index, 1);
   requested.delete(key);
+}
+
+/** Loads threads whether or not their cards are on screen, through the same queue. */
+export function requestThreads(targets: ReadonlyArray<ListTarget>) {
+  for (const target of targets) request(target);
 }
 
 /** Refresh: cards on screen fetch now, the rest when they're next near the screen. */

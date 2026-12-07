@@ -1,15 +1,19 @@
-import { XIcon } from "lucide-react";
+import { EllipsisVerticalIcon, ExternalLinkIcon, LinkIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
+import { fetchPermalink } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { buildStreamRows, conversationTitle } from "./slackLogic";
 import { EMPTY_LIST, listKey, loadList, useSlackState, type ListTarget } from "./slackStore";
 import { SlackComposer } from "./SlackComposer";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
+import { reportFailure } from "./SlackSidebarMenus";
 import { markThreadRead } from "./slackThreads";
 import { useVisibleInterval } from "./useVisibleInterval";
 
@@ -74,6 +78,7 @@ export function SlackThreadPanel({
           <span className="min-w-0 truncate text-muted-foreground text-xs">{channelLabel}</span>
         ) : null}
         <span className="flex-1" />
+        <ThreadMenu channel={channel} threadTs={threadTs} />
         <Tooltip>
           <TooltipTrigger
             render={
@@ -110,9 +115,65 @@ export function SlackThreadPanel({
           key={listKey(target)}
           target={target}
           placeholder="Reply…"
+          // Slack starts a thread at its parent with the reply box ready, unless opened to a reply.
+          autoFocus={focusTs === null}
           {...(channelLabel ? { broadcastLabel: `Also send to ${channelLabel}` } : {})}
         />
       </div>
     </aside>
+  );
+}
+
+/** Slack's thread header menu. Following a thread and marking it unread have no API for Panther. */
+function ThreadMenu({
+  channel,
+  threadTs,
+}: {
+  readonly channel: string;
+  readonly threadTs: string;
+}) {
+  const withPermalink = (use: (link: string) => Promise<unknown> | void, failure: string) =>
+    void fetchPermalink(channel, threadTs)
+      .then(use)
+      .catch((error: unknown) => reportFailure(failure, error));
+  return (
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={<Button size="icon-sm" variant="ghost" aria-label="More thread actions" />}
+            />
+          }
+        >
+          <EllipsisVerticalIcon />
+        </TooltipTrigger>
+        <TooltipPopup side="bottom">More actions</TooltipPopup>
+      </Tooltip>
+      <MenuPopup align="end">
+        <MenuItem
+          onClick={() =>
+            withPermalink(async (link) => {
+              await navigator.clipboard.writeText(link);
+              toastManager.add({ type: "success", title: "Link copied" });
+            }, "Couldn't copy the link")
+          }
+        >
+          <LinkIcon />
+          Copy link
+        </MenuItem>
+        <MenuItem
+          onClick={() =>
+            withPermalink(
+              (link) => void window.open(link, "_blank", "noopener"),
+              "Couldn't open the thread",
+            )
+          }
+        >
+          <ExternalLinkIcon />
+          Open in Slack
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
   );
 }

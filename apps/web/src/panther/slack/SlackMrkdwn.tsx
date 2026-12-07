@@ -1,11 +1,12 @@
 import { MessageCircleIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
 import type { InlineNode } from "./blockKit";
 import { parseMrkdwn } from "./mrkdwn";
 import { SlackEmoji } from "./SlackEmoji";
+import { SearchHighlightContext, highlightText } from "./SlackSearchHighlight";
 import { useSlack } from "./slackContext";
 import { conversationName, parseSlackPermalink, userDisplayName, userLabel } from "./slackLogic";
 
@@ -34,8 +35,23 @@ function MentionChip({
 
 /** Inline nodes from mrkdwn, rich text or Markdown as React elements. */
 export function renderNodes(nodes: ReadonlyArray<InlineNode>): ReactNode[] {
-  // oxlint-disable-next-line react/no-array-index-key -- parsed nodes have no identity besides position and never reorder
-  return nodes.map((node, index) => <MrkdwnPart key={index} node={node} />);
+  // Slack draws a blank line between paragraphs as a short gap, not a full line.
+  const parts = nodes.flatMap((node): Array<InlineNode | null> =>
+    node.type === "text" && node.text.includes("\n\n")
+      ? node.text
+          .split("\n\n")
+          .flatMap((text, part) => [...(part > 0 ? [null] : []), { type: "text" as const, text }])
+      : [node],
+  );
+  return parts.map((node, index) =>
+    node === null ? (
+      // oxlint-disable-next-line react/no-array-index-key -- parsed nodes have no identity besides position and never reorder
+      <span key={index} className="block h-2" />
+    ) : (
+      // oxlint-disable-next-line react/no-array-index-key -- parsed nodes have no identity besides position and never reorder
+      <MrkdwnPart key={index} node={node} />
+    ),
+  );
 }
 
 /** Opens Slack conversation and message links inside Panther; other links in the browser. */
@@ -75,6 +91,7 @@ function SlackLink({
 
 function MrkdwnPart({ node }: { readonly node: InlineNode }) {
   const { directory, openConversation, openProfile } = useSlack();
+  const highlight = use(SearchHighlightContext);
   switch (node.type) {
     case "messageLink": {
       const conversation = directory.conversationsById.get(node.channel);
@@ -107,7 +124,7 @@ function MrkdwnPart({ node }: { readonly node: InlineNode }) {
         </SlackLink>
       );
     case "text":
-      return node.text;
+      return highlightText(node.text, highlight);
     case "bold":
       return <strong className="font-semibold">{renderNodes(node.children)}</strong>;
     case "italic":
@@ -116,7 +133,7 @@ function MrkdwnPart({ node }: { readonly node: InlineNode }) {
       return <s>{renderNodes(node.children)}</s>;
     case "code":
       return (
-        <code className="rounded-sm border bg-muted px-1 py-px font-mono text-xs text-destructive-foreground">
+        <code className="rounded-sm border bg-muted px-1 py-px font-mono text-xs text-destructive-foreground dark:text-warning-foreground">
           {node.text}
         </code>
       );
@@ -138,7 +155,14 @@ function MrkdwnPart({ node }: { readonly node: InlineNode }) {
           url={node.url}
           className="text-info-foreground underline-offset-2 hover:underline"
         >
-          {node.label ?? node.url}
+          {/* Bots label links with inline code, as in "<url|`b69ec51`>". */}
+          {node.label && /^`[^`]+`$/.test(node.label) ? (
+            <code className="rounded-sm border bg-muted px-1 py-px font-mono text-xs text-destructive-foreground dark:text-warning-foreground">
+              {node.label.slice(1, -1)}
+            </code>
+          ) : (
+            highlightText(node.label ?? node.url, highlight)
+          )}
         </SlackLink>
       );
     case "user": {

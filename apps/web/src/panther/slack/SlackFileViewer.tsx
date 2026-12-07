@@ -13,6 +13,7 @@ import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
+import { observeResize } from "~/lib/observeResize";
 
 import { FileViewerFrame, ViewerButton } from "../files/FileViewer";
 
@@ -54,9 +55,10 @@ function sharedAgo(seconds: number) {
 }
 
 /**
- * The image's rendered size: as large as fits the stage (rotation included), never past its
- * original size. Pure CSS against the stage's container units, so the small preview and the
- * full image occupy the same box and nothing jumps when the full one arrives.
+ * The image's rendered size: as large as fits the stage (rotation included), like Slack, but no
+ * more than its own pixels at the display's density, so small images grow without turning to
+ * mush. Pure CSS against the stage's container units, so the small preview and the full image
+ * occupy the same box and nothing jumps when the full one arrives.
  */
 function fittedSize(file: SlackFile, rotation: number): CSSProperties {
   const width = file.original_w ?? 1024;
@@ -64,9 +66,18 @@ function fittedSize(file: SlackFile, rotation: number): CSSProperties {
   const sideways = rotation % 180 !== 0;
   const boxWidth = sideways ? height : width;
   const boxHeight = sideways ? width : height;
+  const largest = width * Math.max(1, window.devicePixelRatio || 1);
   return {
-    width: `min(${width}px, calc(100cqw * ${width / boxWidth}), calc(100cqh * ${width / boxHeight}))`,
+    width: `min(${largest}px, calc(100cqw * ${width / boxWidth}), calc(100cqh * ${width / boxHeight}))`,
     aspectRatio: `${width} / ${height}`,
+  };
+}
+
+/** Reports the element's laid-out width, before any zoom transform. */
+function measureWidth(onWidth: (width: number) => void) {
+  return (element: HTMLElement | null) => {
+    if (element === null) return;
+    return observeResize(element, () => onWidth(element.offsetWidth));
   };
 }
 
@@ -75,11 +86,13 @@ function ViewerImage({
   zoom,
   rotation,
   pan,
+  measure,
 }: {
   readonly file: SlackFile;
   readonly zoom: number;
   readonly rotation: number;
   readonly pan: { readonly x: number; readonly y: number };
+  readonly measure: (element: HTMLElement | null) => (() => void) | undefined;
 }) {
   const [undecodable, setUndecodable] = useState(false);
   const originalUrl = fitsProxy(file) && !undecodable ? (file.url_private ?? null) : null;
@@ -100,6 +113,7 @@ function ViewerImage({
   }
   return shown?.status === "ready" ? (
     <img
+      ref={measure}
       src={shown.url}
       alt={name}
       draggable={false}
@@ -108,7 +122,7 @@ function ViewerImage({
       style={style}
     />
   ) : (
-    <div className="grid place-items-center bg-white/5" style={style}>
+    <div ref={measure} className="grid place-items-center bg-white/5" style={style}>
       <Spinner size="sm" />
     </div>
   );
@@ -175,6 +189,8 @@ export function SlackFileViewer({
   readonly onAction: (kind: FileAction, file: SlackFile) => void;
 }) {
   const [view, setView] = useState({ index, zoom: 1, rotation: 0, x: 0, y: 0 });
+  const [fittedWidth, setFittedWidth] = useState<number | null>(null);
+  const [measure] = useState(() => measureWidth(setFittedWidth));
   const drag = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   // A pan that ends over the backdrop mustn't count as a click that closes the viewer.
   const panned = useRef(false);
@@ -184,6 +200,11 @@ export function SlackFileViewer({
   if (file === undefined) return null;
 
   const name = slackFileName(file, "Image");
+  // Like Slack's, the percentage is of the image's actual size, not of the fitted view.
+  const zoomPercent =
+    fittedWidth !== null && file.original_w
+      ? Math.round(((fittedWidth * view.zoom) / file.original_w) * 100)
+      : Math.round(view.zoom * 100);
 
   const setZoom = (zoom: number) =>
     setView((current) => {
@@ -291,11 +312,10 @@ export function SlackFileViewer({
           >
             <PlusIcon />
           </ViewerButton>
-          <span className="w-10 text-white/70 text-xs tabular-nums">
-            {Math.round(view.zoom * 100)}%
-          </span>
+          <span className="w-10 text-white/70 text-xs tabular-nums">{zoomPercent}%</span>
         </>
       }
+      overlayChrome
       onClose={onClose}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") go(-1);
@@ -308,7 +328,7 @@ export function SlackFileViewer({
       }}
     >
       <div
-        className="relative grid min-h-0 flex-1 touch-none place-items-center overflow-hidden p-4 [container-type:size] data-zoomed:cursor-grab data-zoomed:active:cursor-grabbing"
+        className="relative grid min-h-0 flex-1 touch-none place-items-center overflow-hidden [container-type:size] data-zoomed:cursor-grab data-zoomed:active:cursor-grabbing"
         data-zoomed={view.zoom > MIN_ZOOM ? "" : undefined}
         onPointerDown={startDrag}
         onPointerMove={moveDrag}
@@ -335,6 +355,7 @@ export function SlackFileViewer({
           zoom={view.zoom}
           rotation={view.rotation}
           pan={{ x: view.x, y: view.y }}
+          measure={measure}
         />
         {files.length > 1 ? (
           <>

@@ -1,4 +1,5 @@
 import { ChevronDownIcon, EllipsisIcon, PlayIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button, type ButtonVariant } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -113,7 +114,7 @@ function BlockImage({ block }: { readonly block: SlackBlock }) {
   );
 }
 
-function Block({ block }: { readonly block: SlackBlock }) {
+function Block({ block, trailing }: { readonly block: SlackBlock; readonly trailing?: ReactNode }) {
   switch (block.type) {
     case "section":
       return (
@@ -190,9 +191,9 @@ function Block({ block }: { readonly block: SlackBlock }) {
         </div>
       );
     case "rich_text":
-      return <RichBlocks blocks={richTextBlocks(block.elements)} />;
+      return <RichBlocks blocks={richTextBlocks(block.elements)} trailing={trailing} />;
     case "markdown":
-      return <RichBlocks blocks={parseMarkdown(textOf(block.text))} />;
+      return <RichBlocks blocks={parseMarkdown(textOf(block.text))} trailing={trailing} />;
     case "table":
       return <RichBlocks blocks={[tableBlock(block)]} />;
     case "video": {
@@ -230,15 +231,25 @@ function Block({ block }: { readonly block: SlackBlock }) {
 export function SlackBlocks({
   blocks,
   className,
+  trailing,
 }: {
   readonly blocks: ReadonlyArray<SlackBlock>;
   readonly className?: string;
+  /** Inline content after the last line of text, like Slack's "(edited)". */
+  readonly trailing?: ReactNode;
 }) {
+  const last = blocks.at(-1);
+  const inline = last?.type === "rich_text" || last?.type === "markdown";
   return (
     <div className={cn("flex min-w-0 flex-col gap-2", className)}>
       {blocks.map((block, index) => (
-        <Block key={block.block_id ?? index} block={block} />
+        <Block
+          key={block.block_id ?? index}
+          block={block}
+          trailing={inline && index === blocks.length - 1 ? trailing : undefined}
+        />
       ))}
+      {inline ? null : trailing}
     </div>
   );
 }

@@ -1,10 +1,13 @@
+import { useSyncExternalStore } from "react";
+
+import { expiredKeys, overCap, retentionRule } from "./cacheRetention";
 import { isTitlecatSignedIn, subscribeTitlecatAuth } from "./titlecat/titlecatAdmin";
 
 /**
  * Panther's last-known remote data, held in memory and mirrored to IndexedDB so sections open
  * instantly after a restart and refresh underneath. It only ever holds the signed-in TitleCat
  * session's data: signing out wipes it. If IndexedDB is blocked or fails, nothing survives a
- * restart and everything else works the same.
+ * restart and everything else works the same. `cacheRetention.ts` bounds what it keeps.
  */
 
 interface Entry {
@@ -15,6 +18,7 @@ interface Entry {
 const STORE = "entries";
 const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
+let loaded = false;
 
 function notify() {
   for (const listener of listeners) listener();
@@ -55,13 +59,25 @@ export const cacheReady: Promise<void> = database
       result(store.getAllKeys()),
       result(store.getAll() as IDBRequest<Entry[]>),
     ]);
-    keys.forEach((key, index) => {
+    const stored = new Map(keys.map((key, index) => [String(key), values[index]!]));
+    const expired = expiredKeys(stored, Date.now());
+    if (expired.length > 0) persist((writable) => expired.forEach((key) => writable.delete(key)));
+    for (const key of expired) stored.delete(key);
+    for (const [key, entry] of stored) {
       // A write made while loading is newer than what was stored.
-      if (!entries.has(String(key))) entries.set(String(key), values[index]!);
-    });
-    notify();
+      if (!entries.has(key)) entries.set(key, entry);
+    }
   })
-  .catch(() => undefined);
+  .catch(() => undefined)
+  .finally(() => {
+    loaded = true;
+    notify();
+  });
+
+/** Whether the stored entries are in memory, so a missing entry really is missing. */
+export function useCacheLoaded() {
+  return useSyncExternalStore(subscribeCache, () => loaded);
+}
 
 export function subscribeCache(listener: () => void) {
   listeners.add(listener);
@@ -81,14 +97,13 @@ export function writeCache(key: string, value: unknown, stored: unknown = value)
   if (!isTitlecatSignedIn()) return;
   const savedAt = Date.now();
   entries.set(key, { value, savedAt });
+  const evicted = overCap(retentionRule(key), entries);
+  for (const old of evicted) entries.delete(old);
   notify();
-  persist((store) => store.put({ value: stored, savedAt } satisfies Entry, key));
-}
-
-export function deleteCache(key: string) {
-  if (!entries.delete(key)) return;
-  notify();
-  persist((store) => store.delete(key));
+  persist((store) => {
+    store.put({ value: stored, savedAt } satisfies Entry, key);
+    for (const old of evicted) store.delete(old);
+  });
 }
 
 /** Keys starting with `prefix`, most recently written first. */
@@ -105,6 +120,9 @@ export function clearCache() {
   persist((store) => store.clear());
 }
 
-subscribeTitlecatAuth(() => {
-  if (!isTitlecatSignedIn()) clearCache();
-});
+// Node unit tests import the stores built on this cache, and Node has no window.
+if (typeof window !== "undefined") {
+  subscribeTitlecatAuth(() => {
+    if (!isTitlecatSignedIn()) clearCache();
+  });
+}

@@ -1,7 +1,9 @@
 import { CheckIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 
+import { usePerson } from "../people/peopleDirectory";
 import type { ResponseStatus } from "./calendarApi";
 
 const AVATAR_COLORS = [
@@ -29,7 +31,16 @@ const BADGES = {
   tentative: { icon: "?", className: "bg-muted-foreground text-background", label: "Maybe" },
 } as const;
 
-/** A guest's coloured initial, with their answer as a small badge on the corner. */
+/**
+ * A guest's name as Google Calendar shows it: Google's own, then the TitleCat directory's
+ * (Google often has none for colleagues), then the address.
+ */
+export function useGuestName(email: string, displayName: string | undefined) {
+  const person = usePerson(email);
+  return displayName || person?.name || email;
+}
+
+/** A guest's photo or coloured initial, with their answer as a small badge on the corner. */
 export function GuestAvatar({
   name,
   email,
@@ -39,13 +50,25 @@ export function GuestAvatar({
   readonly email: string;
   readonly response?: ResponseStatus | undefined;
 }) {
+  const photo = usePerson(email)?.photo;
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
   const badge = response === undefined || response === "needsAction" ? null : BADGES[response];
   return (
     <span
       className="relative flex size-8 shrink-0 items-center justify-center rounded-full font-medium text-sm text-white uppercase"
       style={{ backgroundColor: avatarColor(email || name) }}
     >
-      {name.slice(0, 1)}
+      {photo && photo !== failedPhoto ? (
+        <img
+          src={photo}
+          alt=""
+          loading="lazy"
+          onError={() => setFailedPhoto(photo)}
+          className="size-full rounded-full bg-muted object-cover"
+        />
+      ) : (
+        name.slice(0, 1)
+      )}
       {badge === null ? null : (
         <span
           role="img"

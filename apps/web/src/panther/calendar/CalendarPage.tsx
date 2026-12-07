@@ -164,10 +164,10 @@ export function CalendarPage() {
     store.setRange(timeMin, timeMax);
   }, [timeMin, timeMax]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads (or on a return visit refreshes) the Google data and polls it every two minutes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads (or on a return visit refreshes) the Google data; while open, the background check watches every shown calendar
   useEffect(() => {
     void store.refresh(true);
-    return store.startPolling();
+    return store.watchPage();
   }, []);
 
   const ask = (request: Omit<ChangePrompt, "resolve">) =>

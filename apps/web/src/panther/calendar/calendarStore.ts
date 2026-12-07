@@ -1,14 +1,15 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 
 import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
-import { fetchConnections } from "../titlecat/workspaceApi";
+import { fetchConnections, workspaceRequest } from "../titlecat/workspaceApi";
 import {
   type CalendarColors,
   type CalendarListEntry,
   type CalendarSettings,
   type GoogleEvent,
+  type ResponseStatus,
   fetchColors,
   fetchSettings,
   listCalendars,
@@ -18,9 +19,13 @@ import {
 import { type CalendarEntry, compareEntries, entryKey, normalizeEvent } from "./calendarEvents";
 import { browserTimeZone } from "./calendarTime";
 import { errorMessage } from "../errorMessage";
-import { cacheReady, readCache, writeCache } from "../persistedCache";
-
-const POLL_INTERVAL_MS = 120_000;
+import {
+  cacheReady,
+  readCache,
+  subscribeCache,
+  useCacheLoaded,
+  writeCache,
+} from "../persistedCache";
 
 type CalendarLoadState =
   | { readonly status: "loading" }
@@ -89,11 +94,12 @@ export class CalendarStore {
   private mutationVersion = 0;
   private normalized = new WeakMap<GoogleEvent, CalendarEntry>();
   private snapshot: CalendarSnapshot;
-  private lastSyncedAt = 0;
   private loadedRange: string | null = null;
   private createHandler: (() => void) | null = null;
   /** Showing cached data from before a restart; `start` still has to reload everything. */
   private restored = false;
+  /** Calendar pages open; while any is, every shown calendar is checked for changes. */
+  private pageViews = 0;
 
   constructor() {
     this.snapshot = this.buildSnapshot();
@@ -261,7 +267,7 @@ export class CalendarStore {
   }
 
   private async fetchEvents() {
-    const range = this.range;
+    const range = this.range ?? parseRange(this.loadedRange);
     if (range === null || this.load.status !== "ready") return;
     const id = ++this.fetchId;
     const version = this.mutationVersion;
@@ -305,27 +311,31 @@ export class CalendarStore {
       failures.length === 0
         ? null
         : `Couldn't load ${failures.join(", ")}: ${errorMessage(firstError)}`;
-    this.lastSyncedAt = Date.now();
     this.loadedRange = `${range.timeMin}:${range.timeMax}`;
     this.persist();
     this.emit();
   }
 
-  startPolling() {
-    const tick = () => {
-      if (document.visibilityState === "visible") void this.fetchEvents();
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible" && Date.now() - this.lastSyncedAt > 60_000) {
-        void this.fetchEvents();
-      }
-    };
-    const timer = setInterval(tick, POLL_INTERVAL_MS);
-    document.addEventListener("visibilitychange", onVisible);
+  /** Marks the Calendar page open while it shows, so the background check covers every shown calendar. */
+  watchPage() {
+    this.pageViews++;
     return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      this.pageViews--;
     };
+  }
+
+  /** The calendars a change check covers: the primary one, and every shown one on the page. */
+  watchedCalendarIds() {
+    if (this.pageViews === 0) return ["primary"];
+    const shown = this.calendars.filter((calendar) => calendar.selected && !calendar.primary);
+    return ["primary", ...shown.slice(0, 9).map((calendar) => calendar.id)];
+  }
+
+  /** Brings what the page will show up to date after a change, without a page open. */
+  async refreshInBackground() {
+    if (this.load.status !== "ready") return;
+    if (this.restored) await this.start();
+    else await this.fetchEvents();
   }
 
   async toggleCalendar(calendarId: string) {
@@ -431,9 +441,107 @@ export class CalendarStore {
   }
 }
 
+function parseRange(range: string | null) {
+  const [timeMin, timeMax] = range?.split(":").map(Number) ?? [];
+  return timeMin === undefined || timeMax === undefined ? null : { timeMin, timeMax };
+}
+
 /** One store for the Calendar page and its sidebar, kept across visits so returning is instant. */
 export const calendarStore = new CalendarStore();
 
 export function useCalendarSnapshot() {
   return useSyncExternalStore(calendarStore.subscribe, calendarStore.getSnapshot);
+}
+
+const SEEN_KEY = "seen:calendar";
+const NEWS_KEY = "seen:calendar:news";
+// Google refuses an updatedMin much older than this.
+const MAX_LOOKBACK_MS = 20 * 86_400_000;
+const AUTH_PAUSE_MS = 30 * 60_000;
+
+interface ChangedEvent {
+  readonly id: string;
+  readonly status?: string;
+  readonly created?: string;
+  readonly updated?: string;
+  readonly organizer?: { readonly self?: boolean };
+  readonly attendees?: ReadonlyArray<{
+    readonly self?: boolean;
+    readonly responseStatus?: ResponseStatus;
+  }>;
+}
+
+const updatedAt = (event: ChangedEvent) => Date.parse(event.updated ?? "") || 0;
+
+/** An invitation from someone else that's new, still unanswered, or cancelled. */
+function isInvitationNews(event: ChangedEvent, seen: number) {
+  if (event.organizer?.self === true) return false;
+  const me = event.attendees?.find((attendee) => attendee.self);
+  return (
+    event.status === "cancelled" ||
+    me?.responseStatus === "needsAction" ||
+    (Date.parse(event.created ?? "") || 0) > seen
+  );
+}
+
+function changedEvents(calendarId: string, since: number) {
+  return workspaceRequest<{ readonly items?: ReadonlyArray<ChangedEvent> }>({
+    service: "calendar",
+    path: `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
+    query: {
+      updatedMin: new Date(Math.max(since, Date.now() - MAX_LOOKBACK_MS)).toISOString(),
+      showDeleted: true,
+      maxResults: 100,
+      fields: "items(id,status,created,updated,organizer/self,attendees(self,responseStatus))",
+    },
+  }).then((page) => (page.items ?? []).filter((event) => updatedAt(event) > since));
+}
+
+// The newest change time Google reported per calendar; each check asks only for later ones.
+const checkedUpTo = new Map<string, number>();
+let pausedUntil = 0;
+
+/**
+ * Asks Google for events changed since the last check, one small request per watched calendar,
+ * and reloads the calendar only when something changed. Invitation news on the primary calendar
+ * lights the switcher's dot. Resolves to whether the primary calendar changed.
+ */
+export async function checkCalendarChanges() {
+  if (Date.now() < pausedUntil) return false;
+  await cacheReady;
+  const seen = readCache<number>(SEEN_KEY) ?? Date.now();
+  let changes: ReadonlyArray<ReadonlyArray<ChangedEvent>>;
+  try {
+    changes = await Promise.all(
+      calendarStore.watchedCalendarIds().map(async (calendarId) => {
+        const since = checkedUpTo.get(calendarId) ?? Math.max(seen, Date.now() - MAX_LOOKBACK_MS);
+        const events = await changedEvents(calendarId, since);
+        checkedUpTo.set(calendarId, Math.max(since, ...events.map(updatedAt)));
+        return events;
+      }),
+    );
+  } catch (error) {
+    if (authFailure(error) !== null) pausedUntil = Date.now() + AUTH_PAUSE_MS;
+    return false;
+  }
+  const news = Math.max(
+    0,
+    ...(changes[0] ?? []).filter((event) => isInvitationNews(event, seen)).map(updatedAt),
+  );
+  if (news > (readCache<number>(NEWS_KEY) ?? 0)) writeCache(NEWS_KEY, news);
+  if (changes.some((events) => events.length > 0)) void calendarStore.refreshInBackground();
+  return (changes[0]?.length ?? 0) > 0;
+}
+
+/** Invitation news since the user last opened Calendar; opening it (`active`) clears it. */
+export function useCalendarUnseen(active: boolean) {
+  const seen = useSyncExternalStore(subscribeCache, () => readCache<number>(SEEN_KEY));
+  const news = useSyncExternalStore(subscribeCache, () => readCache<number>(NEWS_KEY) ?? 0);
+  const unseen = seen !== undefined && news > seen;
+  const first = useCacheLoaded() && seen === undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records in the persisted cache that the user has seen Calendar
+  useEffect(() => {
+    if (first || (active && unseen)) writeCache(SEEN_KEY, Math.max(Date.now(), news));
+  }, [active, unseen, first, news]);
+  return unseen;
 }

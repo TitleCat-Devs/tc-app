@@ -172,20 +172,24 @@ function MrkdwnPart({ node }: { readonly node: InlineNode }) {
     case "broadcast":
       return <MentionChip highlighted>@{node.name}</MentionChip>;
     case "emoji":
-      return <SlackEmoji name={node.name} />;
+      return <SlackEmoji name={node.name} size="text" />;
   }
 }
 
 export function SlackMrkdwn({
   text,
   className,
+  trailing,
 }: {
   readonly text: string;
   readonly className?: string;
+  /** Inline content after the text, like Slack's "(edited)". */
+  readonly trailing?: ReactNode;
 }) {
   return (
     <div className={cn("wrap-anywhere whitespace-pre-wrap", className)}>
       {renderNodes(parseMrkdwn(text))}
+      {trailing}
     </div>
   );
 }

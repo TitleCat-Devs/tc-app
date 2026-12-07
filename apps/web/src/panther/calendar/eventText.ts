@@ -19,16 +19,36 @@ function escapeHtml(text: string) {
     .replaceAll('"', "&quot;");
 }
 
+function linkify(root: DocumentFragment) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walker.nextNode()) texts.push(walker.currentNode as Text);
+  for (const text of texts) {
+    const parts = text.data.split(URL_PATTERN);
+    if (parts.length === 1 || text.parentElement?.closest("a")) continue;
+    text.replaceWith(
+      ...parts.map((part, index) => {
+        if (index % 2 === 0) return part;
+        const link = document.createElement("a");
+        link.href = part;
+        link.textContent = part;
+        return link;
+      }),
+    );
+  }
+}
+
 /** Google stores descriptions as HTML or plain text; both become safe HTML with live links. */
 export function descriptionHtml(description: string) {
   const html = HTML_TAG.test(description)
     ? description
-    : escapeHtml(description).replace(URL_PATTERN, '<a href="$1">$1</a>').replaceAll("\n", "<br>");
+    : escapeHtml(description).replaceAll("\n", "<br>");
   const fragment = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ["style", "img", "form", "input", "button"],
     RETURN_DOM_FRAGMENT: true,
   });
+  linkify(fragment);
   for (const link of fragment.querySelectorAll("a")) {
     link.setAttribute("target", "_blank");
     link.setAttribute("rel", "noopener noreferrer");
@@ -36,6 +56,27 @@ export function descriptionHtml(description: string) {
   const container = document.createElement("div");
   container.append(fragment);
   return container.innerHTML;
+}
+
+/**
+ * The description editor's HTML in the form Google Calendar's own editor saves: lines split by
+ * `<br>` rather than paragraphs, which Google's apps and invitation emails space out.
+ */
+export function editorDescription(html: string) {
+  const body = new DOMParser().parseFromString(html, "text/html").body;
+  for (const link of body.querySelectorAll("a")) {
+    for (const name of link.getAttributeNames()) if (name !== "href") link.removeAttribute(name);
+  }
+  for (const parent of [body, ...body.querySelectorAll("li")]) {
+    let afterParagraph = false;
+    for (const child of Array.from(parent.children)) {
+      const paragraph = child.tagName === "P";
+      if (paragraph && afterParagraph) child.before(document.createElement("br"));
+      if (paragraph) child.replaceWith(...child.childNodes);
+      afterParagraph = paragraph;
+    }
+  }
+  return body.innerHTML;
 }
 
 function htmlToText(description: string) {

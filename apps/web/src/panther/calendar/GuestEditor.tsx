@@ -4,11 +4,47 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Label } from "~/components/ui/label";
 
 import { AttendeeInput } from "./AttendeeInput";
-import { GuestAvatar } from "./GuestAvatar";
+import { GuestAvatar, useGuestName } from "./GuestAvatar";
 import { IconAction } from "./IconAction";
 import type { EventDraft } from "./eventForm";
 
 type Guest = EventDraft["attendees"][number];
+
+function GuestItem({
+  guest,
+  onChange,
+}: {
+  readonly guest: Guest;
+  readonly onChange: (change: Partial<Guest> | null) => void;
+}) {
+  const name = useGuestName(guest.email, guest.original?.displayName);
+  const role = guest.original?.organizer ? "Organizer" : guest.optional ? "Optional" : null;
+  const subline = [role, name === guest.email ? null : guest.email]
+    .filter((part) => part !== null)
+    .join(" · ");
+  return (
+    <li className="group/guest flex items-center gap-3 py-1 text-sm">
+      <GuestAvatar name={name} email={guest.email} response={guest.original?.responseStatus} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{name}</span>
+        {subline === "" ? null : (
+          <span className="truncate text-muted-foreground text-xs">{subline}</span>
+        )}
+      </span>
+      <span className="flex opacity-0 transition-opacity group-focus-within/guest:opacity-100 group-hover/guest:opacity-100">
+        <IconAction
+          label={guest.optional ? "Mark required" : "Mark optional"}
+          onClick={() => onChange({ optional: !guest.optional })}
+        >
+          {guest.optional ? <UserRoundIcon /> : <UserRoundXIcon />}
+        </IconAction>
+        <IconAction label={`Remove ${name}`} onClick={() => onChange(null)}>
+          <XIcon />
+        </IconAction>
+      </span>
+    </li>
+  );
+}
 
 /** Adds, removes and marks guests optional. */
 export function GuestEditor({
@@ -38,40 +74,13 @@ export function GuestEditor({
       />
       {guests.length > 0 ? (
         <ul className="flex flex-col">
-          {guests.map((guest) => {
-            const name = guest.original?.displayName ?? guest.email;
-            const subline = guest.original?.organizer
-              ? "Organizer"
-              : guest.optional
-                ? "Optional"
-                : null;
-            return (
-              <li key={guest.email} className="group/guest flex items-center gap-3 py-1 text-sm">
-                <GuestAvatar
-                  name={name}
-                  email={guest.email}
-                  response={guest.original?.responseStatus}
-                />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{name}</span>
-                  {subline === null ? null : (
-                    <span className="text-muted-foreground text-xs">{subline}</span>
-                  )}
-                </span>
-                <span className="flex opacity-0 transition-opacity group-focus-within/guest:opacity-100 group-hover/guest:opacity-100">
-                  <IconAction
-                    label={guest.optional ? "Mark required" : "Mark optional"}
-                    onClick={() => update(guest.email, { optional: !guest.optional })}
-                  >
-                    {guest.optional ? <UserRoundIcon /> : <UserRoundXIcon />}
-                  </IconAction>
-                  <IconAction label={`Remove ${name}`} onClick={() => update(guest.email, null)}>
-                    <XIcon />
-                  </IconAction>
-                </span>
-              </li>
-            );
-          })}
+          {guests.map((guest) => (
+            <GuestItem
+              key={guest.email}
+              guest={guest}
+              onChange={(change) => update(guest.email, change)}
+            />
+          ))}
         </ul>
       ) : null}
     </div>

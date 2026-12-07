@@ -2,8 +2,9 @@ import { useSyncExternalStore } from "react";
 
 import { compareTs, seedReadMarks, tsBefore } from "./slackLogic";
 
-// The Slack connection has no scope for conversations.mark, so read state lives in this browser:
-// one last-read timestamp per conversation, keyed by workspace. Slack's own apps won't see it.
+// Read state lives in this browser: one last-read timestamp per conversation, keyed by workspace.
+// Marks follow Slack's own read point (slackStore's followSlackReads), but reading here only
+// reaches Slack through "Mark as read".
 const STORAGE_KEY = "panther:slack:read-marks";
 
 type Marks = Readonly<Record<string, string>>;
@@ -80,4 +81,11 @@ export function seedMarks(entries: Readonly<Record<string, string>>) {
   const seeded = seedReadMarks(new Map(Object.entries(entries)), marks);
   if (Object.keys(seeded).length === 0) return;
   writeMarks({ ...marks, ...seeded });
+}
+
+/** Keeps only the marks `keep` accepts, so marks for conversations you left don't pile up. */
+export function pruneMarks(keep: (key: string, ts: string) => boolean) {
+  const marks = readMarks();
+  const kept = Object.entries(marks).filter(([key, ts]) => keep(key, ts));
+  if (kept.length < Object.keys(marks).length) writeMarks(Object.fromEntries(kept));
 }

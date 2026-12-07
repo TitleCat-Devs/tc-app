@@ -43,7 +43,7 @@ function Divider({
   );
 }
 
-function PendingRow({
+export function PendingRow({
   target,
   pending,
 }: {

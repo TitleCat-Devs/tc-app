@@ -165,7 +165,7 @@ export function prepareMailHtml(html: string, options: MailHtmlOptions): Prepare
   const imageSources = options.showRemoteImages ? "data: https: http:" : "data:";
   const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src ${imageSources}; font-src data:`;
   const themeCss = styled
-    ? "html{color-scheme:light;background:#fff;color:#202124}"
+    ? "html{color-scheme:light;background:#fff;color:#202124}body{padding:12px 16px}"
     : "html{color-scheme:light dark;background:transparent}";
   const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>${BASE_CSS}${themeCss}</style>${styles}</head><body>${body.innerHTML}</body></html>`;
   return { srcDoc, remoteImageCount, styled };

@@ -2,12 +2,13 @@ import {
   DownloadIcon,
   EllipsisIcon,
   ForwardIcon,
-  ImageIcon,
   PaperclipIcon,
   ReplyAllIcon,
   ReplyIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
+
+import { usePerson } from "../people/peopleDirectory";
 
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
@@ -51,6 +52,21 @@ function initials(address: MailAddress | null) {
 }
 
 export function SenderAvatar({ address }: { readonly address: MailAddress | null }) {
+  const photo = usePerson(address?.email)?.photo;
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  if (photo && photo !== failedPhoto) {
+    return (
+      <img
+        aria-hidden
+        alt=""
+        src={photo}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailedPhoto(photo)}
+        className="size-8 shrink-0 rounded-full bg-primary/12 object-cover"
+      />
+    );
+  }
   return (
     <span
       aria-hidden
@@ -135,14 +151,19 @@ export function MailMessageView({
   message,
   myEmail,
   expanded,
+  showImages,
   onToggle,
   onReply,
+  onBlockedImages,
 }: {
   readonly message: ParsedMessage;
   readonly myEmail: string;
   readonly expanded: boolean;
+  /** The thread's one decision about remote images. */
+  readonly showImages: boolean;
   readonly onToggle: () => void;
   readonly onReply: (mode: ReplyMode) => void;
+  readonly onBlockedImages: (messageId: string, blocked: boolean) => void;
 }) {
   const date = formatMailDate(message.date);
   if (!expanded) {
@@ -204,18 +225,25 @@ export function MailMessageView({
           </MenuPopup>
         </Menu>
       </header>
-      <div className="mt-3 ps-11">
-        <MessageBody message={message} />
+      <div className="mt-3 sm:ps-11">
+        <MessageBody message={message} showImages={showImages} onBlockedImages={onBlockedImages} />
         <AttachmentList message={message} />
       </div>
     </article>
   );
 }
 
-function MessageBody({ message }: { readonly message: ParsedMessage }) {
+function MessageBody({
+  message,
+  showImages,
+  onBlockedImages,
+}: {
+  readonly message: ParsedMessage;
+  readonly showImages: boolean;
+  readonly onBlockedImages: (messageId: string, blocked: boolean) => void;
+}) {
   const [loaded, setLoaded] = useState<LoadedParts | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [showImages, setShowImages] = useState(false);
   const [showQuoted, setShowQuoted] = useState(false);
   const fetchParts = needsFetch(message);
 
@@ -244,31 +272,25 @@ function MessageBody({ message }: { readonly message: ParsedMessage }) {
             text: message.content.text,
             html: message.content.html,
           };
+  const prepared =
+    parts?.html != null
+      ? prepareMailHtml(parts.html, {
+          showRemoteImages: showImages,
+          inlineImages: parts.inlineImages,
+        })
+      : null;
+  const blocked = !showImages && (prepared?.remoteImageCount ?? 0) > 0;
+  const reportBlocked = useEffectEvent(onBlockedImages);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the reader shows one Show images bar for the whole thread
+  useEffect(() => {
+    reportBlocked(message.id, blocked);
+    return () => reportBlocked(message.id, false);
+  }, [message.id, blocked]);
+
   if (parts === null) {
     return <p className="text-muted-foreground text-sm">Loading message…</p>;
   }
-  if (parts.html !== null) {
-    const prepared = prepareMailHtml(parts.html, {
-      showRemoteImages: showImages,
-      inlineImages: parts.inlineImages,
-    });
-    return (
-      <>
-        {prepared.remoteImageCount > 0 && !showImages ? (
-          <div className="mb-3 flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">
-            <ImageIcon className="size-3.5" />
-            <span className="flex-1">
-              Images from the sender are hidden to protect your privacy.
-            </span>
-            <Button size="xs" variant="outline" onClick={() => setShowImages(true)}>
-              Show images
-            </Button>
-          </div>
-        ) : null}
-        <MailHtmlFrame prepared={prepared} />
-      </>
-    );
-  }
+  if (prepared !== null) return <MailHtmlFrame prepared={prepared} />;
   const { body, quoted } = splitQuotedText(parts.text ?? message.snippet);
   return (
     <div className="whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere">

@@ -16,6 +16,10 @@ import {
   useSidebarMobile,
 } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { useCalendarUnseen } from "./calendar/calendarStore";
+import { useHomeUnseen } from "./home/homeData";
+import { useMailUnseen } from "./mail/mailStore";
+import { useSlackUnread } from "./slack/slackStore";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
 /**
@@ -57,6 +61,27 @@ export const WORKSPACE_PAGES = [
 
 export type WorkspacePagePath = (typeof WORKSPACE_PAGES)[number]["to"];
 
+const isAt = (pathname: string, to: WorkspacePagePath) =>
+  pathname === to || pathname.startsWith(`${to}/`);
+
+/** What each section's dot says to screen readers. CRM has no cheap "new" signal, so no dot. */
+const UNSEEN_LABELS: Partial<Record<WorkspacePagePath, string>> = {
+  "/home": "new attention items",
+  "/mail": "new mail",
+  "/calendar": "new invitations",
+  "/slack": "unread",
+};
+
+/** Sections with something the user hasn't seen. Being on a section marks it seen. */
+function useUnseenSections(pathname: string): Partial<Record<WorkspacePagePath, boolean>> {
+  return {
+    "/home": useHomeUnseen(isAt(pathname, "/home")),
+    "/mail": useMailUnseen(isAt(pathname, "/mail")),
+    "/calendar": useCalendarUnseen(isAt(pathname, "/calendar")),
+    "/slack": useSlackUnread(),
+  };
+}
+
 /** Panther's Workspace switcher: one row of icons at the top of the app sidebar. */
 export function PantherWorkspaceNav() {
   const navigate = useNavigate();
@@ -67,29 +92,40 @@ export function PantherWorkspaceNav() {
     void navigate({ to });
   };
   const goFromShortcut = useEffectEvent(go);
+  const unseen = useUnseenSections(pathname);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the "g then letter" jumps listen on the window
   useEffect(() => registerWorkspaceShortcuts(WORKSPACE_PAGES, (tab) => goFromShortcut(tab.to)), []);
 
   return (
     <SidebarMenu aria-label="Workspace" className="mb-1 flex-row items-center justify-between">
-      {WORKSPACE_PAGES.map(({ to, label, Icon, key }) => (
-        <SidebarMenuItem key={to} className="flex-1">
-          <SharedTooltipTrigger
-            label={`${label} (${workspaceShortcutLabel(key)})`}
-            render={
-              <SidebarMenuButton
-                aria-label={label}
-                isActive={pathname === to || pathname.startsWith(`${to}/`)}
-                className="justify-center"
-                onClick={() => go(to)}
-              >
-                <Icon />
-              </SidebarMenuButton>
-            }
-          />
-        </SidebarMenuItem>
-      ))}
+      {WORKSPACE_PAGES.map(({ to, label, Icon, key }) => {
+        const active = isAt(pathname, to);
+        const dot = !active && unseen[to] === true;
+        return (
+          <SidebarMenuItem key={to} className="flex-1">
+            <SharedTooltipTrigger
+              label={`${label} (${workspaceShortcutLabel(key)})`}
+              render={
+                <SidebarMenuButton
+                  aria-label={dot ? `${label}, ${UNSEEN_LABELS[to]}` : label}
+                  isActive={active}
+                  className="relative justify-center"
+                  onClick={() => go(to)}
+                >
+                  <Icon />
+                  {dot ? (
+                    <span
+                      aria-hidden
+                      className="absolute top-[calc(50%-10px)] left-[calc(50%+4px)] size-1.5 rounded-full bg-info"
+                    />
+                  ) : null}
+                </SidebarMenuButton>
+              }
+            />
+          </SidebarMenuItem>
+        );
+      })}
     </SidebarMenu>
   );
 }

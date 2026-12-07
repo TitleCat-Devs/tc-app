@@ -27,13 +27,11 @@ import {
   MENTIONS,
   SEARCH,
   SLACK_CONNECTIONS,
-  THREADS,
   ensureConversation,
+  ensureSlackDirectory,
   loadDirectory,
   loadMentions,
-  loadThreads,
   markMentionsSeen,
-  refreshSidebar,
   runSearch,
   useSlackState,
   type SlackDirectory,
@@ -43,10 +41,8 @@ import { SlackDraftsView } from "./SlackDraftsView";
 import { SlackSidePanel } from "./SlackPanels";
 import { SlackResultsView } from "./SlackResultsView";
 import { SlackThreadPanel } from "./SlackThreadPanel";
+import { SlackThreadsView } from "./SlackThreadsView";
 import { SlackUnreadsView } from "./SlackUnreadsView";
-import { useVisibleInterval } from "./useVisibleInterval";
-
-const SIDEBAR_POLL_MS = 120_000;
 
 export function SlackPage() {
   const connections = useSharedTitlecatQuery(SLACK_CONNECTIONS, fetchConnections);
@@ -134,12 +130,8 @@ function SlackWorkspace({
 }) {
   const directory = useSlackState((state) => state.directory);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the Slack directory (identity, people, conversations) on first visit
-  useEffect(() => {
-    if (directory.status === "idle") void loadDirectory();
-  }, [directory.status]);
-
-  useVisibleInterval(() => void refreshSidebar(), SIDEBAR_POLL_MS);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the Slack directory (identity, people, conversations) on the first visit each session
+  useEffect(ensureSlackDirectory, []);
 
   if (directory.status === "error") {
     if (directory.needsConnection) return <ConnectSlack onConnected={onReconnected} />;
@@ -157,7 +149,10 @@ function SlackWorkspace({
       </Empty>
     );
   }
-  if (directory.status !== "ready") return <SlackConversationSkeleton />;
+  // A directory loaded in the background has no names yet; the visit's full load adds them.
+  if (directory.status !== "ready" || directory.directory.users.size === 0) {
+    return <SlackConversationSkeleton />;
+  }
   return (
     <>
       {missingScopes.length > 0 ? (
@@ -280,13 +275,7 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
               onSeen={markMentionsSeen}
             />
           ) : view.kind === "threads" ? (
-            <SlackResultsView
-              key="threads"
-              kind="threads"
-              searchKey={THREADS}
-              query={null}
-              onRefresh={() => void loadThreads()}
-            />
+            <SlackThreadsView />
           ) : view.kind === "drafts" ? (
             <SlackDraftsView />
           ) : view.kind === "search" ? (

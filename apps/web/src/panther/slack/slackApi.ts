@@ -35,6 +35,7 @@ export interface SlackProfile {
   readonly pronouns?: string;
   readonly email?: string;
   readonly phone?: string;
+  readonly is_custom_image?: boolean | null;
   readonly image_48?: string;
   readonly image_72?: string;
   readonly image_192?: string;
@@ -75,6 +76,8 @@ export interface SlackConversation {
   /** Unix seconds. */
   readonly created?: number;
   readonly creator?: string;
+  /** From conversations.info: where Slack's own apps have read up to; zero when never read. */
+  readonly last_read?: string;
 }
 
 export interface SlackReaction {

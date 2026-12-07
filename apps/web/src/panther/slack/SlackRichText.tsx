@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { cn } from "~/lib/utils";
 
 import type { RichBlock, TableAlign } from "./blockKit";
@@ -19,10 +21,21 @@ const HEADING_SIZE = [
 const alignClass = (align: TableAlign | undefined) =>
   align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
 
-function RichBlockView({ block }: { readonly block: RichBlock }) {
+function RichBlockView({
+  block,
+  trailing,
+}: {
+  readonly block: RichBlock;
+  readonly trailing?: ReactNode;
+}) {
   switch (block.type) {
     case "paragraph":
-      return <p className="wrap-anywhere whitespace-pre-wrap">{renderNodes(block.children)}</p>;
+      return (
+        <p className="wrap-anywhere whitespace-pre-wrap">
+          {renderNodes(block.children)}
+          {trailing}
+        </p>
+      );
     case "heading":
       return (
         <p
@@ -31,6 +44,7 @@ function RichBlockView({ block }: { readonly block: RichBlock }) {
           className={cn("mt-1 font-bold", HEADING_SIZE[block.level - 1] ?? "text-sm")}
         >
           {renderNodes(block.children)}
+          {trailing}
         </p>
       );
     case "list": {
@@ -102,16 +116,26 @@ function RichBlockView({ block }: { readonly block: RichBlock }) {
 export function RichBlocks({
   blocks,
   className,
+  trailing,
 }: {
   readonly blocks: ReadonlyArray<RichBlock>;
   readonly className?: string;
+  /** Inline content after the last paragraph, like Slack's "(edited)". */
+  readonly trailing?: ReactNode;
 }) {
+  const last = blocks.at(-1);
+  const inline = last?.type === "paragraph" || last?.type === "heading";
   return (
     <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       {blocks.map((block, index) => (
-        // oxlint-disable-next-line react/no-array-index-key -- parsed blocks have no identity besides position and never reorder
-        <RichBlockView key={index} block={block} />
+        <RichBlockView
+          // oxlint-disable-next-line react/no-array-index-key -- parsed blocks have no identity besides position and never reorder
+          key={index}
+          block={block}
+          trailing={inline && index === blocks.length - 1 ? trailing : undefined}
+        />
       ))}
+      {inline ? null : trailing}
     </div>
   );
 }

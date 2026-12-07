@@ -1,5 +1,5 @@
 import { LegendList } from "@legendapp/list/react";
-import { AtSignIcon, MessagesSquareIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { AtSignIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -26,7 +26,7 @@ import { formatTime } from "./SlackMessageRow";
 import { SlackMrkdwn } from "./SlackMrkdwn";
 import { StreamSkeleton } from "./SlackStream";
 
-export type ResultsKind = "mentions" | "threads" | "search";
+export type ResultsKind = "mentions" | "search";
 
 const COPY: Readonly<
   Record<ResultsKind, { readonly title: string; readonly empty: string; readonly icon: ReactNode }>
@@ -36,25 +36,8 @@ const COPY: Readonly<
     empty: "Nobody has mentioned you recently.",
     icon: <AtSignIcon />,
   },
-  threads: {
-    title: "Threads",
-    empty:
-      "Threads you reply in show up here. Slack doesn't list followed threads for personal connections, so this is based on your replies.",
-    icon: <MessagesSquareIcon />,
-  },
   search: { title: "Search", empty: "No messages match that search.", icon: <SearchIcon /> },
 };
-
-/** One row per thread for the Threads view: your newest reply in each. */
-function latestPerThread(matches: ReadonlyArray<SearchMatch>) {
-  const seen = new Set<string>();
-  return matches.filter((match) => {
-    const thread = `${match.channel?.id}/${threadTsFromPermalink(match.permalink) ?? match.ts}`;
-    if (seen.has(thread)) return false;
-    seen.add(thread);
-    return true;
-  });
-}
 
 export function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: Date }) {
   const { directory, openConversation } = useSlack();
@@ -118,7 +101,6 @@ export function SlackResultsView({
 }) {
   const search = useSlackState((state) => state.searches[searchKey] ?? EMPTY_SEARCH);
   const copy = COPY[kind];
-  const matches = kind === "threads" ? latestPerThread(search.matches) : search.matches;
   const newest = search.matches[0]?.ts;
   const [now] = useState(() => new Date());
 
@@ -154,7 +136,7 @@ export function SlackResultsView({
         </Empty>
       ) : search.status !== "ready" || (query !== null && search.query !== query) ? (
         <StreamSkeleton />
-      ) : matches.length === 0 ? (
+      ) : search.matches.length === 0 ? (
         <Empty className="flex-1">
           <EmptyHeader className="max-w-md">
             <EmptyMedia variant="icon">{copy.icon}</EmptyMedia>
@@ -164,7 +146,7 @@ export function SlackResultsView({
         </Empty>
       ) : (
         <LegendList<SearchMatch>
-          data={[...matches]}
+          data={[...search.matches]}
           keyExtractor={(match) => `${match.channel?.id}-${match.ts}`}
           estimatedItemSize={88}
           className="h-full min-h-0 flex-1"

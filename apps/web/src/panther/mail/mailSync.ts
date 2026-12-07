@@ -1,8 +1,4 @@
-import { useEffect } from "react";
-
 import { cacheReady, clearCache } from "../persistedCache";
-import { useVisibleInterval } from "../slack/useVisibleInterval";
-import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import {
   countUnreadThreads,
   getProfile,
@@ -36,8 +32,8 @@ import {
 } from "./mailStore";
 
 const INBOX: MailView = { kind: "label", labelId: "INBOX" };
-const SYNC_INTERVAL_MS = 60_000;
 const PREFETCHED_THREADS = 20;
+const KEPT_SUMMARIES = 2_000;
 
 // Gmail bumps the mailbox's historyId on every change, so a list or the folder counts read at the
 // current historyId are still current and a refresh can skip them for one cheap profile call.
@@ -74,7 +70,9 @@ async function loadPage(email: string, view: MailView, pageToken?: string) {
     const known = summaries.get(thread.id);
     if (known !== undefined && known.historyId === thread.historyId) return known;
     const summary = summarizeThread(await getThreadMetadata(thread.id), email);
+    summaries.delete(thread.id);
     summaries.set(thread.id, summary);
+    if (summaries.size > KEPT_SUMMARIES) summaries.delete(summaries.keys().next().value!);
     return summary;
   });
   return {
@@ -200,7 +198,11 @@ function sidebarViews(email: string): MailView[] {
   ].map((labelId) => ({ kind: "label", labelId }));
 }
 
-async function syncInBackground() {
+/**
+ * Refreshes every Mail list (inbox and open view first), the folder counts and the inbox's newest
+ * threads. Lists whose mailbox hasn't changed cost nothing beyond one profile call.
+ */
+export async function syncMailInBackground() {
   const mailbox = await currentMailbox();
   const first = new Map([[JSON.stringify(INBOX), INBOX], ...watched]);
   await Promise.all([...first.values()].map((view) => syncView(mailbox, view, false)));
@@ -208,24 +210,4 @@ async function syncInBackground() {
   // The other sidebar lists follow, a couple at a time, so opening one is instant too.
   const rest = sidebarViews(mailbox.email).filter((view) => !first.has(JSON.stringify(view)));
   await mapLimit(rest, 2, (view) => syncView(mailbox, view, false).catch(() => undefined));
-}
-
-/**
- * Refreshes every Mail list (inbox and open view first), the folder counts and the inbox's newest
- * threads every minute while the window is visible, wherever the user is in Panther, and right
- * away on focus. Lists whose mailbox hasn't changed cost nothing beyond one profile call.
- */
-export function useMailBackgroundSync() {
-  const signedIn = useTitlecatSignedIn();
-  useVisibleInterval(() => {
-    if (signedIn) syncInBackground().catch(() => undefined);
-  }, SYNC_INTERVAL_MS);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs Gmail on sign-in and whenever the window regains focus
-  useEffect(() => {
-    if (!signedIn) return;
-    const sync = () => void syncInBackground().catch(() => undefined);
-    sync();
-    window.addEventListener("focus", sync);
-    return () => window.removeEventListener("focus", sync);
-  }, [signedIn]);
 }

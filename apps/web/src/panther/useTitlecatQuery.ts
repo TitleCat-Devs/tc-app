@@ -143,6 +143,24 @@ void cacheReady.then(() => {
   notifyShared();
 });
 
+/** Refetches `key` whether or not a view shows it, so the view opens on fresh data. */
+export function refreshSharedTitlecatQuery<A>(
+  key: string,
+  load: (signal: AbortSignal) => Promise<A>,
+) {
+  if (!isTitlecatSignedIn()) return;
+  const generation = (sharedGenerations.get(key) ?? 0) + 1;
+  sharedGenerations.set(key, generation);
+  startShared(key, `${generation}#true`, load);
+}
+
+/** A shared query's last result, without fetching it. */
+export function useSharedTitlecatData<A>(key: string): A | undefined {
+  const signedIn = useTitlecatSignedIn();
+  const state = useSyncExternalStore(subscribeShared, () => sharedEntries.get(key)?.state);
+  return signedIn && state?.status === "ready" ? (state.data as A) : undefined;
+}
+
 /** Refetches shared queries; every view reading them updates together. */
 export function reloadSharedTitlecatQueries(...keys: ReadonlyArray<string>) {
   for (const key of keys) sharedGenerations.set(key, (sharedGenerations.get(key) ?? 0) + 1);

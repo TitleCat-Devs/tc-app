@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 
+import { cacheReady, readCache, writeCache } from "../persistedCache";
 import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import {
   closeConversation,
@@ -30,10 +31,11 @@ import {
   type SlackConversation,
   type SlackIdentity,
   type SlackMessage,
+  type SlackProfile,
   type SlackUser,
 } from "./slackApi";
 import type { RichTextBlock } from "./slackRichTextCompose";
-import { markKey, markRead, seedMarks, useReadMarks } from "./readState";
+import { getReadMark, markKey, markRead, pruneMarks, seedMarks, useReadMarks } from "./readState";
 import {
   applyNewestPage,
   compareTs,
@@ -183,6 +185,153 @@ const isVisibleConversation = (
 ) =>
   !conversation.is_archived && !(conversation.is_im && users.get(conversation.user ?? "")?.deleted);
 
+// The conversation list, identity and newest-message times persist so the unread dot works from
+// launch without a Slack visit; the people list is saved after each visit so the page opens at once.
+const DIRECTORY_KEY = "slack:directory";
+const USERS_KEY = "slack:users";
+
+interface StoredDirectory {
+  readonly identity: SlackIdentity;
+  readonly conversations: ReadonlyArray<SlackConversation>;
+  readonly latest: ReadonlyArray<readonly [string, string]>;
+}
+
+interface StoredUsers {
+  readonly team: string;
+  readonly users: ReadonlyArray<SlackUser>;
+}
+
+/** Slack sends far more than Panther reads; only the typed fields are stored. */
+function pick<A extends object, K extends keyof A>(value: A, keys: ReadonlyArray<K>) {
+  return Object.fromEntries(
+    keys.flatMap((key) => (value[key] === undefined ? [] : [[key, value[key]]])),
+  ) as Pick<A, K>;
+}
+
+const CONVERSATION_FIELDS = [
+  "id",
+  "name",
+  "is_channel",
+  "is_group",
+  "is_im",
+  "is_mpim",
+  "is_private",
+  "is_archived",
+  "user",
+  "topic",
+  "purpose",
+  "num_members",
+  "created",
+  "creator",
+] as const satisfies ReadonlyArray<keyof SlackConversation>;
+
+const USER_FIELDS = [
+  "id",
+  "name",
+  "deleted",
+  "is_bot",
+  "is_app_user",
+  "real_name",
+  "tz",
+] as const satisfies ReadonlyArray<keyof SlackUser>;
+
+const PROFILE_FIELDS = [
+  "display_name",
+  "real_name",
+  "title",
+  "pronouns",
+  "email",
+  "phone",
+  "is_custom_image",
+  "image_48",
+  "image_72",
+  "image_192",
+  "image_512",
+  "status_emoji",
+  "status_text",
+  "status_expiration",
+  "bot_id",
+  "api_app_id",
+] as const satisfies ReadonlyArray<keyof SlackProfile>;
+
+function persistDirectory(withUsers: boolean) {
+  const directory = readyDirectory();
+  if (directory === null) return;
+  writeCache(DIRECTORY_KEY, {
+    identity: directory.identity,
+    conversations: directory.conversations.map((conversation) =>
+      pick(conversation, CONVERSATION_FIELDS),
+    ),
+    latest: [...directory.latest],
+  } satisfies StoredDirectory);
+  if (!withUsers) return;
+  writeCache(USERS_KEY, {
+    team: directory.identity.team_id,
+    users: [...directory.users.values()].map((user) => ({
+      ...pick(user, USER_FIELDS),
+      ...(user.profile ? { profile: pick(user.profile, PROFILE_FIELDS) } : {}),
+    })),
+  } satisfies StoredUsers);
+}
+
+function buildDirectory(
+  identity: SlackIdentity,
+  users: ReadonlyMap<string, SlackUser>,
+  conversations: ReadonlyArray<SlackConversation>,
+  previous: SlackDirectory | null,
+): SlackDirectory {
+  const visible = conversations.filter((conversation) =>
+    isVisibleConversation(conversation, users),
+  );
+  const sameAccount =
+    previous?.identity.team_id === identity.team_id &&
+    previous.identity.user_id === identity.user_id;
+  return {
+    identity,
+    users,
+    bots: sameAccount ? previous.bots : new Map(),
+    conversations: visible,
+    conversationsById: new Map(visible.map((conversation) => [conversation.id, conversation])),
+    latest: sameAccount ? previous.latest : new Map(),
+  };
+}
+
+function setDirectory(directory: SlackDirectory) {
+  setState((current) => ({ ...current, directory: { status: "ready", directory } }));
+}
+
+void cacheReady.then(() => {
+  const stored = readCache<StoredDirectory>(DIRECTORY_KEY);
+  if (stored === undefined || state.directory.status !== "idle") return;
+  const people = readCache<StoredUsers>(USERS_KEY);
+  const users = new Map(
+    people?.team === stored.identity.team_id ? people.users.map((user) => [user.id, user]) : [],
+  );
+  const directory = buildDirectory(stored.identity, users, stored.conversations, null);
+  setDirectory({ ...directory, latest: new Map(stored.latest) });
+});
+
+const CONVERSATION_ID = /^[CDG][A-Z0-9]+$/;
+const THREAD_MARK_DAYS = 30;
+
+/**
+ * Read marks are kept for this workspace's conversations you're in, and thread marks for their
+ * threads read in the last month; other marks (Mentions) stay.
+ */
+function pruneReadMarks(directory: SlackDirectory) {
+  const team = directory.identity.team_id;
+  const cutoff = Date.now() - THREAD_MARK_DAYS * 86_400_000;
+  pruneMarks((key, ts) => {
+    const separator = key.indexOf(":");
+    if (key.slice(0, separator) !== team) return false;
+    const id = key.slice(separator + 1);
+    const [channel = "", thread] = id.split("/");
+    if (!CONVERSATION_ID.test(channel)) return true;
+    if (!directory.conversationsById.has(channel)) return false;
+    return thread === undefined || tsToDate(ts).getTime() > cutoff;
+  });
+}
+
 let refreshTick = 0;
 // Each refresh checks a small rotating batch so unread markers never burst through the admin
 // server's per-employee rate limit; conversations not yet checked go first.
@@ -220,85 +369,167 @@ async function refreshLatest(directory: SlackDirectory, everything: boolean) {
       ...found.map(({ id, message }) => [id, message.ts] as const),
     ]),
   }));
+  persistDirectory(false);
   const team = directory.identity.team_id;
   seedMarks(Object.fromEntries(found.map(({ id, message }) => [markKey(team, id), message.ts])));
   // What you sent from Slack's own apps is read by definition.
   for (const { id, message } of found) {
     if (message.user === directory.identity.user_id) markRead(markKey(team, id), message.ts);
   }
+  await followSlackReads(team);
 }
 
-export async function loadDirectory() {
-  if (state.directory.status === "loading") return;
-  setState((current) => ({ ...current, directory: { status: "loading" } }));
+// Few conversations are unread at once, and only those need Slack's read point.
+const SLACK_READS_BATCH = 10;
+
+/** Moves local read marks up to where Slack's own apps have read, for unread conversations. */
+async function followSlackReads(team: string) {
+  const current = readyDirectory();
+  if (current === null) return;
+  const unread = current.conversations
+    .filter((conversation) =>
+      isUnread(current.latest.get(conversation.id), getReadMark(markKey(team, conversation.id))),
+    )
+    .slice(0, SLACK_READS_BATCH);
+  await mapLimit(unread, 3, async ({ id }) => {
+    const lastRead = (await fetchConversation(id).catch(() => null))?.last_read;
+    if (lastRead !== undefined && Number(lastRead) > 0) markRead(markKey(team, id), lastRead);
+  });
+}
+
+// Set once the full directory (with everyone's names) has been requested this session.
+let fullLoadStarted = false;
+let directoryRequest: Promise<void> | null = null;
+
+/** Loads identity, people and conversations; a cached directory stays on screen meanwhile. */
+export function loadDirectory() {
+  fullLoadStarted = true;
+  directoryRequest ??= loadFullDirectory().finally(() => {
+    directoryRequest = null;
+  });
+  return directoryRequest;
+}
+
+/** Loads the full directory once per session, when the Slack page first shows. */
+export function ensureSlackDirectory() {
+  const { status } = state.directory;
+  if (status === "idle" || (status === "ready" && !fullLoadStarted)) void loadDirectory();
+}
+
+async function loadFullDirectory() {
+  const previous = readyDirectory();
+  if (previous === null) setState((current) => ({ ...current, directory: { status: "loading" } }));
   try {
     const [identity, users, conversations] = await Promise.all([
       fetchIdentity(),
       fetchUsers(),
       fetchMyConversations(),
     ]);
-    const userMap = new Map(users.map((user) => [user.id, user]));
-    const visible = conversations.filter((conversation) =>
-      isVisibleConversation(conversation, userMap),
-    );
-    const directory: SlackDirectory = {
+    const directory = buildDirectory(
       identity,
-      users: userMap,
-      bots: new Map(),
-      conversations: visible,
-      conversationsById: new Map(visible.map((conversation) => [conversation.id, conversation])),
-      latest: new Map(),
-    };
-    setState((current) => ({ ...current, directory: { status: "ready", directory } }));
-    void ensureUsers(visible.map((conversation) => conversation.user));
+      new Map(users.map((user) => [user.id, user])),
+      conversations,
+      readyDirectory(),
+    );
+    setDirectory(directory);
+    persistDirectory(true);
+    pruneReadMarks(directory);
+    void ensureUsers([
+      ...directory.conversations.map((conversation) => conversation.user),
+      ...deferredUsers,
+    ]);
+    deferredUsers.clear();
     void refreshLatest(directory, true);
     void loadMentions();
     void syncSlackSidebar();
   } catch (error) {
+    const needsConnection = needsSlackConnection(error);
+    // A cached directory with names keeps working through a failed refresh.
+    if (!needsConnection && previous !== null && previous.users.size > 0) return;
     setState((current) => ({
       ...current,
-      directory: {
-        status: "error",
-        message: errorMessage(error),
-        needsConnection: needsSlackConnection(error),
-      },
+      directory: { status: "error", message: errorMessage(error), needsConnection },
     }));
   }
 }
 
-/** The two-minute sidebar refresh: membership, newest messages and mentions. */
-export async function refreshSidebar() {
-  const directory = readyDirectory();
-  if (directory === null) return;
-  refreshTick++;
-  const conversations = await fetchMyConversations().catch(() => null);
-  if (conversations !== null) {
-    updateDirectory((current) => {
-      const visible = conversations.filter((conversation) =>
-        isVisibleConversation(conversation, current.users),
-      );
-      return {
-        ...current,
-        conversations: visible,
-        conversationsById: new Map([
-          ...current.conversationsById,
-          ...visible.map((conversation) => [conversation.id, conversation] as const),
-        ]),
-      };
-    });
+const RETRY_DISCONNECTED_MS = 30 * 60_000;
+let retryAt = 0;
+
+/**
+ * Without a directory yet, loads just identity and conversations: enough to tell what's unread,
+ * without the people list a Slack visit loads.
+ */
+async function loadUnreadDirectory() {
+  try {
+    const [identity, conversations] = await Promise.all([fetchIdentity(), fetchMyConversations()]);
+    if (readyDirectory() !== null) return;
+    const directory = buildDirectory(identity, new Map(), conversations, null);
+    setDirectory(directory);
+    persistDirectory(false);
+    pruneReadMarks(directory);
+    await Promise.all([refreshLatest(directory, true), loadMentions(), syncSlackSidebar()]);
+  } catch (error) {
+    if (needsSlackConnection(error)) retryAt = Date.now() + RETRY_DISCONNECTED_MS;
   }
-  void syncSlackSidebar();
+}
+
+// Conversation membership and the synced sidebar layout change rarely; away from the Slack page
+// they refresh on every fifth run.
+const MEMBERSHIP_EVERY = 5;
+
+/**
+ * The background refresh behind Slack's unread markers and the switcher's dot: newest messages
+ * in a small rotating batch and your mentions every run, membership on the Slack page or every
+ * fifth run. Never loads message histories or the people list.
+ */
+export async function refreshSlackInBackground(onSlackPage: boolean) {
+  await cacheReady;
+  const { status } = state.directory;
+  if (status === "loading" || status === "error" || directoryRequest !== null) return;
+  if (status === "idle") {
+    if (Date.now() >= retryAt) await loadUnreadDirectory();
+    return;
+  }
+  const tick = refreshTick++;
+  if (onSlackPage || tick % MEMBERSHIP_EVERY === 0) {
+    const conversations = await fetchMyConversations().catch(() => null);
+    if (conversations !== null) {
+      updateDirectory((current) => {
+        const visible = conversations.filter((conversation) =>
+          isVisibleConversation(conversation, current.users),
+        );
+        return {
+          ...current,
+          conversations: visible,
+          conversationsById: new Map([
+            ...current.conversationsById,
+            ...visible.map((conversation) => [conversation.id, conversation] as const),
+          ]),
+        };
+      });
+      const current = readyDirectory();
+      if (current !== null) pruneReadMarks(current);
+    }
+    void syncSlackSidebar();
+  }
   const current = readyDirectory();
-  if (current !== null) await refreshLatest(current, refreshTick % 10 === 0);
+  if (current !== null) await refreshLatest(current, tick % 10 === 0);
   await loadMentions();
 }
 
 const requestedUsers = new Set<string>();
+// Asked for before the people list loaded; looked up once it has.
+const deferredUsers = new Set<string>();
 
 /** Fetches people users.list missed (Slack Connect guests, bots, DM partners from other teams). */
 async function ensureUsers(ids: Iterable<string | undefined>) {
   const directory = readyDirectory();
   if (directory === null) return;
+  if (directory.users.size === 0) {
+    for (const id of ids) if (id !== undefined) deferredUsers.add(id);
+    return;
+  }
   const missing = unresolvedUserIds(ids, directory.users).filter((id) => !requestedUsers.has(id));
   if (missing.length === 0) return;
   for (const id of missing) requestedUsers.add(id);
@@ -512,6 +743,27 @@ export interface ListTarget {
 export const listKey = (target: ListTarget) =>
   target.threadTs === null ? target.channel : `${target.channel}/${target.threadTs}`;
 
+// Histories stay in memory for quick returns, up to this many; the least recently loaded go first.
+const KEPT_LISTS = 150;
+const listsByUse = new Set<string>();
+
+function touchList(key: string) {
+  listsByUse.delete(key);
+  listsByUse.add(key);
+  if (listsByUse.size <= KEPT_LISTS) return;
+  const dropped = [...listsByUse]
+    .slice(0, listsByUse.size - KEPT_LISTS)
+    .filter((old) => (state.lists[old]?.pending.length ?? 0) === 0);
+  if (dropped.length === 0) return;
+  for (const old of dropped) listsByUse.delete(old);
+  setState((current) => ({
+    ...current,
+    lists: Object.fromEntries(
+      Object.entries(current.lists).filter(([old]) => !dropped.includes(old)),
+    ),
+  }));
+}
+
 function updateList(key: string, update: (list: ListState) => ListState) {
   setState((current) => ({
     ...current,
@@ -543,6 +795,7 @@ const FOCUS_PAGE_LIMIT = 10;
  */
 export async function loadList(target: ListTarget, focusTs: string | null = null) {
   const key = listKey(target);
+  touchList(key);
   const existing = state.lists[key] ?? EMPTY_LIST;
   if (existing.status === "idle" || existing.status === "error") {
     updateList(key, (list) => ({ ...list, status: "loading", error: null }));
@@ -855,6 +1108,13 @@ export function useUnreadMentionCount(): number {
   if (directory.status !== "ready") return 0;
   const seen = marks[markKey(directory.directory.identity.team_id, MENTIONS)];
   return mentions.matches.filter((match) => isUnread(match.ts, seen)).length;
+}
+
+/** Whether Slack's sidebar would show anything unread: a conversation or a mention. */
+export function useSlackUnread() {
+  const conversations = useUnreadConversations();
+  const mentions = useUnreadMentionCount();
+  return conversations.size > 0 || mentions > 0;
 }
 
 /** Best effort: Slack has no "threads you're in" API for user tokens, so this searches your replies. */

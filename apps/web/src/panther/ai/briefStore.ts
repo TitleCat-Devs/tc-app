@@ -15,7 +15,7 @@ import { useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { cacheKeys, cacheReady, deleteCache, readCache, writeCache } from "../persistedCache";
+import { cacheReady, readCache, writeCache } from "../persistedCache";
 import { requestTitlecat } from "../titlecat/titlecatAdmin";
 
 export const pantherBriefCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -74,9 +74,16 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
+// Briefs no view holds stay for quick returns, up to this many; older ones reload from the cache.
+const KEPT_ENTRIES = 200;
+
 function setEntry(key: string, entry: BriefEntry | undefined) {
   if (entry === undefined) entries.delete(key);
   else entries.set(key, entry);
+  for (const old of entries.keys()) {
+    if (entries.size <= KEPT_ENTRIES) break;
+    if (!holders.has(old) && !pending.has(old)) entries.delete(old);
+  }
   notify();
 }
 
@@ -97,13 +104,11 @@ function save(item: BriefItem, brief: PantherBrief) {
 }
 
 // A copy of recent briefs on this device, so a saved brief shows on the first frame after a
-// restart instead of after the server read.
-const LOCAL_BRIEFS = 100;
+// restart instead of after the server read. `cacheRetention.ts` caps how many it keeps.
 const localKey = (item: BriefItem) => `brief:${item.id}`;
 
 function keepLocal(item: BriefItem, brief: PantherBrief) {
   writeCache(localKey(item), { version: itemVersion(item), brief } satisfies SavedBrief);
-  for (const key of cacheKeys("brief:").slice(LOCAL_BRIEFS)) deleteCache(key);
 }
 
 function localBrief(item: BriefItem) {

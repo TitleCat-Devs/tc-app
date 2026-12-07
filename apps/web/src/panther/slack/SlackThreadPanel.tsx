@@ -10,6 +10,7 @@ import { buildStreamRows, conversationTitle } from "./slackLogic";
 import { EMPTY_LIST, listKey, loadList, useSlackState, type ListTarget } from "./slackStore";
 import { SlackComposer } from "./SlackComposer";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
+import { markThreadRead } from "./slackThreads";
 import { useVisibleInterval } from "./useVisibleInterval";
 
 const THREAD_POLL_MS = 10_000;
@@ -40,6 +41,13 @@ export function SlackThreadPanel({
   }, [channel, threadTs]);
 
   useVisibleInterval(() => void loadList({ channel, threadTs }), THREAD_POLL_MS);
+
+  const team = directory.identity.team_id;
+  const newest = list.messages.at(-1)?.ts;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the open thread as read on this device (localStorage) for the Threads view
+  useEffect(() => {
+    if (newest !== undefined) markThreadRead(team, { channel, threadTs }, newest);
+  }, [team, channel, threadTs, newest]);
 
   const [parent, ...replies] = list.messages;
   const rows: SlackStreamRow[] = parent

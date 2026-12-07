@@ -19,8 +19,8 @@ import {
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
-import { Textarea } from "~/components/ui/textarea";
 
+import { DescriptionEditor } from "./DescriptionEditor";
 import { AvailabilityFields, CalendarChoice, ReminderEditor } from "./EventOptionFields";
 import { FormRow } from "./FormRow";
 import { GuestEditor, GuestPermissions } from "./GuestEditor";
@@ -213,12 +213,10 @@ export function EventEditor({
               <AvailabilityFields draft={draft} onChange={update} />
             </FormRow>
             <FormRow icon={<AlignLeftIcon />}>
-              <Textarea
-                rows={8}
-                placeholder="Add description"
-                aria-label="Description"
-                value={draft.description}
-                onChange={(event) => update({ description: event.currentTarget.value })}
+              <DescriptionEditor
+                minLines={8}
+                defaultValue={draft.description}
+                onChange={(description) => update({ description })}
               />
             </FormRow>
           </section>

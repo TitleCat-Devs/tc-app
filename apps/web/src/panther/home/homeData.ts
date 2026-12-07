@@ -1,10 +1,18 @@
+import { useEffect, useSyncExternalStore } from "react";
+
 import { getCompany, listKitProposals, type CrmKitProposal } from "../crm/crmApi";
 import { countUnreadThreads } from "../mail/gmailApi";
 import { useMailFolders } from "../mail/mailStore";
+import { readCache, subscribeCache, useCacheLoaded, writeCache } from "../persistedCache";
 import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import { fetchAttention, workspaceRequest } from "../titlecat/workspaceApi";
-import { reloadSharedTitlecatQueries, useSharedTitlecatQuery } from "../useTitlecatQuery";
-import { groupAttention, type CalendarEvent } from "./homeLogic";
+import {
+  refreshSharedTitlecatQuery,
+  reloadSharedTitlecatQueries,
+  useSharedTitlecatData,
+  useSharedTitlecatQuery,
+} from "../useTitlecatQuery";
+import { groupAttention, type AttentionGroup, type CalendarEvent } from "./homeLogic";
 
 // Home's page and its sidebar nav read the same data through these shared keys.
 const ATTENTION_KEY = "home-attention";
@@ -65,24 +73,30 @@ export interface KitSuggestions {
   readonly companyNames: ReadonlyMap<string, string>;
 }
 
+// Company names rarely change, so each is looked up once per session.
+const companyNames = new Map<string, string>();
+
 async function fetchKitSuggestions(signal: AbortSignal): Promise<KitSuggestions> {
   const { proposals } = await listKitProposals(undefined, signal);
   const companyIds = [...new Set(proposals.map((proposal) => proposal.companyId))];
   // A company that fails to load only loses its name; the proposal still shows.
-  const companies = await Promise.all(
-    companyIds.map((companyId) =>
-      getCompany(companyId, signal).then(
-        (response) => response.company,
-        () => null,
+  await Promise.all(
+    companyIds
+      .filter((companyId) => !companyNames.has(companyId))
+      .map((companyId) =>
+        getCompany(companyId, signal).then(
+          (response) => companyNames.set(response.company.id, response.company.name),
+          () => undefined,
+        ),
       ),
-    ),
   );
   return {
     proposals,
     companyNames: new Map(
-      companies
-        .filter((company) => company !== null)
-        .map((company) => [company.id, company.name] as const),
+      companyIds.flatMap((companyId) => {
+        const name = companyNames.get(companyId);
+        return name === undefined ? [] : [[companyId, name] as const];
+      }),
     ),
   };
 }
@@ -102,6 +116,51 @@ export function useHomeUnreadInbox() {
   const live = folders?.unread.get(INBOX);
   if (live === undefined || query.status !== "ready" || !query.data.connected) return query;
   return { ...query, data: { connected: true as const, data: live } };
+}
+
+const SEEN_KEY = "seen:home";
+
+/**
+ * Attention items (not counting ones waiting on others) that weren't there when the user last
+ * looked at Home; opening it (`active`) clears them.
+ */
+export function useHomeUnseen(active: boolean) {
+  const groups = useSharedTitlecatData<ReadonlyArray<AttentionGroup>>(ATTENTION_KEY);
+  const seen = useSyncExternalStore(subscribeCache, () =>
+    readCache<ReadonlyArray<string>>(SEEN_KEY),
+  );
+  const loaded = useCacheLoaded();
+  const ids =
+    groups?.flatMap((group) =>
+      group.id === "waiting" ? [] : group.items.map((item) => item.id),
+    ) ?? [];
+  const seenIds = new Set(seen);
+  const unseen = seen !== undefined && ids.some((id) => !seenIds.has(id));
+  const record = groups !== undefined && loaded && (seen === undefined || (active && unseen));
+  const current = ids.join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records in the persisted cache which attention items the user has seen
+  useEffect(() => {
+    if (record) writeCache(SEEN_KEY, current === "" ? [] : current.split("\n"));
+  }, [record, current]);
+  return unseen;
+}
+
+let homeTick = 0;
+
+/**
+ * Keeps Home current while the user is elsewhere: attention every run, Kit's suggestions every
+ * third, and today's events every sixth or when `calendarChanged`. The unread count follows Mail.
+ */
+export function refreshHomeInBackground(calendarChanged = false) {
+  const tick = homeTick++;
+  refreshSharedTitlecatQuery(ATTENTION_KEY, fetchAttentionGroups);
+  if (tick % 3 === 0) refreshSharedTitlecatQuery(KIT_KEY, fetchKitSuggestions);
+  if (calendarChanged || tick % 6 === 0) refreshHomeCalendar();
+  return Promise.resolve();
+}
+
+export function refreshHomeCalendar() {
+  refreshSharedTitlecatQuery(CALENDAR_KEY, fetchCalendarEvents);
 }
 
 export function reloadHome() {

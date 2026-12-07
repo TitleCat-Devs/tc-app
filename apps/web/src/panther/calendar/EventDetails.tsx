@@ -23,7 +23,7 @@ import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
 import { eventTitle } from "./EventChip";
 import { FormRow } from "./FormRow";
-import { GuestAvatar } from "./GuestAvatar";
+import { GuestAvatar, useGuestName } from "./GuestAvatar";
 import { CopyAction, IconAction } from "./IconAction";
 import { MeetJoin } from "./MeetRow";
 import type { CalendarListEntry, EventAttendee, GoogleEvent, ResponseStatus } from "./calendarApi";
@@ -103,14 +103,15 @@ function PhoneRows({ event }: { readonly event: GoogleEvent }) {
 
 function GuestRow({ attendee }: { readonly attendee: EventAttendee }) {
   const email = attendee.email ?? "";
-  const name = attendee.displayName ?? (email || "Unknown");
-  const subline = attendee.organizer
+  const name = useGuestName(email, attendee.displayName) || "Unknown";
+  const note = attendee.organizer
     ? "Organizer"
     : attendee.optional
       ? "Optional"
       : attendee.responseStatus === "declined" && attendee.comment
         ? attendee.comment
         : null;
+  const subline = [note, name === email ? null : email].filter(Boolean).join(" · ");
   return (
     <li className="flex items-center gap-3 py-1">
       <GuestAvatar name={name} email={email} response={attendee.responseStatus} />
@@ -119,7 +120,7 @@ function GuestRow({ attendee }: { readonly attendee: EventAttendee }) {
           {name}
           {attendee.self ? <span className="text-muted-foreground"> (you)</span> : null}
         </span>
-        {subline === null ? null : (
+        {subline === "" ? null : (
           <span className="truncate text-muted-foreground text-xs">{subline}</span>
         )}
       </span>
@@ -218,10 +219,10 @@ export function EventDetails({
   const otherZone = !entry.allDay && eventZone !== undefined && eventZone !== timeZone;
   const canDelete = calendar?.accessRole === "owner" || calendar?.accessRole === "writer";
   const reminders = entry.freeBusy ? [] : remindersText(event, calendar);
+  const organizerName = useGuestName(event.organizer?.email ?? "", event.organizer?.displayName);
+  const creatorName = useGuestName(event.creator?.email ?? "", event.creator?.displayName);
   const organizer =
-    event.organizer && !event.organizer.self
-      ? (event.organizer.displayName ?? event.organizer.email)
-      : undefined;
+    event.organizer && !event.organizer.self ? organizerName || undefined : undefined;
   // A solo event with no notes has nothing to prepare.
   const prepItem =
     !entry.freeBusy && (guests.length > 0 || event.description)
@@ -329,9 +330,7 @@ export function EventDetails({
             {event.creator?.email &&
             !event.creator.self &&
             event.creator.email !== event.organizer?.email ? (
-              <p className="text-muted-foreground text-xs">
-                Created by {event.creator.displayName ?? event.creator.email}
-              </p>
+              <p className="text-muted-foreground text-xs">Created by {creatorName}</p>
             ) : null}
           </div>
         </FormRow>

@@ -1,11 +1,18 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
-import { cacheKeys, deleteCache, readCache, subscribeCache, writeCache } from "../persistedCache";
+import {
+  cacheKeys,
+  readCache,
+  subscribeCache,
+  useCacheLoaded,
+  writeCache,
+} from "../persistedCache";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import {
   applyLabelChange,
   belongsInView,
+  isUnread,
   type LabelChange,
   type MailView,
   type ThreadPage,
@@ -27,7 +34,6 @@ interface MailFolders {
 const ACCOUNT_KEY = "mail:account";
 const FOLDERS_KEY = "mail:folders";
 const PERSISTED_THREADS = 100;
-const PERSISTED_BODIES = 30;
 
 const listPrefix = (email: string) => `mail:list:${email}:`;
 const listKey = (email: string, view: MailView) => `${listPrefix(email)}${JSON.stringify(view)}`;
@@ -93,7 +99,6 @@ export function useThreadBody(email: string, threadId: string | undefined) {
 
 export function writeThreadBody(email: string, thread: GmailThread) {
   writeCache(bodyKey(email, thread.id), thread);
-  for (const key of cacheKeys(bodyPrefix(email)).slice(PERSISTED_BODIES)) deleteCache(key);
 }
 
 // Label changes Gmail hasn't confirmed yet, reapplied over anything read from Gmail meanwhile.
@@ -153,6 +158,32 @@ export function patchCachedThread(email: string, threadId: string, change: Label
   }
   const body = readThreadBody(email, threadId);
   if (body) writeThreadBody(email, patchThreadLabels(body, change));
+}
+
+const SEEN_KEY = "seen:mail";
+const INBOX_VIEW: MailView = { kind: "label", labelId: "INBOX" };
+
+function newestUnreadInbox(email: string | undefined) {
+  if (email === undefined) return 0;
+  let newest = 0;
+  for (const thread of readThreadList(email, INBOX_VIEW)?.threads ?? []) {
+    if (thread.date > newest && isUnread(thread.labelIds)) newest = thread.date;
+  }
+  return newest;
+}
+
+/** Unread inbox mail that arrived since the user last opened Mail; opening it (`active`) clears it. */
+export function useMailUnseen(active: boolean) {
+  const account = useMailAccount();
+  const newest = useSyncExternalStore(subscribeCache, () => newestUnreadInbox(account));
+  const seen = useSyncExternalStore(subscribeCache, () => readCache<number>(SEEN_KEY));
+  const unseen = seen !== undefined && newest > seen;
+  const first = useCacheLoaded() && seen === undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records in the persisted cache that the user has seen Mail
+  useEffect(() => {
+    if (first || (active && unseen)) writeCache(SEEN_KEY, Math.max(Date.now(), newest));
+  }, [active, unseen, first, newest]);
+  return unseen;
 }
 
 /** The sidebar's Compose button opens the page's composer, which owns compose state. */

@@ -28,6 +28,7 @@ import { fetchPermalink, type SlackMessage, type SlackReaction, type SlackUser }
 import { useSlack } from "./slackContext";
 import {
   activeStatus,
+  dayLabel,
   decodeForEditing,
   encodeOutgoing,
   lastReplyLabel,
@@ -46,6 +47,11 @@ import { errorMessage } from "../errorMessage";
 
 export const formatTime = (ts: string) =>
   tsToDate(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+function timeWithDay(ts: string) {
+  const day = dayLabel(tsToDate(ts), new Date());
+  return day === "Today" ? formatTime(ts) : `${day} at ${formatTime(ts)}`;
+}
 
 const SYSTEM_SUBTYPES = new Set([
   "channel_join",
@@ -297,10 +303,13 @@ export function SlackMessageRow({
   context,
   inThread,
   focused,
+  withDay = false,
 }: {
   readonly channel: string;
   readonly message: SlackMessage;
   readonly grouped: boolean;
+  /** Adds the day to the time, as in Slack's Threads view where there are no day dividers. */
+  readonly withDay?: boolean;
   /** Messages before this one, for "Ask my agent". */
   readonly context: () => ReadonlyArray<SlackMessage>;
   readonly inThread: boolean;
@@ -374,6 +383,10 @@ export function SlackMessageRow({
     );
   };
 
+  const edited = message.edited ? (
+    <span className="text-muted-foreground text-xs"> (edited)</span>
+  ) : null;
+
   return (
     <div
       className={cn(
@@ -424,7 +437,7 @@ export function SlackMessageRow({
               </span>
             ) : null}
             <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-              {formatTime(message.ts)}
+              {withDay ? timeWithDay(message.ts) : formatTime(message.ts)}
             </span>
           </div>
         )}
@@ -433,13 +446,12 @@ export function SlackMessageRow({
         ) : (
           <div className="max-w-3xl text-foreground/95 leading-normal">
             {message.blocks && hasRenderableBlocks(message.blocks) ? (
-              <SlackBlocks blocks={message.blocks} />
+              <SlackBlocks blocks={message.blocks} trailing={edited} />
             ) : message.text ? (
-              <SlackMrkdwn text={message.text} />
-            ) : null}
-            {message.edited ? (
-              <span className="text-muted-foreground text-xs">(edited)</span>
-            ) : null}
+              <SlackMrkdwn text={message.text} trailing={edited} />
+            ) : (
+              edited
+            )}
           </div>
         )}
         <MessageAttachments channel={channel} message={message} />

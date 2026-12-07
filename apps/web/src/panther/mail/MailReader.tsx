@@ -2,6 +2,7 @@ import {
   ArchiveIcon,
   ArrowLeftIcon,
   ForwardIcon,
+  ImageIcon,
   InboxIcon,
   MailIcon,
   MailOpenIcon,
@@ -74,6 +75,8 @@ function ToolbarButton({
   );
 }
 
+const threadsShowingImages = new Set<string>();
+
 export function MailReader({
   thread,
   messages,
@@ -128,6 +131,21 @@ export function MailReader({
       else next.add(id);
       return next;
     });
+
+  const [showImages, setShowImages] = useState(() => threadsShowingImages.has(thread.id));
+  const [blockedImages, setBlockedImages] = useState<ReadonlySet<string>>(() => new Set());
+  const reportBlockedImages = (messageId: string, blocked: boolean) =>
+    setBlockedImages((current) => {
+      if (current.has(messageId) === blocked) return current;
+      const next = new Set(current);
+      if (blocked) next.add(messageId);
+      else next.delete(messageId);
+      return next;
+    });
+  const revealImages = () => {
+    threadsShowingImages.add(thread.id);
+    setShowImages(true);
+  };
 
   const subject = messages[0]?.subject || "(no subject)";
   const trashed = labelIds.has("TRASH");
@@ -217,7 +235,7 @@ export function MailReader({
         </Menu>
       </div>
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-6 md:px-8">
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-3 py-6 md:px-5">
           <div className="flex flex-wrap items-center gap-2 px-4">
             <h2 className="min-w-0 flex-1 text-balance font-medium text-xl wrap-anywhere">
               {subject}
@@ -239,6 +257,17 @@ export function MailReader({
             />
             <ItemAsk item={briefItem} />
           </div>
+          {!showImages && blockedImages.size > 0 ? (
+            <div className="flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">
+              <ImageIcon className="size-3.5" />
+              <span className="flex-1">
+                Images from the sender are hidden to protect your privacy.
+              </span>
+              <Button size="xs" variant="outline" onClick={revealImages}>
+                Show images
+              </Button>
+            </div>
+          ) : null}
           <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
             {visible.map((message) =>
               message.labelIds.includes("DRAFT") ? (
@@ -259,8 +288,10 @@ export function MailReader({
                   message={message}
                   myEmail={myEmail}
                   expanded={expanded.has(message.id)}
+                  showImages={showImages}
                   onToggle={() => toggle(message.id)}
                   onReply={(mode) => onReply(mode, message)}
+                  onBlockedImages={reportBlockedImages}
                 />
               ),
             )}

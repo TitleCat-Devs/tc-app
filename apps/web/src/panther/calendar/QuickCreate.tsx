@@ -3,8 +3,8 @@ import { type FormEvent, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Textarea } from "~/components/ui/textarea";
 
+import { DescriptionEditor } from "./DescriptionEditor";
 import {
   AvailabilityFields,
   CalendarChoice,
@@ -149,13 +149,11 @@ export function QuickCreate({
 
         <FormRow icon={<AlignLeftIcon />}>
           {open.has("description") || draft.description !== "" ? (
-            <Textarea
+            <DescriptionEditor
               autoFocus={draft.description === ""}
-              rows={3}
-              placeholder="Add description"
-              aria-label="Description"
-              value={draft.description}
-              onChange={(event) => update({ description: event.currentTarget.value })}
+              minLines={3}
+              defaultValue={draft.description}
+              onChange={(description) => update({ description })}
             />
           ) : (
             <RowButton onClick={() => show("description")}>Add description</RowButton>

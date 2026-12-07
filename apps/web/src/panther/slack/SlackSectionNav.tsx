@@ -113,7 +113,12 @@ function writeUnreadsOnly(on: boolean) {
 /** Slack's navigation inside the app sidebar, shown in place of the thread list on /slack. */
 export function SlackSectionNav() {
   const directory = useSlackState((state) => state.directory);
-  if (directory.status === "loading") return <NavSkeleton />;
+  if (
+    directory.status === "loading" ||
+    (directory.status === "ready" && directory.directory.users.size === 0)
+  ) {
+    return <NavSkeleton />;
+  }
   if (directory.status !== "ready") return null;
   return <SlackNav directory={directory.directory} />;
 }

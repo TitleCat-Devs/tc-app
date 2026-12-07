@@ -107,6 +107,8 @@ export interface SlackFile {
   readonly thumb_480?: string;
   readonly thumb_720?: string;
   readonly thumb_1024?: string;
+  /** A first-page image for PDFs and documents Slack can render. */
+  readonly thumb_pdf?: string;
   readonly thumb_video?: string;
   readonly thumb_video_w?: number;
   readonly thumb_video_h?: number;

@@ -2,6 +2,7 @@ import {
   DownloadIcon,
   EllipsisVerticalIcon,
   FileIcon,
+  FileTextIcon,
   ImageIcon,
   Maximize2Icon,
   PlayIcon,
@@ -184,6 +185,9 @@ function FileCard({
   if (file.mode === "tombstone") {
     return <p className="text-muted-foreground text-xs italic">This file was deleted.</p>;
   }
+  if (file.thumb_pdf !== undefined) {
+    return <DocumentCard file={file} onOpen={onOpen} onAction={onAction} />;
+  }
   return (
     <div className="group/file relative w-80 max-w-full" onContextMenu={menu.onContextMenu}>
       <button
@@ -197,6 +201,61 @@ function FileCard({
         <span className="min-w-0">
           <span className="block truncate font-medium text-sm">{slackFileName(file, "File")}</span>
           <span className="block truncate text-muted-foreground text-xs">{details || "File"}</span>
+        </span>
+      </button>
+      <HoverActions open={menu.open}>
+        <DownloadButton file={file} />
+        {menu.button}
+      </HoverActions>
+      {menu.atPoint}
+    </div>
+  );
+}
+
+/** Slack's document card: a header with the file's name and type over its first page. */
+function DocumentCard({
+  file,
+  onOpen,
+  onAction,
+}: {
+  readonly file: SlackFile;
+  readonly onOpen: () => void;
+  readonly onAction: (kind: FileAction, file: SlackFile) => void;
+}) {
+  const menu = useFileMenu(file, onAction);
+  const page = useSlackFileUrl(file.thumb_pdf ?? null);
+  const pdf = file.filetype === "pdf";
+  return (
+    <div className="group/file relative w-xl max-w-full" onContextMenu={menu.onContextMenu}>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-start outline-none hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <span className="flex w-full items-center gap-3 px-3 py-2.5 pe-20">
+          <span
+            className={cn(
+              "grid size-9 shrink-0 place-items-center rounded-md",
+              pdf ? "bg-destructive text-white" : "bg-primary/10 text-primary",
+            )}
+          >
+            <FileTextIcon className="size-5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate font-semibold text-sm">
+              {slackFileName(file, "File")}
+            </span>
+            <span className="block truncate text-muted-foreground text-xs">
+              {file.pretty_type ?? file.filetype?.toUpperCase() ?? "File"}
+            </span>
+          </span>
+        </span>
+        <span className="block h-72 w-full overflow-hidden border-t bg-white">
+          {page.status === "ready" ? (
+            <img src={page.url} alt="" className="w-full object-cover object-top" />
+          ) : page.status === "error" ? null : (
+            <Skeleton className="size-full" />
+          )}
         </span>
       </button>
       <HoverActions open={menu.open}>

@@ -9,6 +9,8 @@ import {
   SmilePlusIcon,
   Trash2Icon,
   EyeOffIcon,
+  UserMinusIcon,
+  UserPlusIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -343,10 +345,27 @@ export function SlackMessageRow({
   };
 
   if (SYSTEM_SUBTYPES.has(message.subtype ?? "")) {
+    // Slack shows joins and leaves as one line: an icon, "maggie joined #general.", the time.
+    const joined = message.subtype === "channel_join" || message.subtype === "group_join";
+    const left = message.subtype === "channel_leave" || message.subtype === "group_leave";
+    const where = directory.conversationsById.get(channel)?.name;
+    const who = (message.user && names.user(message.user)) || author.name;
+    const Icon = joined ? UserPlusIcon : left ? UserMinusIcon : null;
     return (
-      <div className="flex items-center gap-3 px-5 py-1 text-muted-foreground text-xs">
-        <span className="w-9 shrink-0 text-right tabular-nums">{formatTime(message.ts)}</span>
-        <SlackMrkdwn text={message.text ?? ""} />
+      <div className="flex items-center gap-3 px-5 py-1 text-muted-foreground text-sm">
+        <span className="grid w-9 shrink-0 place-items-center">
+          {Icon ? <Icon className="size-4" /> : null}
+        </span>
+        <span className="min-w-0 wrap-anywhere">
+          {joined || left ? (
+            `${who} ${joined ? "joined" : "left"}${where ? ` #${where}` : ""}.`
+          ) : (
+            <SlackMrkdwn text={message.text ?? ""} className="inline" />
+          )}{" "}
+          <span className="whitespace-nowrap text-xs tabular-nums">
+            {withDay ? timeWithDay(message.ts) : formatTime(message.ts)}
+          </span>
+        </span>
       </div>
     );
   }
@@ -444,7 +463,7 @@ export function SlackMessageRow({
         {editing !== null ? (
           <EditBox initial={editing.text} onCancel={() => setEditing(null)} onSave={save} />
         ) : (
-          <div className="max-w-3xl text-foreground/95 leading-normal">
+          <div className="text-foreground/95 leading-normal">
             {message.blocks && hasRenderableBlocks(message.blocks) ? (
               <SlackBlocks blocks={message.blocks} trailing={edited} />
             ) : message.text ? (

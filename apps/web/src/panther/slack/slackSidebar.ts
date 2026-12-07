@@ -1,23 +1,36 @@
 import type { SlackConversation, SlackUser } from "./slackApi";
-import { SLACKBOT_ID, compareTs, mpimHandles, tsToDate, type ComposerToken } from "./slackLogic";
+import {
+  compareTs,
+  isSlackSystemUser,
+  mpimHandles,
+  tsToDate,
+  type ComposerToken,
+} from "./slackLogic";
 
 // Slack's API doesn't expose the user's own sidebar sections, stars, notification settings, VIPs
 // or drafts, so Panther keeps its own, synced through TitleCat. Ids only where possible, to stay
 // small.
 
-export type DefaultSectionId = "starred" | "channels" | "dms" | "apps";
+export type DefaultSectionId = "starred" | "channels" | "dms" | "groups" | "apps";
 export type SectionSort = "alpha" | "recent" | "priority";
 /** "active" means a message in the last 30 days; "mentions" means an unread mention of you. */
 export type SectionFilter = "all" | "active" | "unreads" | "mentions";
 /** Slack's "Notify you about…": every post, mentions only, or muted and hidden. */
 export type NotifyLevel = "all" | "mentions" | "mute";
 
-const DEFAULT_IDS: ReadonlyArray<DefaultSectionId> = ["starred", "channels", "dms", "apps"];
+const DEFAULT_IDS: ReadonlyArray<DefaultSectionId> = [
+  "starred",
+  "channels",
+  "dms",
+  "groups",
+  "apps",
+];
 
 const DEFAULT_SECTION_LABELS: Readonly<Record<DefaultSectionId, string>> = {
   starred: "Starred",
   channels: "Channels",
   dms: "Direct messages",
+  groups: "Group messages",
   apps: "Apps",
 };
 
@@ -25,6 +38,7 @@ const DEFAULT_SORT: Readonly<Record<DefaultSectionId, SectionSort>> = {
   starred: "alpha",
   channels: "alpha",
   dms: "recent",
+  groups: "recent",
   apps: "alpha",
 };
 
@@ -293,7 +307,8 @@ function parseChoices<A extends string>(
 /**
  * Reads a stored value, dropping anything malformed: unknown versions start fresh, the default
  * sections always exist, and a conversation is filed in one section at most (a star wins).
- * Version 1 values gain the Apps section and empty notification, VIP and draft settings.
+ * Version 1 values gain the Apps section and empty notification, VIP and draft settings; Group
+ * messages and Apps, when missing, go after Direct messages.
  */
 export function parseSidebarPrefs(raw: unknown): SlackSidebarPrefs {
   const version =
@@ -322,9 +337,12 @@ export function parseSidebarPrefs(raw: unknown): SlackSidebarPrefs {
   for (const id of DEFAULT_IDS) {
     if (sections.some((section) => section.id === id)) continue;
     const section = { id, name: "", items: [] };
-    const dms = sections.findIndex((item) => item.id === "dms");
+    const after = id === "groups" ? ["dms"] : id === "apps" ? ["groups", "dms"] : [];
+    const anchor = after
+      .map((other) => sections.findIndex((item) => item.id === other))
+      .find((index) => index >= 0);
     if (id === "starred") sections.unshift(section);
-    else if (id === "apps" && dms >= 0) sections.splice(dms + 1, 0, section);
+    else if (anchor !== undefined) sections.splice(anchor + 1, 0, section);
     else sections.push(section);
   }
   const ids = new Set(sections.map((section) => section.id));
@@ -354,13 +372,10 @@ export const sectionLabel = (prefs: SlackSidebarPrefs, id: string) =>
     ? DEFAULT_SECTION_LABELS[id]
     : (prefs.sections.find((section) => section.id === id)?.name ?? "");
 
-const isDm = (conversation: SlackConversation) =>
-  conversation.is_im === true || conversation.is_mpim === true;
-
 /** Bots, apps and Slackbot, which Slack lists under Apps instead of Direct messages. */
 const isAppUser = (id: string | undefined, users: ReadonlyMap<string, SlackUser>) => {
   if (id === undefined) return false;
-  if (id === SLACKBOT_ID) return true;
+  if (isSlackSystemUser(id)) return true;
   const user = users.get(id);
   return user?.is_bot === true || user?.is_app_user === true;
 };
@@ -381,7 +396,17 @@ export const homeSection = (
   conversation: SlackConversation,
   apps: ReadonlySet<string>,
 ): DefaultSectionId =>
-  apps.has(conversation.id) ? "apps" : isDm(conversation) ? "dms" : "channels";
+  apps.has(conversation.id)
+    ? "apps"
+    : conversation.is_mpim === true
+      ? "groups"
+      : conversation.is_im === true
+        ? "dms"
+        : "channels";
+
+/** Sections listing direct messages, where Slack sorts by activity and shows the recent ones. */
+const DM_SECTIONS: ReadonlySet<string> = new Set<DefaultSectionId>(["dms", "groups", "apps"]);
+const LIMITED_SECTIONS: ReadonlySet<string> = new Set<DefaultSectionId>(["dms", "groups"]);
 
 /** Which section shows `conversation`: starred, a custom section, or its default. */
 export function sectionOf(
@@ -460,6 +485,8 @@ export interface SidebarSectionView {
   readonly total: number;
   /** Rows held back by the recent-DM limit (not by collapsing), offered as "Show all". */
   readonly overflow: number;
+  /** Whether the recent-DM limit applies, so the section offers "Show all" / "Show fewer". */
+  readonly limitable: boolean;
 }
 
 export interface BuildSidebarInput {
@@ -467,6 +494,8 @@ export interface BuildSidebarInput {
   readonly prefs: SlackSidebarPrefs;
   readonly name: (conversation: SlackConversation) => string;
   readonly latest: ReadonlyMap<string, string>;
+  /** Conversations whose history was checked and held no messages. */
+  readonly empty: ReadonlySet<string>;
   /** Unread conversations, already excluding muted and hidden ones. */
   readonly unread: ReadonlySet<string>;
   /** Conversations with an unread mention of you. */
@@ -475,16 +504,18 @@ export interface BuildSidebarInput {
   readonly apps: ReadonlySet<string>;
   readonly currentId: string | null;
   readonly unreadsOnly: boolean;
-  readonly showAllDms: boolean;
+  /** Sections whose recent-DM limit is lifted with "Show all". */
+  readonly showAll: ReadonlySet<string>;
   readonly dmLimit: number;
   /** Epoch milliseconds, for the "Active only" filter. */
   readonly now: number;
 }
 
 /**
- * The sidebar's sections in order. Hidden conversations drop out unless open. A section's filter,
- * collapsing and "Unreads only" keep the open row; Direct messages sorted by activity shows the
- * most recent `dmLimit` until "Show all".
+ * The sidebar's sections in order. Hidden conversations drop out unless open, and so do direct
+ * messages in their default section that were checked and hold no messages, unless open or
+ * unread. A section's filter, collapsing and "Unreads only" keep the open row; Direct messages
+ * and Group messages sorted by activity show the most recent `dmLimit` until "Show all".
  */
 export function buildSidebarSections(input: BuildSidebarInput): SidebarSectionView[] {
   const { prefs } = input;
@@ -497,6 +528,8 @@ export function buildSidebarSections(input: BuildSidebarInput): SidebarSectionVi
   for (const conversation of input.conversations) {
     if (hidden.has(conversation.id) && !isOpen(conversation)) continue;
     const id = sectionOf(prefs, conversation, input.apps);
+    const neverMessaged = input.empty.has(conversation.id) && !input.latest.has(conversation.id);
+    if (DM_SECTIONS.has(id) && neverMessaged && !keep(conversation)) continue;
     const list = bySection.get(id);
     if (list === undefined) bySection.set(id, [conversation]);
     else list.push(conversation);
@@ -530,13 +563,14 @@ export function buildSidebarSections(input: BuildSidebarInput): SidebarSectionVi
     const all = (bySection.get(section.id) ?? []).toSorted(comparators[sort]);
     const filtered = all.filter((conversation) => passes(filter, conversation));
     const collapsed = prefs.collapsed.includes(section.id);
+    const limitable =
+      LIMITED_SECTIONS.has(section.id) && sort !== "alpha" && all.length > input.dmLimit;
     const limited =
-      section.id === "dms" &&
-      sort !== "alpha" &&
+      limitable &&
       filter === "all" &&
       !collapsed &&
       !input.unreadsOnly &&
-      !input.showAllDms;
+      !input.showAll.has(section.id);
     const rows =
       collapsed || input.unreadsOnly
         ? filtered.filter(keep)
@@ -554,6 +588,7 @@ export function buildSidebarSections(input: BuildSidebarInput): SidebarSectionVi
       all,
       total: all.length,
       overflow: limited ? filtered.length - rows.length : 0,
+      limitable,
     };
   });
 }

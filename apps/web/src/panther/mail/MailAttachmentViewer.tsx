@@ -66,12 +66,15 @@ export function MailAttachmentViewer({
 }) {
   const [source, setSource] = useState<FileViewerSource>({ status: "loading" });
   const [refused, setRefused] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the attachment from Gmail and drops the result once the viewer closes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the attachment from Gmail and drops it, and its object URL, once the viewer closes
   useEffect(() => {
     const controller = new AbortController();
+    let url: string | null = null;
     attachmentBlob(message.id, attachment, controller.signal).then(
       (blob) => {
-        if (!controller.signal.aborted) setSource({ status: "ready", blob });
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setSource({ status: "ready", blob, url });
       },
       (cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -79,7 +82,10 @@ export function MailAttachmentViewer({
         setSource({ status: "error", message: failureMessage(cause, attachment) });
       },
     );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (url !== null) URL.revokeObjectURL(url);
+    };
   }, [message.id, attachment]);
   const sender = message.from ? displayName(message.from) : "Unknown sender";
   return (
@@ -93,12 +99,13 @@ export function MailAttachmentViewer({
           {avatar}
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold text-sm">{sender}</p>
-            <p className="truncate text-muted-foreground text-xs">
+            <p className="truncate text-xs opacity-70">
               {formatMailDate(message.date)} – {attachment.filename}
             </p>
           </div>
         </>
       }
+      onDownload={refused ? undefined : () => void downloadAttachment(message.id, attachment)}
       unavailable={
         <>
           {refused ? null : (

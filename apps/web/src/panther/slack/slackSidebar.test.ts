@@ -22,6 +22,7 @@ import {
 
 const channel = (id: string, name: string): SlackConversation => ({ id, name, is_channel: true });
 const dm = (id: string): SlackConversation => ({ id, is_im: true, user: `U${id}` });
+const group = (id: string): SlackConversation => ({ id, is_mpim: true, name: `mpdm-${id}-1` });
 const apply = (ops: ReadonlyArray<SidebarOp>, prefs: SlackSidebarPrefs = DEFAULT_SIDEBAR_PREFS) =>
   rebaseSidebarOps(prefs, ops);
 const sectionIds = (prefs: SlackSidebarPrefs) => prefs.sections.map((section) => section.id);
@@ -35,6 +36,9 @@ describe("buildSidebarSections", () => {
     dm("D2"),
     dm("D3"),
     dm("D4"),
+    group("G1"),
+    group("G2"),
+    group("G3"),
   ];
   const base: BuildSidebarInput = {
     conversations,
@@ -46,13 +50,16 @@ describe("buildSidebarSections", () => {
       ["D3", "200.000000"],
       ["C1", "50.000000"],
       ["C3", "400.000000"],
+      ["G1", "150.000000"],
+      ["G2", "250.000000"],
     ]),
+    empty: new Set<string>(),
     unread: new Set<string>(),
     mentioned: new Set<string>(),
     apps: new Set<string>(),
     currentId: null,
     unreadsOnly: false,
-    showAllDms: false,
+    showAll: new Set<string>(),
     dmLimit: 2,
     now: 500_000,
   };
@@ -64,18 +71,23 @@ describe("buildSidebarSections", () => {
       ]),
     );
 
-  it("sorts channels by name and DMs by activity, limiting DMs until Show all", () => {
+  it("sorts channels by name and DMs by activity, limiting each DM section until Show all", () => {
     expect(rows(base)).toEqual({
       starred: [],
       channels: ["C1", "C3", "C2"],
       dms: ["D2", "D3"],
+      groups: ["G2", "G1"],
       apps: [],
     });
     expect(buildSidebarSections(base).find((section) => section.id === "dms")).toMatchObject({
       total: 4,
       overflow: 2,
+      limitable: true,
     });
-    expect(rows({ ...base, showAllDms: true }).dms).toEqual(["D2", "D3", "D1", "D4"]);
+    const showDms = rows({ ...base, showAll: new Set(["dms"]) });
+    expect(showDms.dms).toEqual(["D2", "D3", "D1", "D4"]);
+    expect(showDms.groups).toEqual(["G2", "G1"]);
+    expect(rows({ ...base, showAll: new Set(["groups"]) }).groups).toEqual(["G2", "G1", "G3"]);
   });
 
   it("files starred and custom conversations, honoring each section's sort", () => {
@@ -86,12 +98,13 @@ describe("buildSidebarSections", () => {
       { type: "moveConversation", conversation: "C1", section: "starred" },
       { type: "setSort", id: "team", sort: "recent" },
     ]);
-    expect(sectionIds(prefs)).toEqual(["starred", "team", "channels", "dms", "apps"]);
+    expect(sectionIds(prefs)).toEqual(["starred", "team", "channels", "dms", "groups", "apps"]);
     expect(rows({ ...base, prefs })).toEqual({
       starred: ["C1"],
       team: ["D3", "C2"],
       channels: ["C3"],
       dms: ["D2", "D1"],
+      groups: ["G2", "G1"],
       apps: [],
     });
   });
@@ -107,33 +120,58 @@ describe("buildSidebarSections", () => {
       starred: [],
       channels: ["C2"],
       dms: ["D2", "D3", "D4"],
+      groups: ["G2", "G1"],
       apps: [],
     });
     expect(rows({ ...input, unreadsOnly: true })).toEqual({
       starred: [],
       channels: ["C2"],
       dms: ["D2", "D4"],
+      groups: [],
       apps: [],
     });
   });
 
-  it("moves direct messages with bots, apps and Slackbot into Apps", () => {
+  it("moves direct messages with bots, apps, Slackbot and Slack into Apps", () => {
     const users = new Map<string, SlackUser>([
       ["UD1", { id: "UD1", name: "ana" }],
       ["UD2", { id: "UD2", name: "github", is_bot: true }],
       ["UD3", { id: "UD3", name: "chatgpt", is_app_user: true }],
     ]);
     const slackbot: SlackConversation = { id: "D9", is_im: true, user: "USLACKBOT" };
-    const all = [...conversations, slackbot];
+    const slack: SlackConversation = { id: "D8", is_im: true, user: "USLACK" };
+    const all = [...conversations, slackbot, slack];
     const apps = appConversationIds(all, users);
-    expect([...apps]).toEqual(["D2", "D3", "D9"]);
-    const input = { ...base, conversations: all, apps, showAllDms: true };
+    expect([...apps]).toEqual(["D2", "D3", "D9", "D8"]);
+    const input = { ...base, conversations: all, apps, showAll: new Set(["dms"]) };
     expect(rows(input).dms).toEqual(["D1", "D4"]);
-    expect(rows(input).apps).toEqual(["D2", "D3", "D9"]);
+    expect(rows(input).apps).toEqual(["D2", "D3", "D8", "D9"]);
     // An app DM can be starred or filed in a custom section, never in Direct messages.
     expect(canFile(slackbot, "dms", apps)).toBe(false);
     expect(canFile(slackbot, "starred", apps)).toBe(true);
     expect(canFile(dm("D1"), "apps", apps)).toBe(false);
+    expect(canFile(group("G1"), "dms", apps)).toBe(false);
+    expect(canFile(group("G1"), "groups", apps)).toBe(true);
+  });
+
+  it("hides direct messages checked and found empty, unless open, unread or filed by you", () => {
+    const apps = new Set(["D4"]);
+    // D3 has a message; D1, D4 (an app) and G3 were checked and are empty; D2 isn't checked yet.
+    const input = {
+      ...base,
+      apps,
+      latest: new Map([["D3", "200.000000"]]),
+      empty: new Set(["D1", "D3", "D4", "G3"]),
+      showAll: new Set(["dms", "groups"]),
+    };
+    expect(rows(input)).toMatchObject({ dms: ["D3", "D2"], groups: ["G1", "G2"], apps: [] });
+    expect(buildSidebarSections(input).find((section) => section.id === "dms")?.total).toBe(2);
+    expect(rows({ ...input, currentId: "D1", unread: new Set(["D4"]) })).toMatchObject({
+      dms: ["D3", "D1", "D2"],
+      apps: ["D4"],
+    });
+    const prefs = apply([{ type: "moveConversation", conversation: "G3", section: "starred" }]);
+    expect(rows({ ...input, prefs })).toMatchObject({ starred: ["G3"], groups: ["G1", "G2"] });
   });
 
   it("filters a section to active, unread or mentioned conversations, keeping the open one", () => {
@@ -166,7 +204,7 @@ describe("buildSidebarSections", () => {
       { type: "setSort", id: "dms", sort: "priority" },
       { type: "setVip", user: "UD1", vip: true },
     ]);
-    const input = { ...base, prefs, mentioned: new Set(["D4"]), showAllDms: true };
+    const input = { ...base, prefs, mentioned: new Set(["D4"]), showAll: new Set(["dms"]) };
     expect(rows(input).dms).toEqual(["D1", "D4", "D2", "D3"]);
   });
 });
@@ -179,7 +217,7 @@ describe("sidebar edits", () => {
       { type: "setCollapsed", id: "x", collapsed: true },
     ]);
     const deleted = applySidebarOp(filed, { type: "deleteSection", id: "x" });
-    expect(sectionIds(deleted)).toEqual(["starred", "channels", "dms", "apps"]);
+    expect(sectionIds(deleted)).toEqual(["starred", "channels", "dms", "groups", "apps"]);
     expect(deleted.collapsed).toEqual([]);
     // Default sections can't be deleted or renamed.
     expect(applySidebarOp(deleted, { type: "deleteSection", id: "channels" })).toBe(deleted);
@@ -195,7 +233,7 @@ describe("sidebar edits", () => {
     ]);
     expect(prefs.starred).toEqual(["C1"]);
     expect(prefs.sections.find((section) => section.id === "a")?.items).toEqual([]);
-    expect(sectionIds(prefs)).toEqual(["dms", "starred", "channels", "apps", "a"]);
+    expect(sectionIds(prefs)).toEqual(["dms", "starred", "channels", "groups", "apps", "a"]);
   });
 
   it("re-applies unsaved edits onto another device's newer save", () => {
@@ -213,7 +251,7 @@ describe("sidebar edits", () => {
     expect(merged.muted).toEqual(["C9"]);
     expect(merged.hidden).toEqual(["D1"]);
     expect(merged.sections.find((section) => section.id === "ops")?.items).toEqual(["C1"]);
-    expect(sectionIds(merged)).toEqual(["starred", "ops", "channels", "dms", "apps"]);
+    expect(sectionIds(merged)).toEqual(["starred", "ops", "channels", "dms", "groups", "apps"]);
   });
 
   it("sets notifications absolutely: mentions only, or muted and hidden", () => {
@@ -280,8 +318,16 @@ describe("parseSidebarPrefs", () => {
       muted: ["C5", "C5"],
       sort: { a: "recent", b: "sideways", zzz: "alpha" },
     });
-    expect(sectionIds(parsed)).toEqual(["starred", "a", "b", "dms", "apps", "channels"]);
-    expect(parsed.sections.map((section) => section.items)).toEqual([[], ["C2"], [], [], [], []]);
+    expect(sectionIds(parsed)).toEqual(["starred", "a", "b", "dms", "groups", "apps", "channels"]);
+    expect(parsed.sections.map((section) => section.items)).toEqual([
+      [],
+      ["C2"],
+      [],
+      [],
+      [],
+      [],
+      [],
+    ]);
     expect(parsed.muted).toEqual(["C5"]);
     expect(parsed.sort).toEqual({ a: "recent" });
   });
@@ -313,7 +359,10 @@ describe("parseSidebarPrefs", () => {
       vip: [],
       drafts: {},
     });
-    expect(sectionIds(parsed)).toEqual(["starred", "ops", "channels", "dms", "apps"]);
+    expect(sectionIds(parsed)).toEqual(["starred", "ops", "channels", "dms", "groups", "apps"]);
+    // A saved version 2 layout from before Group messages gains it after Direct messages.
+    const withApps = { ...v1, version: 2, sections: [...v1.sections, { id: "apps" }] };
+    expect(sectionIds(parseSidebarPrefs(withApps))).toEqual(sectionIds(parsed));
     // A saved version 2 value reads back unchanged.
     expect(parseSidebarPrefs(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
   });

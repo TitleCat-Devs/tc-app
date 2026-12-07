@@ -65,7 +65,8 @@ export interface SlackBlock {
   readonly title_url?: string;
   readonly thumbnail_url?: string;
   readonly slack_file?: { readonly url?: string; readonly id?: string };
-  readonly rows?: ReadonlyArray<ReadonlyArray<SlackBlock>>;
+  /** Slack sends an empty table cell as null. */
+  readonly rows?: ReadonlyArray<ReadonlyArray<SlackBlock | null>>;
   readonly column_settings?: ReadonlyArray<SlackTableColumn | null>;
 }
 
@@ -302,7 +303,8 @@ export function richTextBlocks(elements: ReadonlyArray<SlackElement> | undefined
   });
 }
 
-function cellNodes(cell: SlackBlock): InlineNode[] {
+function cellNodes(cell: SlackBlock | null): InlineNode[] {
+  if (cell === null) return [];
   if (cell.type === "rich_text") {
     return richTextBlocks(cell.elements).flatMap((block, index) => {
       const separator: InlineNode[] = index > 0 ? [{ type: "text", text: "\n" }] : [];
@@ -445,9 +447,11 @@ export function blocksToMrkdwn(blocks: ReadonlyArray<SlackBlock> | undefined): s
             .map((row) =>
               row
                 .map((cell) =>
-                  cell.type === "rich_text"
-                    ? richTextToMrkdwn(cell.elements)
-                    : escapeMrkdwn(textOf(cell.text)),
+                  cell === null
+                    ? ""
+                    : cell.type === "rich_text"
+                      ? richTextToMrkdwn(cell.elements)
+                      : escapeMrkdwn(textOf(cell.text)),
                 )
                 .join(" | "),
             )

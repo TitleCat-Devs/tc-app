@@ -27,7 +27,7 @@ import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 
-import { copySlackImage, downloadSlackFile } from "./fileProxy";
+import { copySlackImage, downloadSlackFile, slackFileName } from "./fileProxy";
 import { createPublicFileLink, fetchFileInfo, postMessage, type SlackFile } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { conversationName, formatFileSize, isImageFile, userLabel } from "./slackLogic";
@@ -36,7 +36,7 @@ import { reportFailure } from "./SlackSidebarMenus";
 
 export type FileAction = "share" | "details";
 
-const fileName = (file: SlackFile) => file.title ?? file.name ?? "File";
+const fileName = (file: SlackFile) => slackFileName(file, "File");
 
 async function copyText(text: string, title: string) {
   try {

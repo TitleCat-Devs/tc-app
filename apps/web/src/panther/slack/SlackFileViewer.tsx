@@ -7,17 +7,22 @@ import {
   MinusIcon,
   PlusIcon,
   RotateCwIcon,
-  XIcon,
 } from "lucide-react";
-import { useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
 
 import { Button } from "~/components/ui/button";
-import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
-import { downloadSlackFile, fitsProxy, thumbnailUrl, useSlackFileUrl } from "./fileProxy";
+import { FileViewerFrame, ViewerButton } from "../files/FileViewer";
+
+import {
+  downloadSlackFile,
+  fitsProxy,
+  slackFileName,
+  thumbnailUrl,
+  useSlackFileUrl,
+} from "./fileProxy";
 import type { SlackFile } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { conversationName, userLabel } from "./slackLogic";
@@ -46,37 +51,6 @@ function sharedAgo(seconds: number) {
     if (elapsed >= size) return format.format(-Math.floor(elapsed / size), unit);
   }
   return "just now";
-}
-
-function ViewerButton({
-  label,
-  onClick,
-  disabled,
-  children,
-}: {
-  readonly label: string;
-  readonly onClick: () => void;
-  readonly disabled?: boolean;
-  readonly children: ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-sm"
-            variant="media-close"
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
-  );
 }
 
 /**
@@ -116,7 +90,7 @@ function ViewerImage({
   );
   const preview = useSlackFileUrl(thumbnailUrl(file, "list"));
   const shown = [original, fallback, preview].find((state) => state.status === "ready");
-  const name = file.title ?? file.name ?? "Image";
+  const name = slackFileName(file, "Image");
   const style: CSSProperties = {
     ...fittedSize(file, rotation),
     transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
@@ -175,7 +149,7 @@ export function SlackFileByline({
         <p className="truncate text-xs opacity-70">
           {meta}
           {meta ? " – " : null}
-          {file.title ?? file.name ?? "File"}
+          {slackFileName(file, "File")}
           {position ? ` ${position}` : null}
         </p>
       </div>
@@ -209,7 +183,7 @@ export function SlackFileViewer({
   const file = files[index];
   if (file === undefined) return null;
 
-  const name = file.title ?? file.name ?? "Image";
+  const name = slackFileName(file, "Image");
 
   const setZoom = (zoom: number) =>
     setView((current) => {
@@ -247,153 +221,146 @@ export function SlackFileViewer({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup
-        variant="media"
-        mediaControlsPlacement="inside"
-        showCloseButton={false}
-        bottomStickOnMobile={false}
-        className="row-start-1 size-full max-h-none max-w-none"
-      >
-        <div
-          className="flex size-full flex-col overflow-hidden rounded-xl bg-black text-white shadow-2xl ring-1 ring-white/10"
-          onKeyDown={(event) => {
-            if (event.key === "ArrowLeft") go(-1);
-            else if (event.key === "ArrowRight") go(1);
-            else if (event.key === "+" || event.key === "=") setZoom(view.zoom + ZOOM_STEP);
-            else if (event.key === "-") setZoom(view.zoom - ZOOM_STEP);
-            else if (event.key === "0") setZoom(MIN_ZOOM);
-            else return;
-            event.preventDefault();
-          }}
-        >
-          <DialogTitle className="sr-only">{name}</DialogTitle>
-          <header className="flex shrink-0 items-center gap-3 bg-linear-to-b from-white/8 to-transparent px-4 py-3">
-            <SlackFileByline
-              file={file}
-              channel={channel}
-              position={files.length > 1 ? `(${index + 1} of ${files.length})` : undefined}
-            />
-            <ViewerButton label="Close" onClick={onClose}>
-              <XIcon />
-            </ViewerButton>
-          </header>
-
-          <div
-            className="relative grid min-h-0 flex-1 touch-none place-items-center overflow-hidden p-4 [container-type:size] data-zoomed:cursor-grab data-zoomed:active:cursor-grabbing"
-            data-zoomed={view.zoom > MIN_ZOOM ? "" : undefined}
-            onPointerDown={startDrag}
-            onPointerMove={moveDrag}
-            onPointerUp={() => {
-              drag.current = null;
-            }}
-            onPointerCancel={() => {
-              drag.current = null;
-            }}
-            // Like Slack, a click on the backdrop around the image closes the viewer.
-            onClick={(event) => {
-              if (event.target === event.currentTarget && !panned.current) onClose();
-            }}
-            onDoubleClick={() => setZoom(view.zoom > MIN_ZOOM ? MIN_ZOOM : 2)}
-            onWheel={(event) => {
-              // Trackpad pinches arrive as ctrl+wheel.
-              if (!event.ctrlKey && !event.metaKey) return;
-              setZoom(view.zoom - event.deltaY * 0.01);
-            }}
+    <FileViewerFrame
+      title={name}
+      byline={
+        <SlackFileByline
+          file={file}
+          channel={channel}
+          position={files.length > 1 ? `(${index + 1} of ${files.length})` : undefined}
+        />
+      }
+      actions={
+        <>
+          <ViewerButton label="Download" onClick={() => void downloadSlackFile(file)}>
+            <DownloadIcon />
+          </ViewerButton>
+          <ViewerButton
+            label="Share file"
+            disabled={file.permalink === undefined}
+            onClick={() => act("share")}
           >
-            <ViewerImage
-              key={file.id}
-              file={file}
-              zoom={view.zoom}
-              rotation={view.rotation}
-              pan={{ x: view.x, y: view.y }}
-            />
-            {files.length > 1 ? (
-              <>
-                <Button
-                  size="icon"
-                  variant="media-navigation"
-                  className="left-3"
-                  aria-label="Previous image"
-                  disabled={index === 0}
-                  onClick={() => go(-1)}
-                >
-                  <ChevronLeftIcon />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="media-navigation"
-                  className="right-3"
-                  aria-label="Next image"
-                  disabled={index === files.length - 1}
-                  onClick={() => go(1)}
-                >
-                  <ChevronRightIcon />
-                </Button>
-              </>
-            ) : null}
-          </div>
-
-          <footer className="flex shrink-0 items-center gap-2 bg-linear-to-t from-white/8 to-transparent px-4 py-3">
-            <ViewerButton
-              label="Rotate"
-              onClick={() =>
-                setView((current) => ({ ...current, rotation: (current.rotation + 90) % 360 }))
-              }
+            <ForwardIcon />
+          </ViewerButton>
+          <Menu>
+            <MenuTrigger
+              render={<Button size="icon-sm" variant="ghost" aria-label="More actions" />}
             >
-              <RotateCwIcon />
-            </ViewerButton>
-            <ViewerButton
-              label="Zoom out"
-              disabled={view.zoom <= MIN_ZOOM}
-              onClick={() => setZoom(view.zoom - ZOOM_STEP)}
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <FileMenuItems file={file} onAction={act} />
+            </MenuPopup>
+          </Menu>
+        </>
+      }
+      footer={
+        <>
+          <ViewerButton
+            label="Rotate"
+            side="top"
+            onClick={() =>
+              setView((current) => ({ ...current, rotation: (current.rotation + 90) % 360 }))
+            }
+          >
+            <RotateCwIcon />
+          </ViewerButton>
+          <ViewerButton
+            label="Zoom out"
+            side="top"
+            disabled={view.zoom <= MIN_ZOOM}
+            onClick={() => setZoom(view.zoom - ZOOM_STEP)}
+          >
+            <MinusIcon />
+          </ViewerButton>
+          <input
+            type="range"
+            aria-label="Zoom"
+            min={MIN_ZOOM}
+            max={MAX_ZOOM}
+            step={0.1}
+            value={view.zoom}
+            onChange={(event) => setZoom(Number(event.currentTarget.value))}
+            className="w-24 accent-white"
+          />
+          <ViewerButton
+            label="Zoom in"
+            side="top"
+            disabled={view.zoom >= MAX_ZOOM}
+            onClick={() => setZoom(view.zoom + ZOOM_STEP)}
+          >
+            <PlusIcon />
+          </ViewerButton>
+          <span className="w-10 text-white/70 text-xs tabular-nums">
+            {Math.round(view.zoom * 100)}%
+          </span>
+        </>
+      }
+      onClose={onClose}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft") go(-1);
+        else if (event.key === "ArrowRight") go(1);
+        else if (event.key === "+" || event.key === "=") setZoom(view.zoom + ZOOM_STEP);
+        else if (event.key === "-") setZoom(view.zoom - ZOOM_STEP);
+        else if (event.key === "0") setZoom(MIN_ZOOM);
+        else return;
+        event.preventDefault();
+      }}
+    >
+      <div
+        className="relative grid min-h-0 flex-1 touch-none place-items-center overflow-hidden p-4 [container-type:size] data-zoomed:cursor-grab data-zoomed:active:cursor-grabbing"
+        data-zoomed={view.zoom > MIN_ZOOM ? "" : undefined}
+        onPointerDown={startDrag}
+        onPointerMove={moveDrag}
+        onPointerUp={() => {
+          drag.current = null;
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+        }}
+        // Like Slack, a click on the backdrop around the image closes the viewer.
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !panned.current) onClose();
+        }}
+        onDoubleClick={() => setZoom(view.zoom > MIN_ZOOM ? MIN_ZOOM : 2)}
+        onWheel={(event) => {
+          // Trackpad pinches arrive as ctrl+wheel.
+          if (!event.ctrlKey && !event.metaKey) return;
+          setZoom(view.zoom - event.deltaY * 0.01);
+        }}
+      >
+        <ViewerImage
+          key={file.id}
+          file={file}
+          zoom={view.zoom}
+          rotation={view.rotation}
+          pan={{ x: view.x, y: view.y }}
+        />
+        {files.length > 1 ? (
+          <>
+            <Button
+              size="icon"
+              variant="media-navigation"
+              className="left-3"
+              aria-label="Previous image"
+              disabled={index === 0}
+              onClick={() => go(-1)}
             >
-              <MinusIcon />
-            </ViewerButton>
-            <input
-              type="range"
-              aria-label="Zoom"
-              min={MIN_ZOOM}
-              max={MAX_ZOOM}
-              step={0.1}
-              value={view.zoom}
-              onChange={(event) => setZoom(Number(event.currentTarget.value))}
-              className="w-24 accent-white"
-            />
-            <ViewerButton
-              label="Zoom in"
-              disabled={view.zoom >= MAX_ZOOM}
-              onClick={() => setZoom(view.zoom + ZOOM_STEP)}
+              <ChevronLeftIcon />
+            </Button>
+            <Button
+              size="icon"
+              variant="media-navigation"
+              className="right-3"
+              aria-label="Next image"
+              disabled={index === files.length - 1}
+              onClick={() => go(1)}
             >
-              <PlusIcon />
-            </ViewerButton>
-            <span className="w-10 text-white/70 text-xs tabular-nums">
-              {Math.round(view.zoom * 100)}%
-            </span>
-            <div className="flex-1" />
-            <ViewerButton label="Download" onClick={() => void downloadSlackFile(file)}>
-              <DownloadIcon />
-            </ViewerButton>
-            <ViewerButton
-              label="Share file"
-              disabled={file.permalink === undefined}
-              onClick={() => act("share")}
-            >
-              <ForwardIcon />
-            </ViewerButton>
-            <Menu>
-              <MenuTrigger
-                render={<Button size="icon-sm" variant="media-close" aria-label="More actions" />}
-              >
-                <EllipsisIcon />
-              </MenuTrigger>
-              <MenuPopup side="top" align="end">
-                <FileMenuItems file={file} onAction={act} />
-              </MenuPopup>
-            </Menu>
-          </footer>
-        </div>
-      </DialogPopup>
-    </Dialog>
+              <ChevronRightIcon />
+            </Button>
+          </>
+        ) : null}
+      </div>
+    </FileViewerFrame>
   );
 }

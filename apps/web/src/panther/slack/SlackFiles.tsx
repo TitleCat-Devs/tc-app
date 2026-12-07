@@ -17,7 +17,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 import type { SlackFile } from "./slackApi";
-import { downloadSlackFile, fitsProxy, thumbnailUrl, useSlackFileUrl } from "./fileProxy";
+import {
+  downloadSlackFile,
+  fitsProxy,
+  slackFileName,
+  thumbnailUrl,
+  useSlackFileUrl,
+} from "./fileProxy";
 import { formatFileSize, imageBox, isImageFile } from "./slackLogic";
 import { SlackDocumentViewer } from "./SlackDocumentViewer";
 import { FileMenuItems, useFileDialogs, type FileAction } from "./SlackFileMenu";
@@ -189,9 +195,7 @@ function FileCard({
           <Icon className="size-4" />
         </span>
         <span className="min-w-0">
-          <span className="block truncate font-medium text-sm">
-            {file.title ?? file.name ?? "File"}
-          </span>
+          <span className="block truncate font-medium text-sm">{slackFileName(file, "File")}</span>
           <span className="block truncate text-muted-foreground text-xs">{details || "File"}</span>
         </span>
       </button>
@@ -226,7 +230,7 @@ function ImageFile({
   if (thumb.status === "error") {
     return <FileCard file={file} onOpen={onOpenFile} onAction={onAction} />;
   }
-  const name = file.title ?? file.name ?? "Image";
+  const name = slackFileName(file, "Image");
   return (
     <div className="flex max-w-full flex-col gap-1">
       {compact ? null : (
@@ -283,7 +287,7 @@ function VideoFile({
   );
   if (video.status === "error")
     return <FileCard file={file} onOpen={onExpand} onAction={onAction} />;
-  const name = file.title ?? file.name ?? "Video";
+  const name = slackFileName(file, "Video");
   const posterUrl = poster.status === "ready" ? poster.url : undefined;
   return (
     <div className="flex max-w-full flex-col gap-1">
@@ -433,7 +437,7 @@ export function FileThumbnail({
   const dialogs = useFileDialogs();
   const menu = useFileMenu(file, dialogs.run);
   const [viewing, setViewing] = useState<number | null>(null);
-  const name = file.title ?? file.name ?? "Image";
+  const name = slackFileName(file, "Image");
   return (
     <div className="group/file relative" onContextMenu={menu.onContextMenu}>
       <button
@@ -478,7 +482,7 @@ export function MediaTile({
   readonly onOpen: () => void;
 }) {
   const poster = useSlackFileUrl(file.thumb_video ?? null);
-  const name = file.title ?? file.name ?? "File";
+  const name = slackFileName(file, "File");
   return (
     <button
       type="button"

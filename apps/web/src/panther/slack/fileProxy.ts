@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { errorMessage } from "../errorMessage";
 import { requestTitlecatBlob } from "../titlecat/titlecatAdmin";
+import { decodeEntities } from "./mrkdwn";
 import type { SlackFile } from "./slackApi";
 
 // Slack file URLs (url_private, thumb_*) need the employee's Slack token, so the browser can't
@@ -131,3 +132,7 @@ export function copySlackImage(file: SlackFile) {
   const png = fetchSlackFile(source).then(asPng);
   return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
+
+/** Slack escapes &, < and > in file titles, as it does in message text. */
+export const slackFileName = (file: SlackFile, fallback: string) =>
+  decodeEntities(file.title ?? file.name ?? fallback);

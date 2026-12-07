@@ -10,6 +10,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   StarIcon,
+  UsersIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -66,6 +67,7 @@ const DEFAULT_SECTION_ICONS: Readonly<Record<string, ReactNode>> = {
   starred: <StarIcon />,
   channels: <HashIcon />,
   dms: <MessageCircleIcon />,
+  groups: <UsersIcon />,
   apps: <LayoutGridIcon />,
 };
 

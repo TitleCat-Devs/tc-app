@@ -1,19 +1,176 @@
-import { XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { DownloadIcon, XIcon } from "lucide-react";
+import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import { AttachmentFilePreview } from "~/components/files/AttachmentFilePreview";
-import { FileSurfaceAction, FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
+import { Button } from "~/components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
+import { Spinner } from "~/components/ui/spinner";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { cn } from "~/lib/utils";
+
+import { formatFileSize } from "../slack/slackLogic";
 
 export type FileViewerSource =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly blob: Blob }
+  | { readonly status: "ready"; readonly blob: Blob; readonly url: string }
   | { readonly status: "error"; readonly message: string };
 
 /**
- * The full-window viewer for a Slack file or mail attachment. Upstream's attachment preview
- * renders the loaded bytes (PDF, Office, tables, Markdown, media, text) and saves them locally;
- * the host supplies who sent the file and its own actions.
+ * Light-on-black theme tokens for the viewer's chrome, so upstream's ghost actions rendered into
+ * the header read on the black frame. The document stage keeps the app's own theme.
+ */
+const ON_BLACK =
+  "text-white [--contrast-foreground:var(--color-white)] [--contrast-muted-foreground:rgb(255_255_255/0.7)] [--contrast-accent:rgb(255_255_255/0.12)]";
+
+export function ViewerButton({
+  label,
+  onClick,
+  disabled,
+  side = "bottom",
+  children,
+}: {
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly disabled?: boolean;
+  readonly side?: "top" | "bottom";
+  readonly children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup side={side}>{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/**
+ * Slack's full-window file viewer frame, the same for every kind of file: who shared it and the
+ * actions on top, the file filling the stage, and a bottom bar.
+ */
+export function FileViewerFrame({
+  title,
+  byline,
+  actions,
+  footer,
+  onClose,
+  onKeyDown,
+  children,
+}: {
+  readonly title: string;
+  readonly byline: ReactNode;
+  readonly actions?: ReactNode;
+  readonly footer?: ReactNode;
+  readonly onClose: () => void;
+  readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogPopup
+        variant="media"
+        mediaControlsPlacement="inside"
+        showCloseButton={false}
+        bottomStickOnMobile={false}
+        className="row-start-1 size-full max-h-none max-w-none"
+      >
+        <div
+          className="flex size-full flex-col overflow-hidden rounded-xl bg-black shadow-2xl ring-1 ring-white/10"
+          onKeyDown={onKeyDown}
+        >
+          <DialogTitle className="sr-only">{title}</DialogTitle>
+          <header
+            className={cn(
+              "flex h-16 shrink-0 items-center gap-3 bg-linear-to-b from-white/8 to-transparent px-4",
+              ON_BLACK,
+            )}
+          >
+            {byline}
+            <div className="flex shrink-0 items-center gap-0.5">
+              {actions}
+              <ViewerButton label="Close" onClick={onClose}>
+                <XIcon />
+              </ViewerButton>
+            </div>
+          </header>
+          {children}
+          <footer
+            className={cn(
+              "flex h-14 shrink-0 items-center gap-2 bg-linear-to-t from-white/8 to-transparent px-4",
+              ON_BLACK,
+            )}
+          >
+            {footer}
+          </footer>
+        </div>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+/** A video as large as fits the stage; a click on the stage around it closes, like Slack. */
+function ViewerVideo({
+  url,
+  name,
+  onError,
+  onClose,
+}: {
+  readonly url: string;
+  readonly name: string;
+  readonly onError: () => void;
+  readonly onClose: () => void;
+}) {
+  const [aspect, setAspect] = useState<number | null>(null);
+  const style: CSSProperties =
+    aspect === null
+      ? { width: "100cqw", height: "100cqh" }
+      : { width: `min(100cqw, calc(100cqh * ${aspect}))`, aspectRatio: `${aspect}` };
+  return (
+    <div
+      className="grid min-h-0 flex-1 place-items-center p-4 [container-type:size]"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <video
+        controls
+        playsInline
+        src={url}
+        aria-label={name}
+        className="bg-black object-contain"
+        style={style}
+        onLoadedMetadata={(event) => {
+          const { videoWidth, videoHeight } = event.currentTarget;
+          if (videoWidth > 0 && videoHeight > 0) setAspect(videoWidth / videoHeight);
+        }}
+        onError={onError}
+      />
+    </div>
+  );
+}
+
+function fileType(name: string, mimeType: string) {
+  const dot = name.lastIndexOf(".");
+  if (dot > 0 && dot < name.length - 1) return name.slice(dot + 1).toUpperCase();
+  return mimeType.split("/")[1]?.toUpperCase() ?? "File";
+}
+
+/**
+ * A Slack file or mail attachment in the viewer frame. Videos play on the black stage; other files
+ * go through upstream's attachment preview (PDF, Office, tables, Markdown, text), whose actions
+ * land in the header. The host supplies who sent the file and its own actions.
  */
 export function FileViewer({
   name,
@@ -22,6 +179,7 @@ export function FileViewer({
   source,
   byline,
   actions,
+  onDownload,
   unavailable,
   onClose,
 }: {
@@ -31,47 +189,74 @@ export function FileViewer({
   readonly source: FileViewerSource;
   readonly byline: ReactNode;
   readonly actions?: ReactNode;
+  /** Shown when upstream's preview, which has its own Save, isn't the one showing the file. */
+  readonly onDownload?: (() => void) | undefined;
   /** Ways to reach the file when it can't be loaded here, such as opening it in Slack. */
   readonly unavailable?: ReactNode;
   readonly onClose: () => void;
 }) {
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const video = filePreviewKind({ name, mimeType }) === "video";
+  const shown: FileViewerSource = videoFailed
+    ? { status: "error", message: "This video can't be played here. Download it to watch it." }
+    : source;
+  const previewing = shown.status === "ready" && !video;
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup
-        showCloseButton={false}
-        bottomStickOnMobile={false}
-        className="h-[92dvh] max-w-6xl overflow-hidden"
-      >
-        <DialogTitle className="sr-only">{name}</DialogTitle>
-        <header className="flex shrink-0 items-center gap-3 border-b px-4 py-2.5">
-          {byline}
-          <div ref={setActionsSlot} className="flex shrink-0 items-center gap-0.5" />
+    <FileViewerFrame
+      title={name}
+      byline={byline}
+      actions={
+        <>
+          <div ref={setActionsSlot} className="flex items-center gap-0.5 empty:hidden" />
+          {!previewing && onDownload ? (
+            <ViewerButton label="Download" onClick={onDownload}>
+              <DownloadIcon />
+            </ViewerButton>
+          ) : null}
           {actions}
-          <FileSurfaceAction label="Close" onPress={onClose}>
-            <XIcon className="size-3.5" />
-          </FileSurfaceAction>
-        </header>
-        {source.status === "ready" ? (
-          <AttachmentFilePreview
-            name={name}
-            mimeType={mimeType}
-            sizeBytes={sizeBytes}
-            file={source.blob}
-            actionsTarget={actionsSlot}
-          />
-        ) : source.status === "error" ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-            <p className="font-medium text-sm">Can't show this file here</p>
-            <p className="max-w-sm text-muted-foreground text-xs leading-relaxed">
-              {source.message}
-            </p>
-            {unavailable ? <div className="mt-3 flex gap-2">{unavailable}</div> : null}
-          </div>
-        ) : (
-          <FileSurfaceLoading />
-        )}
-      </DialogPopup>
-    </Dialog>
+        </>
+      }
+      footer={
+        <span className="text-xs opacity-70">
+          {[fileType(name, mimeType), formatFileSize(sizeBytes || undefined)]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      }
+      onClose={onClose}
+    >
+      {shown.status === "error" ? (
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center",
+            ON_BLACK,
+          )}
+        >
+          <p className="font-medium text-sm">Can't show this file here</p>
+          <p className="max-w-sm text-xs leading-relaxed opacity-70">{shown.message}</p>
+          {unavailable ? <div className="mt-3 flex gap-2">{unavailable}</div> : null}
+        </div>
+      ) : shown.status === "loading" ? (
+        <div className="grid min-h-0 flex-1 place-items-center text-white/70">
+          <Spinner size="lg" />
+        </div>
+      ) : video ? (
+        <ViewerVideo
+          url={shown.url}
+          name={name}
+          onError={() => setVideoFailed(true)}
+          onClose={onClose}
+        />
+      ) : (
+        <AttachmentFilePreview
+          name={name}
+          mimeType={mimeType}
+          sizeBytes={sizeBytes}
+          file={shown.blob}
+          actionsTarget={actionsSlot}
+        />
+      )}
+    </FileViewerFrame>
   );
 }

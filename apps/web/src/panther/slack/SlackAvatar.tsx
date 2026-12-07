@@ -3,7 +3,7 @@ import { BotIcon, HashIcon, LockIcon, UsersIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 
 import type { SlackConversation, SlackUser } from "./slackApi";
-import { SLACKBOT_ID, userLabel } from "./slackLogic";
+import { isSlackSystemUser, userLabel } from "./slackLogic";
 
 const initials = (name: string) =>
   name
@@ -83,7 +83,7 @@ export function ConversationIcon({
         size={size}
         name={userLabel(conversation.user, users)}
         image={user?.profile?.image_48}
-        bot={conversation.user === SLACKBOT_ID || user?.is_bot === true}
+        bot={isSlackSystemUser(conversation.user) || user?.is_bot === true}
       />
     );
   }

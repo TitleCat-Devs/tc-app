@@ -128,6 +128,7 @@ describe("tableBlock", () => {
         rows: [
           [cell("Provider"), { type: "raw_text", text: "Tokens" }],
           [cell("Total", true), cell("~340.9B", true)],
+          [cell("Pending"), null],
         ],
         column_settings: [{}, { align: "right" }],
       }),
@@ -141,8 +142,15 @@ describe("tableBlock", () => {
           [{ type: "bold", children: [{ type: "text", text: "Total" }] }],
           [{ type: "bold", children: [{ type: "text", text: "~340.9B" }] }],
         ],
+        [[{ type: "text", text: "Pending" }], []],
       ],
     });
+  });
+
+  it("flattens an empty (null) cell to nothing", () => {
+    expect(blocksToMrkdwn([{ type: "table", rows: [[cell("Pending"), null]] }])).toEqual([
+      "Pending | ",
+    ]);
   });
 });
 

@@ -160,12 +160,22 @@ export function userDisplayName(user: SlackUser | undefined): string | undefined
   return user.profile?.display_name || user.profile?.real_name || user.real_name || user.name;
 }
 
-/** Slackbot's fixed user ID; users.list doesn't return it, so it never resolves like a person. */
-export const SLACKBOT_ID = "USLACKBOT";
+/**
+ * Slack's built-in users, Slackbot and "Slack" (system notices). users.list doesn't return them
+ * and they aren't flagged as bots, so they're known by their fixed IDs.
+ */
+const SLACK_SYSTEM_USERS: ReadonlyMap<string, string> = new Map([
+  ["USLACKBOT", "Slackbot"],
+  ["USLACK", "Slack"],
+]);
+
+export const isSlackSystemUser = (id: string | undefined) =>
+  id !== undefined && SLACK_SYSTEM_USERS.has(id);
 
 /** A person's name for display, never their raw ID: unresolved users read "Unknown user". */
 export function userLabel(id: string | undefined, users: ReadonlyMap<string, SlackUser>): string {
-  if (id === SLACKBOT_ID) return "Slackbot";
+  const system = id === undefined ? undefined : SLACK_SYSTEM_USERS.get(id);
+  if (system !== undefined) return system;
   return userDisplayName(id === undefined ? undefined : users.get(id)) ?? "Unknown user";
 }
 
@@ -214,7 +224,7 @@ export function unresolvedUserIds(
 ): string[] {
   const missing = new Set<string>();
   for (const id of ids) {
-    if (id !== undefined && id !== SLACKBOT_ID && /^[UW][A-Z0-9]+$/.test(id) && !users.has(id))
+    if (id !== undefined && !isSlackSystemUser(id) && /^[UW][A-Z0-9]+$/.test(id) && !users.has(id))
       missing.add(id);
   }
   return [...missing];
@@ -376,7 +386,7 @@ export function messageAuthor(
       message.bot_profile?.icons?.image_48 ??
       bot?.icons?.image_48 ??
       user?.profile?.image_48,
-    isBot: message.bot_id !== undefined || user?.is_bot === true || message.user === SLACKBOT_ID,
+    isBot: message.bot_id !== undefined || user?.is_bot === true || isSlackSystemUser(message.user),
   };
 }
 

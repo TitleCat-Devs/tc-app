@@ -26,6 +26,7 @@ import { FileThumbnail, MediaTile } from "./SlackFiles";
 import { isImageFile, tsToDate, userLabel } from "./slackLogic";
 import { ConversationDetails } from "./SlackPanels";
 import { SlackAvatar } from "./SlackAvatar";
+import { slackFileName } from "./fileProxy";
 
 type Filter = "all" | "files" | "media" | "links";
 
@@ -232,7 +233,7 @@ export function FilesTab({
                     </RowIcon>
                     <span className="min-w-0">
                       <span className="block truncate font-semibold text-sm">
-                        {file.title ?? file.name ?? "File"}
+                        {slackFileName(file, "File")}
                       </span>
                       <span className="block truncate text-muted-foreground text-xs">
                         {[

@@ -67,6 +67,8 @@ export interface SlackDirectory {
   readonly conversations: ReadonlyArray<SlackConversation>;
   readonly conversationsById: ReadonlyMap<string, SlackConversation>;
   readonly latest: ReadonlyMap<string, string>;
+  /** Conversations whose history was checked and held no messages, unlike those not yet checked. */
+  readonly empty: ReadonlySet<string>;
 }
 
 export type DirectoryState =
@@ -203,6 +205,7 @@ interface StoredDirectory {
   readonly identity: SlackIdentity;
   readonly conversations: ReadonlyArray<SlackConversation>;
   readonly latest: ReadonlyArray<readonly [string, string]>;
+  readonly empty?: ReadonlyArray<string>;
 }
 
 interface StoredUsers {
@@ -272,6 +275,7 @@ function persistDirectory(withUsers: boolean) {
       pick(conversation, CONVERSATION_FIELDS),
     ),
     latest: [...directory.latest],
+    empty: [...directory.empty],
   } satisfies StoredDirectory);
   if (!withUsers) return;
   writeCache(USERS_KEY, {
@@ -302,6 +306,7 @@ function buildDirectory(
     conversations: visible,
     conversationsById: new Map(visible.map((conversation) => [conversation.id, conversation])),
     latest: sameAccount ? previous.latest : new Map(),
+    empty: sameAccount ? previous.empty : new Set(),
   };
 }
 
@@ -317,7 +322,7 @@ void cacheReady.then(() => {
     people?.team === stored.identity.team_id ? people.users.map((user) => [user.id, user]) : [],
   );
   const directory = buildDirectory(stored.identity, users, stored.conversations, null);
-  setDirectory({ ...directory, latest: new Map(stored.latest) });
+  setDirectory({ ...directory, latest: new Map(stored.latest), empty: new Set(stored.empty) });
 });
 
 const CONVERSATION_ID = /^[CDG][A-Z0-9]+$/;
@@ -346,17 +351,25 @@ let refreshTick = 0;
 // server's per-employee rate limit; conversations not yet checked go first.
 const LATEST_BATCH = 12;
 let latestCursor = 0;
+// Checks that failed this session rotate with the rest instead of leading every batch.
+const failedLatest = new Set<string>();
 
-/** Newest-message timestamps for the sidebar's unread markers; quiet DMs refresh less often. */
+/**
+ * Newest-message timestamps for the sidebar's unread markers; quiet and empty conversations
+ * refresh less often.
+ */
 async function refreshLatest(directory: SlackDirectory, everything: boolean) {
   const quietCutoff = Date.now() - 14 * 86_400_000;
   const eligible = directory.conversations.filter((conversation) => {
     if (everything) return true;
     const latest = directory.latest.get(conversation.id);
-    return latest === undefined || tsToDate(latest).getTime() > quietCutoff;
+    if (latest === undefined) return !directory.empty.has(conversation.id);
+    return tsToDate(latest).getTime() > quietCutoff;
   });
-  const unchecked = eligible.filter((conversation) => !directory.latest.has(conversation.id));
-  const checked = eligible.filter((conversation) => directory.latest.has(conversation.id));
+  const isUnchecked = ({ id }: SlackConversation) =>
+    !directory.latest.has(id) && !directory.empty.has(id) && !failedLatest.has(id);
+  const unchecked = eligible.filter(isUnchecked);
+  const checked = eligible.filter((conversation) => !isUnchecked(conversation));
   const rotated =
     checked.length === 0
       ? []
@@ -366,18 +379,34 @@ async function refreshLatest(directory: SlackDirectory, everything: boolean) {
         ];
   const due = [...unchecked, ...rotated].slice(0, LATEST_BATCH);
   latestCursor += Math.max(0, LATEST_BATCH - unchecked.length);
-  const results = await mapLimit(due, 3, async (conversation) => {
-    const message = await fetchLatestMessage(conversation.id).catch(() => undefined);
-    return { id: conversation.id, message };
-  });
-  const found = results.flatMap(({ id, message }) => (message ? [{ id, message }] : []));
-  updateDirectory((current) => ({
-    ...current,
-    latest: new Map([
-      ...current.latest,
-      ...found.map(({ id, message }) => [id, message.ts] as const),
-    ]),
+  // null: the history is empty; undefined: the check failed.
+  const results = await mapLimit(due, 3, async (conversation) => ({
+    id: conversation.id,
+    message: await fetchLatestMessage(conversation.id).then(
+      (message) => message ?? null,
+      () => undefined,
+    ),
   }));
+  const found = results.flatMap(({ id, message }) => (message ? [{ id, message }] : []));
+  for (const { id, message } of results) {
+    if (message === undefined) failedLatest.add(id);
+    else failedLatest.delete(id);
+  }
+  updateDirectory((current) => {
+    const empty = new Set(current.empty);
+    for (const { id, message } of results) {
+      if (message === null) empty.add(id);
+      else if (message !== undefined) empty.delete(id);
+    }
+    return {
+      ...current,
+      latest: new Map([
+        ...current.latest,
+        ...found.map(({ id, message }) => [id, message.ts] as const),
+      ]),
+      empty,
+    };
+  });
   persistDirectory(false);
   const team = directory.identity.team_id;
   seedMarks(Object.fromEntries(found.map(({ id, message }) => [markKey(team, id), message.ts])));

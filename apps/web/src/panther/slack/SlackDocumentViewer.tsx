@@ -1,17 +1,17 @@
 import { DownloadIcon, EllipsisIcon, ExternalLinkIcon, ForwardIcon } from "lucide-react";
 
-import { FileSurfaceAction } from "~/components/files/fileSurfaceChrome";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 
-import { FileViewer, type FileViewerSource } from "../files/FileViewer";
+import { FileViewer, ViewerButton, type FileViewerSource } from "../files/FileViewer";
 import { downloadSlackFile, fitsProxy, useSlackFileUrl } from "./fileProxy";
+import { decodeEntities } from "./mrkdwn";
 import type { SlackFile } from "./slackApi";
 import { formatFileSize } from "./slackLogic";
 import { FileMenuItems, type FileAction } from "./SlackFileMenu";
 import { SlackFileByline } from "./SlackFileViewer";
 
-/** Slack's file viewer for anything that isn't an image: the file previewed in-app. */
+/** Slack's viewer for anything that isn't an image: videos, documents and other files. */
 export function SlackDocumentViewer({
   file,
   channel,
@@ -33,34 +33,33 @@ export function SlackDocumentViewer({
       }
     : file.url_private === undefined
       ? { status: "error", message: "Slack didn't share this file's contents." }
-      : loaded.status === "ready"
-        ? { status: "ready", blob: loaded.blob }
-        : loaded;
+      : loaded;
   const act = (kind: FileAction) => {
     onClose();
     onAction(kind, file);
   };
   return (
     <FileViewer
-      name={file.name ?? file.title ?? "File"}
+      // The file name carries the extension the previewer picks a viewer by.
+      name={decodeEntities(file.name ?? file.title ?? "File")}
       mimeType={file.mimetype ?? ""}
       sizeBytes={file.size ?? 0}
       source={source}
       byline={<SlackFileByline file={file} channel={channel} />}
       actions={
         <>
-          <FileSurfaceAction
+          <ViewerButton
             label="Share file"
             disabled={file.permalink === undefined}
-            onPress={() => act("share")}
+            onClick={() => act("share")}
           >
-            <ForwardIcon className="size-3.5" />
-          </FileSurfaceAction>
+            <ForwardIcon />
+          </ViewerButton>
           <Menu>
             <MenuTrigger
               render={<Button size="icon-sm" variant="ghost" aria-label="More actions" />}
             >
-              <EllipsisIcon className="size-3.5" />
+              <EllipsisIcon />
             </MenuTrigger>
             <MenuPopup align="end">
               <FileMenuItems file={file} onAction={act} />
@@ -68,6 +67,7 @@ export function SlackDocumentViewer({
           </Menu>
         </>
       }
+      onDownload={() => void downloadSlackFile(file)}
       unavailable={
         <>
           <Button size="sm" variant="outline" onClick={() => void downloadSlackFile(file)}>

@@ -197,7 +197,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const connections = useSharedTitlecatQuery(SLACK_CONNECTIONS, fetchConnections);
   const [query, setQuery] = useState(route.view?.kind === "search" ? route.view.query : "");
   const [unreadsOnly, setUnreadsOnly] = useState(readUnreadsOnly);
-  const [showAllDms, setShowAllDms] = useState(false);
+  const [showAll, setShowAll] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<
     (MenuTarget & { readonly kind: "conversation" | "section"; readonly id: string }) | null
   >(null);
@@ -220,12 +220,13 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
     prefs,
     name,
     latest: directory.latest,
+    empty: directory.empty,
     unread,
     mentioned,
     apps,
     currentId: route.view?.kind === "conversation" ? route.view.channel : null,
     unreadsOnly,
-    showAllDms,
+    showAll,
     dmLimit: DM_LIMIT,
     now,
   });
@@ -339,7 +340,9 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const visibleSections = sections.filter((section) =>
     unreadsOnly
       ? section.rows.length > 0
-      : (section.id !== "starred" && section.id !== "apps") ||
+      : section.id === "channels" ||
+        section.id === "dms" ||
+        section.custom ||
         section.total > 0 ||
         (dragging?.kind === "conversation" && canFile(dragging.conversation, section.id, apps)),
   );
@@ -464,14 +467,22 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
                 onOpenMenu={openConversationMenu}
               />
             ))}
-            {section.id === "dms" &&
-            (section.overflow > 0 || (showAllDms && !section.collapsed && !unreadsOnly)) &&
-            section.sort !== "alpha" &&
-            section.total > DM_LIMIT ? (
+            {section.limitable &&
+            (section.overflow > 0 ||
+              (showAll.has(section.id) && !section.collapsed && !unreadsOnly)) ? (
               <SidebarMenuItem>
-                <SidebarMenuButton size="sm" onClick={() => setShowAllDms(!showAllDms)}>
-                  <ChevronDownIcon className={showAllDms ? "rotate-180" : undefined} />
-                  <span>{showAllDms ? "Show fewer" : `Show all ${section.total}`}</span>
+                <SidebarMenuButton
+                  size="sm"
+                  onClick={() => {
+                    const next = new Set(showAll);
+                    if (!next.delete(section.id)) next.add(section.id);
+                    setShowAll(next);
+                  }}
+                >
+                  <ChevronDownIcon className={showAll.has(section.id) ? "rotate-180" : undefined} />
+                  <span>
+                    {showAll.has(section.id) ? "Show fewer" : `Show all ${section.total}`}
+                  </span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ) : null}
@@ -691,11 +702,13 @@ function SectionBlock({
               ? "You're not in any channels."
               : section.id === "dms"
                 ? "No direct messages yet."
-                : section.id === "starred"
-                  ? "Drop a conversation here to star it."
-                  : section.id === "apps"
-                    ? "Drop an app conversation here."
-                    : "Drag conversations here, or use Move conversation."}
+                : section.id === "groups"
+                  ? "Drop a group message here."
+                  : section.id === "starred"
+                    ? "Drop a conversation here to star it."
+                    : section.id === "apps"
+                      ? "Drop an app conversation here."
+                      : "Drag conversations here, or use Move conversation."}
         </p>
       ) : null}
     </div>

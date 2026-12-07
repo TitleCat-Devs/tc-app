@@ -298,7 +298,8 @@ export function SlackStream({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    // isolate: the list's sticky day headers carry a high z-index that must not rise over dialogs.
+    <div className="relative isolate flex min-h-0 flex-1 flex-col">
       <LegendList<SlackStreamRow>
         // Each opening mounts a fresh list placed on its target: the initial scroll keeps
         // correcting as rows get measured, where a later scrollToIndex lands by estimated heights.
@@ -370,7 +371,7 @@ export function SlackStream({
         }}
       />
       {awayFromEnd || hasNewer ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
           <Button
             size="xs-pill"
             variant="outline"

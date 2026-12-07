@@ -433,11 +433,9 @@ function SentMessageRow({ match }: { readonly match: SearchMatch }) {
   const place = matchPlace(match, directory);
   const partner = place.partner === undefined ? undefined : directory.users.get(place.partner);
   return (
-    <button
-      type="button"
-      onClick={() => openMatch(match, place.threadTs)}
-      className="flex w-full gap-3 border-b px-5 py-2.5 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
-    >
+    // The title's button stretches over the whole row, so links and mentions in the text stay
+    // clickable without nesting buttons.
+    <div className="relative flex w-full gap-3 border-b px-5 py-2.5 text-left hover:bg-muted/60 has-[button[data-open-match]:focus-visible]:bg-muted/60">
       {place.kind === "im" ? (
         <SlackAvatar
           name={place.name}
@@ -457,18 +455,23 @@ function SentMessageRow({ match }: { readonly match: SearchMatch }) {
       )}
       <span className="min-w-0 flex-1 text-sm">
         <span className="flex items-baseline gap-2">
-          <span className="truncate font-semibold">
+          <button
+            type="button"
+            data-open-match=""
+            onClick={() => openMatch(match, place.threadTs)}
+            className="truncate font-semibold outline-none after:absolute after:inset-0"
+          >
             {place.threadTs === null ? place.name : `Thread in ${place.name}`}
-          </span>
+          </button>
           <span className="ml-auto shrink-0 text-muted-foreground text-xs tabular-nums">
             {formatTime(match.ts)}
           </span>
         </span>
         <SlackMrkdwn
           text={searchSnippet(match, null)}
-          className="line-clamp-2 text-foreground/90"
+          className="line-clamp-2 text-foreground/90 [&_a]:relative [&_button]:relative"
         />
       </span>
-    </button>
+    </div>
   );
 }

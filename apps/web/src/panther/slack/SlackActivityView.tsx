@@ -306,10 +306,10 @@ function ActivityRow({
   const me = directory.identity.user_id;
   const author = messageAuthor(item.message, directory.users, directory.bots);
   const conversation = directory.conversationsById.get(item.channel);
-  const where = conversation
+  // conversationTitle already prefixes channels with #.
+  const place = conversation
     ? conversationTitle(conversation, directory.users, me)
-    : (item.channelName ?? "channel");
-  const place = conversation?.is_im || conversation?.is_mpim ? where : `#${where}`;
+    : `#${item.channelName ?? "channel"}`;
   const via =
     item.via === null
       ? null
@@ -335,17 +335,23 @@ function ActivityRow({
     }
   };
   return (
-    <button
-      type="button"
-      onClick={open}
-      className="flex w-full gap-3 border-b px-5 py-3 text-left outline-none hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-    >
+    // The name's button stretches over the whole row, so links and mentions in the text stay
+    // clickable without nesting buttons.
+    <div className="relative flex w-full gap-3 border-b px-5 py-3 text-left hover:bg-muted/60 has-[button[data-open-activity]:focus-visible]:bg-muted/60">
       <SlackAvatar name={author.name} image={author.image} bot={author.isBot} />
       <span className="min-w-0 flex-1 text-sm">
         <span className="flex items-baseline gap-2">
-          <span className={cn("truncate", item.unread ? "font-bold" : "font-semibold")}>
+          <button
+            type="button"
+            data-open-activity=""
+            onClick={open}
+            className={cn(
+              "truncate outline-none after:absolute after:inset-0",
+              item.unread ? "font-bold" : "font-semibold",
+            )}
+          >
             {author.name}
-          </span>
+          </button>
           <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
             {formatTime(item.message.ts)}
           </span>
@@ -356,13 +362,15 @@ function ActivityRow({
             </span>
           ) : null}
         </span>
-        <ActivitySnippet message={item.message} />
+        <span className="block [&_a]:relative [&_button]:relative">
+          <ActivitySnippet message={item.message} />
+        </span>
         <span className="mt-1 flex items-center gap-1.5 text-muted-foreground text-xs">
           <ContextIcon kind={item.kind} />
           <span className="truncate">{context}</span>
         </span>
       </span>
-    </button>
+    </div>
   );
 }
 

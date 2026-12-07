@@ -153,11 +153,9 @@ function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: 
       ? `Direct message with ${match.user === place.partner ? "you" : place.name}`
       : place.name;
   return (
-    <button
-      type="button"
-      onClick={() => openMatch(match, place.threadTs)}
-      className="flex w-full gap-3 border-b px-5 py-3 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
-    >
+    // The name's button stretches over the whole row, so links and mentions in the text stay
+    // clickable without nesting buttons.
+    <div className="relative flex w-full gap-3 border-b px-5 py-3 text-left hover:bg-muted/60 has-[button[data-open-match]:focus-visible]:bg-muted/60">
       <SlackAvatar
         name={name}
         image={user?.profile?.image_48}
@@ -165,7 +163,14 @@ function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: 
       />
       <span className="min-w-0 flex-1 text-sm">
         <span className="flex items-baseline gap-2">
-          <span className="truncate font-semibold">{name}</span>
+          <button
+            type="button"
+            data-open-match=""
+            onClick={() => openMatch(match, place.threadTs)}
+            className="truncate font-semibold outline-none after:absolute after:inset-0"
+          >
+            {name}
+          </button>
           <span className="truncate text-muted-foreground text-xs">
             {place.threadTs === null ? where : `Thread in ${where}`}
           </span>
@@ -175,10 +180,10 @@ function ResultRow({ match, now }: { readonly match: SearchMatch; readonly now: 
         </span>
         <SlackMrkdwn
           text={searchSnippet(match, highlight)}
-          className="line-clamp-4 text-foreground/90"
+          className="line-clamp-4 text-foreground/90 [&_a]:relative [&_button]:relative"
         />
       </span>
-    </button>
+    </div>
   );
 }
 

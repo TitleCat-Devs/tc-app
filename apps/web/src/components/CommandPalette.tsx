@@ -302,7 +302,7 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { workspacePaletteItems } from "../panther/pantherPaletteItems";
+import { useWorkspacePaletteItems } from "../panther/pantherPaletteItems";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -1895,11 +1895,11 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(
-    ...workspacePaletteItems(async (to) => {
-      await navigate({ to });
-    }),
-  );
+  // Panther: workspace pages and Slack conversations.
+  const workspaceItems = useWorkspacePaletteItems(async (to) => {
+    await navigate({ to });
+  });
+  actionItems.push(...workspaceItems);
 
   actionItems.push({
     kind: "action",

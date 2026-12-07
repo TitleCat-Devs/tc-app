@@ -6,7 +6,7 @@ import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import type { BriefItem } from "../ai/briefStore";
 
 import { type CalendarEntry, conferenceLink } from "./calendarEvents";
-import { addDays, formatDay, formatTime } from "./calendarTime";
+import { addDays, formatDay, formatTime, minutesIntoDay } from "./calendarTime";
 
 const HTML_TAG = /<\/?[a-z][\s\S]*?>/i;
 const URL_PATTERN = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
@@ -45,7 +45,7 @@ function htmlToText(description: string) {
   return (document_.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-export function whenText(entry: CalendarEntry, timeZone: string, hour12: boolean) {
+function whenText(entry: CalendarEntry, timeZone: string, hour12: boolean) {
   const dayOptions = { weekday: "long", month: "long", day: "numeric", year: "numeric" } as const;
   const lastDay = addDays(entry.endDay, -1);
   if (entry.allDay) {
@@ -57,6 +57,43 @@ export function whenText(entry: CalendarEntry, timeZone: string, hour12: boolean
   return lastDay === entry.startDay
     ? `${start} – ${formatTime(entry.end, timeZone, hour12)}`
     : `${start} – ${formatDay(lastDay, dayOptions)}, ${formatTime(entry.end, timeZone, hour12)}`;
+}
+
+/** Google's compact clock: `8pm`, `8:30pm` (with `padHour`, `8:00pm`), or `20:00`. */
+function clock(epoch: number, timeZone: string, hour12: boolean, padHour: boolean) {
+  const minutes = minutesIntoDay(epoch, timeZone);
+  const hour = Math.floor(minutes / 60);
+  const minute = String(minutes % 60).padStart(2, "0");
+  if (!hour12) return { time: `${String(hour).padStart(2, "0")}:${minute}`, suffix: "" };
+  const time = minute === "00" && !padHour ? `${hour % 12 || 12}` : `${hour % 12 || 12}:${minute}`;
+  return { time, suffix: hour < 12 ? "am" : "pm" };
+}
+
+export function shortTime(epoch: number, timeZone: string, hour12: boolean) {
+  const { time, suffix } = clock(epoch, timeZone, hour12, false);
+  return time + suffix;
+}
+
+/** `11am – 12pm`, or `8:00 – 8:30pm` with `padHour`; one suffix when both share it. */
+export function shortTimeRange(
+  start: number,
+  end: number,
+  timeZone: string,
+  hour12: boolean,
+  padHour = false,
+) {
+  const from = clock(start, timeZone, hour12, padHour);
+  const to = clock(end, timeZone, hour12, padHour);
+  const fromText = from.suffix === to.suffix ? from.time : from.time + from.suffix;
+  return `${fromText} – ${to.time}${to.suffix}`;
+}
+
+export function reminderLabel(minutes: number) {
+  if (minutes === 0) return "At start";
+  if (minutes % 10080 === 0) return `${minutes / 10080} week${minutes === 10080 ? "" : "s"} before`;
+  if (minutes % 1440 === 0) return `${minutes / 1440} day${minutes === 1440 ? "" : "s"} before`;
+  if (minutes % 60 === 0) return `${minutes / 60} hour${minutes === 60 ? "" : "s"} before`;
+  return `${minutes} minute${minutes === 1 ? "" : "s"} before`;
 }
 
 const RESPONSE_LABELS = {

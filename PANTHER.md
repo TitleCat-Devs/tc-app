@@ -9,7 +9,9 @@ TitleCat, Google Meet) on top of T3 Code and merges upstream every week
 - `apps/web/src/panther/`: the workspace UI, one folder per section. Its routes are the
   `apps/web/src/routes/_chat.{home,crm.*,mail,calendar,slack,titlecat}.tsx` files.
 - `apps/desktop/src/panther/`: Google Meet windows and the Granola companion bridge.
-- `apps/server/src/panther/` and `packages/contracts/src/pantherAssist.ts`: the `panther.brief` RPC.
+- `apps/server/src/panther/` and `packages/contracts/src/pantherAssist.ts`: the `panther.brief` RPC,
+  which writes item briefs with the user's own provider. The TitleCat admin server keeps them per
+  employee and item version (`/api/briefs`), so a brief is written again only when its item changes.
 - `packages/shared/src/forkBrand.ts`: every name, ID, scheme and path that differs from T3 Code.
 
 ## Rules for changes

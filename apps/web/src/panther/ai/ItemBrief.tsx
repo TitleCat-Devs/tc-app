@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { Skeleton } from "../../components/ui/skeleton";
+import { Spinner } from "../../components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -53,8 +54,8 @@ function BriefSkeleton() {
 }
 
 /**
- * A short brief of the open item, written by the user's own agent. Cached per item version, so
- * coming back is instant; `onUseReply` turns suggested replies into chips that fill a draft.
+ * A short brief of the open item, written by the user's own agent and saved per item version, so
+ * coming back shows the same brief until the item changes; `onUseReply` turns suggested replies into chips that fill a draft.
  * Renders nothing while `item` is null or the connection may not run agents.
  */
 export function ItemBrief({
@@ -150,7 +151,14 @@ export function ItemBrief({
       <NotebookTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <h3 className="font-medium text-muted-foreground text-xs">{label}</h3>
       <span className="flex-1" />
-      {entry?.status === "ready" ? (
+      {entry?.status === "ready" && entry.updating ? (
+        <Tooltip>
+          <TooltipTrigger render={<span className="flex size-6 items-center justify-center" />}>
+            <Spinner size="sm" tone="muted" />
+          </TooltipTrigger>
+          <TooltipPopup>This changed since the brief was written; writing a new one</TooltipPopup>
+        </Tooltip>
+      ) : entry?.status === "ready" ? (
         <Tooltip>
           <TooltipTrigger
             render={

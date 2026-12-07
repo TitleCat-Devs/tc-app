@@ -11,10 +11,10 @@ import {
   type CivilDate,
   addDays,
   epochToCivilDate,
-  formatTime,
   minutesIntoDay,
   zonedTimeToEpoch,
 } from "./calendarTime";
+import { shortTime } from "./eventText";
 
 export const DRAG_THRESHOLD_PX = 4;
 
@@ -186,7 +186,7 @@ export function LaneChip({
     segment.continuesAfter && "me-0 rounded-e-none",
     entry.editable && "cursor-grab",
     dragging && "z-20 cursor-grabbing shadow-lg",
-    selected && "z-10 ring-2 ring-ring",
+    selected && "z-10 shadow-lg",
   );
   if (timedDot) {
     return (
@@ -202,8 +202,8 @@ export function LaneChip({
         style={style}
       >
         <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
-        <span className="shrink-0 text-muted-foreground tabular-nums">
-          {formatTime(entry.start, timeZone, hour12)}
+        <span className="shrink-0 text-muted-foreground">
+          {shortTime(entry.start, timeZone, hour12)}
         </span>
         <span className="truncate font-medium">{eventTitle(entry)}</span>
       </button>
@@ -216,12 +216,10 @@ export function LaneChip({
       className={className}
       style={style}
     >
-      <span className="truncate font-semibold">{eventTitle(entry)}</span>
-      {entry.allDay ? null : (
-        <span className="shrink-0 text-muted-foreground">
-          {formatTime(entry.start, timeZone, hour12)}
-        </span>
-      )}
+      <span className="truncate">
+        <span className="font-medium">{eventTitle(entry)}</span>
+        {entry.allDay ? null : `, ${shortTime(entry.start, timeZone, hour12)}`}
+      </span>
     </EventChip>
   );
 }

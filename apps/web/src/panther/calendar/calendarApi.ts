@@ -29,6 +29,8 @@ interface ConferenceData {
     readonly entryPointType?: "video" | "phone" | "sip" | "more";
     readonly uri?: string;
     readonly label?: string;
+    readonly pin?: string;
+    readonly regionCode?: string;
   }>;
   readonly conferenceSolution?: { readonly name?: string };
   readonly createRequest?: {
@@ -66,6 +68,8 @@ export interface GoogleEvent {
   readonly attendees?: readonly EventAttendee[];
   readonly attendeesOmitted?: boolean;
   readonly guestsCanModify?: boolean;
+  readonly guestsCanInviteOthers?: boolean;
+  readonly guestsCanSeeOtherGuests?: boolean;
   readonly hangoutLink?: string;
   readonly conferenceData?: ConferenceData;
   readonly reminders?: {

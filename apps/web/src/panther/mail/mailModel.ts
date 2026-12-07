@@ -105,6 +105,49 @@ export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSum
   };
 }
 
+/** A view's loaded thread list: the first page plus any pages loaded after it. */
+export interface ThreadPage {
+  readonly view: MailView;
+  readonly threads: readonly ThreadSummary[];
+  readonly nextPageToken: string | undefined;
+  /** When the first page was read; list dates are relative to it. */
+  readonly fetchedAt: number;
+}
+
+/**
+ * Puts a freshly read first page in front of the pages loaded after it. Returns `previous` itself
+ * when nothing changed, so an idle refresh re-renders nothing.
+ */
+export function mergeFirstPage(
+  previous: ThreadPage | undefined,
+  fresh: Omit<ThreadPage, "fetchedAt">,
+  fetchedAt: number,
+): ThreadPage {
+  if (previous === undefined) return { ...fresh, fetchedAt };
+  const freshIds = new Set(fresh.threads.map((thread) => thread.id));
+  const oldest = fresh.threads.at(-1)?.date ?? Number.POSITIVE_INFINITY;
+  // Without a token the later pages can't continue, so the fresh page's token takes over.
+  const hadMorePages =
+    previous.nextPageToken !== undefined && previous.threads.length > fresh.threads.length;
+  const threads = hadMorePages
+    ? [
+        ...fresh.threads,
+        ...previous.threads.filter((thread) => !freshIds.has(thread.id) && thread.date < oldest),
+      ]
+    : fresh.threads;
+  const unchanged =
+    threads.length === previous.threads.length &&
+    threads.every((thread, index) => thread === previous.threads[index]) &&
+    new Date(fetchedAt).toDateString() === new Date(previous.fetchedAt).toDateString();
+  if (unchanged) return previous;
+  return {
+    view: fresh.view,
+    threads,
+    nextPageToken: hadMorePages ? previous.nextPageToken : fresh.nextPageToken,
+    fetchedAt,
+  };
+}
+
 export interface LabelChange {
   readonly add: readonly string[];
   readonly remove: readonly string[];

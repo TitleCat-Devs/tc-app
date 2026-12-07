@@ -40,6 +40,9 @@ export interface EventDraft {
   readonly reminders: readonly EventReminder[];
   readonly visibility: "default" | "public" | "private" | "confidential";
   readonly transparency: "opaque" | "transparent";
+  readonly guestsCanModify: boolean;
+  readonly guestsCanInviteOthers: boolean;
+  readonly guestsCanSeeOtherGuests: boolean;
 }
 
 interface NewDraftInput {
@@ -72,6 +75,9 @@ export function newDraft({ calendarId, timeZone, allDay, start, end }: NewDraftI
     reminders: [],
     visibility: "default",
     transparency: allDay ? "transparent" : "opaque",
+    guestsCanModify: false,
+    guestsCanInviteOthers: true,
+    guestsCanSeeOtherGuests: true,
   };
 }
 
@@ -121,16 +127,19 @@ export function draftFromEvent(
     reminders: event.reminders?.overrides ?? [],
     visibility: event.visibility ?? "default",
     transparency: event.transparency ?? "opaque",
+    guestsCanModify: event.guestsCanModify ?? false,
+    guestsCanInviteOthers: event.guestsCanInviteOthers ?? true,
+    guestsCanSeeOtherGuests: event.guestsCanSeeOtherGuests ?? true,
   };
 }
 
-function draftStart(draft: EventDraft) {
+export function draftStart(draft: EventDraft) {
   return draft.allDay
     ? zonedTimeToEpoch(draft.startDate, 0, draft.timeZone)
     : zonedTimeToEpoch(draft.startDate, parseClock(draft.startTime), draft.timeZone);
 }
 
-function draftEnd(draft: EventDraft) {
+export function draftEnd(draft: EventDraft) {
   return draft.allDay
     ? zonedTimeToEpoch(addDays(draft.endDate, 1), 0, draft.timeZone)
     : zonedTimeToEpoch(draft.endDate, parseClock(draft.endTime), draft.timeZone);
@@ -157,6 +166,16 @@ export function withStart(draft: EventDraft, startDate: CivilDate, startTime: st
     endDate: epochToCivilDate(end, draft.timeZone),
     endTime: formatClock(minutesIntoDay(end, draft.timeZone)),
   };
+}
+
+/** The reminders the event fires: its own, or the calendar's defaults. */
+export function draftReminders(draft: EventDraft, defaults: readonly EventReminder[]) {
+  return draft.useDefaultReminders ? defaults : draft.reminders;
+}
+
+/** Any edit to the shown reminders replaces the calendar's defaults, as in Google Calendar. */
+export function withReminders(draft: EventDraft, reminders: readonly EventReminder[]): EventDraft {
+  return { ...draft, useDefaultReminders: false, reminders };
 }
 
 function recurrenceLines(draft: EventDraft) {
@@ -191,6 +210,9 @@ export function draftToBody(draft: EventDraft) {
       : { useDefault: false, overrides: draft.reminders },
     visibility: draft.visibility,
     transparency: draft.transparency,
+    guestsCanModify: draft.guestsCanModify,
+    guestsCanInviteOthers: draft.guestsCanInviteOthers,
+    guestsCanSeeOtherGuests: draft.guestsCanSeeOtherGuests,
   };
 }
 

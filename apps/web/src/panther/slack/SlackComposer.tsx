@@ -61,7 +61,6 @@ import {
   docToOutgoing,
   draftToDoc,
   mentionNode,
-  mrkdwnToDoc,
   type MentionResolver,
 } from "./slackRichTextCompose";
 import { readSlackSidebarPrefs, updateSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
@@ -73,17 +72,12 @@ import { SlackEmojiPopover } from "./SlackEmojiPicker";
 import { reportFailure } from "./SlackSidebarMenus";
 import { errorMessage } from "../errorMessage";
 
-// Unsent content per conversation and thread, kept while the page stays loaded: the editor
-// document, or seeded mrkdwn not yet opened. A readable copy is saved to the synced sidebar
-// preference once typing pauses, for Drafts & sent on any device.
-const drafts = new Map<string, JSONContent | string>();
+// Unsent editor documents per conversation and thread, kept while the page stays loaded. A
+// readable copy is saved to the synced sidebar preference once typing pauses, for Drafts & sent
+// on any device.
+const drafts = new Map<string, JSONContent>();
 const persistTimers = new Map<string, number>();
 const PERSIST_DELAY_MS = 800;
-
-/** Replaces a composer's unsent text; a composer mounted after this starts with it. */
-export function seedComposerDraft(target: ListTarget, text: string) {
-  drafts.set(listKey(target), text);
-}
 
 function persistDraft(key: string, doc: JSONContent, isEmoji: (name: string) => boolean) {
   window.clearTimeout(persistTimers.get(key));
@@ -282,9 +276,7 @@ export function SlackComposer({
   };
 
   const initialDoc = (): JSONContent | string => {
-    const kept = drafts.get(key);
-    if (kept !== undefined) return typeof kept === "string" ? mrkdwnToDoc(kept, names) : kept;
-    return saved ? draftToDoc(saved, names) : "";
+    return drafts.get(key) ?? (saved ? draftToDoc(saved, names) : "");
   };
 
   const onDocChange = useStableCallback((doc: JSONContent) => {

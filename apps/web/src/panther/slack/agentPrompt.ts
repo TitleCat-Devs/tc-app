@@ -8,7 +8,6 @@ import type { SlackConversation, SlackMessage, SlackUser } from "./slackApi";
 import { conversationName, messageBodies, tsToDate, type MessageAuthor } from "./slackLogic";
 
 const MAX_CONTEXT_MESSAGES = 15;
-const MAX_EARLIER_MESSAGES = 10;
 
 /** How prompts name a conversation: "#general", or "a direct message with Ana". */
 export function promptConversationLabel(
@@ -68,47 +67,6 @@ export function buildAgentPrompt(input: {
     context.shift();
   }
   return head.slice(0, PROMPT_LINK_MAX_PROMPT_LENGTH);
-}
-
-/**
- * The "Catch me up" item: a few already-read messages for context, then the unread ones. The
- * oldest unread lines go first when the conversation is too long to send whole.
- */
-export function catchUpBriefItem(input: {
-  readonly conversationId: string;
-  readonly conversation: string;
-  readonly me: string;
-  readonly earlier: ReadonlyArray<SlackMessage>;
-  readonly unread: ReadonlyArray<SlackMessage>;
-  readonly author: (message: SlackMessage) => MessageAuthor;
-  readonly names: MentionNames;
-}): BriefItem {
-  const line = (message: SlackMessage) => messageLine(message, input.author, input.names);
-  const head = `Conversation: ${input.conversation}. I am ${input.me}.`;
-  const earlier = input.earlier.slice(-MAX_EARLIER_MESSAGES).map(line);
-  const unread = input.unread.map(line);
-  const assemble = () =>
-    [
-      head,
-      ...(earlier.length > 0 ? [`Earlier messages I already read:\n${earlier.join("\n")}`] : []),
-      `Unread messages, oldest first:\n${unread.join("\n")}`,
-    ].join("\n\n");
-  let context = assemble();
-  while (context.length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH && earlier.length > 0) {
-    earlier.shift();
-    context = assemble();
-  }
-  while (context.length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH && unread.length > 1) {
-    unread.shift();
-    context = assemble();
-  }
-  return {
-    id: `slack:${input.conversationId}`,
-    version: `${input.unread[0]?.ts ?? ""}-${input.unread.at(-1)?.ts ?? ""}`,
-    kind: "slack-catch-up",
-    title: `Unread in ${input.conversation}`,
-    context,
-  };
 }
 
 /**

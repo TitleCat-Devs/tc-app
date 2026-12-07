@@ -23,9 +23,11 @@ function parseGuest(text: string) {
 export function AttendeeInput({
   existing,
   onAdd,
+  autoFocus,
 }: {
   readonly existing: readonly string[];
   readonly onAdd: (email: string) => void;
+  readonly autoFocus?: boolean | undefined;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{
@@ -70,8 +72,9 @@ export function AttendeeInput({
       openOnInputClick={false}
     >
       <AutocompleteInput
-        placeholder="Add guests by name or email"
-        size="sm"
+        placeholder="Add guests"
+        aria-label="Add guests by name or email"
+        autoFocus={autoFocus}
         onFocus={warmUpContactSearch}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== "," && event.key !== "Tab") return;

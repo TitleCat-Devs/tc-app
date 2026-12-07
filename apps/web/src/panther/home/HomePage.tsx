@@ -20,7 +20,7 @@ import { KitProposalList } from "../crm/KitProposals";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useUnreadConversations } from "../slack/slackStore";
 import { fetchConnections } from "../titlecat/workspaceApi";
-import { useTitlecatQuery } from "../useTitlecatQuery";
+import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
   reloadHome,
   useHomeAttention,
@@ -62,7 +62,7 @@ const SUGGESTION_ICONS: Record<SuggestionId, LucideIcon> = {
 export function HomePage() {
   const view = useSearch({ from: "/_chat/home", select: (search) => search.view });
   const now = new Date(`${useNowMinute()}Z`);
-  const connections = useTitlecatQuery("home-connections", fetchConnections);
+  const connections = useSharedTitlecatQuery("home-connections", fetchConnections);
   const attention = useHomeAttention();
   const events = useHomeCalendarEvents();
   const refresh = () => {

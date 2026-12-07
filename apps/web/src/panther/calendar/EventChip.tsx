@@ -4,11 +4,23 @@ import { cn } from "~/lib/utils";
 
 import type { CalendarEntry } from "./calendarEvents";
 
+/** Dark or white text, whichever reads better on `color` (a `#rrggbb` calendar colour). */
+export function textOn(color: string) {
+  const match = /^#([0-9a-f]{6})$/i.exec(color);
+  if (match === null) return "#fff";
+  const value = Number.parseInt(match[1]!, 16);
+  const channel = (shift: number) => {
+    const c = ((value >> shift) & 255) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+  return luminance > 0.36 ? "#1f1f1f" : "#fff";
+}
+
 /**
- * One event block or bar: a tint of its calendar colour once accepted, an outline while an
- * invitation waits for a response, and a struck-through outline once declined. Layout (position,
- * size) comes from the parent through `className` and `style`. Light mode darkens the edge because
- * Google's pastel calendar colours barely show against white.
+ * One event block or bar, as Google Calendar draws it: filled with its colour once accepted,
+ * outlined while an invitation waits for a response, striped when maybe, and a faded outline once
+ * declined. Layout (position, size) comes from the parent through `className` and `style`.
  */
 export function EventChip({
   entry,
@@ -19,27 +31,31 @@ export function EventChip({
 }: ComponentProps<"button"> & { readonly entry: CalendarEntry }) {
   const response = entry.selfResponse;
   const outlined = response === "needsAction" || response === "declined";
+  const fill: CSSProperties = outlined
+    ? {}
+    : response === "tentative"
+      ? {
+          color: textOn(entry.color),
+          backgroundImage:
+            "repeating-linear-gradient(-45deg, var(--event-color) 0 6px, color-mix(in oklab, var(--event-color) 70%, var(--background)) 6px 12px)",
+        }
+      : { color: textOn(entry.color), backgroundColor: "var(--event-color)" };
   return (
     <button
       type="button"
       data-entry-key={entry.key}
       className={cn(
-        "group/chip relative isolate flex min-w-0 cursor-pointer select-none overflow-hidden rounded-md border border-s-3 bg-background text-start text-foreground text-xs outline-none transition-shadow [--event-edge:color-mix(in_oklab,var(--event-color)_70%,black)] hover:shadow-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:[--event-edge:var(--event-color)]",
-        outlined ? "border-(--event-edge)" : "border-transparent border-s-(--event-edge)",
-        response === "tentative" && "border-dashed",
-        response === "declined" && "text-muted-foreground line-through",
+        "relative flex min-w-0 cursor-pointer select-none overflow-hidden rounded-md border text-start text-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        outlined
+          ? "border-(--event-color) bg-background text-foreground"
+          : "border-background dark:border-transparent",
+        response === "declined" && "text-muted-foreground line-through opacity-70",
         entry.key.includes("\u0000optimistic-") && "opacity-70",
         className,
       )}
-      style={{ "--event-color": entry.color, ...style } as CSSProperties}
+      style={{ "--event-color": entry.color, ...fill, ...style } as CSSProperties}
       {...props}
     >
-      {outlined ? null : (
-        <span
-          aria-hidden
-          className="-z-10 pointer-events-none absolute inset-0 bg-(--event-color) opacity-25 transition-opacity group-hover/chip:opacity-35 dark:opacity-30 dark:group-hover/chip:opacity-40"
-        />
-      )}
       {children}
     </button>
   );

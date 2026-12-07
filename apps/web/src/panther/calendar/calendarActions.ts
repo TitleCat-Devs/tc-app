@@ -9,8 +9,7 @@ import {
   patchEvent,
   quickAddEvent,
 } from "./calendarApi";
-import type { CalendarEntry } from "./calendarEvents";
-import { entryKey } from "./calendarEvents";
+import { type CalendarEntry, conferenceLink, entryKey } from "./calendarEvents";
 import type { CalendarStore } from "./calendarStore";
 import {
   type EventDraft,
@@ -54,11 +53,40 @@ function copiedConference(series: GoogleEvent) {
   return { conferenceData: conference };
 }
 
-export async function saveDraft(store: CalendarStore, request: SaveRequest) {
-  const { entry, original, next, scope, sendUpdates } = request;
-  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
+function newRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
+}
+
+/**
+ * Adds Google Meet to a saved one-off event right away, so the editor can show the real link.
+ * Google only creates a Meet link while saving an event. Guests hear about it with the next save.
+ */
+export async function addMeetNow(store: CalendarStore, entry: CalendarEntry) {
+  const body = {
+    conferenceData: {
+      createRequest: { requestId: newRequestId(), conferenceSolutionKey: { type: "hangoutsMeet" } },
+    },
+  };
+  const result = await store.mutate(
+    entry.key,
+    { calendarId: entry.calendarId, event: entry.event },
+    async () => ({
+      calendarId: entry.calendarId,
+      event: await patchEvent(entry.calendarId, entry.event.id, body, {
+        sendUpdates: "none",
+        conference: true,
+      }),
+    }),
+    "Couldn't add Google Meet",
+  );
+  return result === null ? null : conferenceLink(result.event);
+}
+
+export async function saveDraft(store: CalendarStore, request: SaveRequest) {
+  const { entry, original, next, scope, sendUpdates } = request;
+  const requestId = newRequestId();
 
   if (entry === undefined || original === null) {
     const conference = conferenceChange(null, next, requestId);

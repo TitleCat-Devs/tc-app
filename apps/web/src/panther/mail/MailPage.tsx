@@ -21,7 +21,7 @@ import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/ti
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { buildAgentDraftPrompt } from "./agentPrompt";
 import { deriveReply, draftSeed, type ReplyMode } from "./compose";
-import { getProfile, modifyThread, trashThread, untrashThread } from "./gmailApi";
+import { modifyThread, trashThread, untrashThread } from "./gmailApi";
 import { type ComposeAttachment, type ComposeRequest, MailComposer } from "./MailComposer";
 import {
   invertChange,
@@ -31,28 +31,33 @@ import {
   isUnread,
 } from "./mailModel";
 import { MailReader, type ThreadActions } from "./MailReader";
-import { onComposeRequest } from "./mailStore";
+import { onComposeRequest, useMailAccount } from "./mailStore";
+import { currentMailbox } from "./mailSync";
 import { MailErrorState, MailPaneSkeleton } from "./MailStates";
 import { MailThreadList, MailThreadListSkeleton } from "./MailThreadList";
 import { displayName, type ParsedMessage, parseMessage } from "./mime";
 import { useMailbox } from "./useMailbox";
 import { errorMessage } from "../errorMessage";
 
-const POLL_MS = 60_000;
-
 export function MailPage() {
-  const profile = useTitlecatQuery("gmail-profile", (signal) =>
-    getProfile(signal).then(
-      (data) => ({ email: data.emailAddress, error: null }),
+  const account = useMailAccount();
+  const profile = useTitlecatQuery("gmail-profile", () =>
+    currentMailbox().then(
+      ({ email }) => ({ email, error: null }),
       (error: unknown) => {
         if (isTitlecatNotConnected(error)) return { email: null, error };
         throw error;
       },
     ),
   );
-  if (profile.status === "ready" && profile.data.email !== null) {
-    return <MailClient myEmail={profile.data.email} />;
-  }
+  // The last synced account shows its cached mailbox while the profile loads, or if it can't.
+  const email =
+    profile.status === "ready"
+      ? profile.data.email
+      : profile.status === "signed-out"
+        ? null
+        : (account ?? null);
+  if (email !== null) return <MailClient myEmail={email} />;
   return (
     <PantherPage title="Mail">
       {profile.status === "ready" || profile.status === "error" ? (
@@ -352,30 +357,6 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
       }),
     [router],
   );
-
-  const poll = useEffectEvent(() => void mailbox.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls Gmail every minute while the page is visible
-  useEffect(() => {
-    let timer: number | undefined;
-    const start = () => {
-      window.clearInterval(timer);
-      timer = window.setInterval(poll, POLL_MS);
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        window.clearInterval(timer);
-        return;
-      }
-      poll();
-      start();
-    };
-    if (!document.hidden) start();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
 
   const onShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;

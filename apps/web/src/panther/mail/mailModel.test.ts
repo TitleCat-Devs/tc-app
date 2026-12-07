@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { GmailMessage } from "./gmailApi";
-import { applyUnreadDelta, listDateGroup, summarizeThread, unreadBadge } from "./mailModel";
+import {
+  applyUnreadDelta,
+  listDateGroup,
+  mergeFirstPage,
+  summarizeThread,
+  type ThreadSummary,
+  unreadBadge,
+} from "./mailModel";
 
 describe("unreadBadge", () => {
   it("shows exact counts, caps at 99+ and hides zero", () => {
@@ -93,5 +100,47 @@ describe("summarizeThread", () => {
     );
     expect(sent.participants).toBe("me");
     expect(sent.avatar).toEqual({ name: "Priya", email: "priya@cascade.com" });
+  });
+});
+
+describe("mergeFirstPage", () => {
+  const view = { kind: "label", labelId: "INBOX" } as const;
+  const thread = (id: string, date: number): ThreadSummary => ({
+    id,
+    historyId: "1",
+    subject: id,
+    participants: "",
+    avatar: null,
+    messageCount: 1,
+    snippet: "",
+    date,
+    labelIds: ["INBOX"],
+    hasAttachment: false,
+    lastMessageId: id,
+  });
+  const [a, b, c, d] = [thread("a", 40), thread("b", 30), thread("c", 20), thread("d", 10)];
+  const noon = new Date(2026, 0, 5, 12).getTime();
+
+  it("keeps the same list when the first page hasn't changed", () => {
+    const previous = { view, threads: [a, b, c], nextPageToken: "p2", fetchedAt: noon };
+    const fresh = { view, threads: [a, b], nextPageToken: "other" };
+    expect(mergeFirstPage(previous, fresh, noon + 60_000)).toBe(previous);
+  });
+
+  it("puts a new first page ahead of the pages loaded after it", () => {
+    const previous = { view, threads: [b, c, d], nextPageToken: "p3", fetchedAt: noon };
+    const fresh = { view, threads: [a, b], nextPageToken: "p2" };
+    expect(mergeFirstPage(previous, fresh, noon)).toEqual({
+      view,
+      threads: [a, b, c, d],
+      nextPageToken: "p3",
+      fetchedAt: noon,
+    });
+  });
+
+  it("restarts from the fresh page when the loaded pages can't continue", () => {
+    const previous = { view, threads: [a, b, c, d], nextPageToken: undefined, fetchedAt: noon };
+    const fresh = { view, threads: [a, b], nextPageToken: "p2" };
+    expect(mergeFirstPage(previous, fresh, noon)).toEqual({ ...fresh, fetchedAt: noon });
   });
 });

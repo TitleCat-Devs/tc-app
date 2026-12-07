@@ -15,6 +15,8 @@ import { useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { cacheKeys, cacheReady, deleteCache, readCache, writeCache } from "../persistedCache";
+import { requestTitlecat } from "../titlecat/titlecatAdmin";
 
 export const pantherBriefCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:panther:brief",
@@ -36,20 +38,20 @@ export interface BriefItem {
 
 export type BriefEntry =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly brief: PantherBrief }
+  /** `updating`: a brief saved for an older version shows while the current one is written. */
+  | { readonly status: "ready"; readonly brief: PantherBrief; readonly updating: boolean }
   | { readonly status: "unavailable" }
   | { readonly status: "error" };
 
 const DEBOUNCE_MS = 400;
-const STORAGE_PREFIX = "panther:brief:";
 
-interface Pending {
-  readonly timer: number | undefined;
-  readonly controller: AbortController;
+interface SavedBrief {
+  readonly version: string | null;
+  readonly brief: PantherBrief | null;
 }
 
 const entries = new Map<string, BriefEntry>();
-const pending = new Map<string, Pending>();
+const pending = new Map<string, AbortController>();
 const holders = new Map<string, number>();
 const listeners = new Set<() => void>();
 
@@ -63,11 +65,10 @@ export function contentHash(text: string) {
   return (hash >>> 0).toString(36);
 }
 
-export const briefKey = (item: BriefItem) =>
-  `${item.kind}:${item.id}\u0000${
-    item.version ??
-    contentHash(`${item.title}\u0000${item.instructions ?? ""}\u0000${item.context}`)
-  }`;
+const itemVersion = (item: BriefItem) =>
+  item.version ?? contentHash(`${item.title}\u0000${item.instructions ?? ""}\u0000${item.context}`);
+
+export const briefKey = (item: BriefItem) => `${item.kind}:${item.id}\u0000${itemVersion(item)}`;
 
 function notify() {
   for (const listener of listeners) listener();
@@ -79,53 +80,52 @@ function setEntry(key: string, entry: BriefEntry | undefined) {
   notify();
 }
 
-function readStored(key: string): PantherBrief | undefined {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_PREFIX + key);
-    return raw === null ? undefined : (JSON.parse(raw) as PantherBrief);
-  } catch {
-    return undefined;
-  }
+// Briefs are saved on the TitleCat server per employee and item, so every visit and every device
+// shows the same brief until the item changes. Signed out, briefs live only in memory.
+function readSaved(item: BriefItem, signal: AbortSignal): Promise<SavedBrief | null> {
+  return requestTitlecat<SavedBrief>("/api/briefs", { query: { item: item.id }, signal }).catch(
+    () => null,
+  );
 }
 
-function writeStored(key: string, brief: PantherBrief) {
-  try {
-    sessionStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(brief));
-  } catch {
-    // Storage full or blocked: the in-memory cache still serves this session.
-  }
+function save(item: BriefItem, brief: PantherBrief) {
+  // The brief is already on screen; one that fails to save is written again on the next visit.
+  void requestTitlecat("/api/briefs", {
+    method: "PUT",
+    body: { item: item.id, version: itemVersion(item), brief },
+  }).catch(() => undefined);
 }
 
-// Fills the memory cache from sessionStorage on first read, so a reload shows the brief at once.
-function readEntry(key: string): BriefEntry | undefined {
-  const cached = entries.get(key);
-  if (cached !== undefined) return cached;
-  const stored = readStored(key);
-  if (stored === undefined) return undefined;
-  const entry: BriefEntry = { status: "ready", brief: stored };
-  entries.set(key, entry);
-  return entry;
+// A copy of recent briefs on this device, so a saved brief shows on the first frame after a
+// restart instead of after the server read.
+const LOCAL_BRIEFS = 100;
+const localKey = (item: BriefItem) => `brief:${item.id}`;
+
+function keepLocal(item: BriefItem, brief: PantherBrief) {
+  writeCache(localKey(item), { version: itemVersion(item), brief } satisfies SavedBrief);
+  for (const key of cacheKeys("brief:").slice(LOCAL_BRIEFS)) deleteCache(key);
 }
 
-function cancel(key: string) {
-  const running = pending.get(key);
-  if (running === undefined) return;
-  window.clearTimeout(running.timer);
-  running.controller.abort();
-  pending.delete(key);
+function localBrief(item: BriefItem) {
+  const local = readCache<SavedBrief>(localKey(item));
+  return local?.brief && local.version === itemVersion(item) ? local.brief : undefined;
 }
 
-async function run(
-  key: string,
-  item: BriefItem,
-  environmentId: EnvironmentId,
-  signal: AbortSignal,
-) {
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      window.clearTimeout(timer);
+      resolve();
+    });
+  });
+
+async function generate(item: BriefItem, environmentId: EnvironmentId, signal: AbortSignal) {
   const context =
     item.context.length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH
       ? item.context.slice(-PANTHER_BRIEF_CONTEXT_MAX_LENGTH)
       : item.context;
-  const result = await runAtomCommand(
+  return runAtomCommand(
     appAtomRegistry,
     pantherBriefCommand,
     {
@@ -139,11 +139,57 @@ async function run(
     },
     { reportFailure: false, signal },
   );
+}
+
+/**
+ * Shows the saved brief when it was written from this version of the item; otherwise writes one
+ * with the user's agent, after a short pause so flicking through items doesn't start one each.
+ * `rewrite` skips both and writes a new brief right away.
+ */
+async function load(
+  key: string,
+  item: BriefItem,
+  environmentId: EnvironmentId,
+  rewrite: boolean,
+  signal: AbortSignal,
+) {
+  let previous = rewrite ? readyBrief(key) : undefined;
+  if (!rewrite) {
+    await cacheReady;
+    if (signal.aborted) return;
+    let brief = localBrief(item);
+    let saved: SavedBrief | null = null;
+    if (brief === undefined) {
+      saved = await readSaved(item, signal);
+      if (signal.aborted) return;
+      if (saved?.brief && saved.version === itemVersion(item)) {
+        brief = saved.brief;
+        keepLocal(item, brief);
+      }
+    }
+    if (brief !== undefined) {
+      pending.delete(key);
+      setEntry(key, { status: "ready", brief, updating: false });
+      return;
+    }
+    if (saved?.brief) {
+      previous = saved.brief;
+      setEntry(key, { status: "ready", brief: saved.brief, updating: true });
+    }
+    await pause(DEBOUNCE_MS, signal);
+    if (signal.aborted) return;
+  }
+  const result = await generate(item, environmentId, signal);
   if (signal.aborted || isAtomCommandInterrupted(result)) return;
   pending.delete(key);
   if (result._tag === "Success") {
-    writeStored(key, result.value);
-    setEntry(key, { status: "ready", brief: result.value });
+    setEntry(key, { status: "ready", brief: result.value, updating: false });
+    keepLocal(item, result.value);
+    save(item, result.value);
+    return;
+  }
+  if (previous !== undefined) {
+    setEntry(key, { status: "ready", brief: previous, updating: false });
     return;
   }
   const failure = squashAtomCommandFailure(result);
@@ -155,30 +201,37 @@ async function run(
   setEntry(key, { status: unavailable ? "unavailable" : "error" });
 }
 
-function start(item: BriefItem, environmentId: EnvironmentId, delayMs: number) {
+function readyBrief(key: string) {
+  const entry = entries.get(key);
+  return entry?.status === "ready" ? entry.brief : undefined;
+}
+
+function start(item: BriefItem, environmentId: EnvironmentId, rewrite: boolean) {
   const key = briefKey(item);
-  cancel(key);
+  pending.get(key)?.abort();
   const controller = new AbortController();
-  const timer =
-    delayMs > 0
-      ? window.setTimeout(() => void run(key, item, environmentId, controller.signal), delayMs)
-      : undefined;
-  pending.set(key, { timer, controller });
-  setEntry(key, { status: "loading" });
-  if (timer === undefined) void run(key, item, environmentId, controller.signal);
+  pending.set(key, controller);
+  const shown = readyBrief(key);
+  setEntry(
+    key,
+    shown === undefined ? { status: "loading" } : { status: "ready", brief: shown, updating: true },
+  );
+  void load(key, item, environmentId, rewrite, controller.signal);
 }
 
 /**
- * Asks for `item`'s brief while the caller holds it, after a short pause so flicking through
- * items doesn't start one per item. Releasing the last hold cancels a brief still on its way.
+ * Loads `item`'s brief while the caller holds it. Releasing the last hold cancels a brief still
+ * on its way.
  */
 export function holdBrief(item: BriefItem, environmentId: EnvironmentId): () => void {
   const key = briefKey(item);
   holders.set(key, (holders.get(key) ?? 0) + 1);
-  const current = readEntry(key);
+  const local = entries.has(key) ? undefined : localBrief(item);
+  if (local !== undefined) setEntry(key, { status: "ready", brief: local, updating: false });
+  const current = entries.get(key);
   // A failed or unavailable brief tries again on the next visit; a provider may be ready by then.
   if (current === undefined || current.status === "error" || current.status === "unavailable") {
-    start(item, environmentId, DEBOUNCE_MS);
+    start(item, environmentId, false);
   }
   return () => {
     const remaining = (holders.get(key) ?? 1) - 1;
@@ -187,15 +240,17 @@ export function holdBrief(item: BriefItem, environmentId: EnvironmentId): () => 
       return;
     }
     holders.delete(key);
-    if (pending.has(key)) {
-      cancel(key);
+    const running = pending.get(key);
+    if (running !== undefined) {
+      running.abort();
+      pending.delete(key);
       setEntry(key, undefined);
     }
   };
 }
 
 export function regenerateBrief(item: BriefItem, environmentId: EnvironmentId) {
-  start(item, environmentId, 0);
+  start(item, environmentId, true);
 }
 
 function subscribe(listener: () => void) {
@@ -208,7 +263,7 @@ function subscribe(listener: () => void) {
 export function useBriefEntry(key: string): BriefEntry | undefined {
   return useSyncExternalStore(
     subscribe,
-    () => readEntry(key),
-    () => readEntry(key),
+    () => entries.get(key),
+    () => entries.get(key),
   );
 }

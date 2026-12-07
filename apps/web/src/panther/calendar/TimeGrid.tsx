@@ -2,7 +2,7 @@ import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useSta
 
 import { cn } from "~/lib/utils";
 
-import { EventChip, eventTitle } from "./EventChip";
+import { EventChip, eventTitle, textOn } from "./EventChip";
 import { AllDayRow, DRAG_THRESHOLD_PX } from "./DayLanes";
 import { type CalendarEntry, daySegments } from "./calendarEvents";
 import { initialScrollMinute, layoutDay } from "./calendarLayout";
@@ -14,13 +14,13 @@ import {
   epochToCivilDate,
   formatDay,
   formatHour,
-  formatTime,
   minutesIntoDay,
   parseCivilDate,
   snapMinutes,
   zoneAbbreviation,
   zonedTimeToEpoch,
 } from "./calendarTime";
+import { shortTime, shortTimeRange } from "./eventText";
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const SNAP = 15;
@@ -46,6 +46,9 @@ interface TimeGridProps {
   readonly onSelectDay: (day: CivilDate) => void;
   readonly onCreate: (range: TimeRange) => void;
   readonly onMoveEntry: (entry: CalendarEntry, start: number, end: number) => void;
+  /** The event being created, drawn as a placeholder the quick-create card points at. */
+  readonly pending: (TimeRange & { readonly title: string }) | null;
+  readonly newEventColor: string;
 }
 
 type Drag =
@@ -135,6 +138,8 @@ export function TimeGrid({
   onSelectDay,
   onCreate,
   onMoveEntry,
+  pending,
+  newEventColor,
 }: TimeGridProps) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const suppressClick = useRef(false);
@@ -280,13 +285,32 @@ export function TimeGrid({
   const nowMinute = minutesIntoDay(now, timeZone);
   const todayIndex = days.indexOf(today);
 
-  const createPreview = (() => {
-    if (drag?.kind !== "create" || !drag.moved) return null;
-    const startKey = drag.originDay * MINUTES_PER_DAY + drag.originMinute;
-    const endKey = drag.day * MINUTES_PER_DAY + drag.minute;
-    const [from, to] = startKey <= endKey ? [startKey, endKey] : [endKey, startKey];
-    return { from, to: Math.max(to, from + SNAP) };
+  // Minutes from the first day's midnight, while dragging out a new event or once it is pending.
+  const ghost = (() => {
+    if (drag?.kind === "create") {
+      if (!drag.moved) return null;
+      const startKey = drag.originDay * MINUTES_PER_DAY + drag.originMinute;
+      const endKey = drag.day * MINUTES_PER_DAY + drag.minute;
+      const [from, to] = startKey <= endKey ? [startKey, endKey] : [endKey, startKey];
+      return { from, to: Math.max(to, from + SNAP), title: "" };
+    }
+    if (pending === null || pending.allDay) return null;
+    const day = days.indexOf(epochToCivilDate(pending.start, timeZone));
+    if (day < 0) return null;
+    const from = day * MINUTES_PER_DAY + minutesIntoDay(pending.start, timeZone);
+    const length = Math.round((pending.end - pending.start) / 60_000);
+    return { from, to: from + Math.max(length, SNAP), title: pending.title };
   })();
+  const ghostTime =
+    ghost === null
+      ? ""
+      : shortTimeRange(
+          epochAt(Math.floor(ghost.from / MINUTES_PER_DAY), ghost.from % MINUTES_PER_DAY),
+          epochAt(Math.floor(ghost.to / MINUTES_PER_DAY), ghost.to % MINUTES_PER_DAY),
+          timeZone,
+          hour12,
+        );
+  const ghostTitle = ghost?.title.trim() || "(No title)";
 
   const clickEntry = (entry: CalendarEntry, anchor: Element) => {
     if (suppressClick.current) {
@@ -369,6 +393,7 @@ export function TimeGrid({
                   const { entry } = segment;
                   const minutes = segment.endMinute - segment.startMinute;
                   const compact = minutes < 45;
+                  const title = eventTitle(entry);
                   const dragging =
                     drag !== null &&
                     drag.kind !== "create" &&
@@ -379,30 +404,36 @@ export function TimeGrid({
                       key={entry.key}
                       entry={entry}
                       onClick={(event) => clickEntry(entry, event.currentTarget)}
-                      aria-label={`${eventTitle(entry)}, ${formatTime(entry.start, timeZone, hour12)}`}
+                      aria-label={`${title}, ${shortTime(entry.start, timeZone, hour12)}`}
                       className={cn(
                         "absolute flex-col px-1.5 py-0.5 leading-tight",
-                        compact && "flex-row items-center gap-1 py-0",
+                        compact && "items-center py-0",
                         entry.editable && "cursor-grab",
                         dragging && "z-20 cursor-grabbing shadow-lg",
-                        selectedKey === entry.key && "z-10 ring-2 ring-ring",
+                        selectedKey === entry.key && "z-10 shadow-lg",
                       )}
                       style={{
                         top: `${(segment.startMinute / MINUTES_PER_DAY) * 100}%`,
                         height: `max(${(Math.max(minutes, 15) / MINUTES_PER_DAY) * 100}%, 1.125rem)`,
-                        left: `calc(${segment.left * 100}% + 1px)`,
-                        width: `calc(${segment.width * 100}% - 3px)`,
+                        left: `calc(${segment.left * 100}%)`,
+                        width: `calc(${segment.width * 100}% - 4px)`,
                       }}
                     >
-                      <span className="truncate font-semibold">{eventTitle(entry)}</span>
-                      <span className={cn("truncate text-muted-foreground", compact && "shrink-0")}>
-                        {formatTime(entry.start, timeZone, hour12)}
-                        {compact ? "" : ` – ${formatTime(entry.end, timeZone, hour12)}`}
-                      </span>
-                      {compact || entry.event.location === undefined ? null : (
-                        <span className="truncate text-muted-foreground">
-                          {entry.event.location}
+                      {compact ? (
+                        <span className="w-full truncate">
+                          <span className="font-medium">{title}</span>,{" "}
+                          {shortTime(entry.start, timeZone, hour12)}
                         </span>
+                      ) : (
+                        <>
+                          <span className="line-clamp-2 wrap-anywhere font-medium">{title}</span>
+                          <span className="truncate">
+                            {shortTimeRange(entry.start, entry.end, timeZone, hour12)}
+                          </span>
+                          {entry.event.location === undefined ? null : (
+                            <span className="truncate">{entry.event.location}</span>
+                          )}
+                        </>
                       )}
                       {entry.editable && !compact ? (
                         <span
@@ -413,17 +444,31 @@ export function TimeGrid({
                     </EventChip>
                   );
                 })}
-                {createPreview !== null &&
-                index >= Math.floor(createPreview.from / MINUTES_PER_DAY) &&
-                index <= Math.floor((createPreview.to - 1) / MINUTES_PER_DAY) ? (
+                {ghost !== null &&
+                index >= Math.floor(ghost.from / MINUTES_PER_DAY) &&
+                index <= Math.floor((ghost.to - 1) / MINUTES_PER_DAY) ? (
                   <div
-                    className="pointer-events-none absolute inset-x-0.5 z-20 rounded-md border border-primary bg-primary/15 px-1.5 py-0.5 font-medium text-primary text-xs"
+                    data-pending-event={
+                      index === Math.floor(ghost.from / MINUTES_PER_DAY) ? "" : undefined
+                    }
+                    className="pointer-events-none absolute start-0 end-1 z-20 flex flex-col overflow-hidden rounded-md px-1.5 py-0.5 text-xs leading-tight shadow-lg"
                     style={{
-                      top: `${(Math.max(createPreview.from - index * MINUTES_PER_DAY, 0) / MINUTES_PER_DAY) * 100}%`,
-                      bottom: `${(1 - Math.min(createPreview.to - index * MINUTES_PER_DAY, MINUTES_PER_DAY) / MINUTES_PER_DAY) * 100}%`,
+                      top: `${(Math.max(ghost.from - index * MINUTES_PER_DAY, 0) / MINUTES_PER_DAY) * 100}%`,
+                      bottom: `${(1 - Math.min(ghost.to - index * MINUTES_PER_DAY, MINUTES_PER_DAY) / MINUTES_PER_DAY) * 100}%`,
+                      backgroundColor: newEventColor,
+                      color: textOn(newEventColor),
                     }}
                   >
-                    New event
+                    {ghost.to - ghost.from < 45 ? (
+                      <span className="truncate">
+                        <span className="font-medium">{ghostTitle}</span>, {ghostTime}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="truncate font-medium">{ghostTitle}</span>
+                        <span className="truncate">{ghostTime}</span>
+                      </>
+                    )}
                   </div>
                 ) : null}
                 {index === todayIndex ? (

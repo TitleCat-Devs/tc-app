@@ -6,9 +6,10 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isEditableFocused } from "~/lib/editableFocus";
+import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { Kbd } from "~/components/ui/kbd";
@@ -26,16 +27,11 @@ import { type ChangeChoice, ChangeDialog, type ChangePrompt } from "./ChangeDial
 import { type EditorSession, EventEditor } from "./EventEditor";
 import { EventDetails } from "./EventDetails";
 import { MonthView } from "./MonthView";
+import { QuickCreate } from "./QuickCreate";
 import { type TimeRange, TimeGrid } from "./TimeGrid";
-import {
-  type ChangeScope,
-  loadSeries,
-  removeEvent,
-  respondToEvent,
-  saveDraft,
-} from "./calendarActions";
-import { type GoogleEvent, type ResponseStatus, type SendUpdates, getEvent } from "./calendarApi";
-import { type CalendarEntry, hasOtherGuests } from "./calendarEvents";
+import { addMeetNow, loadSeries, removeEvent, respondToEvent, saveDraft } from "./calendarActions";
+import { type GoogleEvent, type ResponseStatus, getEvent } from "./calendarApi";
+import { type CalendarEntry, conferenceLink, hasOtherGuests } from "./calendarEvents";
 import { useCalendarRoute, useNow } from "./calendarRoute";
 import { calendarStore as store, showError, useCalendarSnapshot } from "./calendarStore";
 import {
@@ -53,7 +49,7 @@ import {
   visibleRange,
   zonedTimeToEpoch,
 } from "./calendarTime";
-import { type EventDraft, draftFromEvent, newDraft } from "./eventForm";
+import { type EventDraft, draftEnd, draftFromEvent, draftStart, newDraft } from "./eventForm";
 import { prepPrompt } from "./eventText";
 import { describeRule } from "./recurrence";
 import { errorMessage } from "../errorMessage";
@@ -100,6 +96,12 @@ function movedDraft(
   };
 }
 
+const quickRange = (draft: EventDraft): TimeRange => ({
+  start: draftStart(draft),
+  end: draftEnd(draft),
+  allDay: draft.allDay,
+});
+
 interface EditorState {
   readonly session: EditorSession;
   readonly entry?: CalendarEntry;
@@ -127,6 +129,8 @@ export function CalendarPage() {
     readonly anchor: Element;
   } | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [quick, setQuick] = useState<EventDraft | null>(null);
+  const lastPointer = useRef({ x: 0, y: 0 });
   const [prompt, setPrompt] = useState<ChangePrompt | null>(null);
   const [responding, setResponding] = useState(false);
 
@@ -178,21 +182,26 @@ export function CalendarPage() {
       });
     });
 
-  const openCreate = (time: TimeRange) => {
-    const calendarId = store.defaultCalendarId();
+  const openNewEditor = (initial: EventDraft) => {
     setSelected(null);
+    setQuick(null);
     setEditor({
       series: null,
       session: {
         id: nextEditorSession(),
-        title: "New event",
-        initial: newDraft({ calendarId, timeZone, ...time }),
+        initial,
         original: null,
         loading: false,
         canChangeCalendar: true,
-        defaultReminders: calendarsById.get(calendarId)?.defaultReminders ?? [],
+        defaultReminders: calendarsById.get(initial.calendarId)?.defaultReminders ?? [],
+        meetLink: null,
       },
     });
+  };
+
+  const openCreate = (time: TimeRange) => {
+    setSelected(null);
+    setQuick(newDraft({ calendarId: store.defaultCalendarId(), timeZone, ...time }));
   };
 
   const createAtNextSlot = () => {
@@ -201,7 +210,10 @@ export function CalendarPage() {
       nextSlot >= timeMin && nextSlot < timeMax
         ? nextSlot
         : zonedTimeToEpoch(anchor, 9 * 60, timeZone);
-    openCreate({ start, end: start + settings.defaultEventLength * 60_000, allDay: false });
+    const end = start + settings.defaultEventLength * 60_000;
+    openNewEditor(
+      newDraft({ calendarId: store.defaultCalendarId(), timeZone, start, end, allDay: false }),
+    );
   };
 
   const openEdit = (entry: CalendarEntry) => {
@@ -209,12 +221,13 @@ export function CalendarPage() {
     const fallbackZone = calendarsById.get(entry.calendarId)?.timeZone ?? timeZone;
     const session = (draft: EventDraft, loading: boolean): EditorSession => ({
       id: nextEditorSession(),
-      title: "Edit event",
       initial: draft,
       original: draft,
       loading,
       canChangeCalendar: !recurring,
       defaultReminders: calendarsById.get(entry.calendarId)?.defaultReminders ?? [],
+      meetLink: conferenceLink(entry.event),
+      ...(recurring ? {} : { addMeet: () => addMeetNow(store, entry) }),
     });
     setSelected(null);
     setEditor({
@@ -249,29 +262,52 @@ export function CalendarPage() {
       });
   };
 
-  const saveEditor = async (draft: EventDraft, sendUpdates: SendUpdates) => {
-    if (editor === null) return;
-    const { entry, series: seriesEvent, session } = editor;
-    let scope: ChangeScope = "this";
-    if (entry !== undefined && seriesEvent !== null) {
-      const choice = await ask({
-        title: "Edit recurring event",
-        scopes: ["this", "following", "all"],
-        askNotify: false,
+  /** Saves a new or edited event, first asking which occurrences and whether to email guests. */
+  const save = async (
+    draft: EventDraft,
+    original: EventDraft | null,
+    editing?: Omit<EditorState, "session">,
+  ) => {
+    const recurring = editing?.entry !== undefined && editing.series !== null;
+    const guests = [...draft.attendees, ...(original?.attendees ?? [])].some(
+      (attendee) => attendee.email.toLowerCase() !== selfEmail?.toLowerCase(),
+    );
+    let choice: ChangeChoice = { scope: "this", sendUpdates: "none" };
+    if (recurring || guests) {
+      const answer = await ask({
+        title: recurring
+          ? "Edit recurring event"
+          : original === null
+            ? "Send invitations?"
+            : "Save changes?",
+        scopes: recurring ? ["this", "following", "all"] : [],
+        askNotify: guests,
         confirmLabel: "Save",
       });
-      if (choice === null) return;
-      scope = choice.scope;
+      if (answer === null) return false;
+      choice = answer;
     }
-    setEditor(null);
     void saveDraft(store, {
-      ...(entry === undefined ? {} : { entry }),
-      series: seriesEvent,
-      original: session.original,
+      ...(editing?.entry === undefined ? {} : { entry: editing.entry }),
+      series: editing?.series ?? null,
+      original,
       next: draft,
-      scope,
-      sendUpdates,
+      scope: choice.scope,
+      sendUpdates: guests ? choice.sendUpdates : "none",
     });
+    return true;
+  };
+
+  const saveEditor = async (draft: EventDraft, original: EventDraft | null) => {
+    if (editor === null) return;
+    if (await save(draft, original, editor)) setEditor(null);
+  };
+
+  const saveQuick = async () => {
+    if (quick === null) return;
+    const draft = quick;
+    setQuick(null);
+    if (!(await save(draft, null))) setQuick(draft);
   };
 
   const moveEntry = async (entry: CalendarEntry, start: number, end: number) => {
@@ -365,6 +401,7 @@ export function CalendarPage() {
     if (
       isEditableFocused(event.target) ||
       editor !== null ||
+      quick !== null ||
       prompt !== null ||
       load.status !== "ready"
     )
@@ -425,6 +462,8 @@ export function CalendarPage() {
     return () => cancelAnimationFrame(frame);
   }, [route.event, eventsLoaded]);
 
+  const newEventColor =
+    calendarsById.get(quick?.calendarId ?? store.defaultCalendarId())?.backgroundColor ?? "#1a73e8";
   const body = (() => {
     if (load.status === "signed-out") {
       return (
@@ -492,6 +531,8 @@ export function CalendarPage() {
             defaultEventLength={settings.defaultEventLength}
             onCreate={openCreate}
             onMoveEntry={(entry, start, end) => void moveEntry(entry, start, end)}
+            pending={quick === null ? null : { ...quickRange(quick), title: quick.summary }}
+            newEventColor={newEventColor}
           />
         );
       case "month":
@@ -517,6 +558,17 @@ export function CalendarPage() {
   })();
 
   const ready = load.status === "ready";
+  // The quick-create card points at the placeholder in the grid, or where the click landed.
+  const quickAnchor = () =>
+    document.querySelector("[data-pending-event]") ?? {
+      getBoundingClientRect: () =>
+        DOMRect.fromRect({
+          x: lastPointer.current.x,
+          y: lastPointer.current.y,
+          width: 0,
+          height: 0,
+        }),
+    };
   const emptyHint =
     ready &&
     eventsLoaded &&
@@ -528,7 +580,23 @@ export function CalendarPage() {
 
   return (
     <PantherPage title="Calendar">
-      <div className="relative flex min-h-0 flex-1">
+      {editor !== null ? (
+        <EventEditor
+          key={editor.session.id}
+          session={editor.session}
+          calendars={calendars}
+          displayTimeZone={timeZone}
+          onCancel={() => setEditor(null)}
+          onSave={(draft, original) => void saveEditor(draft, original)}
+        />
+      ) : null}
+      {/* Kept mounted under the editor so the grid returns where it was. */}
+      <div
+        className={cn("relative flex min-h-0 flex-1", editor !== null && "hidden")}
+        onPointerDownCapture={(event) => {
+          lastPointer.current = { x: event.clientX, y: event.clientY };
+        }}
+      >
         <div className="flex min-w-0 flex-1 flex-col">
           {ready ? (
             <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
@@ -648,8 +716,8 @@ export function CalendarPage() {
             anchor={selected.anchor}
             side="right"
             align="start"
-            width="lg"
             padding="none"
+            className="w-[28rem]"
           >
             <EventDetails
               entry={selectedEntry}
@@ -668,16 +736,35 @@ export function CalendarPage() {
         ) : null}
       </Popover>
 
-      {editor !== null ? (
-        <EventEditor
-          key={editor.session.id}
-          session={editor.session}
-          calendars={calendars}
-          selfEmail={selfEmail}
-          onCancel={() => setEditor(null)}
-          onSave={(draft, sendUpdates) => void saveEditor(draft, sendUpdates)}
-        />
-      ) : null}
+      <Popover
+        open={quick !== null}
+        onOpenChange={(open) => {
+          if (!open) setQuick(null);
+        }}
+        modal={false}
+      >
+        {quick !== null ? (
+          <PopoverPopup
+            anchor={quickAnchor}
+            side="left"
+            align="start"
+            sideOffset={12}
+            padding="none"
+            className="w-[28rem]"
+          >
+            <QuickCreate
+              draft={quick}
+              calendars={calendars}
+              displayTimeZone={timeZone}
+              hour12={settings.hour12}
+              onChange={setQuick}
+              onSave={() => void saveQuick()}
+              onMoreOptions={() => openNewEditor(quick)}
+              onClose={() => setQuick(null)}
+            />
+          </PopoverPopup>
+        ) : null}
+      </Popover>
       {prompt !== null ? <ChangeDialog prompt={prompt} /> : null}
     </PantherPage>
   );

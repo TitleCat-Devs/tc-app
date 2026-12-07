@@ -18,6 +18,7 @@ import {
 import { type CalendarEntry, compareEntries, entryKey, normalizeEvent } from "./calendarEvents";
 import { browserTimeZone } from "./calendarTime";
 import { errorMessage } from "../errorMessage";
+import { cacheReady, readCache, writeCache } from "../persistedCache";
 
 const POLL_INTERVAL_MS = 120_000;
 
@@ -38,6 +39,17 @@ interface CalendarSnapshot {
   /** The range whose events have arrived, as `timeMin:timeMax`. */
   readonly loadedRange: string | null;
 }
+
+/** The last loaded range, kept across restarts so the page opens on it while it refreshes. */
+interface CachedCalendar {
+  readonly settings: CalendarSnapshot["settings"];
+  readonly calendars: readonly CalendarListEntry[];
+  readonly colors: CalendarColors | null;
+  readonly loadedRange: string | null;
+  readonly events: ReadonlyArray<readonly [string, readonly GoogleEvent[]]>;
+}
+
+const CACHE_KEY = "calendar";
 
 const DEFAULT_SETTINGS = {
   timeZone: browserTimeZone(),
@@ -80,9 +92,40 @@ export class CalendarStore {
   private lastSyncedAt = 0;
   private loadedRange: string | null = null;
   private createHandler: (() => void) | null = null;
+  /** Showing cached data from before a restart; `start` still has to reload everything. */
+  private restored = false;
 
   constructor() {
     this.snapshot = this.buildSnapshot();
+    void cacheReady.then(() => this.restore());
+  }
+
+  private restore() {
+    const cached = readCache<CachedCalendar>(CACHE_KEY);
+    if (cached === undefined || this.load.status !== "loading") return;
+    this.settings = cached.settings;
+    this.calendars = [...cached.calendars];
+    this.colors = cached.colors;
+    this.base = new Map(
+      cached.events.map(([calendarId, events]) => [
+        calendarId,
+        new Map(events.map((event) => [event.id, event])),
+      ]),
+    );
+    this.loadedRange = cached.loadedRange;
+    this.restored = true;
+    this.load = { status: "ready" };
+    this.emit();
+  }
+
+  private persist() {
+    writeCache(CACHE_KEY, {
+      settings: this.settings,
+      calendars: this.calendars,
+      colors: this.colors,
+      loadedRange: this.loadedRange,
+      events: [...this.base].map(([calendarId, events]) => [calendarId, [...events.values()]]),
+    } satisfies CachedCalendar);
   }
 
   subscribe = (listener: () => void) => {
@@ -150,8 +193,10 @@ export class CalendarStore {
   }
 
   async start() {
-    this.load = { status: "loading" };
-    this.emit();
+    if (!this.restored) {
+      this.load = { status: "loading" };
+      this.emit();
+    }
     try {
       const connections = await fetchConnections();
       if (!connections.google.connected) {
@@ -174,13 +219,19 @@ export class CalendarStore {
       };
       this.colors = colors;
       this.normalized = new WeakMap();
-      this.base = new Map();
-      this.loadedRange = null;
+      if (!this.restored) {
+        this.base = new Map();
+        this.loadedRange = null;
+      }
+      this.restored = false;
       this.load = { status: "ready" };
       this.emit();
       await this.fetchEvents();
     } catch (error) {
-      this.load = authFailure(error) ?? { status: "error", message: errorMessage(error) };
+      // Offline after a restart, the cached calendar stays up until a later refresh gets through.
+      this.load =
+        authFailure(error) ??
+        (this.restored ? this.load : { status: "error", message: errorMessage(error) });
       this.emit();
     }
   }
@@ -188,12 +239,13 @@ export class CalendarStore {
   setRange(timeMin: number, timeMax: number) {
     if (this.range?.timeMin === timeMin && this.range.timeMax === timeMax) return;
     this.range = { timeMin, timeMax };
-    if (this.load.status === "ready") void this.fetchEvents();
+    // Restored data waits for `start`, which fetches the range itself.
+    if (this.load.status === "ready" && !this.restored) void this.fetchEvents();
   }
 
   /** Reloads the visible range; `withCalendars` also reloads the calendar list. */
   async refresh(withCalendars = false) {
-    if (this.load.status !== "ready") {
+    if (this.load.status !== "ready" || this.restored) {
       await this.start();
       return;
     }
@@ -255,6 +307,7 @@ export class CalendarStore {
         : `Couldn't load ${failures.join(", ")}: ${errorMessage(firstError)}`;
     this.lastSyncedAt = Date.now();
     this.loadedRange = `${range.timeMin}:${range.timeMax}`;
+    this.persist();
     this.emit();
   }
 

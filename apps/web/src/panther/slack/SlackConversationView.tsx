@@ -14,22 +14,11 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
-import type { BriefItem } from "../ai/briefStore";
-import { ItemAsk } from "../ai/ItemAsk";
-import { ItemBrief } from "../ai/ItemBrief";
-import { catchUpBriefItem, promptConversationLabel } from "./agentPrompt";
 import { getReadMark, markKey } from "./readState";
 import { fetchPermalink, type SlackConversation } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { SlackMeetButton } from "./SlackMeetButton";
-import {
-  buildStreamRows,
-  compareTs,
-  conversationName,
-  conversationTitle,
-  messageAuthor,
-  userDisplayName,
-} from "./slackLogic";
+import { buildStreamRows, conversationName, conversationTitle } from "./slackLogic";
 import {
   EMPTY_LIST,
   dismissMissingFocus,
@@ -44,13 +33,11 @@ import { ConversationIcon } from "./SlackAvatar";
 import { AboutTab, FilesTab, hasAboutTab } from "./SlackConversationTabs";
 import type { ConversationTab } from "./slackRoute";
 import { SlackTabs } from "./SlackTabs";
-import { SlackComposer, seedComposerDraft } from "./SlackComposer";
+import { SlackComposer } from "./SlackComposer";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
 
 const CONVERSATION_POLL_MS = 10_000;
-// One unread message is already its own digest.
-const MIN_UNREAD_FOR_CATCH_UP = 2;
 
 async function openPermalink(channel: string, ts: string) {
   try {
@@ -86,53 +73,10 @@ export function SlackConversationView({
   const name = conversationName(conversation, directory.users, directory.identity.user_id);
   const title = conversationTitle(conversation, directory.users, directory.identity.user_id);
   const newestTs = list.messages.at(-1)?.ts;
-  const [freshOnOpen, setFreshOnOpen] = useState(false);
-  // Fixed on the first fresh load, so messages arriving while open don't start another digest.
-  const [catchUp, setCatchUp] = useState<BriefItem | null | undefined>(undefined);
-  const [composerSeed, setComposerSeed] = useState(0);
-
-  if (catchUp === undefined && freshOnOpen) {
-    const myUserId = directory.identity.user_id;
-    const firstUnread =
-      lastReadOnOpen === null
-        ? -1
-        : list.messages.findIndex(
-            (message) => compareTs(message.ts, lastReadOnOpen) > 0 && message.user !== myUserId,
-          );
-    const unread = firstUnread < 0 ? [] : list.messages.slice(firstUnread);
-    const unreadFromOthers = unread.filter((message) => message.user !== myUserId);
-    setCatchUp(
-      unreadFromOthers.length < MIN_UNREAD_FOR_CATCH_UP
-        ? null
-        : catchUpBriefItem({
-            conversationId: conversation.id,
-            conversation: promptConversationLabel(conversation, directory.users, myUserId),
-            me: userDisplayName(directory.users.get(myUserId)) ?? directory.identity.user,
-            earlier: list.messages.slice(0, firstUnread),
-            unread,
-            author: (message) => messageAuthor(message, directory.users, directory.bots),
-            names: {
-              user: (id) => userDisplayName(directory.users.get(id)),
-              channel: (id) => directory.conversationsById.get(id)?.name,
-            },
-          }),
-    );
-  }
-
-  const fillReply = (text: string) => {
-    seedComposerDraft(target, text);
-    setComposerSeed((current) => current + 1);
-  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads this conversation's history from Slack when it opens
   useEffect(() => {
-    let live = true;
-    void loadList({ channel: conversation.id, threadTs: null }, focusTs).then(() => {
-      if (live) setFreshOnOpen(true);
-    });
-    return () => {
-      live = false;
-    };
+    void loadList({ channel: conversation.id, threadTs: null }, focusTs);
   }, [conversation.id, focusTs]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the local read mark (localStorage) as new messages arrive while the conversation is open
@@ -259,13 +203,6 @@ export function SlackConversationView({
             </div>
           ) : null}
 
-          {catchUp ? (
-            <div className="flex shrink-0 flex-col gap-2 border-b px-5 py-3">
-              <ItemBrief item={catchUp} label="Catch me up" collapsible onUseReply={fillReply} />
-              <ItemAsk item={catchUp} />
-            </div>
-          ) : null}
-
           {list.status === "error" ? (
             <Empty className="flex-1">
               <EmptyHeader className="max-w-md">
@@ -308,12 +245,7 @@ export function SlackConversationView({
           )}
 
           <div className="shrink-0 px-5 pb-4">
-            <SlackComposer
-              key={`${conversation.id}:${composerSeed}`}
-              target={target}
-              placeholder={`Message ${title}`}
-              autoFocus={composerSeed > 0}
-            />
+            <SlackComposer key={conversation.id} target={target} placeholder={`Message ${title}`} />
           </div>
         </>
       )}

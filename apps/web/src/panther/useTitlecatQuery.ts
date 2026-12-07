@@ -6,6 +6,7 @@ import {
   subscribeTitlecatAuth,
 } from "./titlecat/titlecatAdmin";
 import { errorMessage } from "./errorMessage";
+import { cacheKeys, cacheReady, readCache, writeCache } from "./persistedCache";
 
 /** The one TitleCat session shared by the sidebar account menu and every Panther page. */
 export function useTitlecatSignedIn() {
@@ -71,6 +72,7 @@ interface SharedEntry {
 /** Older results are refetched when a view mounts; they stay on screen until the new ones land. */
 const SHARED_STALE_MS = 60_000;
 const LOADING: TitlecatQueryState<never> = { status: "loading" };
+const PERSISTED_PREFIX = "query:";
 // Entries are replaced, never mutated, so each one is a stable useSyncExternalStore snapshot.
 const sharedEntries = new Map<string, SharedEntry>();
 const sharedGenerations = new Map<string, number>();
@@ -106,6 +108,7 @@ function startShared(
   const settle = (state: TitlecatQueryState<unknown>) => {
     if (sharedEntries.get(key)?.requestKey !== requestKey) return;
     sharedEntries.set(key, { ...entry, state, loadedAt: Date.now(), inFlight: false });
+    if (state.status === "ready") writeCache(`${PERSISTED_PREFIX}${key}`, state.data);
     notifyShared();
   };
   load(entry.controller.signal).then(
@@ -117,6 +120,29 @@ function startShared(
   notifyShared();
 }
 
+// Results from before a restart show until their first refetch lands; loadedAt 0 makes them stale.
+void cacheReady.then(() => {
+  for (const cacheKey of cacheKeys(PERSISTED_PREFIX)) {
+    const key = cacheKey.slice(PERSISTED_PREFIX.length);
+    const current = sharedEntries.get(key);
+    if (current !== undefined && current.state.status !== "loading") continue;
+    const state = { status: "ready", data: readCache(cacheKey) } as const;
+    sharedEntries.set(
+      key,
+      current === undefined
+        ? {
+            requestKey: `${sharedGenerations.get(key) ?? 0}#true`,
+            controller: new AbortController(),
+            state,
+            loadedAt: 0,
+            inFlight: false,
+          }
+        : { ...current, state },
+    );
+  }
+  notifyShared();
+});
+
 /** Refetches shared queries; every view reading them updates together. */
 export function reloadSharedTitlecatQueries(...keys: ReadonlyArray<string>) {
   for (const key of keys) sharedGenerations.set(key, (sharedGenerations.get(key) ?? 0) + 1);
@@ -125,7 +151,7 @@ export function reloadSharedTitlecatQueries(...keys: ReadonlyArray<string>) {
 
 /**
  * Like `useTitlecatQuery`, but every view using the same `key` shares one request and result,
- * so a page and its sidebar nav never fetch the same data twice.
+ * so a page and its sidebar nav never fetch the same data twice. Results persist across restarts.
  */
 export function useSharedTitlecatQuery<A>(
   key: string,

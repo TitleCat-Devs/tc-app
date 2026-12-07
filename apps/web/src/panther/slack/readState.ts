@@ -3,8 +3,8 @@ import { useSyncExternalStore } from "react";
 import { compareTs, seedReadMarks, tsBefore } from "./slackLogic";
 
 // Read state lives in this browser: one last-read timestamp per conversation, keyed by workspace.
-// Marks follow Slack's own read point (slackStore's followSlackReads), but reading here only
-// reaches Slack through "Mark as read" and "Mark unread from here".
+// It stays in step with Slack's own read point both ways: marks follow Slack's (followSlackReads),
+// and reading or marking unread here moves Slack's (conversations.mark). Thread replies stay local.
 const STORAGE_KEY = "panther:slack:read-marks";
 
 type Marks = Readonly<Record<string, string>>;

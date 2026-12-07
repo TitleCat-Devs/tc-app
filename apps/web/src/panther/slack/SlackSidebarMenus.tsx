@@ -3,6 +3,7 @@ import {
   BellIcon,
   BellOffIcon,
   BellRingIcon,
+  CheckIcon,
   HashIcon,
   LayoutGridIcon,
   LogOutIcon,
@@ -42,8 +43,9 @@ import {
 } from "./slackApi";
 import { userLabel } from "./slackLogic";
 import {
-  canFile,
+  homeSection,
   notifyLevel,
+  sectionLabel,
   sectionOf,
   type NotifyLevel,
   type SectionFilter,
@@ -237,10 +239,12 @@ export function ConversationMenu({
   const level = notifyLevel(prefs, id);
   const current = sectionOf(prefs, conversation, apps);
   const canWrite = !actions.missingScopes.has(writeScope(conversation));
-  const destinations = actions.sections.filter(
-    (section) =>
-      section.id !== current && section.id !== "starred" && canFile(conversation, section.id, apps),
-  );
+  const home = homeSection(conversation, apps);
+  // Like Slack, the list offers Starred and your own sections; "Remove from" files it back home.
+  const destinations = [
+    { id: "starred", label: sectionLabel(prefs, "starred") },
+    ...actions.sections.filter((section) => section.custom),
+  ];
   const link = `${directory.identity.url.replace(/\/?$/, "/")}archives/${id}`;
   const searchQuery =
     kind === "channel"
@@ -344,16 +348,16 @@ export function ConversationMenu({
           <MenuSubPopup>
             <MenuGroup>
               <MenuGroupLabel>Move to…</MenuGroupLabel>
-              {current !== "starred" ? (
-                <MenuItem onClick={() => move("starred")}>
-                  {sectionIcon("starred")}
-                  Starred
-                </MenuItem>
-              ) : null}
               {destinations.map((section) => (
-                <MenuItem key={section.id} onClick={() => move(section.id)}>
+                <MenuItem
+                  key={section.id}
+                  onClick={() => {
+                    if (section.id !== current) move(section.id);
+                  }}
+                >
                   {sectionIcon(section.id)}
-                  {section.label}
+                  <span className="min-w-0 flex-1 truncate">{section.label}</span>
+                  {section.id === current ? <CheckIcon aria-label="Current section" /> : null}
                 </MenuItem>
               ))}
             </MenuGroup>
@@ -364,6 +368,11 @@ export function ConversationMenu({
               <PlusIcon />
               Create new section
             </MenuItem>
+            {current === home ? null : (
+              <MenuItem onClick={() => move(home)}>
+                Remove from {sectionLabel(prefs, current)}
+              </MenuItem>
+            )}
             <MenuSeparator />
             <MenuItem onClick={() => actions.openDialog({ kind: "editSections" })}>
               Edit all sections

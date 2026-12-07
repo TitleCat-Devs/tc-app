@@ -649,12 +649,34 @@ const newestTs = (directory: SlackDirectory, channel: string) => {
   return compareTs(loaded, latest) >= 0 ? loaded : latest;
 };
 
-/** Marks a conversation read up to its newest loaded message. */
+// The newest point sent to Slack per conversation, so re-renders don't repeat conversations.mark.
+const sentReads = new Map<string, string>();
+
+/** Marks a conversation read up to its newest loaded message, here and in Slack's own apps. */
 export function markConversationRead(channel: string) {
   const directory = readyDirectory();
   if (directory === null) return;
   const newest = newestTs(directory, channel);
-  if (newest !== undefined) markRead(markKey(directory.identity.team_id, channel), newest);
+  if (newest === undefined) return;
+  markRead(markKey(directory.identity.team_id, channel), newest);
+  const sent = sentReads.get(channel);
+  if (sent !== undefined && compareTs(sent, newest) >= 0) return;
+  if (state.refusedScopes.includes(writeScopeOf(channel))) return;
+  sentReads.set(channel, newest);
+  void moveSlackReadForward(channel, newest).catch(() => {
+    // Read here regardless; Slack catches up the next time this conversation is read.
+    if (sentReads.get(channel) === newest) sentReads.delete(channel);
+  });
+}
+
+/**
+ * Slack's read point can sit past the newest message shown here (a thread reply, a deleted
+ * message), and conversations.mark moves it either way, so only ever move it forward.
+ */
+async function moveSlackReadForward(channel: string, ts: string) {
+  const lastRead = (await fetchConversation(channel)).last_read;
+  if (lastRead !== undefined && compareTs(lastRead, ts) >= 0) return;
+  await noteRefusedScope(markConversation(channel, ts), writeScopeOf(channel));
 }
 
 /** Records a scope Slack refuses for `request`, so the sidebar offers a reconnect instead. */
@@ -682,7 +704,7 @@ export async function markReadEverywhere(channel: string, inSlack: boolean) {
   const newest = newestTs(directory, channel);
   if (newest === undefined) return;
   markRead(markKey(directory.identity.team_id, channel), newest);
-  if (inSlack) await noteRefusedScope(markConversation(channel, newest), writeScopeOf(channel));
+  if (inSlack) await moveSlackReadForward(channel, newest);
 }
 
 /**

@@ -2,7 +2,6 @@ import type {
   BranchNamingOptions,
   ChatAttachment,
   ModelSelection,
-  PantherBrief,
   ProjectId,
   PullRequestReviewGuide,
   TextGenerationError,
@@ -119,14 +118,6 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
-export interface ItemBriefGenerationInput {
-  cwd: string;
-  prompt: string;
-  modelSelection: ModelSelection;
-}
-
-export type ItemBriefGenerationResult = PantherBrief;
-
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -151,8 +142,4 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
-
-  readonly generateItemBrief: (
-    input: ItemBriefGenerationInput,
-  ) => Effect.Effect<ItemBriefGenerationResult, TextGenerationError>;
 }

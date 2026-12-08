@@ -4,6 +4,7 @@ import {
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 
+import { isBriefThread } from "../ai/briefPrompt";
 import type { UnreadCount } from "../mail/mailModel";
 import type { AttentionItem } from "../titlecat/workspaceApi";
 
@@ -218,14 +219,19 @@ const SESSION_LABELS: Partial<Record<ThreadListStatus, { state: SessionState; la
   working: { state: "working", label: "Working" },
 };
 
-/** Threads that are running or waiting on the user, the ones asking for the user first. */
+/**
+ * Threads that are running or waiting on the user, the ones asking for the user first. Threads
+ * writing briefs are Panther's own and stay out.
+ */
 export function activeSessions(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   limit = 6,
 ): ReadonlyArray<ActiveSession> {
   const sessions: Array<ActiveSession> = [];
   for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.deletedAt !== null) continue;
+    if (thread.archivedAt !== null || thread.deletedAt !== null || isBriefThread(thread.source)) {
+      continue;
+    }
     const status = SESSION_LABELS[resolveThreadListStatus(thread)];
     if (status !== undefined) sessions.push({ thread, ...status });
   }

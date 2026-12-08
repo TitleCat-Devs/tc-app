@@ -1,7 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
-import { ChevronDownIcon, NotebookTextIcon, RotateCwIcon } from "lucide-react";
-import { Atom } from "effect/reactivity";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  ChevronDownIcon,
+  MessageSquareTextIcon,
+  NotebookTextIcon,
+  RotateCwIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -11,16 +16,10 @@ import { Spinner } from "../../components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import {
-  type BriefItem,
-  briefKey,
-  holdBrief,
-  pantherBriefCommand,
-  regenerateBrief,
-  useBriefEntry,
-} from "./briefStore";
-
-const NO_PERMISSION = Atom.make(false);
+import { useEnvironmentScope } from "../../state/session";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { type BriefItem, briefKey, holdBrief, regenerateBrief, useBriefEntry } from "./briefStore";
+import { adoptBriefSession, type BriefSession } from "./briefThread";
 
 function BriefList({
   title,
@@ -72,23 +71,30 @@ export function ItemBrief({
   readonly className?: string;
 }) {
   const environmentId = usePrimaryEnvironmentId();
-  const canBrief = useAtomValue(
-    environmentId === null ? NO_PERMISSION : pantherBriefCommand.permissionAtom(environmentId),
-  );
+  // A brief starts a thread, so a session that may not run agents gets none.
+  const canBrief = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const key = item === null ? "" : briefKey(item);
   const entry = useBriefEntry(key);
   const [open, setOpen] = useState(true);
+  const navigate = useNavigate();
   const active = item !== null && environmentId !== null && canBrief;
 
   const hold = useEffectEvent(() =>
     item !== null && environmentId !== null ? holdBrief(item, environmentId) : undefined,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the open item's brief from the server and cancels it when the item closes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the open item's brief thread and stops it when the item closes
   useEffect(() => (active && key !== "" ? hold() : undefined), [active, key]);
 
   if (item === null || environmentId === null || !canBrief) return null;
 
   const regenerate = () => regenerateBrief(item, environmentId);
+  const openSession = async (session: BriefSession) => {
+    if (!(await adoptBriefSession(session))) return;
+    await navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(session.environmentId, session.threadId)),
+    });
+  };
   const replies = entry?.status === "ready" && onUseReply ? entry.brief.suggestedReplies : [];
 
   let body: ReactNode;
@@ -146,6 +152,7 @@ export function ItemBrief({
     );
   }
 
+  const session = entry?.status === "ready" ? entry.session : null;
   const header = (
     <div className="flex h-8 items-center gap-2 ps-4 pe-1.5">
       <NotebookTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -159,21 +166,40 @@ export function ItemBrief({
           <TooltipPopup>This changed since the brief was written; writing a new one</TooltipPopup>
         </Tooltip>
       ) : entry?.status === "ready" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label="Write again"
-                onClick={regenerate}
-              />
-            }
-          >
-            <RotateCwIcon />
-          </TooltipTrigger>
-          <TooltipPopup>Write again</TooltipPopup>
-        </Tooltip>
+        <>
+          {session ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label="Open the session that wrote this"
+                    onClick={() => void openSession(session)}
+                  />
+                }
+              >
+                <MessageSquareTextIcon />
+              </TooltipTrigger>
+              <TooltipPopup>Open the session that wrote this</TooltipPopup>
+            </Tooltip>
+          ) : null}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label="Write again"
+                  onClick={regenerate}
+                />
+              }
+            >
+              <RotateCwIcon />
+            </TooltipTrigger>
+            <TooltipPopup>Write again</TooltipPopup>
+          </Tooltip>
+        </>
       ) : null}
       {collapsible ? (
         <CollapsibleTrigger

@@ -121,6 +121,7 @@ describe("activeSessions", () => {
       hasPendingUserInput: false,
       pendingBackgroundTasks: [],
       runtime: null,
+      source: { tags: [] },
       ...overrides,
     }) as unknown as EnvironmentThreadShell;
 
@@ -133,6 +134,10 @@ describe("activeSessions", () => {
       }),
       thread("asking", { hasPendingUserInput: true }),
       thread("archived", { hasPendingUserInput: true, archivedAt: "2026-12-01T00:00:00.000Z" }),
+      thread("brief", {
+        runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+        source: { tags: ["panther-brief"] } as unknown as EnvironmentThreadShell["source"],
+      }),
     ]);
     expect(sessions.map((session) => [session.thread.id, session.label])).toEqual([
       ["asking", "Needs your answer"],

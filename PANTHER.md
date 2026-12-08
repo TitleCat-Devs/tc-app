@@ -9,9 +9,6 @@ TitleCat, Google Meet) on top of T3 Code and merges upstream every week
 - `apps/web/src/panther/`: the workspace UI, one folder per section. Its routes are the
   `apps/web/src/routes/_chat.{home,crm.*,mail,calendar,slack,titlecat}.tsx` files.
 - `apps/desktop/src/panther/`: Google Meet windows and the Granola companion bridge.
-- `apps/server/src/panther/` and `packages/contracts/src/pantherAssist.ts`: the `panther.brief` RPC,
-  which writes item briefs with the user's own provider. The TitleCat admin server keeps them per
-  employee and item version (`/api/briefs`), so a brief is written again only when its item changes.
 - `packages/shared/src/forkBrand.ts`: every name, ID, scheme and path that differs from T3 Code.
 
 ## Rules for changes
@@ -25,8 +22,11 @@ TitleCat, Google Meet) on top of T3 Code and merges upstream every week
   by `rebrandDisplayStrings`, so upstream's new "T3 Code" strings need no edit.
 - Panther's own views are English-only; `apps/web/src/panther/**` is outside the
   translation lint, so upstream's translation catalogs stay untouched.
-- Item briefs add a `generateItemBrief` text-generation operation. A provider that upstream adds
-  must implement it, or the merge fails to typecheck.
+- Build on T3's own threads instead of adding server RPCs. Item briefs
+  (`apps/web/src/panther/ai/briefThread.ts`) are ordinary threads in the No project that ask for
+  structured output (`outputSchema`), tagged `panther-brief`, snoozed while they run, archived once
+  read and deleted after a week. The TitleCat admin server keeps each brief per employee and item
+  version (`/api/briefs`), so a brief is written again only when its item changes.
 
 ## Merging upstream
 

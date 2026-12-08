@@ -2,7 +2,6 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH, type PantherBriefKind } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -18,6 +17,7 @@ import { readEnvironment, readEnvironmentProviders } from "../../state/environme
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH, type PantherBriefKind } from "./briefPrompt";
 import type { BriefItem } from "./briefStore";
 
 export const ITEM_NOUN: Record<PantherBriefKind, string> = {

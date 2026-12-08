@@ -2,7 +2,6 @@ import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   MUSE_DEFAULT_MODEL,
   type ModelSelection,
-  PantherBrief,
   type ServerProviderModel,
   TextGenerationError,
 } from "@t3tools/contracts";
@@ -393,16 +392,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
-  const generateItemBrief: ProviderTextGeneration["generateItemBrief"] = Effect.fn(
-    "MuseTextGeneration.generateItemBrief",
-  )(function* (input) {
-    return yield* runMuseJson({
-      operation: "generateItemBrief",
-      prompt: input.prompt,
-      outputSchema: PantherBrief,
-      modelSelection: input.modelSelection,
-    });
-  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -412,6 +401,5 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
-    generateItemBrief,
   } satisfies ProviderTextGeneration;
 });

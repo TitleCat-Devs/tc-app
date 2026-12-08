@@ -241,11 +241,6 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
-    generateItemBrief: (input) =>
-      byOpenCodeRuntime(resolve, {
-        v1: v1.generateItemBrief(input),
-        v2: v2.generateItemBrief(input),
-      }),
   };
 }
 

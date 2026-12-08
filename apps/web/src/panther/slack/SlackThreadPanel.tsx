@@ -10,14 +10,23 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { fetchPermalink } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { buildStreamRows, conversationTitle } from "./slackLogic";
-import { EMPTY_LIST, listKey, loadList, useSlackState, type ListTarget } from "./slackStore";
+import {
+  EMPTY_LIST,
+  listKey,
+  loadList,
+  useSlackState,
+  watchSlackList,
+  type ListTarget,
+} from "./slackStore";
 import { SlackComposer } from "./SlackComposer";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { reportFailure } from "./SlackSidebarMenus";
 import { markThreadRead } from "./slackThreads";
 import { useVisibleInterval } from "./useVisibleInterval";
+import { useLiveFeedConnected } from "../liveEvents";
 
 const THREAD_POLL_MS = 10_000;
+const LIVE_THREAD_POLL_MS = 120_000;
 
 export function SlackThreadPanel({
   channel,
@@ -39,12 +48,17 @@ export function SlackThreadPanel({
     ? conversationTitle(conversation, directory.users, directory.identity.user_id)
     : null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the thread's replies from Slack when the panel opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the thread's replies from Slack when the panel opens and has change notices reload them
   useEffect(() => {
     void loadList({ channel, threadTs });
+    return watchSlackList({ channel, threadTs });
   }, [channel, threadTs]);
 
-  useVisibleInterval(() => void loadList({ channel, threadTs }), THREAD_POLL_MS);
+  const live = useLiveFeedConnected();
+  useVisibleInterval(
+    () => void loadList({ channel, threadTs }),
+    live ? LIVE_THREAD_POLL_MS : THREAD_POLL_MS,
+  );
 
   const team = directory.identity.team_id;
   const newest = list.messages.at(-1)?.ts;

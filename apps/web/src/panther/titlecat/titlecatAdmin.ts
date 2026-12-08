@@ -405,6 +405,23 @@ async function titlecatResponse(
 }
 
 /**
+ * Opens a long-lived response such as an event stream. It skips the shared request budget, which
+ * an open stream would hold forever, and leaves every status but 401 to the caller.
+ */
+export async function openTitlecatStream(path: string, signal: AbortSignal): Promise<Response> {
+  const response = await fetch(`${ADMIN_BASE_URL}${path}`, {
+    headers: { Authorization: `Bearer ${await accessToken()}`, Accept: "text/event-stream" },
+    cache: "no-store",
+    signal,
+  });
+  if (response.status === 401) {
+    clearTokens();
+    throw signInRequired();
+  }
+  return response;
+}
+
+/**
  * Sends a file's bytes to a Panther endpoint, reporting upload progress (0–1). Uses XHR because
  * fetch can't report upload progress.
  */

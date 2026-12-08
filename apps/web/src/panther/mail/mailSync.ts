@@ -200,10 +200,16 @@ function sidebarViews(email: string): MailView[] {
 
 /**
  * Refreshes every Mail list (inbox and open view first), the folder counts and the inbox's newest
- * threads. Lists whose mailbox hasn't changed cost nothing beyond one profile call.
+ * threads. Lists whose mailbox hasn't changed cost nothing beyond one profile call, which a
+ * change notice's `historyId` saves.
  */
-export async function syncMailInBackground() {
-  const mailbox = await currentMailbox();
+export async function syncMailInBackground(historyId?: string) {
+  await cacheReady;
+  const known = readMailAccount();
+  const mailbox =
+    historyId !== undefined && known !== undefined
+      ? { email: known, historyId }
+      : await currentMailbox();
   const first = new Map([[JSON.stringify(INBOX), INBOX], ...watched]);
   await Promise.all([...first.values()].map((view) => syncView(mailbox, view, false)));
   await prefetchInbox(mailbox.email);

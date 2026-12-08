@@ -21,6 +21,7 @@ import {
   markConversationRead,
   useSlackState,
   useUnreadConversations,
+  watchSlackList,
 } from "./slackStore";
 import { ConversationIcon } from "./SlackAvatar";
 import { SlackMessageRow } from "./SlackMessageRow";
@@ -41,11 +42,17 @@ export function SlackUnreadsView() {
   const shown = conversations.slice(0, MAX_CONVERSATIONS);
   const shownKey = shown.map((conversation) => conversation.id).join(",");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches Slack history for the unread conversations on screen
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches Slack history for the unread conversations on screen and has change notices reload it
   useEffect(() => {
-    for (const channel of shownKey.split(",")) {
-      if (channel !== "") void loadList({ channel, threadTs: null });
-    }
+    const targets = shownKey
+      .split(",")
+      .filter((channel) => channel !== "")
+      .map((channel) => ({ channel, threadTs: null }));
+    for (const target of targets) void loadList(target);
+    const unwatch = targets.map(watchSlackList);
+    return () => {
+      for (const stop of unwatch) stop();
+    };
   }, [shownKey]);
 
   return (

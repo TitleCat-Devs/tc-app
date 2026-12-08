@@ -27,6 +27,7 @@ import {
   loadOlder,
   markConversationRead,
   useSlackState,
+  watchSlackList,
   type ListTarget,
 } from "./slackStore";
 import { ConversationIcon } from "./SlackAvatar";
@@ -43,8 +44,10 @@ import {
 } from "./SlackConversationHeader";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
+import { useLiveFeedConnected } from "../liveEvents";
 
 const CONVERSATION_POLL_MS = 10_000;
+const LIVE_CONVERSATION_POLL_MS = 120_000;
 
 async function openPermalink(channel: string, ts: string) {
   try {
@@ -81,9 +84,11 @@ export function SlackConversationView({
   const title = conversationTitle(conversation, directory.users, directory.identity.user_id);
   const newestTs = list.messages.at(-1)?.ts;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads this conversation's history from Slack when it opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads this conversation's history from Slack when it opens and has change notices reload it
   useEffect(() => {
-    void loadList({ channel: conversation.id, threadTs: null }, focusTs);
+    const target = { channel: conversation.id, threadTs: null };
+    void loadList(target, focusTs);
+    return watchSlackList(target);
   }, [conversation.id, focusTs]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the local read mark (localStorage) as new messages arrive while the conversation is open
@@ -92,9 +97,10 @@ export function SlackConversationView({
       markConversationRead(conversation.id);
   }, [conversation.id, newestTs]);
 
+  const live = useLiveFeedConnected();
   useVisibleInterval(
     () => void loadList({ channel: conversation.id, threadTs: null }),
-    CONVERSATION_POLL_MS,
+    live ? LIVE_CONVERSATION_POLL_MS : CONVERSATION_POLL_MS,
   );
 
   const rows: SlackStreamRow[] = [

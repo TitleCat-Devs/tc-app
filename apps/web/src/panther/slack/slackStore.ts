@@ -406,15 +406,36 @@ async function refreshLatest(directory: SlackDirectory, everything: boolean) {
         ];
   const due = [...unchecked, ...rotated].slice(0, LATEST_BATCH);
   latestCursor += Math.max(0, LATEST_BATCH - unchecked.length);
+  await checkLatest(
+    directory.identity,
+    due.map(({ id }) => id),
+  );
+  await followSlackReads(directory.identity.team_id);
+}
+
+/** Reads the newest message of each conversation in `ids` for its unread marker and Activity. */
+async function checkLatest(
+  identity: SlackIdentity,
+  ids: ReadonlyArray<string>,
+  /** After a live notice Slack's history can lag the event, so only a newer message counts. */
+  forwardOnly = false,
+) {
   // null: the history is empty; undefined: the check failed.
-  const results = await mapLimit(due, 3, async (conversation) => ({
-    id: conversation.id,
-    message: await fetchLatestMessage(conversation.id).then(
+  const results = await mapLimit(ids, 3, async (id) => ({
+    id,
+    message: await fetchLatestMessage(id).then(
       (message) => message ?? null,
       () => undefined,
     ),
   }));
-  const found = results.flatMap(({ id, message }) => (message ? [{ id, message }] : []));
+  const known = readyDirectory()?.latest;
+  const found = results.flatMap(({ id, message }) => {
+    if (!message) return [];
+    const current = known?.get(id);
+    return forwardOnly && current !== undefined && compareTs(current, message.ts) > 0
+      ? []
+      : [{ id, message }];
+  });
   if (found.length > 0) {
     setState((current) => ({
       ...current,
@@ -444,13 +465,12 @@ async function refreshLatest(directory: SlackDirectory, everything: boolean) {
     };
   });
   persistDirectory(false);
-  const team = directory.identity.team_id;
+  const team = identity.team_id;
   seedMarks(Object.fromEntries(found.map(({ id, message }) => [markKey(team, id), message.ts])));
   // What you sent from Slack's own apps is read by definition.
   for (const { id, message } of found) {
-    if (message.user === directory.identity.user_id) markRead(markKey(team, id), message.ts);
+    if (message.user === identity.user_id) markRead(markKey(team, id), message.ts);
   }
-  await followSlackReads(team);
 }
 
 // Few conversations are unread at once, and only those need Slack's read point.
@@ -571,29 +591,131 @@ export async function refreshSlackInBackground(onSlackPage: boolean) {
   }
   const tick = refreshTick++;
   if (onSlackPage || tick % MEMBERSHIP_EVERY === 0) {
-    const conversations = await fetchMyConversations().catch(() => null);
-    if (conversations !== null) {
-      updateDirectory((current) => {
-        const visible = conversations.filter((conversation) =>
-          isVisibleConversation(conversation, current.users),
-        );
-        return {
-          ...current,
-          conversations: visible,
-          conversationsById: new Map([
-            ...current.conversationsById,
-            ...visible.map((conversation) => [conversation.id, conversation] as const),
-          ]),
-        };
-      });
-      const current = readyDirectory();
-      if (current !== null) pruneReadMarks(current);
-    }
+    await refreshMembership();
     void syncSlackSidebar();
   }
   const current = readyDirectory();
   if (current !== null) await refreshLatest(current, tick % 10 === 0);
   await loadMentions();
+}
+
+let membershipAt = 0;
+
+async function refreshMembership() {
+  membershipAt = Date.now();
+  const conversations = await fetchMyConversations().catch(() => null);
+  if (conversations === null) return;
+  updateDirectory((current) => {
+    const visible = conversations.filter((conversation) =>
+      isVisibleConversation(conversation, current.users),
+    );
+    return {
+      ...current,
+      conversations: visible,
+      conversationsById: new Map([
+        ...current.conversationsById,
+        ...visible.map((conversation) => [conversation.id, conversation] as const),
+      ]),
+    };
+  });
+  const current = readyDirectory();
+  if (current !== null) pruneReadMarks(current);
+}
+
+// Lists on screen, which change notices reload; cached ones refresh when they open again.
+const openLists = new Map<string, number>();
+
+/** Marks `target` as on screen until the returned function runs. */
+export function watchSlackList(target: ListTarget) {
+  const key = listKey(target);
+  openLists.set(key, (openLists.get(key) ?? 0) + 1);
+  return () => {
+    const count = (openLists.get(key) ?? 1) - 1;
+    if (count > 0) openLists.set(key, count);
+    else openLists.delete(key);
+  };
+}
+
+const targetOf = (key: string): ListTarget => {
+  const [channel = "", threadTs] = key.split("/");
+  return { channel, threadTs: threadTs ?? null };
+};
+
+/** Reloads every list on screen, after notices may have been missed. */
+export function reloadOpenSlackLists() {
+  return Promise.all([...openLists.keys()].map((key) => loadList(targetOf(key))));
+}
+
+export interface SlackChangeNotice {
+  readonly type: "message" | "message_changed" | "message_deleted" | "reaction";
+  readonly ts: string;
+  readonly threadTs: string | null;
+  readonly user: string | null;
+}
+
+// A conversation you just joined or were messaged in first shows up through a membership check.
+const MEMBERSHIP_GAP_MS = 5 * 60_000;
+
+/**
+ * Applies change notices for one conversation: new messages move its unread marker at once, one
+ * history read refreshes Activity's preview, and its lists on screen reload.
+ */
+export async function applySlackChanges(
+  channel: string,
+  notices: ReadonlyArray<SlackChangeNotice>,
+) {
+  await cacheReady;
+  let directory = readyDirectory();
+  if (directory === null) return;
+  if (!directory.conversationsById.has(channel) && Date.now() - membershipAt > MEMBERSHIP_GAP_MS) {
+    await refreshMembership();
+    directory = readyDirectory();
+    if (directory === null) return;
+  }
+  const { identity } = directory;
+  const known = directory.conversations.some((conversation) => conversation.id === channel);
+  const previous = directory.latest.get(channel);
+  const added = notices.filter(
+    (notice) =>
+      notice.type === "message" && (notice.threadTs === null || notice.threadTs === notice.ts),
+  );
+  const readKey = markKey(identity.team_id, channel);
+  // A conversation's first notice leaves earlier messages read, as the unread checks do.
+  if (previous !== undefined) seedMarks({ [readKey]: previous });
+  for (const notice of added) {
+    noteLatest(channel, notice.ts);
+    if (notice.user === identity.user_id) markRead(readKey, notice.ts);
+  }
+  const preview = state.latestMessages[channel]?.ts;
+  const latestChanged =
+    added.length > 0 ||
+    notices.some(
+      (notice) =>
+        (notice.type === "message_changed" || notice.type === "message_deleted") &&
+        (notice.ts === previous || notice.ts === preview),
+    );
+  // A thread reply touches the channel's view only through the parent's reply count.
+  const inChannel = notices.some(
+    (notice) =>
+      notice.threadTs === null ||
+      notice.threadTs === notice.ts ||
+      notice.type === "message" ||
+      notice.type === "message_deleted",
+  );
+  const lists = new Set([
+    ...(inChannel ? [channel] : []),
+    ...notices.map((notice) => `${channel}/${notice.threadTs ?? notice.ts}`),
+  ]);
+  await Promise.all([
+    known && latestChanged
+      ? checkLatest(
+          identity,
+          [channel],
+          !notices.some((notice) => notice.type === "message_deleted"),
+        )
+      : null,
+    ...[...lists].filter((key) => openLists.has(key)).map((key) => loadList(targetOf(key))),
+  ]);
 }
 
 const requestedUsers = new Set<string>();

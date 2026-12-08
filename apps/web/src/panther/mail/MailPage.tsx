@@ -1,8 +1,8 @@
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { MailIcon, RotateCwIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { isEditableFocused } from "~/lib/editableFocus";
 import { Button } from "../../components/ui/button";
 import {
   Empty,
@@ -16,6 +16,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/u
 import { useSidebar } from "../../components/ui/sidebar";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { cn, randomUUID } from "../../lib/utils";
+import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -358,38 +359,39 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
     [router],
   );
 
-  const onShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (isEditableFocused(event.target)) return;
+  const onCommand = useEffectEvent((command: KeybindingCommand) => {
     const index = threadId ? threads.findIndex((thread) => thread.id === threadId) : -1;
     const current = threadId ? actionsFor(threadId) : null;
-    const handlers: Record<string, (() => void) | undefined> = {
-      j: () => openThread(threads[index + 1]?.id ?? threads[index]?.id),
-      k: () => openThread(threads[Math.max(0, index - 1)]?.id),
-      u: () => openThread(undefined),
-      e: current
-        ? () => (labelsOf(threadId!).includes("INBOX") ? current.archive() : undefined)
-        : undefined,
-      "#": current?.trash,
-      s: current?.toggleStar,
-      U: current?.toggleRead,
-      r: detail ? () => reply("reply") : undefined,
-      a: detail ? () => reply("replyAll") : undefined,
-      f: detail ? () => reply("forward") : undefined,
-      c: newMessage,
-      "/": () => searchInput.current?.focus(),
+    const handlers: Partial<Record<KeybindingCommand, () => void>> = {
+      "panther.mail.next": () => openThread(threads[index + 1]?.id ?? threads[index]?.id),
+      "panther.mail.previous": () => openThread(threads[Math.max(0, index - 1)]?.id),
+      "panther.mail.backToList": () => openThread(undefined),
+      ...(current
+        ? {
+            ...(labelsOf(threadId!).includes("INBOX")
+              ? { "panther.mail.archive": current.archive }
+              : {}),
+            "panther.mail.trash": current.trash,
+            "panther.mail.star": current.toggleStar,
+            "panther.mail.toggleRead": current.toggleRead,
+          }
+        : {}),
+      ...(detail
+        ? {
+            "panther.mail.reply": () => reply("reply"),
+            "panther.mail.replyAll": () => reply("replyAll"),
+            "panther.mail.forward": () => reply("forward"),
+          }
+        : {}),
+      "panther.mail.compose": newMessage,
+      "panther.mail.search": () => searchInput.current?.focus(),
     };
-    const handler = handlers[event.key];
-    if (!handler) return;
-    event.preventDefault();
+    const handler = handlers[command];
+    if (!handler) return false;
     handler();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Gmail keyboard shortcuts listen on the window
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onShortcut(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Gmail's keyboard shortcuts with the shortcut dispatcher
+  useEffect(() => registerPageCommands("mail", (command) => onCommand(command)), []);
 
   if (mailbox.list.status === "error" && isTitlecatSignInRequired(mailbox.list.error)) {
     return (
@@ -553,6 +555,10 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
 }
 
 function ReaderPlaceholder() {
+  const next = usePageShortcutLabel("mail", "panther.mail.next");
+  const previous = usePageShortcutLabel("mail", "panther.mail.previous");
+  const compose = usePageShortcutLabel("mail", "panther.mail.compose");
+  const search = usePageShortcutLabel("mail", "panther.mail.search");
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -563,15 +569,21 @@ function ReaderPlaceholder() {
         <EmptyDescription>Choose one from the list to read it here.</EmptyDescription>
       </EmptyHeader>
       <p className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
-        <span>
-          <Kbd>j</Kbd> <Kbd>k</Kbd> move
-        </span>
-        <span>
-          <Kbd>c</Kbd> compose
-        </span>
-        <span>
-          <Kbd>/</Kbd> search
-        </span>
+        {next && previous ? (
+          <span>
+            <Kbd>{next}</Kbd> <Kbd>{previous}</Kbd> move
+          </span>
+        ) : null}
+        {compose ? (
+          <span>
+            <Kbd>{compose}</Kbd> compose
+          </span>
+        ) : null}
+        {search ? (
+          <span>
+            <Kbd>{search}</Kbd> search
+          </span>
+        ) : null}
       </p>
     </Empty>
   );

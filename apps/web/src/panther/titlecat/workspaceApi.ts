@@ -1,4 +1,6 @@
-import { requestTitlecat } from "./titlecatAdmin";
+import * as Schema from "effect/Schema";
+
+import { decodeTitlecatResponse, requestTitlecat } from "./titlecatAdmin";
 
 // The admin server forwards these calls to the signed-in employee's own Google or Slack account
 // (titlecat-plugin connections.request), so every view here acts as that employee.
@@ -14,76 +16,102 @@ export interface WorkspaceRequest {
   readonly signal?: AbortSignal;
 }
 
-export function workspaceRequest<A>({ signal, ...request }: WorkspaceRequest): Promise<A> {
-  return requestTitlecat<A>("/api/workspace", {
+/** Calls Google or Slack through the admin server; with `schema`, a malformed response fails here. */
+export function workspaceRequest<A>(request: WorkspaceRequest, schema: Schema.Codec<A>): Promise<A>;
+export function workspaceRequest<A = unknown>(request: WorkspaceRequest): Promise<A>;
+export async function workspaceRequest<A>(
+  { signal, ...request }: WorkspaceRequest,
+  schema?: Schema.Codec<A>,
+): Promise<A> {
+  const response = await requestTitlecat<unknown>("/api/workspace", {
     method: "POST",
     body: request,
+    // Slack read methods go as GET too, so the forwarded method alone says whether a retry is safe.
+    read: (request.method ?? "GET") === "GET",
     ...(signal === undefined ? {} : { signal }),
   });
+  return schema === undefined
+    ? (response as A)
+    : decodeTitlecatResponse(schema, response, `${request.service} ${request.path}`);
 }
 
-export interface ConnectionStatus {
-  readonly connected: boolean;
-  readonly email?: string | null;
-  readonly missingScopes?: readonly string[];
+const ConnectionStatus = Schema.Struct({
+  connected: Schema.Boolean,
+  email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  missingScopes: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Starts the provider's OAuth flow; sent only while disconnected and expires in ~10 minutes. */
-  readonly connectUrl?: string;
-}
+  connectUrl: Schema.optionalKey(Schema.String),
+});
+export type ConnectionStatus = typeof ConnectionStatus.Type;
 
-export interface WorkspaceConnections {
-  readonly employee: string;
-  readonly google: ConnectionStatus;
-  readonly slack: ConnectionStatus;
-}
+const WorkspaceConnections = Schema.Struct({
+  employee: Schema.String,
+  google: ConnectionStatus,
+  slack: ConnectionStatus,
+});
+export type WorkspaceConnections = typeof WorkspaceConnections.Type;
 
-export function fetchConnections(signal?: AbortSignal): Promise<WorkspaceConnections> {
-  return requestTitlecat<WorkspaceConnections>(
+export async function fetchConnections(signal?: AbortSignal): Promise<WorkspaceConnections> {
+  const response = await requestTitlecat<unknown>(
     "/api/connections",
     signal === undefined ? {} : { signal },
   );
+  return decodeTitlecatResponse(WorkspaceConnections, response, "TitleCat connections");
 }
 
-export interface AttentionItem {
-  readonly id: string;
-  readonly kind: string;
-  readonly identifier?: string | null;
-  readonly title: string;
-  readonly status?: string | null;
-  readonly due_date?: string | null;
-  readonly next_action?: string | null;
-  readonly why_you?: string | null;
-  readonly companies?: ReadonlyArray<{ readonly name: string }>;
-  readonly sources?: ReadonlyArray<{
-    readonly url: string;
-    readonly type?: string;
-    readonly label?: string;
-  }>;
+const nullableString = Schema.optionalKey(Schema.NullOr(Schema.String));
+
+const AttentionItem = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  identifier: nullableString,
+  title: Schema.String,
+  status: nullableString,
+  due_date: nullableString,
+  next_action: nullableString,
+  why_you: nullableString,
+  companies: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))),
+  sources: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        url: Schema.String,
+        type: Schema.optionalKey(Schema.String),
+        label: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
   /** Email drafts naming this employee as sender, waiting for review. */
-  readonly drafts?: ReadonlyArray<{
-    /** The CRM draft id; drafts from the legacy Linear backend have none. */
-    readonly id?: string;
-    readonly subject?: string | null;
-    readonly to?: string | null;
-  }>;
+  drafts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        /** The CRM draft id; drafts from the legacy Linear backend have none. */
+        id: Schema.optionalKey(Schema.String),
+        subject: nullableString,
+        to: nullableString,
+      }),
+    ),
+  ),
   /** A question Kit needs this employee to answer before the work can move. */
-  readonly input_question?: string | null;
-  readonly waiting?: boolean;
-  readonly waiting_for?: string | null;
-  readonly review_at?: string | null;
-  readonly updated_at?: string | null;
-}
+  input_question: nullableString,
+  waiting: Schema.optionalKey(Schema.Boolean),
+  waiting_for: nullableString,
+  review_at: nullableString,
+  updated_at: nullableString,
+});
+export type AttentionItem = typeof AttentionItem.Type;
 
-export interface AttentionPage {
-  readonly items: ReadonlyArray<AttentionItem>;
-  readonly next_cursor?: number | null;
-  readonly filter_counts?: Readonly<Record<string, number>>;
-}
+const AttentionPage = Schema.Struct({
+  items: Schema.Array(AttentionItem),
+  next_cursor: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  filter_counts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+});
+export type AttentionPage = typeof AttentionPage.Type;
 
-export function fetchAttention(
+export async function fetchAttention(
   query: { readonly filterBy?: string; readonly cursor?: number; readonly limit?: number } = {},
   signal?: AbortSignal,
 ): Promise<AttentionPage> {
-  return requestTitlecat<AttentionPage>("/api/attention", {
+  const response = await requestTitlecat<unknown>("/api/attention", {
     query: {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       filter_by: query.filterBy ?? "all",
@@ -92,4 +120,5 @@ export function fetchAttention(
     },
     ...(signal === undefined ? {} : { signal }),
   });
+  return decodeTitlecatResponse(AttentionPage, response, "TitleCat attention");
 }

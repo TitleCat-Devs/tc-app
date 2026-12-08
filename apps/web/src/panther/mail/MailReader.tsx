@@ -16,6 +16,7 @@ import {
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
+import type { KeybindingCommand } from "@t3tools/contracts";
 import { type ReactNode, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
@@ -31,6 +32,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
+import { usePageShortcutLabel } from "../pageShortcuts";
 import { mailBriefItem } from "./agentPrompt";
 import type { ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
@@ -51,15 +53,16 @@ export interface ThreadActions {
 
 function ToolbarButton({
   label,
-  shortcut,
+  command,
   onClick,
   children,
 }: {
   readonly label: string;
-  readonly shortcut?: string;
+  readonly command?: KeybindingCommand;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }) {
+  const shortcut = usePageShortcutLabel("mail", command ?? null);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -171,7 +174,7 @@ export function MailReader({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1.5">
         <span className="md:hidden">
-          <ToolbarButton label="Back to list" shortcut="u" onClick={onBack}>
+          <ToolbarButton label="Back to list" command="panther.mail.backToList" onClick={onBack}>
             <ArrowLeftIcon />
           </ToolbarButton>
         </span>
@@ -180,7 +183,7 @@ export function MailReader({
             <Undo2Icon />
           </ToolbarButton>
         ) : labelIds.has("INBOX") ? (
-          <ToolbarButton label="Archive" shortcut="e" onClick={actions.archive}>
+          <ToolbarButton label="Archive" command="panther.mail.archive" onClick={actions.archive}>
             <ArchiveIcon />
           </ToolbarButton>
         ) : (
@@ -192,20 +195,20 @@ export function MailReader({
           <OctagonAlertIcon />
         </ToolbarButton>
         {trashed ? null : (
-          <ToolbarButton label="Move to Trash" shortcut="#" onClick={actions.trash}>
+          <ToolbarButton label="Move to Trash" command="panther.mail.trash" onClick={actions.trash}>
             <Trash2Icon />
           </ToolbarButton>
         )}
         <ToolbarButton
           label={unread ? "Mark as read" : "Mark as unread"}
-          shortcut="⇧U"
+          command="panther.mail.toggleRead"
           onClick={actions.toggleRead}
         >
           {unread ? <MailOpenIcon /> : <MailIcon />}
         </ToolbarButton>
         <ToolbarButton
           label={starred ? "Unstar" : "Star"}
-          shortcut="s"
+          command="panther.mail.star"
           onClick={actions.toggleStar}
         >
           <StarIcon className={starred ? "fill-warning text-warning" : undefined} />

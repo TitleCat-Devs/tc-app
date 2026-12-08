@@ -7,6 +7,7 @@ import {
   HouseIcon,
   MailIcon,
 } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent } from "react";
 
 import {
@@ -16,6 +17,7 @@ import {
   useSidebarMobile,
 } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { useCalendarUnseen } from "./calendar/calendarStore";
 import { useHomeUnseen } from "./home/homeData";
 import { useMailUnseen } from "./mail/mailStore";
@@ -23,38 +25,50 @@ import { useSlackUnread } from "./slack/slackStore";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
 /**
- * Panther's Workspace pages, in tab-bar order. `key` is the letter after "g" that jumps to each;
- * `terms` also find them in the command palette.
+ * Panther's Workspace pages, in tab-bar order. `command` is the keybinding that jumps to each after
+ * "g"; `terms` also find them in the command palette.
  */
 export const WORKSPACE_PAGES = [
-  { to: "/home", label: "Home", Icon: HouseIcon, key: "h", terms: ["today", "attention", "tasks"] },
+  {
+    to: "/home",
+    label: "Home",
+    Icon: HouseIcon,
+    command: "panther.go.home",
+    terms: ["today", "attention", "tasks"],
+  },
   {
     to: "/crm",
     label: "CRM",
     Icon: BriefcaseBusinessIcon,
-    key: "c",
+    command: "panther.go.crm",
     terms: ["issues", "projects", "companies", "people", "customers", "drafts"],
   },
-  { to: "/mail", label: "Mail", Icon: MailIcon, key: "m", terms: ["email", "gmail", "inbox"] },
+  {
+    to: "/mail",
+    label: "Mail",
+    Icon: MailIcon,
+    command: "panther.go.mail",
+    terms: ["email", "gmail", "inbox"],
+  },
   {
     to: "/calendar",
     label: "Calendar",
     Icon: CalendarIcon,
-    key: "k",
+    command: "panther.go.calendar",
     terms: ["events", "meetings", "schedule", "agenda"],
   },
   {
     to: "/slack",
     label: "Slack",
     Icon: HashIcon,
-    key: "s",
+    command: "panther.go.slack",
     terms: ["messages", "channels", "dms"],
   },
   {
     to: "/titlecat",
     label: "TitleCat",
     Icon: CatIcon,
-    key: "t",
+    command: "panther.go.titlecat",
     terms: ["website", "app", "admin"],
   },
 ] as const;
@@ -93,19 +107,21 @@ export function PantherWorkspaceNav() {
   };
   const goFromShortcut = useEffectEvent(go);
   const unseen = useUnseenSections(pathname);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the "g then letter" jumps listen on the window
   useEffect(() => registerWorkspaceShortcuts(WORKSPACE_PAGES, (tab) => goFromShortcut(tab.to)), []);
 
   return (
     <SidebarMenu aria-label="Workspace" className="mb-1 flex-row items-center justify-between">
-      {WORKSPACE_PAGES.map(({ to, label, Icon, key }) => {
+      {WORKSPACE_PAGES.map(({ to, label, Icon, command }) => {
         const active = isAt(pathname, to);
+        const shortcut = workspaceShortcutLabel(keybindings, command);
         const dot = !active && unseen[to] === true;
         return (
           <SidebarMenuItem key={to} className="flex-1">
             <SharedTooltipTrigger
-              label={`${label} (${workspaceShortcutLabel(key)})`}
+              label={shortcut ? `${label} (${shortcut})` : label}
               render={
                 <SidebarMenuButton
                   aria-label={dot ? `${label}, ${UNSEEN_LABELS[to]}` : label}

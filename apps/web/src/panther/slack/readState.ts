@@ -1,10 +1,17 @@
 import { useSyncExternalStore } from "react";
 
+import {
+  employeeStorageKey,
+  readEmployeeItem,
+  subscribeTitlecatEmployee,
+  writeEmployeeItem,
+} from "../titlecat/titlecatSession";
 import { compareTs, seedReadMarks, tsBefore } from "./slackLogic";
 
-// Read state lives in this browser: one last-read timestamp per conversation, keyed by workspace.
-// It stays in step with Slack's own read point both ways: marks follow Slack's (followSlackReads),
-// and reading or marking unread here moves Slack's (conversations.mark). Thread replies stay local.
+// Read state lives in this browser, per employee: one last-read timestamp per conversation, keyed
+// by workspace. It stays in step with Slack's own read point both ways: marks follow Slack's
+// (followSlackReads), and reading or marking unread here moves Slack's (conversations.mark).
+// Thread replies stay local.
 const STORAGE_KEY = "panther:slack:read-marks";
 
 type Marks = Readonly<Record<string, string>>;
@@ -13,12 +20,7 @@ const listeners = new Set<() => void>();
 let cached: { readonly raw: string | null; readonly marks: Marks } | null = null;
 
 function readMarks(): Marks {
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(STORAGE_KEY);
-  } catch {
-    raw = null;
-  }
+  const raw = readEmployeeItem(STORAGE_KEY);
   if (cached?.raw === raw) return cached.marks;
   let marks: Marks = {};
   try {
@@ -32,11 +34,7 @@ function readMarks(): Marks {
 
 function writeMarks(next: Marks) {
   const raw = JSON.stringify(next);
-  try {
-    localStorage.setItem(STORAGE_KEY, raw);
-  } catch {
-    // Storage full or blocked: keep the marks for this session only.
-  }
+  writeEmployeeItem(STORAGE_KEY, raw);
   cached = { raw, marks: next };
   for (const listener of listeners) listener();
 }
@@ -44,12 +42,14 @@ function writeMarks(next: Marks) {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === STORAGE_KEY) listener();
+    if (event.key !== null && event.key === employeeStorageKey(STORAGE_KEY)) listener();
   };
   window.addEventListener("storage", onStorage);
+  const unsubscribeEmployee = subscribeTitlecatEmployee(listener);
   return () => {
     listeners.delete(listener);
     window.removeEventListener("storage", onStorage);
+    unsubscribeEmployee();
   };
 }
 

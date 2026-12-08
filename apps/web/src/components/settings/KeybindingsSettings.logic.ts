@@ -26,6 +26,7 @@ import {
 import { getKeyboardLayoutMap } from "../../keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
+import { PANTHER_COMMAND_LABELS, PANTHER_KEYBINDING_GROUP } from "../../panther/keybindingLabels";
 
 // Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
 const usageCommandOrder = new Map<KeybindingCommand, number>(
@@ -285,6 +286,7 @@ const KEYBINDING_GROUPS = [
     prefixes: ["theme", "appearance", "themeEditor"],
   },
   { id: "scripts", title: msg("Project scripts"), prefixes: ["script"] },
+  PANTHER_KEYBINDING_GROUP,
 ] as const;
 const OTHER_KEYBINDING_GROUP = {
   id: "other",
@@ -572,6 +574,8 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
 };
 
 export function commandLabel(command: KeybindingCommand, resolve: MessageResolver = m): string {
+  const pantherLabel = PANTHER_COMMAND_LABELS[command];
+  if (pantherLabel) return pantherLabel;
   const label = COMMAND_LABELS[command];
   if (label) return resolve(label);
   const usageLabel = USAGE_COMMAND_LABELS[command as keyof typeof USAGE_COMMAND_LABELS];

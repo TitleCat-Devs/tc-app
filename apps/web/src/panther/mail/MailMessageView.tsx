@@ -8,6 +8,8 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
+import { formatBytes } from "@t3tools/shared/formatBytes";
+
 import { usePerson } from "../people/peopleDirectory";
 
 import { Button } from "../../components/ui/button";
@@ -18,7 +20,6 @@ import { getAttachment } from "./gmailApi";
 import { downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
 import { prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
-import { formatSize } from "./mailModel";
 
 import {
   base64UrlToBase64,
@@ -313,7 +314,7 @@ function AttachmentList({
             <Button size="sm" variant="outline" onClick={() => setOpened(attachment)}>
               <PaperclipIcon />
               <span className="max-w-56 truncate">{attachment.filename}</span>
-              <span className="text-muted-foreground">{formatSize(attachment.size)}</span>
+              <span className="text-muted-foreground">{formatBytes(attachment.size)}</span>
             </Button>
             <GroupSeparator />
             <Button

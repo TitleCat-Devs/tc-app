@@ -1,7 +1,13 @@
 import { useSyncExternalStore } from "react";
 
-// Per-device composer preferences, like Slack's own: whether the formatting bar shows, the emoji
-// skin tone and the emoji this person uses most.
+import {
+  readEmployeeItem,
+  subscribeTitlecatEmployee,
+  writeEmployeeItem,
+} from "../titlecat/titlecatSession";
+
+// Each employee's composer preferences on this device, like Slack's own: whether the formatting
+// bar shows, the emoji skin tone and the emoji this person uses most.
 
 const STORAGE_KEY = "panther:slack-composer";
 const MAX_FREQUENT = 36;
@@ -18,7 +24,7 @@ const DEFAULT_PREFS: ComposerPrefs = { showFormatting: true, skinTone: 1, freque
 
 function read(): ComposerPrefs {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readEmployeeItem(STORAGE_KEY);
     if (raw === null) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<ComposerPrefs>;
     return {
@@ -42,15 +48,16 @@ function read(): ComposerPrefs {
 let prefs: ComposerPrefs | null = null;
 const listeners = new Set<() => void>();
 
+subscribeTitlecatEmployee(() => {
+  prefs = null;
+  for (const listener of listeners) listener();
+});
+
 const snapshot = () => (prefs ??= read());
 
 function update(change: (current: ComposerPrefs) => ComposerPrefs) {
   prefs = change(snapshot());
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Private windows can refuse storage; the preference still holds for this session.
-  }
+  writeEmployeeItem(STORAGE_KEY, JSON.stringify(prefs));
   for (const listener of listeners) listener();
 }
 

@@ -14,7 +14,9 @@ import { useSidebarMobile } from "~/components/ui/sidebar";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { registerCommands } from "~/shortcuts/dispatcher";
 
+import { overlayOwnsKeys, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useSharedTitlecatQuery } from "../useTitlecatQuery";
@@ -170,6 +172,8 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
   const { view, thread, panel } = route;
   const { setOpenMobile } = useSidebarMobile();
   const viewChannel = view?.kind === "conversation" ? view.channel : null;
+  const previousShortcut = usePageShortcutLabel("slack", "panther.slack.previousConversation");
+  const nextShortcut = usePageShortcutLabel("slack", "panther.slack.nextConversation");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- looks up a linked conversation you're not a member of, for its name
   useEffect(() => {
@@ -177,19 +181,22 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
   }, [viewChannel]);
 
   const closeThreadOnEscape = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || (thread === null && panel === null))
-      return;
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest("[role=dialog],[role=menu],[role=listbox],[data-slot$=popup]")) return;
+    if (event.key !== "Escape" || (thread === null && panel === null)) return false;
     if (panel !== null) route.closePanel();
     else route.closeThread();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape on the window closes the open side panel or thread, like Slack
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => closeThreadOnEscape(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape closes the open side panel or thread, like Slack
+  useEffect(
+    () =>
+      registerCommands(
+        {},
+        {
+          when: (event) => !overlayOwnsKeys(event),
+          onKeyDown: (event) => closeThreadOnEscape(event),
+        },
+      ),
+    [],
+  );
 
   const askAgent = async (
     channel: string,
@@ -245,8 +252,10 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
                 </EmptyMedia>
                 <EmptyTitle>Pick a conversation</EmptyTitle>
                 <EmptyDescription>
-                  Choose a channel or direct message in the sidebar. Alt+Up and Alt+Down move
-                  between them.
+                  Choose a channel or direct message in the sidebar.
+                  {previousShortcut && nextShortcut
+                    ? ` ${previousShortcut} and ${nextShortcut} move between them.`
+                    : null}
                 </EmptyDescription>
                 <div className="mt-4 flex justify-center md:hidden">
                   <Button size="sm" variant="outline" onClick={() => setOpenMobile(true)}>

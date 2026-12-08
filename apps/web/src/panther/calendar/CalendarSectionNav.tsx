@@ -1,7 +1,6 @@
 import { CheckIcon, CornerDownLeftIcon, PlusIcon, ZapIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 
-import { Calendar } from "~/components/ui/calendar";
 import {
   SidebarGroup,
   SidebarInput,
@@ -23,6 +22,7 @@ import {
   epochToCivilDate,
   localDateToCivilDate,
 } from "./calendarTime";
+import { CompactCalendar } from "../CompactCalendar";
 import { errorMessage } from "../errorMessage";
 
 function NavLabel({ children }: { readonly children: ReactNode }) {
@@ -175,8 +175,7 @@ export function CalendarSectionNav() {
             <QuickAdd onAdded={showDay} />
           </SidebarMenuItem>
         </SidebarMenu>
-        <Calendar
-          size="sm"
+        <CompactCalendar
           mode="single"
           required
           selected={civilDateToLocalDate(anchor)}

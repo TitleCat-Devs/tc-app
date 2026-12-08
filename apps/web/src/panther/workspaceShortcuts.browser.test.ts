@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { registerPageCommands } from "./pageShortcuts";
 import { registerWorkspaceShortcuts } from "./workspaceShortcuts";
 
 const TARGETS = [
-  { key: "h", to: "/home" },
-  { key: "m", to: "/mail" },
+  { command: "panther.go.home", to: "/home" },
+  { command: "panther.go.mail", to: "/mail" },
 ] as const;
 
 function press(key: string, target: EventTarget = document.body): KeyboardEvent {
@@ -47,5 +48,25 @@ describe("registerWorkspaceShortcuts", () => {
     press("h");
 
     expect(go).not.toHaveBeenCalled();
+  });
+});
+
+describe("registerPageCommands", () => {
+  it("runs a page's commands, but not while a menu has the keys", () => {
+    const run = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(registerPageCommands("mail", run));
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    menu.tabIndex = -1;
+    document.body.append(menu);
+    stack.defer(() => menu.remove());
+
+    expect(press("e").defaultPrevented).toBe(true);
+    expect(run).toHaveBeenCalledExactlyOnceWith("panther.mail.archive", expect.anything());
+
+    menu.focus();
+    expect(press("e", menu).defaultPrevented).toBe(false);
+    expect(run).toHaveBeenCalledOnce();
   });
 });

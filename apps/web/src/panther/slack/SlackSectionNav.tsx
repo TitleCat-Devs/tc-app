@@ -26,6 +26,7 @@ import {
   PlusIcon,
   SendIcon,
 } from "lucide-react";
+import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useState, type MouseEvent, type ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
@@ -44,6 +45,7 @@ import { Switch } from "~/components/ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
+import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import type { SlackConversation, SlackUser } from "./slackApi";
@@ -91,6 +93,16 @@ import { useSummarizeConversation } from "./useSummarizeConversation";
 
 const DM_LIMIT = 12;
 const UNREADS_ONLY_KEY = "panther:slack:unreads-only";
+
+/** Commands that walk the sidebar in its visible order; the unread ones skip read rows. */
+const SIDEBAR_WALKS: Partial<
+  Record<KeybindingCommand, { readonly step: 1 | -1; readonly unreadOnly: boolean }>
+> = {
+  "panther.slack.nextConversation": { step: 1, unreadOnly: false },
+  "panther.slack.previousConversation": { step: -1, unreadOnly: false },
+  "panther.slack.nextUnread": { step: 1, unreadOnly: true },
+  "panther.slack.previousUnread": { step: -1, unreadOnly: true },
+};
 
 function readUnreadsOnly() {
   try {
@@ -258,10 +270,12 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
     summarize: (conversation, range) => void summarizeConversation(directory, conversation, range),
   };
 
-  // Alt+Up/Down walks the sidebar in its visible order; with Shift, only unread rows.
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (!event.altKey || event.metaKey || event.ctrlKey) return;
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const previousShortcut = usePageShortcutLabel("slack", "panther.slack.previousConversation");
+  const nextShortcut = usePageShortcutLabel("slack", "panther.slack.nextConversation");
+  const onCommand = useEffectEvent((command: KeybindingCommand) => {
+    const walk = SIDEBAR_WALKS[command];
+    if (walk === undefined) return false;
+    const { step, unreadOnly } = walk;
     const rows: ReadonlyArray<{
       readonly key: string;
       readonly view: SlackView;
@@ -279,22 +293,16 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
           unread: unread.has(conversation.id),
         })),
     ];
-    const candidates = event.shiftKey
+    const candidates = unreadOnly
       ? rows.filter((row) => row.unread || row.key === currentKey)
       : rows;
     const index = candidates.findIndex((row) => row.key === currentKey);
-    const step = event.key === "ArrowDown" ? 1 : -1;
     const next =
       index < 0 ? candidates[step > 0 ? 0 : candidates.length - 1] : candidates[index + step];
-    event.preventDefault();
     if (next !== undefined && next.key !== currentKey) select(next.view);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Slack's Alt+Up/Down conversation switching on the window
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Slack's conversation switching with the shortcut dispatcher
+  useEffect(() => registerPageCommands("slack", (command) => onCommand(command)), []);
 
   const onDragStart = (event: DragStartEvent) => {
     setDragging((event.active.data.current as DragData | undefined) ?? null);
@@ -526,8 +534,11 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
           </TooltipTrigger>
           <TooltipPopup side="top">
             Slack doesn't share your sidebar with other apps, so these are Panther's own.{" "}
-            {SYNC_NOTE[sync]} Unread markers stay on this device. Alt+Up/Down switches
-            conversations; Shift+F10 opens a conversation's menu.
+            {SYNC_NOTE[sync]} Unread markers stay on this device.
+            {previousShortcut && nextShortcut
+              ? ` ${previousShortcut}/${nextShortcut} switches conversations;`
+              : null}{" "}
+            Shift+F10 opens a conversation's menu.
           </TooltipPopup>
         </Tooltip>
       </div>

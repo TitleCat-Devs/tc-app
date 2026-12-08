@@ -1,13 +1,15 @@
 import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { formatBytes } from "@t3tools/shared/formatBytes";
+
 import { Button } from "../../components/ui/button";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { errorMessage } from "../errorMessage";
 import { FileViewer, type FileViewerSource } from "../files/FileViewer";
+import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { formatMailDate } from "./compose";
 import { getAttachment } from "./gmailApi";
-import { formatSize } from "./mailModel";
 import { base64UrlToBytes, displayName, type MailAttachment, type ParsedMessage } from "./mime";
 
 async function attachmentBlob(messageId: string, attachment: MailAttachment, signal?: AbortSignal) {
@@ -19,11 +21,11 @@ async function attachmentBlob(messageId: string, attachment: MailAttachment, sig
 }
 
 // The admin server's Gmail proxy refuses responses over about 2 MB, which base64 reaches at ~1.5 MB.
-const tooLarge = (cause: unknown) => /too large/i.test(errorMessage(cause));
+const tooLarge = (cause: unknown) => titlecatErrorCode(cause) === "too_large";
 
 function failureMessage(cause: unknown, attachment: MailAttachment) {
   return tooLarge(cause)
-    ? `This attachment is ${formatSize(attachment.size)}, too large to open through TitleCat. Open it in Gmail instead.`
+    ? `This attachment is ${formatBytes(attachment.size)}, too large to open through TitleCat. Open it in Gmail instead.`
     : errorMessage(cause);
 }
 

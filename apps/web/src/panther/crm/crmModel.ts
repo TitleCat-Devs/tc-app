@@ -1,3 +1,4 @@
+import { escapeHtml } from "../escapeHtml";
 import type {
   CrmIssue,
   CrmIssueFields,
@@ -259,14 +260,6 @@ export function splitPlaceholders(text: string, placeholderFormat: number) {
   }
   if (cursor < text.length) parts.push({ text: text.slice(cursor), placeholder: false });
   return parts;
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 /** Replaces every copy of `marker`; `html` escapes the value for a markup body. */

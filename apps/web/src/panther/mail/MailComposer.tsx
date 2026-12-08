@@ -1,6 +1,8 @@
 import { PaperclipIcon, SendIcon, XIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { formatBytes } from "@t3tools/shared/formatBytes";
+
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
@@ -15,7 +17,6 @@ import {
   sendDraft,
   updateDraft,
 } from "./gmailApi";
-import { formatSize } from "./mailModel";
 import { base64UrlToBytes, formatAddress, parseAddressList } from "./mime";
 import { errorMessage } from "../errorMessage";
 
@@ -329,7 +330,7 @@ export function MailComposer({
             >
               <PaperclipIcon className="size-3 text-muted-foreground" />
               <span className="max-w-48 truncate">{attachment.filename}</span>
-              <span className="text-muted-foreground">{formatSize(attachment.size)}</span>
+              <span className="text-muted-foreground">{formatBytes(attachment.size)}</span>
               <Button
                 size="icon-xs"
                 variant="ghost"

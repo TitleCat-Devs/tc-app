@@ -7,6 +7,7 @@ import {
 } from "./titlecat/titlecatAdmin";
 import { errorMessage } from "./errorMessage";
 import { cacheKeys, cacheReady, readCache, writeCache } from "./persistedCache";
+import { onTitlecatSessionReset } from "./titlecat/titlecatSession";
 
 /** The one TitleCat session shared by the sidebar account menu and every Panther page. */
 export function useTitlecatSignedIn() {
@@ -81,6 +82,16 @@ const sharedListeners = new Set<() => void>();
 function notifyShared() {
   for (const listener of sharedListeners) listener();
 }
+
+// The next session refetches every query instead of showing the last one's results.
+onTitlecatSessionReset(() => {
+  for (const [key, entry] of sharedEntries) {
+    entry.controller.abort();
+    sharedGenerations.set(key, (sharedGenerations.get(key) ?? 0) + 1);
+  }
+  sharedEntries.clear();
+  notifyShared();
+});
 
 function subscribeShared(listener: () => void) {
   sharedListeners.add(listener);

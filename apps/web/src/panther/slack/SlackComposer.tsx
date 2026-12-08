@@ -82,6 +82,7 @@ import { SlackEmoji } from "./SlackEmoji";
 import { SlackEmojiPopover } from "./SlackEmojiPicker";
 import { reportFailure } from "./SlackSidebarMenus";
 import { errorMessage } from "../errorMessage";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 
 // Unsent editor documents per conversation and thread, kept while the page stays loaded. A
 // readable copy is saved to the synced sidebar preference once typing pauses, for Drafts & sent
@@ -89,6 +90,12 @@ import { errorMessage } from "../errorMessage";
 const drafts = new Map<string, JSONContent>();
 const persistTimers = new Map<string, number>();
 const PERSIST_DELAY_MS = 800;
+
+onTitlecatSessionReset(() => {
+  for (const timer of persistTimers.values()) window.clearTimeout(timer);
+  persistTimers.clear();
+  drafts.clear();
+});
 
 function persistDraft(key: string, doc: JSONContent, isEmoji: (name: string) => boolean) {
   window.clearTimeout(persistTimers.get(key));

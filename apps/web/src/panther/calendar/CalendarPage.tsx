@@ -6,9 +6,9 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
@@ -19,6 +19,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
+import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { fetchConnections } from "../titlecat/workspaceApi";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -55,7 +56,6 @@ import { describeRule } from "./recurrence";
 import { errorMessage } from "../errorMessage";
 
 const VIEW_LABELS = { day: "Day", week: "Week", month: "Month", agenda: "Schedule" } as const;
-const VIEW_KEYS = { d: "day", w: "week", m: "month", a: "agenda" } as const;
 const EMPTY_HINTS = {
   day: "No events this day",
   week: "No events this week",
@@ -124,6 +124,8 @@ export function CalendarPage() {
   const setView = (next: CalendarView) => route.show({ view: next });
   const setAnchor = (day: CivilDate | null) => route.show({ date: day === today ? null : day });
   const sidebarVisible = useSidebarVisibility();
+  const todayShortcut = usePageShortcutLabel("calendar", "panther.calendar.today");
+  const newEventShortcut = usePageShortcutLabel("calendar", "panther.calendar.newEvent");
   const [selected, setSelected] = useState<{
     readonly key: string;
     readonly anchor: Element;
@@ -396,46 +398,43 @@ export function CalendarPage() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sidebar's New event button lives outside this page
   useEffect(() => store.handleCreate(() => onCreateRequest()), []);
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (
-      isEditableFocused(event.target) ||
-      editor !== null ||
-      quick !== null ||
-      prompt !== null ||
-      load.status !== "ready"
-    )
-      return;
-    const key = event.key;
-    if (key === "Escape") {
-      if (selected !== null) setSelected(null);
-      return;
-    }
-    if (key in VIEW_KEYS) {
-      setView(VIEW_KEYS[key as keyof typeof VIEW_KEYS]);
-    } else if (key === "t") {
-      setAnchor(null);
-    } else if (key === "j" || key === "n" || key === "ArrowRight") {
-      setAnchor(shiftAnchor(view, anchor, 1));
-    } else if (key === "k" || key === "p" || key === "ArrowLeft") {
-      setAnchor(shiftAnchor(view, anchor, -1));
-    } else if (key === "c") {
-      createAtNextSlot();
-    } else if (key === "r") {
-      void store.refresh(true);
-    } else {
-      return;
-    }
-    event.preventDefault();
+  const pageKeysFree = () =>
+    editor === null && quick === null && prompt === null && load.status === "ready";
+
+  const onCommand = useEffectEvent((command: KeybindingCommand) => {
+    if (!pageKeysFree()) return false;
+    const handlers: Partial<Record<KeybindingCommand, () => void>> = {
+      "panther.calendar.day": () => setView("day"),
+      "panther.calendar.week": () => setView("week"),
+      "panther.calendar.month": () => setView("month"),
+      "panther.calendar.agenda": () => setView("agenda"),
+      "panther.calendar.today": () => setAnchor(null),
+      "panther.calendar.next": () => setAnchor(shiftAnchor(view, anchor, 1)),
+      "panther.calendar.previous": () => setAnchor(shiftAnchor(view, anchor, -1)),
+      "panther.calendar.newEvent": createAtNextSlot,
+      "panther.calendar.refresh": () => void store.refresh(true),
+    };
+    const handler = handlers[command];
+    if (!handler) return false;
+    handler();
     setSelected(null);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Google Calendar's single-key shortcuts listen on the window
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  const onEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || selected === null || !pageKeysFree()) return false;
+    setSelected(null);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Google Calendar's single-key shortcuts with the shortcut dispatcher
+  useEffect(
+    () =>
+      registerPageCommands(
+        "calendar",
+        (command) => onCommand(command),
+        (event) => onEscape(event),
+      ),
+    [],
+  );
 
   const selectEntry = (entry: CalendarEntry, element: Element) =>
     setSelected((current) =>
@@ -608,7 +607,7 @@ export function CalendarPage() {
                 </TooltipTrigger>
                 <TooltipPopup>
                   {formatDay(today, { weekday: "long", month: "long", day: "numeric" })}{" "}
-                  <Kbd>T</Kbd>
+                  {todayShortcut ? <Kbd>{todayShortcut}</Kbd> : null}
                 </TooltipPopup>
               </Tooltip>
               <div className="flex items-center">
@@ -678,7 +677,7 @@ export function CalendarPage() {
                     <PlusIcon />
                   </TooltipTrigger>
                   <TooltipPopup>
-                    New event <Kbd>C</Kbd>
+                    New event {newEventShortcut ? <Kbd>{newEventShortcut}</Kbd> : null}
                   </TooltipPopup>
                 </Tooltip>
               )}

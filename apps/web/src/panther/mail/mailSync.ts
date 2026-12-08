@@ -1,4 +1,6 @@
-import { cacheReady, clearCache } from "../persistedCache";
+import { mapLimit } from "../mapLimit";
+import { cacheReady, clearCacheKeys } from "../persistedCache";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import {
   countUnreadThreads,
   getProfile,
@@ -6,7 +8,6 @@ import {
   getThreadMetadata,
   listLabels,
   listThreads,
-  mapLimit,
 } from "./gmailApi";
 import {
   belongsInView,
@@ -44,6 +45,13 @@ const inFlight = new Map<string, Promise<void>>();
 const watched = new Map<string, MailView>();
 let profileRequest: Promise<{ readonly email: string; readonly historyId: string }> | null = null;
 
+function forgetMailbox() {
+  syncedAt.clear();
+  summaries.clear();
+}
+
+onTitlecatSessionReset(forgetMailbox);
+
 /** The Gmail account and its current historyId; callers at the same moment share one request. */
 export function currentMailbox() {
   profileRequest ??= cacheReady
@@ -51,9 +59,9 @@ export function currentMailbox() {
     .then(({ emailAddress: email, historyId }) => {
       const known = readMailAccount();
       if (known !== undefined && known !== email) {
-        clearCache();
-        syncedAt.clear();
-        summaries.clear();
+        clearCacheKeys("mail:");
+        clearCacheKeys("seen:mail");
+        forgetMailbox();
       }
       if (known !== email) writeMailAccount(email);
       return { email, historyId };

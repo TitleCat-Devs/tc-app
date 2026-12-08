@@ -12,6 +12,7 @@ import {
   RotateCcwIcon,
   UserIcon,
 } from "lucide-react";
+import type { KeybindingCommand } from "@t3tools/contracts";
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
@@ -22,11 +23,11 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
-import { isEditableFocused } from "../../lib/editableFocus";
 import { useAskThread } from "../ai/askThread";
 import { HomeSection } from "../home/HomeSection";
+import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   checkpointTask,
@@ -63,7 +64,6 @@ import {
   formatDay,
   PriorityIcon,
   StateDot,
-  SUBMIT_SHORTCUT,
 } from "./CrmParts";
 import { errorMessage } from "../errorMessage";
 
@@ -199,6 +199,7 @@ function IssueDetail({
   const closed = isClosedState(issue.state.type);
   const done = doneState(team);
   const reopen = reopenState(team);
+  const markDoneShortcut = usePageShortcutLabel("crm", "panther.crm.markDone");
 
   /** Shows `optimistic` at once, then the CRM's copy; a 409 reloads the latest and says so. */
   const commit = async (
@@ -218,7 +219,7 @@ function IssueDetail({
       return true;
     }
     setEdited(null);
-    if (titlecatErrorStatus(result.error) === 409) {
+    if (titlecatErrorCode(result.error) === "conflict") {
       toastManager.add({
         type: "warning",
         title: "This issue changed",
@@ -257,18 +258,12 @@ function IssueDetail({
     );
   };
 
-  const onShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || event.altKey) return;
-    if (!(event.metaKey || event.ctrlKey) || isEditableFocused(event.target)) return;
-    event.preventDefault();
+  const onCommand = useEffectEvent((command: KeybindingCommand) => {
+    if (command !== "panther.crm.markDone") return false;
     markDone();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the page's ⌘↵ "Mark done" shortcut
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onShortcut(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the page's "Mark done" shortcut with the shortcut dispatcher
+  useEffect(() => registerPageCommands("crm", (command) => onCommand(command)), []);
 
   const assignee = issue.assignee?.name ?? issue.assignee?.email ?? null;
   const description = issueDescription(issue);
@@ -306,7 +301,7 @@ function IssueDetail({
                   Mark done
                 </TooltipTrigger>
                 <TooltipPopup>
-                  Mark done <Kbd>{SUBMIT_SHORTCUT}</Kbd>
+                  Mark done {markDoneShortcut ? <Kbd>{markDoneShortcut}</Kbd> : null}
                 </TooltipPopup>
               </Tooltip>
             )}

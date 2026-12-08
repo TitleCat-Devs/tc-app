@@ -19,6 +19,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
+import { registerCommands } from "~/shortcuts/dispatcher";
 
 import { DescriptionEditor } from "./DescriptionEditor";
 import { AvailabilityFields, CalendarChoice, ReminderEditor } from "./EventOptionFields";
@@ -31,6 +32,7 @@ import type { CalendarListEntry, EventReminder } from "./calendarApi";
 import { showError } from "./calendarStore";
 import { type EventDraft, draftError, draftPatch } from "./eventForm";
 import { errorMessage } from "../errorMessage";
+import { overlayOwnsKeys } from "../pageShortcuts";
 
 export interface EditorSession {
   readonly id: number;
@@ -119,21 +121,24 @@ export function EventEditor({
   };
 
   const formRef = useRef<HTMLFormElement>(null);
-  const onWindowKeyDown = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || confirmDiscard) return;
+  const onEscape = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.key !== "Escape" || confirmDiscard) return false;
     // Focus in a Select or menu popup (portalled outside the form) leaves Escape to that popup.
     const focused = document.activeElement;
-    if (focused !== document.body && !formRef.current?.contains(focused)) return;
+    if (focused !== document.body && !formRef.current?.contains(focused)) return false;
     event.preventDefault();
     close();
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape closes the editor even when focus has left a removed control for the body
-  useEffect(() => {
-    const listener = (event: globalThis.KeyboardEvent) => onWindowKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  useEffect(
+    () =>
+      registerCommands(
+        {},
+        { when: (event) => !overlayOwnsKeys(event), onKeyDown: (event) => onEscape(event) },
+      ),
+    [],
+  );
 
   return (
     <form

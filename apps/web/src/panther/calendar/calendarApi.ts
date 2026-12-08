@@ -1,104 +1,124 @@
+import * as Schema from "effect/Schema";
+
 import { workspaceRequest } from "../titlecat/workspaceApi";
 
-interface EventDateTime {
-  readonly date?: string;
-  readonly dateTime?: string;
-  readonly timeZone?: string;
-}
+const optionalString = Schema.optionalKey(Schema.String);
+const optionalBoolean = Schema.optionalKey(Schema.Boolean);
 
-export type ResponseStatus = "needsAction" | "declined" | "tentative" | "accepted";
+const EventDateTime = Schema.Struct({
+  date: optionalString,
+  dateTime: optionalString,
+  timeZone: optionalString,
+});
 
-export interface EventAttendee {
-  readonly email?: string;
-  readonly displayName?: string;
-  readonly responseStatus?: ResponseStatus;
-  readonly optional?: boolean;
-  readonly organizer?: boolean;
-  readonly self?: boolean;
-  readonly resource?: boolean;
-  readonly comment?: string;
-}
+const ResponseStatus = Schema.Literals(["needsAction", "declined", "tentative", "accepted"]);
+export type ResponseStatus = typeof ResponseStatus.Type;
 
-export interface EventReminder {
-  readonly method: "email" | "popup";
-  readonly minutes: number;
-}
+const EventAttendee = Schema.Struct({
+  email: optionalString,
+  displayName: optionalString,
+  responseStatus: Schema.optionalKey(ResponseStatus),
+  optional: optionalBoolean,
+  organizer: optionalBoolean,
+  self: optionalBoolean,
+  resource: optionalBoolean,
+  comment: optionalString,
+});
+export type EventAttendee = typeof EventAttendee.Type;
 
-interface ConferenceData {
-  readonly entryPoints?: ReadonlyArray<{
-    readonly entryPointType?: "video" | "phone" | "sip" | "more";
-    readonly uri?: string;
-    readonly label?: string;
-    readonly pin?: string;
-    readonly regionCode?: string;
-  }>;
-  readonly conferenceSolution?: { readonly name?: string };
-  readonly createRequest?: {
-    readonly requestId: string;
-    readonly conferenceSolutionKey: { readonly type: string };
-    readonly status?: { readonly statusCode?: string };
-  };
-}
+const EventReminder = Schema.Struct({
+  method: Schema.Literals(["email", "popup"]),
+  minutes: Schema.Number,
+});
+export type EventReminder = typeof EventReminder.Type;
 
-export interface GoogleEvent {
-  readonly id: string;
-  readonly status?: "confirmed" | "tentative" | "cancelled";
-  readonly htmlLink?: string;
-  readonly summary?: string;
-  readonly description?: string;
-  readonly location?: string;
-  readonly colorId?: string;
-  readonly start: EventDateTime;
-  readonly end: EventDateTime;
-  readonly recurrence?: readonly string[];
-  readonly recurringEventId?: string;
-  readonly originalStartTime?: EventDateTime;
-  readonly transparency?: "opaque" | "transparent";
-  readonly visibility?: "default" | "public" | "private" | "confidential";
-  readonly organizer?: {
-    readonly email?: string;
-    readonly displayName?: string;
-    readonly self?: boolean;
-  };
-  readonly creator?: {
-    readonly email?: string;
-    readonly displayName?: string;
-    readonly self?: boolean;
-  };
-  readonly attendees?: readonly EventAttendee[];
-  readonly attendeesOmitted?: boolean;
-  readonly guestsCanModify?: boolean;
-  readonly guestsCanInviteOthers?: boolean;
-  readonly guestsCanSeeOtherGuests?: boolean;
-  readonly hangoutLink?: string;
-  readonly conferenceData?: ConferenceData;
-  readonly reminders?: {
-    readonly useDefault: boolean;
-    readonly overrides?: readonly EventReminder[];
-  };
-  readonly attachments?: ReadonlyArray<{
-    readonly fileUrl: string;
-    readonly title?: string;
-    readonly iconLink?: string;
-    readonly mimeType?: string;
-  }>;
-  readonly eventType?: string;
-  readonly locked?: boolean;
-  readonly privateCopy?: boolean;
-}
+const ConferenceData = Schema.Struct({
+  entryPoints: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        entryPointType: Schema.optionalKey(Schema.Literals(["video", "phone", "sip", "more"])),
+        uri: optionalString,
+        label: optionalString,
+        pin: optionalString,
+        regionCode: optionalString,
+      }),
+    ),
+  ),
+  conferenceSolution: Schema.optionalKey(Schema.Struct({ name: optionalString })),
+  createRequest: Schema.optionalKey(
+    Schema.Struct({
+      requestId: Schema.String,
+      conferenceSolutionKey: Schema.Struct({ type: Schema.String }),
+      status: Schema.optionalKey(Schema.Struct({ statusCode: optionalString })),
+    }),
+  ),
+});
 
-export interface CalendarListEntry {
-  readonly id: string;
-  readonly summary: string;
-  readonly summaryOverride?: string;
-  readonly backgroundColor?: string;
-  readonly selected?: boolean;
-  readonly primary?: boolean;
-  readonly hidden?: boolean;
-  readonly accessRole: "freeBusyReader" | "reader" | "writer" | "owner";
-  readonly timeZone?: string;
-  readonly defaultReminders?: readonly EventReminder[];
-}
+const EventPerson = Schema.Struct({
+  email: optionalString,
+  displayName: optionalString,
+  self: optionalBoolean,
+});
+
+const GoogleEvent = Schema.Struct({
+  id: Schema.String,
+  status: Schema.optionalKey(Schema.Literals(["confirmed", "tentative", "cancelled"])),
+  htmlLink: optionalString,
+  summary: optionalString,
+  description: optionalString,
+  location: optionalString,
+  colorId: optionalString,
+  start: EventDateTime,
+  end: EventDateTime,
+  recurrence: Schema.optionalKey(Schema.Array(Schema.String)),
+  recurringEventId: optionalString,
+  originalStartTime: Schema.optionalKey(EventDateTime),
+  transparency: Schema.optionalKey(Schema.Literals(["opaque", "transparent"])),
+  visibility: Schema.optionalKey(Schema.Literals(["default", "public", "private", "confidential"])),
+  organizer: Schema.optionalKey(EventPerson),
+  creator: Schema.optionalKey(EventPerson),
+  attendees: Schema.optionalKey(Schema.Array(EventAttendee)),
+  attendeesOmitted: optionalBoolean,
+  guestsCanModify: optionalBoolean,
+  guestsCanInviteOthers: optionalBoolean,
+  guestsCanSeeOtherGuests: optionalBoolean,
+  hangoutLink: optionalString,
+  conferenceData: Schema.optionalKey(ConferenceData),
+  reminders: Schema.optionalKey(
+    Schema.Struct({
+      useDefault: Schema.Boolean,
+      overrides: Schema.optionalKey(Schema.Array(EventReminder)),
+    }),
+  ),
+  attachments: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        fileUrl: Schema.String,
+        title: optionalString,
+        iconLink: optionalString,
+        mimeType: optionalString,
+      }),
+    ),
+  ),
+  eventType: optionalString,
+  locked: optionalBoolean,
+  privateCopy: optionalBoolean,
+});
+export type GoogleEvent = typeof GoogleEvent.Type;
+
+const CalendarListEntry = Schema.Struct({
+  id: Schema.String,
+  summary: Schema.String,
+  summaryOverride: optionalString,
+  backgroundColor: optionalString,
+  selected: optionalBoolean,
+  primary: optionalBoolean,
+  hidden: optionalBoolean,
+  accessRole: Schema.Literals(["freeBusyReader", "reader", "writer", "owner"]),
+  timeZone: optionalString,
+  defaultReminders: Schema.optionalKey(Schema.Array(EventReminder)),
+});
+export type CalendarListEntry = typeof CalendarListEntry.Type;
 
 export interface CalendarSettings {
   readonly timeZone: string | null;
@@ -107,11 +127,13 @@ export interface CalendarSettings {
   readonly defaultEventLength: number;
 }
 
-export interface CalendarColors {
-  readonly event: Readonly<
-    Record<string, { readonly background: string; readonly foreground: string }>
-  >;
-}
+const CalendarColors = Schema.Struct({
+  event: Schema.Record(
+    Schema.String,
+    Schema.Struct({ background: Schema.String, foreground: Schema.String }),
+  ),
+});
+export type CalendarColors = typeof CalendarColors.Type;
 
 export type SendUpdates = "all" | "externalOnly" | "none";
 
@@ -120,20 +142,24 @@ const calendarPath = (calendarId: string) =>
 const eventPath = (calendarId: string, eventId: string) =>
   `${calendarPath(calendarId)}/events/${encodeURIComponent(eventId)}`;
 
-interface Page<A> {
-  readonly items?: readonly A[];
-  readonly nextPageToken?: string;
-}
+const Page = <A>(item: Schema.Codec<A>) =>
+  Schema.Struct({ items: Schema.optionalKey(Schema.Array(item)), nextPageToken: optionalString });
+const CalendarListPage = Page(CalendarListEntry);
+const SettingsPage = Page(Schema.Struct({ id: Schema.String, value: Schema.String }));
+const EventPage = Page(GoogleEvent);
 
 export async function listCalendars() {
   const calendars: CalendarListEntry[] = [];
   let pageToken: string | undefined;
   do {
-    const page: Page<CalendarListEntry> = await workspaceRequest({
-      service: "calendar",
-      path: "/calendar/v3/users/me/calendarList",
-      query: { maxResults: 250, ...(pageToken === undefined ? {} : { pageToken }) },
-    });
+    const page = await workspaceRequest(
+      {
+        service: "calendar",
+        path: "/calendar/v3/users/me/calendarList",
+        query: { maxResults: 250, ...(pageToken === undefined ? {} : { pageToken }) },
+      },
+      CalendarListPage,
+    );
     calendars.push(...(page.items ?? []));
     pageToken = page.nextPageToken;
   } while (pageToken !== undefined);
@@ -141,10 +167,10 @@ export async function listCalendars() {
 }
 
 export async function fetchSettings(): Promise<CalendarSettings> {
-  const page: Page<{ readonly id: string; readonly value: string }> = await workspaceRequest({
-    service: "calendar",
-    path: "/calendar/v3/users/me/settings",
-  });
+  const page = await workspaceRequest(
+    { service: "calendar", path: "/calendar/v3/users/me/settings" },
+    SettingsPage,
+  );
   const values = new Map((page.items ?? []).map((item) => [item.id, item.value]));
   return {
     timeZone: values.get("timezone") ?? null,
@@ -155,34 +181,40 @@ export async function fetchSettings(): Promise<CalendarSettings> {
 }
 
 export function fetchColors() {
-  return workspaceRequest<CalendarColors>({ service: "calendar", path: "/calendar/v3/colors" });
+  return workspaceRequest({ service: "calendar", path: "/calendar/v3/colors" }, CalendarColors);
 }
 
 export function setCalendarSelected(calendarId: string, selected: boolean) {
-  return workspaceRequest<CalendarListEntry>({
-    service: "calendar",
-    method: "PATCH",
-    path: `/calendar/v3/users/me/calendarList/${encodeURIComponent(calendarId)}`,
-    body: { selected },
-  });
+  return workspaceRequest(
+    {
+      service: "calendar",
+      method: "PATCH",
+      path: `/calendar/v3/users/me/calendarList/${encodeURIComponent(calendarId)}`,
+      body: { selected },
+    },
+    CalendarListEntry,
+  );
 }
 
 export async function listEvents(calendarId: string, timeMin: number, timeMax: number) {
   const events: GoogleEvent[] = [];
   let pageToken: string | undefined;
   do {
-    const page: Page<GoogleEvent> = await workspaceRequest({
-      service: "calendar",
-      path: `${calendarPath(calendarId)}/events`,
-      query: {
-        timeMin: new Date(timeMin).toISOString(),
-        timeMax: new Date(timeMax).toISOString(),
-        singleEvents: true,
-        orderBy: "startTime",
-        maxResults: 250,
-        ...(pageToken === undefined ? {} : { pageToken }),
+    const page = await workspaceRequest(
+      {
+        service: "calendar",
+        path: `${calendarPath(calendarId)}/events`,
+        query: {
+          timeMin: new Date(timeMin).toISOString(),
+          timeMax: new Date(timeMax).toISOString(),
+          singleEvents: true,
+          orderBy: "startTime",
+          maxResults: 250,
+          ...(pageToken === undefined ? {} : { pageToken }),
+        },
       },
-    });
+      EventPage,
+    );
     events.push(...(page.items ?? []).filter((event) => event.status !== "cancelled"));
     pageToken = page.nextPageToken;
   } while (pageToken !== undefined);
@@ -190,11 +222,14 @@ export async function listEvents(calendarId: string, timeMin: number, timeMax: n
 }
 
 export function getEvent(calendarId: string, eventId: string, signal?: AbortSignal) {
-  return workspaceRequest<GoogleEvent>({
-    service: "calendar",
-    path: eventPath(calendarId, eventId),
-    ...(signal === undefined ? {} : { signal }),
-  });
+  return workspaceRequest(
+    {
+      service: "calendar",
+      path: eventPath(calendarId, eventId),
+      ...(signal === undefined ? {} : { signal }),
+    },
+    GoogleEvent,
+  );
 }
 
 interface WriteOptions {
@@ -211,13 +246,16 @@ function writeQuery({ sendUpdates, conference }: WriteOptions) {
 }
 
 export function insertEvent(calendarId: string, body: object, options: WriteOptions) {
-  return workspaceRequest<GoogleEvent>({
-    service: "calendar",
-    method: "POST",
-    path: `${calendarPath(calendarId)}/events`,
-    query: writeQuery(options),
-    body,
-  });
+  return workspaceRequest(
+    {
+      service: "calendar",
+      method: "POST",
+      path: `${calendarPath(calendarId)}/events`,
+      query: writeQuery(options),
+      body,
+    },
+    GoogleEvent,
+  );
 }
 
 export function patchEvent(
@@ -226,26 +264,32 @@ export function patchEvent(
   body: object,
   options: WriteOptions,
 ) {
-  return workspaceRequest<GoogleEvent>({
-    service: "calendar",
-    method: "PATCH",
-    path: eventPath(calendarId, eventId),
-    query: writeQuery(options),
-    body,
-  });
+  return workspaceRequest(
+    {
+      service: "calendar",
+      method: "PATCH",
+      path: eventPath(calendarId, eventId),
+      query: writeQuery(options),
+      body,
+    },
+    GoogleEvent,
+  );
 }
 
 export function moveEvent(calendarId: string, eventId: string, destination: string) {
-  return workspaceRequest<GoogleEvent>({
-    service: "calendar",
-    method: "POST",
-    path: `${eventPath(calendarId, eventId)}/move`,
-    query: { destination },
-  });
+  return workspaceRequest(
+    {
+      service: "calendar",
+      method: "POST",
+      path: `${eventPath(calendarId, eventId)}/move`,
+      query: { destination },
+    },
+    GoogleEvent,
+  );
 }
 
 export async function deleteEvent(calendarId: string, eventId: string, sendUpdates?: SendUpdates) {
-  await workspaceRequest<unknown>({
+  await workspaceRequest({
     service: "calendar",
     method: "DELETE",
     path: eventPath(calendarId, eventId),
@@ -254,12 +298,15 @@ export async function deleteEvent(calendarId: string, eventId: string, sendUpdat
 }
 
 export function quickAddEvent(calendarId: string, text: string) {
-  return workspaceRequest<GoogleEvent>({
-    service: "calendar",
-    method: "POST",
-    path: `${calendarPath(calendarId)}/events/quickAdd`,
-    query: { text },
-  });
+  return workspaceRequest(
+    {
+      service: "calendar",
+      method: "POST",
+      path: `${calendarPath(calendarId)}/events/quickAdd`,
+      query: { text },
+    },
+    GoogleEvent,
+  );
 }
 
 export interface ContactSuggestion {
@@ -267,16 +314,24 @@ export interface ContactSuggestion {
   readonly name: string | null;
 }
 
-interface PeopleSearch {
-  readonly results?: ReadonlyArray<{
-    readonly person?: {
-      readonly names?: ReadonlyArray<{ readonly displayName?: string }>;
-      readonly emailAddresses?: ReadonlyArray<{ readonly value?: string }>;
-    };
-  }>;
-}
+const PeopleSearch = Schema.Struct({
+  results: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        person: Schema.optionalKey(
+          Schema.Struct({
+            names: Schema.optionalKey(Schema.Array(Schema.Struct({ displayName: optionalString }))),
+            emailAddresses: Schema.optionalKey(
+              Schema.Array(Schema.Struct({ value: optionalString })),
+            ),
+          }),
+        ),
+      }),
+    ),
+  ),
+});
 
-function suggestionsFrom(search: PeopleSearch): ContactSuggestion[] {
+function suggestionsFrom(search: typeof PeopleSearch.Type): ContactSuggestion[] {
   return (search.results ?? []).flatMap(({ person }) =>
     (person?.emailAddresses ?? []).flatMap((address) =>
       address.value
@@ -289,12 +344,15 @@ function suggestionsFrom(search: PeopleSearch): ContactSuggestion[] {
 /** Saved contacts and people the employee has emailed, deduplicated by address. */
 export async function searchContacts(query: string, signal: AbortSignal) {
   const search = (path: string) =>
-    workspaceRequest<PeopleSearch>({
-      service: "contacts",
-      path,
-      query: { query, readMask: "names,emailAddresses", pageSize: 10 },
-      signal,
-    })
+    workspaceRequest(
+      {
+        service: "contacts",
+        path,
+        query: { query, readMask: "names,emailAddresses", pageSize: 10 },
+        signal,
+      },
+      PeopleSearch,
+    )
       .then(suggestionsFrom)
       .catch((error: unknown) => {
         if (signal.aborted) throw error;

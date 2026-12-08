@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 
 import { cacheReady, readCache, writeCache } from "../persistedCache";
-import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
+import { isTitlecatSignedIn, titlecatErrorCode } from "../titlecat/titlecatAdmin";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+import { mapLimit } from "../mapLimit";
 import {
   closeConversation,
   createConversation,
@@ -154,16 +156,19 @@ export const EMPTY_SEARCH: SearchState = {
   moreError: null,
 };
 
-let state: SlackState = {
+const INITIAL_STATE: SlackState = {
   directory: { status: "idle" },
   lists: {},
   searches: {},
   latestMessages: {},
   refusedScopes: [],
 };
+let state = INITIAL_STATE;
 const listeners = new Set<() => void>();
 
 function setState(next: (current: SlackState) => SlackState) {
+  // A response that lands after sign-out belongs to a session that has ended.
+  if (!isTitlecatSignedIn()) return;
   state = next(state);
   for (const listener of listeners) listener();
 }
@@ -181,27 +186,11 @@ export function useSlackState<A>(select: (state: SlackState) => A): A {
   );
 }
 
-/** 409 from the admin server means Slack isn't connected; Slack's own auth errors mean the grant lapsed. */
-const needsSlackConnection = (error: unknown) =>
-  isTitlecatNotConnected(error) ||
-  /invalid_auth|token_revoked|token_expired|not_authed|account_inactive/.test(errorMessage(error));
-
-async function mapLimit<A, B>(
-  items: ReadonlyArray<A>,
-  limit: number,
-  run: (item: A) => Promise<B>,
-) {
-  const results: B[] = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await run(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
+/** Slack was never connected, or its grant lapsed and needs connecting again. */
+const needsSlackConnection = (error: unknown) => {
+  const code = titlecatErrorCode(error);
+  return code === "not_connected" || code === "reconnect_required";
+};
 
 const readyDirectory = () =>
   state.directory.status === "ready" ? state.directory.directory : null;
@@ -1501,3 +1490,27 @@ export function loadThreads() {
 export function loadSent() {
   return runSearch(SENT, "from:me");
 }
+
+onTitlecatSessionReset(() => {
+  state = INITIAL_STATE;
+  fullLoadStarted = false;
+  directoryRequest = null;
+  retryAt = 0;
+  membershipAt = 0;
+  refreshTick = 0;
+  latestCursor = 0;
+  for (const seen of [
+    failedLatest,
+    requestedUsers,
+    deferredUsers,
+    requestedBots,
+    requestedConversations,
+    listsByUse,
+  ]) {
+    seen.clear();
+  }
+  sentReads.clear();
+  olderInFlight.clear();
+  newerInFlight.clear();
+  for (const listener of listeners) listener();
+});

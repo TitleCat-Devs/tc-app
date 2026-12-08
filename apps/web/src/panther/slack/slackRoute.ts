@@ -1,5 +1,10 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 
+import {
+  readEmployeeItem,
+  subscribeTitlecatEmployee,
+  writeEmployeeItem,
+} from "../titlecat/titlecatSession";
 import { tsFromParam, tsToParam } from "./slackLogic";
 import { SEARCH, loadMentions, loadThreads, runSearch, type SlackDirectory } from "./slackStore";
 
@@ -150,11 +155,15 @@ let remembered: { readonly loaded: boolean; readonly search: SlackSearch | null 
   search: null,
 };
 
+subscribeTitlecatEmployee(() => {
+  remembered = { loaded: false, search: null };
+});
+
 function readRemembered(): SlackSearch | null {
   if (remembered.loaded) return remembered.search;
   let search: SlackSearch | null = null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readEmployeeItem(STORAGE_KEY);
     search = raw === null ? null : parseSlackSearch(JSON.parse(raw) as Record<string, unknown>);
   } catch {
     search = null;
@@ -171,11 +180,7 @@ function remember(view: SlackView) {
     null,
   );
   remembered = { loaded: true, search };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(search));
-  } catch {
-    // Remembering the last conversation is a convenience; private windows may refuse it.
-  }
+  writeEmployeeItem(STORAGE_KEY, JSON.stringify(search));
 }
 
 const isEmpty = (search: SlackSearch) =>

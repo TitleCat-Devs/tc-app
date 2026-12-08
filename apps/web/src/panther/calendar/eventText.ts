@@ -1,23 +1,16 @@
 import DOMPurify from "dompurify";
 
-import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "@t3tools/contracts";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 
+import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "../ai/briefPrompt";
 import type { BriefItem } from "../ai/briefStore";
+import { escapeHtml } from "../escapeHtml";
 
 import { type CalendarEntry, conferenceLink } from "./calendarEvents";
 import { addDays, formatDay, formatTime, minutesIntoDay } from "./calendarTime";
 
 const HTML_TAG = /<\/?[a-z][\s\S]*?>/i;
 const URL_PATTERN = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
-
-function escapeHtml(text: string) {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
 
 function linkify(root: DocumentFragment) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

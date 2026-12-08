@@ -2,7 +2,6 @@ import { CalendarIcon, HourglassIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
-import { Calendar } from "../../components/ui/calendar";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import {
@@ -15,6 +14,7 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { weekStartsOn } from "../../timestampFormat";
+import { CompactCalendar } from "../CompactCalendar";
 import type { CrmIssue } from "./crmApi";
 import { localDate } from "./crmModel";
 import { formatDay } from "./CrmParts";
@@ -96,8 +96,7 @@ export function DueDateButton({
       </PopoverTrigger>
       <PopoverPopup align="start" padding="compact" aria-label="Choose a due date">
         <div className="flex w-64 flex-col gap-2">
-          <Calendar
-            size="sm"
+          <CompactCalendar
             mode="single"
             {...(dueDate ? { selected: parseDay(dueDate), defaultMonth: parseDay(dueDate) } : {})}
             {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
@@ -191,8 +190,7 @@ export function WaitingButton({
           </Label>
           <div className="flex flex-col gap-1.5">
             <span className="font-medium text-sm">Check back</span>
-            <Calendar
-              size="sm"
+            <CompactCalendar
               mode="single"
               required
               selected={parseDay(day)}

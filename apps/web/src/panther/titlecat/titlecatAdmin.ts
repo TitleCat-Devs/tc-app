@@ -2,6 +2,10 @@
 // TitleCat Admin server, which also proxies each employee's own Gmail, Calendar and Slack.
 
 import { TITLECAT_ADMIN_HOSTNAME, TITLECAT_CALLBACK_PATH } from "@t3tools/shared/forkBrand";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { errorMessage } from "../errorMessage";
 
 const ADMIN_BASE_URL =
   import.meta.env.VITE_TITLECAT_ADMIN_URL?.replace(/\/$/, "") ??
@@ -179,7 +183,7 @@ async function requestToken(auth: StoredAuth, params: Record<string, string>) {
   });
   if (!response.ok) {
     throw new Error(`TitleCat sign-in failed (${response.status}).`, {
-      cause: { status: response.status, provider: null } satisfies RequestFailure,
+      cause: { status: response.status, code: null, provider: null } satisfies RequestFailure,
     });
   }
   const body = (await response.json()) as {
@@ -270,25 +274,115 @@ async function accessToken(): Promise<string> {
   return refreshing;
 }
 
+const TitlecatErrorCode = Schema.Literals([
+  "rate_limited",
+  "not_connected",
+  "missing_scope",
+  "reconnect_required",
+  "provider_error",
+  "unsupported_method",
+  "conflict",
+  "too_large",
+  "invalid_request",
+  "unauthorized",
+]);
+export type TitlecatErrorCode = typeof TitlecatErrorCode.Type;
+const isTitlecatErrorCode = Schema.is(TitlecatErrorCode);
+
 interface RequestFailure {
   readonly status: number;
+  readonly code: TitlecatErrorCode | null;
   readonly provider: string | null;
+  /** The scope to grant, with `missing_scope`. */
+  readonly scope?: string;
+  /** Google's or Slack's own HTTP status, with `provider_error`. */
+  readonly providerStatus?: number;
 }
 
-/** HTTP status of a failed admin server request, or null when it never got a response. */
-export function titlecatErrorStatus(error: unknown): number | null {
+const ErrorPayload = Schema.Struct({
+  error: Schema.optionalKey(Schema.String),
+  code: Schema.optionalKey(Schema.String),
+  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  scope: Schema.optionalKey(Schema.String),
+  providerStatus: Schema.optionalKey(Schema.Number),
+});
+const decodeErrorPayload = Schema.decodeUnknownOption(ErrorPayload);
+
+// Remove once the admin server sends `code` with every error; until then these match its text.
+function legacyErrorCode(path: string, status: number, message: string): TitlecatErrorCode | null {
+  if (status === 429) return "rate_limited";
+  if (status === 413 || /too large/i.test(message)) return "too_large";
+  if (/missing_scope/.test(message)) return "missing_scope";
+  if (/Unsupported Slack method/i.test(message)) return "unsupported_method";
+  if (/invalid_auth|token_revoked|token_expired|not_authed|account_inactive/.test(message)) {
+    return "reconnect_required";
+  }
+  if (status === 409) return path === "/api/workspace" ? "not_connected" : "conflict";
+  return null;
+}
+
+/** Keeps the admin server's stable `code` on the thrown error; views branch on it, not on text. */
+function titlecatRequestError(path: string, status: number, body: unknown) {
+  const payload = Option.getOrNull(decodeErrorPayload(body));
+  const message = payload?.error ?? `TitleCat request failed (${status}).`;
+  const code = isTitlecatErrorCode(payload?.code)
+    ? payload.code
+    : legacyErrorCode(path, status, message);
+  const failure: RequestFailure = {
+    status,
+    code,
+    provider: payload?.provider ?? null,
+    ...(payload?.scope === undefined ? {} : { scope: payload.scope }),
+    ...(payload?.providerStatus === undefined ? {} : { providerStatus: payload.providerStatus }),
+  };
+  return new Error(message, { cause: failure });
+}
+
+function requestFailure(error: unknown): RequestFailure | null {
   const cause = error instanceof Error ? error.cause : null;
   return typeof cause === "object" &&
     cause !== null &&
     "status" in cause &&
-    typeof cause.status === "number"
-    ? cause.status
+    typeof cause.status === "number" &&
+    "code" in cause
+    ? (cause as RequestFailure)
     : null;
 }
 
-/** The admin server answers 409 when the employee hasn't connected that Google or Slack account. */
+/** HTTP status of a failed admin server request, or null when it never got a response. */
+export function titlecatErrorStatus(error: unknown): number | null {
+  return requestFailure(error)?.status ?? null;
+}
+
+export function titlecatErrorCode(error: unknown): TitlecatErrorCode | null {
+  return requestFailure(error)?.code ?? null;
+}
+
+/** The employee hasn't connected that Google or Slack account. */
 export function isTitlecatNotConnected(error: unknown) {
-  return titlecatErrorStatus(error) === 409;
+  return titlecatErrorCode(error) === "not_connected";
+}
+
+const decoders = new WeakMap<Schema.Top, (value: unknown) => unknown>();
+
+/**
+ * Checks a response against `schema` and returns it unchanged, so fields Panther doesn't model
+ * survive. Schemas here never transform, so a value that decodes is already an `A`.
+ */
+export function decodeTitlecatResponse<A>(schema: Schema.Codec<A>, value: unknown, source: string) {
+  let decode = decoders.get(schema);
+  if (decode === undefined) {
+    decode = Schema.decodeUnknownSync(schema);
+    decoders.set(schema, decode);
+  }
+  try {
+    decode(value);
+  } catch (error) {
+    throw new Error(`${source} sent a response Panther can't read. ${errorMessage(error)}`, {
+      cause: error,
+    });
+  }
+  return value as A;
 }
 
 export interface TitlecatRequestOptions {
@@ -296,6 +390,11 @@ export interface TitlecatRequestOptions {
   readonly query?: Readonly<Record<string, string>>;
   readonly body?: unknown;
   readonly signal?: AbortSignal;
+  /**
+   * Whether repeating the request is harmless, so a network failure may retry it. Defaults to
+   * GET; proxy calls set it from the provider method they forward.
+   */
+  readonly read?: boolean;
 }
 
 // The admin server rate-limits each employee, so Panther pages share a small in-flight budget
@@ -355,7 +454,7 @@ export async function requestTitlecatBlob(
 
 async function titlecatResponse(
   path: string,
-  { method = "GET", query = {}, body, signal }: TitlecatRequestOptions,
+  { method = "GET", query = {}, body, signal, read = method === "GET" }: TitlecatRequestOptions,
 ): Promise<Response> {
   const url = new URL(`${ADMIN_BASE_URL}${path}`);
   url.search = new URLSearchParams(query).toString();
@@ -374,8 +473,10 @@ async function titlecatResponse(
         }),
       );
     } catch (error) {
-      // A rate-limited response without CORS headers reaches the page as a network TypeError.
-      if (signal?.aborted || !(error instanceof TypeError) || attempt >= MAX_ATTEMPTS) throw error;
+      // A write may have reached Slack or Google before the connection dropped; never resend it.
+      if (signal?.aborted || !read || !(error instanceof TypeError) || attempt >= MAX_ATTEMPTS) {
+        throw error;
+      }
       await delay(retryDelayMs(null, attempt), signal);
       continue;
     }
@@ -388,17 +489,8 @@ async function titlecatResponse(
       throw signInRequired();
     }
     if (!response.ok) {
-      const payload = (await response.json().catch(() => null)) as {
-        error?: string;
-        provider?: string;
-      } | null;
-      const failure: RequestFailure = {
-        status: response.status,
-        provider: payload?.provider ?? null,
-      };
-      throw new Error(payload?.error ?? `TitleCat request failed (${response.status}).`, {
-        cause: failure,
-      });
+      const payload: unknown = await response.json().catch(() => null);
+      throw titlecatRequestError(path, response.status, payload);
     }
     return response;
   }
@@ -458,15 +550,13 @@ export async function uploadToTitlecat(
         resolve();
         return;
       }
-      let message = `TitleCat request failed (${request.status}).`;
+      let payload: unknown = null;
       try {
-        const payload = JSON.parse(request.responseText) as { error?: string };
-        if (payload.error) message = payload.error;
+        payload = JSON.parse(request.responseText);
       } catch {
         // A proxy error page isn't JSON; keep the status message.
       }
-      const failure: RequestFailure = { status: request.status, provider: null };
-      reject(new Error(message, { cause: failure }));
+      reject(titlecatRequestError(path, request.status, payload));
     });
     request.addEventListener("error", () =>
       reject(new TypeError("The upload didn't reach TitleCat.")),

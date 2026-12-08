@@ -1,6 +1,7 @@
 import { markKey, markRead } from "./readState";
 import type { SearchMatch, SlackMessage, SlackUser } from "./slackApi";
 import { compareTs, threadTsFromPermalink, userLabel } from "./slackLogic";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { listKey, loadList, type ListTarget } from "./slackStore";
 
 // Slack has no "threads you follow" API for user tokens, so the Threads view starts from a search
@@ -117,6 +118,12 @@ const requested = new Set<string>();
 const loadedAt = new Map<string, number>();
 const nearScreen = new Map<string, ListTarget>();
 let running = 0;
+
+onTitlecatSessionReset(() => {
+  queue.length = 0;
+  requested.clear();
+  loadedAt.clear();
+});
 
 function pump() {
   while (running < CONCURRENCY && queue.length > 0) {

@@ -783,7 +783,7 @@ function CardPanel({
   const productName = card.source ?? bot?.name ?? null;
   const icon = card.icon ?? bot?.icons?.image_72 ?? bot?.icons?.image_48 ?? null;
   const matches = mentions.status === "ready" ? mentions.data : [];
-  const conversations: SearchMatch[] = matches.some((match) => match.ts === message.ts)
+  const conversations: ReadonlyArray<SearchMatch> = matches.some((match) => match.ts === message.ts)
     ? matches
     : [
         {

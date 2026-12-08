@@ -30,7 +30,7 @@ import { HomeSection } from "../home/HomeSection";
 import { MailHtmlFrame } from "../mail/MailHtmlFrame";
 import { prepareMailHtml } from "../mail/mailHtml";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   discardDraft,
@@ -137,7 +137,7 @@ function DraftReview({
     );
     if (result.ok) return result.version;
     toastManager.add(
-      titlecatErrorStatus(result.error) === 409
+      titlecatErrorCode(result.error) === "conflict"
         ? {
             type: "warning",
             title: "This draft changed",

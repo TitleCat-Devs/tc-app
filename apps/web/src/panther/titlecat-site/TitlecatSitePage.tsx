@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useRef } from "react";
 
@@ -12,7 +13,9 @@ import { isElectron } from "../../env";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { PantherPage } from "../PantherPage";
 
-const TITLECAT_URL = "https://app.titlecat.com/";
+const TITLECAT_URL = `https://${TITLECAT_ADMIN_HOSTNAME}/`;
+/** Its own browser profile, so TitleCat's sign-in stays out of the one agents drive in previews. */
+const TITLECAT_BROWSER_PROFILE = "panther-titlecat";
 
 type TitlecatWebview = HTMLElementTagNameMap["webview"] & {
   readonly canGoBack: () => boolean;
@@ -22,7 +25,7 @@ type TitlecatWebview = HTMLElementTagNameMap["webview"] & {
 
 /**
  * The TitleCat web app inside Panther. It refuses to be framed, so desktop shows it in a guest
- * webview on the app's hardened browser partition and the web build links out instead.
+ * webview on a hardened browser partition of its own and the web build links out instead.
  */
 export function TitlecatSitePage() {
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
@@ -98,7 +101,7 @@ function TitlecatWebviewBody({
   readonly environmentId: EnvironmentId;
   readonly onWebview: (webview: TitlecatWebview | null) => void;
 }) {
-  const config = usePreviewWebviewConfig(environmentId);
+  const config = usePreviewWebviewConfig(environmentId, TITLECAT_BROWSER_PROFILE);
   if (config === null) {
     return (
       <div className="flex flex-1 items-center justify-center">

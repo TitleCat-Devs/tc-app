@@ -70,12 +70,8 @@ export function Calendar({
   labels: userLabels,
   mode = "single",
   timeZone,
-  size = "default",
   ...props
-}: React.ComponentProps<typeof DayPicker> & {
-  /** `sm` fills its container's width with cells of at most 2rem, for sidebars. */
-  size?: "default" | "sm";
-}): React.ReactElement {
+}: React.ComponentProps<typeof DayPicker>): React.ReactElement {
   const localized = localizedFormatters(useFormattingLocale(), timeZone);
   const defaultClassNames = {
     button_next: buttonClassNames,
@@ -106,11 +102,6 @@ export function Calendar({
     week_number: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
     weekday: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
   };
-  if (size === "sm") {
-    defaultClassNames.day_button = cn(defaultClassNames.day_button, "text-xs sm:text-xs");
-    defaultClassNames.caption_label = cn(defaultClassNames.caption_label, "text-sm sm:text-sm");
-    defaultClassNames.month_caption = cn(defaultClassNames.month_caption, "mb-0");
-  }
   const mergedClassNames: typeof defaultClassNames = Object.keys(defaultClassNames).reduce(
     (acc, key) => {
       const userClass = classNames?.[key as keyof typeof classNames];
@@ -129,12 +120,7 @@ export function Calendar({
   };
 
   const dayPickerProps = {
-    className: cn(
-      size === "sm"
-        ? "@container w-full [--cell-size:min(--spacing(8),100cqw/7)]"
-        : "w-fit [--cell-size:--spacing(10)] sm:[--cell-size:--spacing(9)]",
-      className,
-    ),
+    className: cn("w-fit [--cell-size:--spacing(10)] sm:[--cell-size:--spacing(9)]", className),
     classNames: mergedClassNames,
     components: mergedComponents,
     "data-slot": "calendar",

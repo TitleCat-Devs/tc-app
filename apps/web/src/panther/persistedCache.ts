@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from "react";
 
 import { expiredKeys, overCap, retentionRule } from "./cacheRetention";
-import { isTitlecatSignedIn, subscribeTitlecatAuth } from "./titlecat/titlecatAdmin";
+import { isTitlecatSignedIn } from "./titlecat/titlecatAdmin";
+import { onTitlecatSessionReset } from "./titlecat/titlecatSession";
 
 /**
- * Panther's last-known remote data, held in memory and mirrored to IndexedDB so sections open
- * instantly after a restart and refresh underneath. It only ever holds the signed-in TitleCat
- * session's data: signing out wipes it. If IndexedDB is blocked or fails, nothing survives a
- * restart and everything else works the same. `cacheRetention.ts` bounds what it keeps.
+ * Panther's last-known remote data, in memory and mirrored to IndexedDB so sections open at once
+ * after a restart. It holds only the signed-in employee's data: a session reset wipes it. Without
+ * IndexedDB nothing survives a restart. `cacheRetention.ts` bounds what it keeps.
  */
 
 interface Entry {
@@ -16,6 +16,9 @@ interface Entry {
 }
 
 const STORE = "entries";
+// Bump whenever the shape of any cached value changes: opening the database at a newer version
+// drops every entry an older build wrote, so readers never see a shape they don't expect.
+const CACHE_VERSION = 2;
 const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 let loaded = false;
@@ -32,8 +35,11 @@ function result<A>(request: IDBRequest<A>) {
 }
 
 const database = new Promise<IDBDatabase>((resolve, reject) => {
-  const open = indexedDB.open("panther-cache", 1);
-  open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+  const open = indexedDB.open("panther-cache", CACHE_VERSION);
+  open.onupgradeneeded = () => {
+    if (open.result.objectStoreNames.contains(STORE)) open.result.deleteObjectStore(STORE);
+    open.result.createObjectStore(STORE);
+  };
   open.onsuccess = () => resolve(open.result);
   open.onerror = () => reject(open.error);
 }).catch(() => null);
@@ -114,15 +120,19 @@ export function cacheKeys(prefix: string) {
     .map(([key]) => key);
 }
 
-export function clearCache() {
+function clearCache() {
   entries.clear();
   notify();
   persist((store) => store.clear());
 }
 
-// Node unit tests import the stores built on this cache, and Node has no window.
-if (typeof window !== "undefined") {
-  subscribeTitlecatAuth(() => {
-    if (!isTitlecatSignedIn()) clearCache();
-  });
+/** Drops the entries whose keys start with `prefix`, leaving other sections' data. */
+export function clearCacheKeys(prefix: string) {
+  const keys = [...entries.keys()].filter((key) => key.startsWith(prefix));
+  if (keys.length === 0) return;
+  for (const key of keys) entries.delete(key);
+  notify();
+  persist((store) => keys.forEach((key) => store.delete(key)));
 }
+
+onTitlecatSessionReset(clearCache);

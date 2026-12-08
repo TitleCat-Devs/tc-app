@@ -1,57 +1,86 @@
+import * as Schema from "effect/Schema";
+
+import { mapLimit } from "../mapLimit";
+import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { workspaceRequest } from "../titlecat/workspaceApi";
 import type { UnreadCount } from "./mailModel";
 
-interface GmailHeader {
-  readonly name: string;
-  readonly value: string;
-}
+const optionalString = Schema.optionalKey(Schema.String);
+
+const GmailHeader = Schema.Struct({ name: Schema.String, value: Schema.String });
 
 export interface GmailMessagePart {
   readonly partId?: string;
   readonly mimeType?: string;
   readonly filename?: string;
-  readonly headers?: readonly GmailHeader[];
+  readonly headers?: ReadonlyArray<typeof GmailHeader.Type>;
   readonly body?: {
     readonly attachmentId?: string;
     readonly size?: number;
     readonly data?: string;
   };
-  readonly parts?: readonly GmailMessagePart[];
+  readonly parts?: ReadonlyArray<GmailMessagePart>;
 }
 
-export interface GmailMessage {
-  readonly id: string;
-  readonly threadId: string;
-  readonly labelIds?: readonly string[];
-  readonly snippet?: string;
-  readonly historyId?: string;
-  readonly internalDate?: string;
-  readonly payload?: GmailMessagePart;
-}
+const GmailMessagePart: Schema.Codec<GmailMessagePart> = Schema.Struct({
+  partId: optionalString,
+  mimeType: optionalString,
+  filename: optionalString,
+  headers: Schema.optionalKey(Schema.Array(GmailHeader)),
+  body: Schema.optionalKey(
+    Schema.Struct({
+      attachmentId: optionalString,
+      size: Schema.optionalKey(Schema.Number),
+      data: optionalString,
+    }),
+  ),
+  parts: Schema.optionalKey(Schema.Array(Schema.suspend(() => GmailMessagePart))),
+});
 
-export interface GmailThread {
-  readonly id: string;
-  readonly historyId?: string;
-  readonly snippet?: string;
-  readonly messages?: readonly GmailMessage[];
-}
+const GmailMessage = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  labelIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  snippet: optionalString,
+  historyId: optionalString,
+  internalDate: optionalString,
+  payload: Schema.optionalKey(GmailMessagePart),
+});
+export type GmailMessage = typeof GmailMessage.Type;
 
-export interface GmailLabel {
-  readonly id: string;
-  readonly name: string;
-  readonly type?: "system" | "user";
-  readonly labelListVisibility?: "labelShow" | "labelShowIfUnread" | "labelHide";
-}
+const GmailThread = Schema.Struct({
+  id: Schema.String,
+  historyId: optionalString,
+  snippet: optionalString,
+  messages: Schema.optionalKey(Schema.Array(GmailMessage)),
+});
+export type GmailThread = typeof GmailThread.Type;
 
-export interface GmailDraft {
-  readonly id: string;
-  readonly message?: GmailMessage;
-}
+const GmailLabel = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  type: Schema.optionalKey(Schema.Literals(["system", "user"])),
+  labelListVisibility: Schema.optionalKey(
+    Schema.Literals(["labelShow", "labelShowIfUnread", "labelHide"]),
+  ),
+});
+export type GmailLabel = typeof GmailLabel.Type;
+
+const GmailDraft = Schema.Struct({ id: Schema.String, message: Schema.optionalKey(GmailMessage) });
+export type GmailDraft = typeof GmailDraft.Type;
+
+const ThreadPage = Schema.Struct({
+  threads: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, historyId: optionalString })),
+  ),
+  nextPageToken: optionalString,
+});
 
 const ME = "/gmail/v1/users/me";
 
 function gmail<A>(
   path: string,
+  schema: Schema.Codec<A>,
   options: {
     readonly method?: "GET" | "POST" | "PUT";
     readonly query?: Readonly<Record<string, string | number | boolean | readonly string[]>>;
@@ -60,24 +89,29 @@ function gmail<A>(
   } = {},
 ) {
   const { signal, ...rest } = options;
-  return workspaceRequest<A>({
-    service: "gmail",
-    path: `${ME}${path}`,
-    ...rest,
-    ...(signal === undefined ? {} : { signal }),
-  });
+  return workspaceRequest(
+    {
+      service: "gmail",
+      path: `${ME}${path}`,
+      ...rest,
+      ...(signal === undefined ? {} : { signal }),
+    },
+    schema,
+  );
 }
 
 const id = encodeURIComponent;
 
+const Profile = Schema.Struct({ emailAddress: Schema.String, historyId: Schema.String });
+
 export function getProfile(signal?: AbortSignal) {
-  return gmail<{ readonly emailAddress: string; readonly historyId: string }>("/profile", {
-    signal,
-  });
+  return gmail("/profile", Profile, { signal });
 }
 
+const LabelList = Schema.Struct({ labels: Schema.optionalKey(Schema.Array(GmailLabel)) });
+
 export async function listLabels(signal?: AbortSignal) {
-  const result = await gmail<{ readonly labels?: readonly GmailLabel[] }>("/labels", { signal });
+  const result = await gmail("/labels", LabelList, { signal });
   return result.labels ?? [];
 }
 
@@ -88,10 +122,7 @@ export async function countUnreadThreads(
   labelId: string,
   signal?: AbortSignal,
 ): Promise<UnreadCount> {
-  const page = await gmail<{
-    readonly threads?: ReadonlyArray<{ readonly id: string }>;
-    readonly nextPageToken?: string;
-  }>("/threads", {
+  const page = await gmail("/threads", ThreadPage, {
     signal,
     query: {
       maxResults: UNREAD_PAGE_SIZE,
@@ -112,10 +143,7 @@ interface ThreadListQuery {
 }
 
 export function listThreads(query: ThreadListQuery, signal?: AbortSignal) {
-  return gmail<{
-    readonly threads?: ReadonlyArray<{ readonly id: string; readonly historyId?: string }>;
-    readonly nextPageToken?: string;
-  }>("/threads", {
+  return gmail("/threads", ThreadPage, {
     signal,
     query: {
       maxResults: 25,
@@ -128,7 +156,7 @@ export function listThreads(query: ThreadListQuery, signal?: AbortSignal) {
 }
 
 export function getThreadMetadata(threadId: string, signal?: AbortSignal) {
-  return gmail<GmailThread>(`/threads/${id(threadId)}`, {
+  return gmail(`/threads/${id(threadId)}`, GmailThread, {
     signal,
     query: {
       format: "metadata",
@@ -141,21 +169,19 @@ export function getThreadMetadata(threadId: string, signal?: AbortSignal) {
 
 export async function getThread(threadId: string, signal?: AbortSignal): Promise<GmailThread> {
   try {
-    return await gmail<GmailThread>(`/threads/${id(threadId)}`, {
+    return await gmail(`/threads/${id(threadId)}`, GmailThread, {
       signal,
       query: { format: "full" },
     });
   } catch (error) {
     // The admin proxy caps responses at 2 MB; long threads with inline images exceed it.
-    if (signal?.aborted || !(error instanceof Error) || !/too large/i.test(error.message)) {
-      throw error;
-    }
-    const minimal = await gmail<GmailThread>(`/threads/${id(threadId)}`, {
+    if (signal?.aborted || titlecatErrorCode(error) !== "too_large") throw error;
+    const minimal = await gmail(`/threads/${id(threadId)}`, GmailThread, {
       signal,
       query: { format: "minimal" },
     });
     const messages = await mapLimit(minimal.messages ?? [], 4, (message) =>
-      gmail<GmailMessage>(`/messages/${id(message.id)}`, { signal, query: { format: "full" } }),
+      gmail(`/messages/${id(message.id)}`, GmailMessage, { signal, query: { format: "full" } }),
     );
     return { ...minimal, messages };
   }
@@ -165,34 +191,37 @@ export function modifyThread(
   threadId: string,
   change: { readonly addLabelIds?: readonly string[]; readonly removeLabelIds?: readonly string[] },
 ) {
-  return gmail<GmailThread>(`/threads/${id(threadId)}/modify`, { method: "POST", body: change });
+  return gmail(`/threads/${id(threadId)}/modify`, GmailThread, { method: "POST", body: change });
 }
 
 export function trashThread(threadId: string) {
-  return gmail<GmailThread>(`/threads/${id(threadId)}/trash`, { method: "POST" });
+  return gmail(`/threads/${id(threadId)}/trash`, GmailThread, { method: "POST" });
 }
 
 export function untrashThread(threadId: string) {
-  return gmail<GmailThread>(`/threads/${id(threadId)}/untrash`, { method: "POST" });
+  return gmail(`/threads/${id(threadId)}/untrash`, GmailThread, { method: "POST" });
 }
 
+const Attachment = Schema.Struct({ data: optionalString, size: Schema.optionalKey(Schema.Number) });
+
 export async function getAttachment(messageId: string, attachmentId: string, signal?: AbortSignal) {
-  const result = await gmail<{ readonly data?: string; readonly size?: number }>(
+  const result = await gmail(
     `/messages/${id(messageId)}/attachments/${id(attachmentId)}`,
+    Attachment,
     { signal },
   );
   return result.data ?? "";
 }
 
 export function createDraft(raw: string, threadId?: string) {
-  return gmail<GmailDraft>("/drafts", {
+  return gmail("/drafts", GmailDraft, {
     method: "POST",
     body: { message: { raw, ...(threadId ? { threadId } : {}) } },
   });
 }
 
 export function updateDraft(draftId: string, raw: string, threadId?: string) {
-  return gmail<GmailDraft>(`/drafts/${id(draftId)}`, {
+  return gmail(`/drafts/${id(draftId)}`, GmailDraft, {
     method: "PUT",
     body: { id: draftId, message: { raw, ...(threadId ? { threadId } : {}) } },
   });
@@ -200,43 +229,30 @@ export function updateDraft(draftId: string, raw: string, threadId?: string) {
 
 /** The admin server only sends saved drafts, and `raw`/`threadId` must match what was saved. */
 export function sendDraft(draftId: string, raw: string, threadId?: string) {
-  return gmail<GmailMessage>("/drafts/send", {
+  return gmail("/drafts/send", GmailMessage, {
     method: "POST",
     body: { id: draftId, message: { raw, ...(threadId ? { threadId } : {}) } },
   });
 }
+
+const DraftPage = Schema.Struct({
+  drafts: Schema.optionalKey(Schema.Array(GmailDraft)),
+  nextPageToken: optionalString,
+});
 
 /** Draft IDs keyed by the ID of the message each draft currently holds. */
 export async function listDraftIdsByMessage(signal?: AbortSignal) {
   const byMessage = new Map<string, string>();
   let pageToken: string | undefined;
   do {
-    const page: { readonly drafts?: readonly GmailDraft[]; readonly nextPageToken?: string } =
-      await gmail("/drafts", {
-        signal,
-        query: { maxResults: 500, ...(pageToken ? { pageToken } : {}) },
-      });
+    const page = await gmail("/drafts", DraftPage, {
+      signal,
+      query: { maxResults: 500, ...(pageToken ? { pageToken } : {}) },
+    });
     for (const draft of page.drafts ?? []) {
       if (draft.message) byMessage.set(draft.message.id, draft.id);
     }
     pageToken = page.nextPageToken;
   } while (pageToken);
   return byMessage;
-}
-
-export async function mapLimit<A, B>(
-  items: readonly A[],
-  limit: number,
-  run: (item: A) => Promise<B>,
-): Promise<B[]> {
-  const results: B[] = Array.from({ length: items.length });
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await run(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }

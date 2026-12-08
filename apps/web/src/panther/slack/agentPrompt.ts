@@ -1,6 +1,6 @@
-import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "@t3tools/contracts";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 
+import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "../ai/briefPrompt";
 import type { BriefItem } from "../ai/briefStore";
 
 import { mrkdwnToPlainText, parseMrkdwn, type MentionNames } from "./mrkdwn";

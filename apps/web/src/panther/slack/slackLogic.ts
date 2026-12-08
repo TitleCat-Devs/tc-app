@@ -1,3 +1,5 @@
+import { formatBytes } from "@t3tools/shared/formatBytes";
+
 import { blocksToMrkdwn } from "./blockKit";
 import type {
   SlackAttachment,
@@ -376,10 +378,7 @@ export function messageBodies(message: SlackMessage): string[] {
 }
 
 export function formatFileSize(bytes: number | undefined): string | undefined {
-  if (bytes === undefined) return undefined;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return bytes === undefined ? undefined : formatBytes(bytes);
 }
 
 export interface MessageAuthor {

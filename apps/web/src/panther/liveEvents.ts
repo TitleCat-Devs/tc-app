@@ -23,7 +23,7 @@ export type LiveEvent =
   | { readonly kind: "change"; readonly notice: LiveNotice }
   | { readonly kind: "resync" };
 
-export type LiveFeedStatus = "off" | "connecting" | "connected" | "unavailable";
+export type LiveFeedStatus = "off" | "connecting" | "connected";
 
 export interface SseMessage {
   readonly event: string;
@@ -137,8 +137,6 @@ function useLiveFeedStatus(): LiveFeedStatus {
 export const useLiveFeedConnected = () => useLiveFeedStatus() === "connected";
 
 const MAX_BACKOFF_MS = 60_000;
-// A server without the feed yet is asked again this rarely.
-const UNAVAILABLE_RETRY_MS = 10 * 60_000;
 // The server pings every 20 s; a silent stream (a laptop that slept) is dead.
 const SILENCE_MS = 50_000;
 // A connection that held this long resets the backoff, so a flapping server still backs off.
@@ -146,8 +144,6 @@ const STABLE_MS = 60_000;
 
 const backoffMs = (failures: number) =>
   Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.min(failures, 6)) * (0.5 + Math.random() / 2);
-
-let hintedUnavailable = false;
 
 /** Resolves after `ms`, or early when `wake` fires or `signal` aborts. */
 function pause(ms: number, signal: AbortSignal, wake: EventTarget | null) {
@@ -205,18 +201,10 @@ async function runFeed(
     try {
       const response = await openTitlecatStream("/api/events", signal);
       const isStream = response.headers.get("Content-Type")?.startsWith("text/event-stream");
-      if (response.status === 404 || response.status === 501 || (response.ok && !isStream)) {
+      if (!response.ok || response.body === null || !isStream) {
         await response.body?.cancel();
-        if (import.meta.env.DEV && !hintedUnavailable) {
-          hintedUnavailable = true;
-          console.info("Panther: this admin server has no /api/events yet; using timers.");
-        }
-        setStatus("unavailable");
-        failures = 0;
-        await pause(UNAVAILABLE_RETRY_MS, signal, null);
-        continue;
+        throw new Error(`${response.status}`);
       }
-      if (!response.ok || response.body === null) throw new Error(`${response.status}`);
       connectedAt = Date.now();
       setStatus("connected");
       onConnected();

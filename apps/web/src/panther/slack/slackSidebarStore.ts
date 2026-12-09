@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { requestTitlecat, titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { requestTitlecat, titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import {
   employeeStorageKey,
   readEmployeeItem,
@@ -21,16 +21,15 @@ import {
 } from "./slackSidebar";
 
 // The sidebar layout is saved to TitleCat so it follows the employee across devices. This
-// browser keeps a copy per employee, plus the edits not yet saved, so it works offline and before
-// the endpoint exists (404); those edits upload once it answers, only as the employee who made them.
+// browser keeps a copy per employee, plus the edits not yet saved, so it works offline; those
+// edits upload once TitleCat answers, only as the employee who made them.
 
 const STORAGE_KEY = "panther:slack:sidebar";
 const ENDPOINT = "/api/preferences/slack-sidebar";
 const FLUSH_DELAY_MS = 600;
 const MAX_PENDING = 200;
 
-/** `local` while the TitleCat endpoint isn't available; edits stay on this device until it is. */
-export type SidebarSync = "local" | "syncing" | "synced" | "error";
+export type SidebarSync = "syncing" | "synced" | "error";
 
 export interface SidebarState {
   readonly prefs: SlackSidebarPrefs;
@@ -54,7 +53,7 @@ function readStored(): SidebarState {
     revision: 0,
     pending: [],
     replace: false,
-    sync: "local",
+    sync: "syncing",
   };
   try {
     const raw = JSON.parse(readEmployeeItem(STORAGE_KEY) ?? "null") as {
@@ -74,7 +73,7 @@ function readStored(): SidebarState {
           )
         : [],
       replace: raw.replace === true,
-      sync: "local",
+      sync: "syncing",
     };
   } catch {
     return empty;
@@ -82,8 +81,8 @@ function readStored(): SidebarState {
 }
 
 let state: SidebarState = readStored();
-/** Whether the endpoint answered last time; null until the first request. */
-let available: boolean | null = null;
+/** Whether this session has read the saved layout yet; until then every sync pulls first. */
+let pulled = false;
 /** Bumped when the employee changes, so a sync still running for the last one stops. */
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -108,7 +107,7 @@ function persist() {
 // Another employee's layout and unsaved edits stay under their key, never uploaded as this one.
 subscribeTitlecatEmployee(() => {
   generation += 1;
-  available = null;
+  pulled = false;
   queued = null;
   if (flushTimer !== null) clearTimeout(flushTimer);
   flushTimer = null;
@@ -164,8 +163,6 @@ export function updateSlackSidebar(op: SidebarOp) {
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleFlush() {
-  // While the endpoint is missing, the periodic sync retries; edits don't each probe it.
-  if (available === false) return;
   if (flushTimer !== null) clearTimeout(flushTimer);
   flushTimer = setTimeout(() => {
     flushTimer = null;
@@ -173,12 +170,10 @@ function scheduleFlush() {
   }, FLUSH_DELAY_MS);
 }
 
-type Outcome<A> = A | "unavailable" | "conflict" | "failed";
+type Outcome<A> = A | "conflict" | "failed";
 
-function outcomeOf(error: unknown): "unavailable" | "conflict" | "failed" {
-  if (titlecatErrorStatus(error) === 404) return "unavailable";
-  return titlecatErrorCode(error) === "conflict" ? "conflict" : "failed";
-}
+const outcomeOf = (error: unknown) =>
+  titlecatErrorCode(error) === "conflict" ? ("conflict" as const) : ("failed" as const);
 
 async function getRemote(): Promise<Outcome<Remote>> {
   try {
@@ -199,12 +194,6 @@ async function putRemote(value: SlackSidebarPrefs, revision: number): Promise<Ou
   } catch (error) {
     return outcomeOf(error);
   }
-}
-
-/** Records a request that failed for a reason other than a conflict. */
-function settleFailure(outcome: "unavailable" | "failed") {
-  if (outcome === "unavailable") available = false;
-  setSync(outcome === "unavailable" ? "local" : "error");
 }
 
 const hasEdits = () => state.pending.length > 0 || state.replace;
@@ -234,19 +223,19 @@ export function syncSlackSidebar(pull = true): Promise<void> {
 async function sync(pull: boolean) {
   if (employeeStorageKey(STORAGE_KEY) === null) return;
   const run = generation;
-  const mustPull = pull || available !== true;
+  const mustPull = pull || !pulled;
   if (!mustPull && !hasEdits()) return;
   let remote: Remote | null = null;
   if (mustPull) {
     const fetched = await getRemote();
     if (run !== generation) return;
     if (typeof fetched === "string") {
-      settleFailure(fetched === "conflict" ? "failed" : fetched);
+      setSync("error");
       return;
     }
-    available = true;
+    pulled = true;
     remote = fetched;
-    // Nothing saved yet but this device has a layout, as when the endpoint first goes live.
+    // Nothing saved yet but this device has a layout, as for an employee's first sync.
     const firstUpload =
       remote.value === null &&
       JSON.stringify(state.prefs) !== JSON.stringify(DEFAULT_SIDEBAR_PREFS);
@@ -295,14 +284,14 @@ async function save(fetched: Remote | null, run: number) {
       return;
     }
     if (saved !== "conflict") {
-      settleFailure(saved);
+      setSync("error");
       return;
     }
     // Another device saved first: take its value and replay this device's edits on top.
     const latest = await getRemote();
     if (run !== generation) return;
     if (typeof latest === "string") {
-      settleFailure(latest === "conflict" ? "failed" : latest);
+      setSync("error");
       return;
     }
     remote = latest;

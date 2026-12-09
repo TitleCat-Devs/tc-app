@@ -188,8 +188,7 @@ type DragData =
 const SYNC_NOTE: Readonly<Record<SidebarSync, string>> = {
   synced:
     "Sections, stars, notification settings, VIPs and drafts follow you to your other devices.",
-  syncing: "Saving your sidebar layout to TitleCat.",
-  local: "Your sidebar layout is saved on this device and will sync once TitleCat supports it.",
+  syncing: "Syncing your sidebar layout with TitleCat.",
   error: "Couldn't save your sidebar layout to TitleCat. Panther will retry.",
 };
 

@@ -19,7 +19,7 @@ const STALE_MS = 4 * 60_000;
 const TICK_MS = 60_000;
 const BATCH = 6;
 const CONCURRENCY = 2;
-/** After TitleCat refuses the method (not deployed yet, or no scope), wait before trying again. */
+/** After TitleCat refuses the method (not allowlisted, or no scope), wait before trying again. */
 const REFUSED_BACKOFF_MS = 30 * 60_000;
 
 let presence: ReadonlyMap<string, SlackPresence> = new Map();

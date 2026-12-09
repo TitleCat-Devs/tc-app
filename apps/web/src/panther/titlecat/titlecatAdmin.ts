@@ -308,26 +308,11 @@ const ErrorPayload = Schema.Struct({
 });
 const decodeErrorPayload = Schema.decodeUnknownOption(ErrorPayload);
 
-// Remove once the admin server sends `code` with every error; until then these match its text.
-function legacyErrorCode(path: string, status: number, message: string): TitlecatErrorCode | null {
-  if (status === 429) return "rate_limited";
-  if (status === 413 || /too large/i.test(message)) return "too_large";
-  if (/missing_scope/.test(message)) return "missing_scope";
-  if (/Unsupported Slack method/i.test(message)) return "unsupported_method";
-  if (/invalid_auth|token_revoked|token_expired|not_authed|account_inactive/.test(message)) {
-    return "reconnect_required";
-  }
-  if (status === 409) return path === "/api/workspace" ? "not_connected" : "conflict";
-  return null;
-}
-
 /** Keeps the admin server's stable `code` on the thrown error; views branch on it, not on text. */
-function titlecatRequestError(path: string, status: number, body: unknown) {
+function titlecatRequestError(status: number, body: unknown) {
   const payload = Option.getOrNull(decodeErrorPayload(body));
   const message = payload?.error ?? `TitleCat request failed (${status}).`;
-  const code = isTitlecatErrorCode(payload?.code)
-    ? payload.code
-    : legacyErrorCode(path, status, message);
+  const code = isTitlecatErrorCode(payload?.code) ? payload.code : null;
   const failure: RequestFailure = {
     status,
     code,
@@ -490,7 +475,7 @@ async function titlecatResponse(
     }
     if (!response.ok) {
       const payload: unknown = await response.json().catch(() => null);
-      throw titlecatRequestError(path, response.status, payload);
+      throw titlecatRequestError(response.status, payload);
     }
     return response;
   }
@@ -556,7 +541,7 @@ export async function uploadToTitlecat(
       } catch {
         // A proxy error page isn't JSON; keep the status message.
       }
-      reject(titlecatRequestError(path, request.status, payload));
+      reject(titlecatRequestError(request.status, payload));
     });
     request.addEventListener("error", () =>
       reject(new TypeError("The upload didn't reach TitleCat.")),

@@ -136,12 +136,11 @@ describe("TitleCat requests", () => {
     expect(sent.filter((method) => method === "GET")).toHaveLength(3);
   });
 
-  it("reads the error code, falling back to the status while the server rolls codes out", async () => {
+  it("reads the error code the server sends, never guessing from text", async () => {
     local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
     const responses: Record<string, readonly [number, unknown]> = {
-      "/api/workspace": [409, { error: "Connect Google first." }],
-      "/api/crm": [409, { error: "Version mismatch." }],
-      "/api/slack/sidebar": [409, { error: "Stale.", code: "conflict" }],
+      "/api/workspace": [409, { error: "Connect Google first.", code: "not_connected" }],
+      "/api/crm": [409, { error: "Version mismatch, missing_scope" }],
       "/api/connections": [
         403,
         { error: "missing_scope", code: "missing_scope", scope: "im:write" },
@@ -162,8 +161,7 @@ describe("TitleCat requests", () => {
       );
 
     expect(await codeOf("/api/workspace")).toBe("not_connected");
-    expect(await codeOf("/api/crm")).toBe("conflict");
-    expect(await codeOf("/api/slack/sidebar")).toBe("conflict");
+    expect(await codeOf("/api/crm")).toBeNull();
     expect(await codeOf("/api/connections")).toBe("missing_scope");
   });
 

@@ -711,7 +711,7 @@ export function writeScope(conversation: SlackConversation) {
 
 export const isMissingScopeError = (error: unknown) => titlecatErrorCode(error) === "missing_scope";
 
-/** TitleCat's allowlist refused the method: the backend that proxies it hasn't deployed yet. */
+/** The method isn't on TitleCat's Slack allowlist. */
 export const isUnsupportedMethodError = (error: unknown) =>
   titlecatErrorCode(error) === "unsupported_method";
 

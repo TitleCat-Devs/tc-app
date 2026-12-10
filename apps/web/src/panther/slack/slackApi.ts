@@ -760,8 +760,12 @@ const SlackDnd = Schema.Struct({
 });
 export type SlackDnd = typeof SlackDnd.Type;
 
-export function fetchDnd(user: string, signal?: AbortSignal) {
-  return slackGet("dnd.info", SlackDnd, { user }, signal);
+const TeamDndResponse = Schema.Struct({ users: Schema.Record(Schema.String, SlackDnd) });
+
+/** Scheduled do-not-disturb hours for up to 50 people in one call, keyed by user ID. */
+export async function fetchTeamDnd(users: ReadonlyArray<string>, signal?: AbortSignal) {
+  return (await slackGet("dnd.teamInfo", TeamDndResponse, { users: users.join(",") }, signal))
+    .users;
 }
 
 const FilesResponse = Schema.Struct({ files: Schema.Array(SlackFile) });

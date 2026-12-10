@@ -976,6 +976,7 @@ export function SlackComposer({
 function CandidateRow({ candidate }: { readonly candidate: Candidate }) {
   const person = candidate.person;
   const presence = usePresence(person?.id);
+  const paused = usePausedUntil(person?.id);
   return (
     <>
       <CandidateIcon candidate={candidate} />
@@ -988,6 +989,12 @@ function CandidateRow({ candidate }: { readonly candidate: Candidate }) {
             "size-2 shrink-0 rounded-full border",
             presence === "active" ? "border-success bg-success" : "border-muted-foreground",
           )}
+        />
+      ) : null}
+      {paused ? (
+        <MoonIcon
+          aria-label="Notifications paused"
+          className="size-3 shrink-0 text-muted-foreground"
         />
       ) : null}
       {candidate.detail ? (

@@ -1,19 +1,17 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
-  fetchDnd,
   fetchPresence,
+  fetchTeamDnd,
   isMissingScopeError,
   isUnsupportedMethodError,
   type SlackDnd,
   type SlackPresence,
 } from "./slackApi";
-import { useVisibleInterval } from "./useVisibleInterval";
 
 // Slack has no batch presence call for user tokens: users.getPresence is one request per person.
 // So only people whose DM row is on screen are checked, a couple at a time, each at most every
-// few minutes, and only while the tab is visible.
+// few minutes, and only while the tab is visible. Do-not-disturb hours do batch (dnd.teamInfo).
 
 const STALE_MS = 4 * 60_000;
 const TICK_MS = 60_000;
@@ -22,8 +20,20 @@ const CONCURRENCY = 2;
 /** After TitleCat refuses the method (not allowlisted, or no scope), wait before trying again. */
 const REFUSED_BACKOFF_MS = 30 * 60_000;
 
+const DND_STALE_MS = 5 * 60_000;
+const DND_BATCH = 50;
+
+interface DndEntry {
+  readonly dnd: SlackDnd;
+  /** Unix seconds when it was read, so render stays pure; a window that opens is seen next read. */
+  readonly checkedAt: number;
+}
+
 let presence: ReadonlyMap<string, SlackPresence> = new Map();
+let dnd: ReadonlyMap<string, DndEntry> = new Map();
 const checkedAt = new Map<string, number>();
+const dndCheckedAt = new Map<string, number>();
+let dndRefusedUntil = 0;
 const watched = new Map<string, number>();
 const listeners = new Set<() => void>();
 let refusedUntil = 0;
@@ -36,14 +46,18 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-async function refresh() {
-  const now = Date.now();
-  if (running || now < refusedUntil || document.visibilityState !== "visible") return;
+const isRefusal = (error: unknown) => isUnsupportedMethodError(error) || isMissingScopeError(error);
+
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+async function refreshPresence(now: number) {
+  if (now < refusedUntil) return;
   const due = [...watched.keys()]
     .filter((id) => now - (checkedAt.get(id) ?? 0) > STALE_MS)
     .slice(0, BATCH);
   if (due.length === 0) return;
-  running = true;
   for (const id of due) checkedAt.set(id, now);
   const found: Array<readonly [string, SlackPresence]> = [];
   for (let index = 0; index < due.length && Date.now() >= refusedUntil; index += CONCURRENCY) {
@@ -52,9 +66,7 @@ async function refresh() {
         fetchPresence(id).then(
           (value) => [id, value] as const,
           (error: unknown) => {
-            if (isUnsupportedMethodError(error) || isMissingScopeError(error)) {
-              refusedUntil = Date.now() + REFUSED_BACKOFF_MS;
-            }
+            if (isRefusal(error)) refusedUntil = Date.now() + REFUSED_BACKOFF_MS;
             return null;
           },
         ),
@@ -62,10 +74,37 @@ async function refresh() {
     );
     for (const result of results) if (result !== null) found.push(result);
   }
-  running = false;
   if (found.length === 0) return;
   presence = new Map([...presence, ...found]);
-  for (const listener of listeners) listener();
+  notify();
+}
+
+async function refreshDnd(now: number) {
+  if (now < dndRefusedUntil) return;
+  const due = [...watched.keys()]
+    .filter((id) => now - (dndCheckedAt.get(id) ?? 0) > DND_STALE_MS)
+    .slice(0, DND_BATCH);
+  if (due.length === 0) return;
+  for (const id of due) dndCheckedAt.set(id, now);
+  const users = await fetchTeamDnd(due).catch((error: unknown) => {
+    if (isRefusal(error)) dndRefusedUntil = Date.now() + REFUSED_BACKOFF_MS;
+    return null;
+  });
+  if (users === null) return;
+  const read = Math.floor(Date.now() / 1000);
+  dnd = new Map([
+    ...dnd,
+    ...Object.entries(users).map(([id, value]) => [id, { dnd: value, checkedAt: read }] as const),
+  ]);
+  notify();
+}
+
+async function refresh() {
+  if (running || document.visibilityState !== "visible") return;
+  running = true;
+  const now = Date.now();
+  await Promise.all([refreshDnd(now), refreshPresence(now)]);
+  running = false;
 }
 
 function watch(userId: string) {
@@ -113,27 +152,22 @@ function pausedUntil(dnd: SlackDnd, nowSeconds: number): number | null {
   return dnd.dnd_enabled === true && start <= nowSeconds && nowSeconds < end ? end : null;
 }
 
-const DND_REFRESH_MS = 5 * 60_000;
-const dndReloadedAt = new Map<string, number>();
-
 /**
- * When the person's Slack notifications are paused (snoozed or in their do-not-disturb hours),
- * the Unix second they resume; null when not paused, undefined until known. Shared per person and
- * rechecked every few minutes while a view showing it is open.
+ * When the person's Slack do-not-disturb hours are on, the Unix second they end; null when not
+ * paused, undefined until known. Slack doesn't share other people's manual snoozes, only their
+ * scheduled hours. Read in the same batch as presence while the person is on screen.
  */
 export function usePausedUntil(userId: string | undefined): number | null | undefined {
-  const key = `slack-dnd:${userId ?? ""}`;
-  const dnd = useSharedTitlecatQuery(key, async (signal) =>
-    userId === undefined
-      ? null
-      : { dnd: await fetchDnd(userId, signal), checkedAt: Math.floor(Date.now() / 1000) },
+  const map = useSyncExternalStore(
+    subscribe,
+    () => dnd,
+    () => dnd,
   );
-  useVisibleInterval(() => {
-    if (userId === undefined || Date.now() - (dndReloadedAt.get(key) ?? 0) < DND_REFRESH_MS / 2)
-      return;
-    dndReloadedAt.set(key, Date.now());
-    dnd.reload();
-  }, DND_REFRESH_MS);
-  if (dnd.status !== "ready" || dnd.data === null) return undefined;
-  return pausedUntil(dnd.data.dnd, dnd.data.checkedAt);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an on-screen person for Slack's batched do-not-disturb check
+  useEffect(() => {
+    if (userId === undefined) return;
+    return watch(userId);
+  }, [userId]);
+  const entry = userId === undefined ? undefined : map.get(userId);
+  return entry === undefined ? undefined : pausedUntil(entry.dnd, entry.checkedAt);
 }

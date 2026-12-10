@@ -49,7 +49,7 @@ import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { useConnections } from "../connections/connections";
 import type { SlackConversation, SlackUser } from "./slackApi";
 import { conversationName, conversationTitle, userDisplayName, userLabel } from "./slackLogic";
-import { usePresence } from "./slackPresence";
+import { usePausedUntil, usePresence } from "./slackPresence";
 import { useSlackRoute, type SlackView } from "./slackRoute";
 import {
   activeStatus,
@@ -688,6 +688,21 @@ function SectionBlock({
   );
 }
 
+function SnoozeGlyph() {
+  return (
+    <svg viewBox="0 0 8 8" aria-hidden="true" className="size-2">
+      <path
+        d="M2 2h4L2 6h4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function PresenceAvatar({
   user,
   userId,
@@ -700,17 +715,25 @@ function PresenceAvatar({
   readonly bot: boolean;
 }) {
   const presence = usePresence(bot ? undefined : userId);
+  const paused = usePausedUntil(bot ? undefined : userId);
+  const states = [
+    presence === "active" ? "active" : presence === "away" ? "away" : null,
+    paused ? "notifications paused" : null,
+  ].filter(Boolean);
   return (
     <span className="relative flex shrink-0">
       <SlackAvatar size="sm" name={label} image={user?.profile?.image_48} bot={bot} />
-      {presence !== undefined ? (
+      {presence !== undefined || paused ? (
         <span
           className={cn(
-            "absolute -end-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-sidebar",
+            "absolute flex items-center justify-center rounded-full border-2 border-sidebar text-sidebar",
+            // Slack swaps the dot for a larger "z" badge while notifications are paused.
+            paused ? "-end-1 -bottom-1 size-3.5" : "-end-0.5 -bottom-0.5 size-2.5",
             presence === "active" ? "bg-success" : "bg-sidebar-muted-foreground",
           )}
         >
-          <span className="sr-only">{presence === "active" ? ", active" : ", away"}</span>
+          {paused ? <SnoozeGlyph /> : null}
+          <span className="sr-only">, {states.join(", ")}</span>
         </span>
       ) : null}
     </span>

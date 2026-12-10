@@ -2,12 +2,22 @@ import { cn } from "~/lib/utils";
 
 import { usePausedUntil, usePresence } from "./slackPresence";
 
-// Slack's marks on an avatar's corner: a filled dot when active, a ring when away. While
-// notifications are paused the dot loses its top-right quarter and a "z" sits in that gap, in the
-// same color. The surface color draws the outline that separates the mark from the avatar.
+// Slack's own presence glyphs (20×20): a dot when active, a ring when away, and while
+// notifications are paused the same with a "z" cut into the top-right.
+const Z =
+  "M15.433 3.94a.75.75 0 0 0-.683-.44h-3.5a.75.75 0 0 0 0 1.5h1.847l-2.411 2.756A.75.75 0 0 0 11.25 9h3.5a.75.75 0 0 0 0-1.5h-1.847l2.412-2.756a.75.75 0 0 0 .118-.804";
+const GLYPHS = {
+  active: "M14.5 10a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0",
+  away: "M10 14.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9m0-1.5a3 3 0 1 1 0-6 3 3 0 0 1 0 6",
+  activePaused: `${Z}M9.557 6.768C10.18 6.055 10 5.5 9.406 5.54a4.5 4.5 0 1 0 5.067 4.96H11.25a2.25 2.25 0 0 1-1.693-3.73`,
+  awayPaused: `${Z}M7 10a3 3 0 0 1 3-3V5.5a4.5 4.5 0 1 0 4.5 4.5H13a3 3 0 1 1-6 0`,
+} as const;
+
+// The surface behind the avatar backs the dot (a ring's middle included) and outlines the "z",
+// separating the glyph from the photo.
 const SURFACES = {
+  // The selected row's highlight, so the outline still reads as background there.
   sidebar: {
-    // The selected row's highlight, so the outline still reads as background there.
     fill: "fill-sidebar in-data-[active=true]:fill-sidebar-row-selected",
     stroke: "stroke-sidebar in-data-[active=true]:stroke-sidebar-row-selected",
     away: "text-sidebar-muted-foreground",
@@ -18,9 +28,6 @@ const SURFACES = {
     away: "text-muted-foreground",
   },
 } as const;
-
-const PAUSED_DOT = "M5 7V3A4 4 0 1 0 9 7Z";
-const PAUSED_Z = "M6 1.5h4L6 5.5h4";
 
 /** A person's Slack presence and paused-notifications mark, over the corner of their avatar. */
 export function SlackPresenceBadge({
@@ -35,65 +42,34 @@ export function SlackPresenceBadge({
   const paused = usePausedUntil(userId);
   if (presence === undefined && !paused) return null;
   const active = presence === "active";
-  const { fill, stroke, away } = SURFACES[surface];
+  const glyph = GLYPHS[`${active ? "active" : "away"}${paused ? "Paused" : ""}`];
   const label = [
-    active ? "active" : presence === "away" ? "away" : null,
-    paused ? "notifications paused" : null,
+    active ? "Active" : presence === "away" ? "Away" : null,
+    paused ? "notifications snoozed" : null,
   ]
     .filter(Boolean)
     .join(", ");
-  const mark = paused ? (
-    <>
-      <path d={PAUSED_DOT} className={cn(fill, stroke)} strokeWidth="3" strokeLinejoin="round" />
-      <path
-        d={PAUSED_Z}
-        fill="none"
-        className={stroke}
-        strokeWidth="4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d={PAUSED_DOT}
-        className={active ? "fill-current" : fill}
-        stroke="currentColor"
-        strokeWidth={active ? 0 : 1.5}
-        strokeLinejoin="round"
-      />
-      <path
-        d={PAUSED_Z}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </>
-  ) : (
-    <>
-      <circle cx="6" cy="6" r="4" className={cn(fill, stroke)} strokeWidth="3" />
-      <circle
-        cx="6"
-        cy="6"
-        r={active ? 4 : 3.25}
-        className={active ? "fill-current" : fill}
-        stroke="currentColor"
-        strokeWidth={active ? 0 : 1.5}
-      />
-    </>
-  );
   return (
-    <span
+    <svg
+      viewBox="0 0 20 20"
+      role="img"
+      aria-label={label}
       className={cn(
-        "pointer-events-none absolute",
-        paused ? "-end-1.25 -bottom-0.75 size-3" : "-end-1 -bottom-1 size-3",
-        active ? "text-success" : away,
+        "pointer-events-none absolute -end-1.75 -bottom-1.75 size-4.5 overflow-visible",
+        active ? "text-success" : SURFACES[surface].away,
       )}
     >
-      <svg viewBox="0 0 12 12" aria-hidden="true" className="size-full overflow-visible">
-        {mark}
-      </svg>
-      <span className="sr-only">, {label}</span>
-    </span>
+      <circle cx="10" cy="10" r="6" className={SURFACES[surface].fill} />
+      {paused ? (
+        <path
+          d={Z}
+          fill="none"
+          className={SURFACES[surface].stroke}
+          strokeWidth="3"
+          strokeLinejoin="round"
+        />
+      ) : null}
+      <path d={glyph} fill="currentColor" fillRule="evenodd" clipRule="evenodd" />
+    </svg>
   );
 }

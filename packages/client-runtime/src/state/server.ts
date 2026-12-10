@@ -1,3 +1,4 @@
+import { FORK_HIDDEN_THREAD_TAGS } from "@t3tools/shared/forkBrand";
 import {
   errorI18nMessage,
   type MarkedText,
@@ -1446,10 +1447,11 @@ export function createServerEnvironmentAtoms<R, E>(
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
-      if (settings?.hideTaggedThreads !== true) return null;
+      // Panther: its brief threads stay hidden whatever the setting says.
+      if (settings?.hideTaggedThreads !== true) return FORK_HIDDEN_THREAD_TAGS;
       // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
       const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
-      return tags.length > 0 ? tags : null;
+      return [...FORK_HIDDEN_THREAD_TAGS, ...tags];
     }).pipe(
       // Trimming makes a new array on every settings push; keep equal lists stable.
       Atom.withEquality(

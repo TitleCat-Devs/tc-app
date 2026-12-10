@@ -206,8 +206,8 @@ function waitForRun(
 
 /**
  * Writes a brief of `item` in an ordinary T3 thread in the environment's No project, so it gets
- * an empty folder and the user's own provider. The thread is tagged, snoozed while it runs (no
- * completion notification, off the active list), archived once read, and deleted after a while.
+ * an empty folder and the user's own provider. The thread is tagged, so no thread list shows it,
+ * snoozed while it runs (no completion notification), archived once read, and deleted later.
  */
 export async function runBriefThread(
   item: PantherBriefInput,
@@ -294,13 +294,7 @@ export async function runBriefThread(
       { reportFailure: false },
     );
   }
-  // Someone watching the brief being written keeps it as an ordinary session; archiving it would
-  // pull the open thread out from under them. Thread routes carry the id in the URL on every client.
-  if (window.location.href.includes(threadId)) {
-    void adoptBriefSession({ environmentId, threadId, at: Date.now() });
-  } else {
-    void archive(environmentId, threadId).then(() => sweepBriefThreads(environmentId));
-  }
+  void archive(environmentId, threadId).then(() => sweepBriefThreads(environmentId));
   if (wait._tag === "aborted") return { _tag: "aborted" };
   const brief = wait._tag === "done" ? readBrief(wait.run.output?.value, wait.reply) : undefined;
   return brief === undefined

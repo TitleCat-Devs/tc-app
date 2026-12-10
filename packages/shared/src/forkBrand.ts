@@ -28,6 +28,12 @@ export function rebrandDisplayStrings<Value>(value: Value): Value {
   return value;
 }
 
+/** Tags the background threads that write Panther's AI briefs. */
+export const FORK_BRIEF_THREAD_TAG = "panther-brief";
+
+/** Thread tags every client hides from thread lists, whatever the hide-tag setting says. */
+export const FORK_HIDDEN_THREAD_TAGS: ReadonlyArray<string> = [FORK_BRIEF_THREAD_TAG];
+
 /**
  * TitleCat's admin server, which Panther signs in to and calls for TitleCat, Google and Slack data.
  * Its CORS checks need the renderer's real `Origin`, so Desktop keeps that header for this host.

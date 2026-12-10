@@ -1,9 +1,10 @@
+import { FORK_BRIEF_THREAD_TAG } from "@t3tools/shared/forkBrand";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-/** Tags the threads that write briefs, so Panther's views and a hide-tag setting can skip them. */
-export const BRIEF_THREAD_TAG = "panther-brief";
+/** Tags the threads that write briefs; every thread list hides them (FORK_HIDDEN_THREAD_TAGS). */
+export const BRIEF_THREAD_TAG = FORK_BRIEF_THREAD_TAG;
 
 export const isBriefThread = (thread: { readonly tags?: ReadonlyArray<string> | undefined }) =>
   thread.tags?.includes(BRIEF_THREAD_TAG) === true;

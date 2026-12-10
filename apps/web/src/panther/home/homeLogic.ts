@@ -219,6 +219,13 @@ const SESSION_LABELS: Partial<Record<ThreadListStatus, { state: SessionState; la
   working: { state: "working", label: "Working" },
 };
 
+/** Whether a session is at work or waiting on the user; undefined when it is neither. */
+export function sessionActivity(
+  thread: EnvironmentThreadShell,
+): { state: SessionState; label: string } | undefined {
+  return SESSION_LABELS[resolveThreadListStatus(thread)];
+}
+
 /**
  * Threads that are running or waiting on the user, the ones asking for the user first. Threads
  * writing briefs are Panther's own and stay out.
@@ -232,7 +239,7 @@ export function activeSessions(
     if (thread.archivedAt !== null || thread.deletedAt !== null || isBriefThread(thread.source)) {
       continue;
     }
-    const status = SESSION_LABELS[resolveThreadListStatus(thread)];
+    const status = sessionActivity(thread);
     if (status !== undefined) sessions.push({ thread, ...status });
   }
   return sessions

@@ -1,4 +1,4 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ArrowUpIcon,
@@ -15,7 +15,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useVisibleThreadShells } from "../../state/entities";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { openSessionInPanel } from "../sessions/sessionPanelStore";
 import { KitProposalList } from "../crm/KitProposals";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useUnreadConversations } from "../slack/slackStore";
@@ -216,12 +216,7 @@ function YourSessions() {
             key={`${thread.environmentId}:${thread.id}`}
             size="sm-pill"
             variant="outline"
-            render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
-              />
-            }
+            onClick={() => openSessionInPanel(scopeThreadRef(thread.environmentId, thread.id))}
           >
             <span
               aria-hidden

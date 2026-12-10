@@ -1,4 +1,5 @@
 import { useLocation } from "@tanstack/react-router";
+import { PanelRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { isElectron } from "../env";
@@ -6,14 +7,22 @@ import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { RefreshIcon } from "../components/ui/refresh-icon";
 import { SidebarInset } from "../components/ui/sidebar";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
+import { Toggle } from "../components/ui/toggle";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { SessionPanel, useSessionPanelShortcuts } from "./sessions/SessionPanel";
+import { setSessionPanelOpen, useSessionPanel } from "./sessions/sessionPanelStore";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
-/** Shell for every Panther page: T3's page header and inset, with the page's own body. */
+/**
+ * Shell for every Panther page: T3's page header and inset, with the page's own body and the
+ * session panel on the right.
+ */
 export function PantherPage({
   title,
   actions,
@@ -23,22 +32,53 @@ export function PantherPage({
   readonly actions?: ReactNode;
   readonly children: ReactNode;
 }) {
+  useSessionPanelShortcuts();
+  const pageHidden = useSessionPanel((state) => state.open && state.maximized);
   return (
     <SidebarInset
       {...workspaceAreaProps("conversation", 1, "Workspace page")}
-      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none"
     >
-      <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
-        <WorkspaceBreadcrumb ariaLabel="Page">
-          <WorkspaceBreadcrumbItem current>
-            <h1 className="truncate">{title}</h1>
-          </WorkspaceBreadcrumbItem>
-        </WorkspaceBreadcrumb>
-        <div className="min-w-0 flex-1" />
-        <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">{actions}</div>
-      </WorkspacePageHeader>
-      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+      {/* Hidden, not unmounted, under a maximized panel, so the page keeps its place. */}
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", pageHidden && "hidden")}>
+        <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
+          <WorkspaceBreadcrumb ariaLabel="Page">
+            <WorkspaceBreadcrumbItem current>
+              <h1 className="truncate">{title}</h1>
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
+          <div className="min-w-0 flex-1" />
+          <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
+            {actions}
+            <SessionPanelToggle />
+          </div>
+        </WorkspacePageHeader>
+        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+      </div>
+      <SessionPanel />
     </SidebarInset>
+  );
+}
+
+function SessionPanelToggle() {
+  const open = useSessionPanel((state) => state.open);
+  return (
+    <SharedTooltipTrigger
+      label={open ? "Hide sessions" : "Show sessions"}
+      side="bottom"
+      render={<span className="flex shrink-0" />}
+    >
+      <Toggle
+        variant="ghost"
+        size="sm"
+        pressed={open}
+        aria-label="Toggle sessions"
+        data-right-panel-toggle
+        onPressedChange={setSessionPanelOpen}
+      >
+        <PanelRightIcon className="size-4" />
+      </Toggle>
+    </SharedTooltipTrigger>
   );
 }
 

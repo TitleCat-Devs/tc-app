@@ -16,7 +16,7 @@ import { readProject } from "../../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { openSessionInPanel } from "../sessions/sessionPanelStore";
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH, type PantherBriefKind } from "./briefPrompt";
 import type { BriefItem } from "./briefStore";
 
@@ -92,7 +92,7 @@ function resolveLaunch(project: EnvironmentProject) {
 }
 
 /**
- * Starts a real agent thread about `item` and opens it. Without a ready model it opens a draft
+ * Starts a real agent thread about `item` and opens it beside the page. Without a ready model it opens a draft
  * with the same prompt, so the user can pick one there.
  */
 export function useAskThread() {
@@ -157,10 +157,7 @@ export function useAskThread() {
       );
       return false;
     }
-    await navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(project.environmentId, threadId)),
-    });
+    openSessionInPanel(scopeThreadRef(project.environmentId, threadId));
     return true;
   };
 }

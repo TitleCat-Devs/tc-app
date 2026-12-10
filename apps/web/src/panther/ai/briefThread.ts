@@ -294,7 +294,13 @@ export async function runBriefThread(
       { reportFailure: false },
     );
   }
-  void archive(environmentId, threadId).then(() => sweepBriefThreads(environmentId));
+  // Someone watching the brief being written keeps it as an ordinary session; archiving it would
+  // pull the open thread out from under them. Thread routes carry the id in the URL on every client.
+  if (window.location.href.includes(threadId)) {
+    void adoptBriefSession({ environmentId, threadId, at: Date.now() });
+  } else {
+    void archive(environmentId, threadId).then(() => sweepBriefThreads(environmentId));
+  }
   if (wait._tag === "aborted") return { _tag: "aborted" };
   const brief = wait._tag === "done" ? readBrief(wait.run.output?.value, wait.reply) : undefined;
   return brief === undefined

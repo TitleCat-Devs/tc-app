@@ -12,14 +12,12 @@ import {
 } from "~/components/ui/empty";
 import { useSidebarMobile } from "~/components/ui/sidebar";
 import { Spinner } from "~/components/ui/spinner";
-import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 
 import { overlayOwnsKeys, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
-import { fetchConnections } from "../titlecat/workspaceApi";
-import { useSharedTitlecatQuery } from "../useTitlecatQuery";
+import { connectAccount, reloadConnections, useConnections } from "../connections/connections";
 import { buildAgentPrompt, promptConversationLabel } from "./agentPrompt";
 import { fetchPermalink, type SlackMessage } from "./slackApi";
 import { SlackContext, type SlackActions } from "./slackContext";
@@ -27,7 +25,6 @@ import { messageAuthor } from "./slackLogic";
 import { useSlackRoute } from "./slackRoute";
 import {
   SEARCH,
-  SLACK_CONNECTIONS,
   ensureConversation,
   ensureSlackDirectory,
   loadDirectory,
@@ -45,7 +42,7 @@ import { SlackThreadsView } from "./SlackThreadsView";
 import { SlackUnreadsView } from "./SlackUnreadsView";
 
 export function SlackPage() {
-  const connections = useSharedTitlecatQuery(SLACK_CONNECTIONS, fetchConnections);
+  const connections = useConnections();
   return (
     <PantherPage title="Slack">
       <TitlecatQueryView
@@ -54,12 +51,9 @@ export function SlackPage() {
       >
         {(data) =>
           data.slack.connected ? (
-            <SlackWorkspace
-              missingScopes={data.slack.missingScopes ?? []}
-              onReconnected={connections.reload}
-            />
+            <SlackWorkspace missingScopes={data.slack.missingScopes ?? []} />
           ) : (
-            <ConnectSlack onConnected={connections.reload} />
+            <ConnectSlack needsReconnect={false} />
           )
         }
       </TitlecatQueryView>
@@ -67,32 +61,19 @@ export function SlackPage() {
   );
 }
 
-function ConnectSlack({ onConnected }: { readonly onConnected: () => void }) {
+/** `needsReconnect`: Slack refuses the saved connection, so it must be approved again. */
+function ConnectSlack({ needsReconnect }: { readonly needsReconnect: boolean }) {
   const [opening, setOpening] = useState(false);
-  const [opened, setOpened] = useState(false);
-  // connectUrl expires after a few minutes, so fetch a fresh one at click time.
-  const connect = async () => {
+  // A connection that stopped working reports as connected; reloading Slack shows whether it works now.
+  const check = () => {
+    reloadConnections();
+    if (needsReconnect) void loadDirectory();
+  };
+  const connect = () => {
     setOpening(true);
-    const connections = await fetchConnections().catch((error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't start the Slack connection",
-        description: String(error),
-      });
-      return null;
-    });
-    setOpening(false);
-    if (connections === null) return;
-    if (connections.slack.connected) {
-      onConnected();
-      return;
-    }
-    if (connections.slack.connectUrl === undefined) {
-      toastManager.add({ type: "error", title: "TitleCat didn't return a Slack connection link." });
-      return;
-    }
-    window.open(connections.slack.connectUrl, "_blank", "noopener");
-    setOpened(true);
+    void connectAccount("slack", needsReconnect ? () => void loadDirectory() : undefined).finally(
+      () => setOpening(false),
+    );
   };
   return (
     <Empty className="flex-1">
@@ -100,41 +81,34 @@ function ConnectSlack({ onConnected }: { readonly onConnected: () => void }) {
         <EmptyMedia variant="icon">
           <HashIcon />
         </EmptyMedia>
-        <EmptyTitle>Connect Slack first</EmptyTitle>
+        <EmptyTitle>{needsReconnect ? "Reconnect Slack" : "Connect Slack first"}</EmptyTitle>
         <EmptyDescription>
-          Panther reads and sends Slack messages as you, through the Slack connection in your
-          TitleCat account.
+          {needsReconnect
+            ? "Slack stopped accepting Panther's connection, which happens when the Slack app is reinstalled or access is revoked. Approve it again to keep going."
+            : "Panther reads and sends Slack messages as you, through the Slack connection in your TitleCat account."}
         </EmptyDescription>
         <div className="mt-5 flex justify-center gap-2">
-          <Button size="sm" disabled={opening} onClick={() => void connect()}>
+          <Button size="sm" disabled={opening} onClick={connect}>
             {opening ? <Spinner /> : null}
-            Connect Slack
+            {needsReconnect ? "Reconnect Slack" : "Connect Slack"}
           </Button>
-          {opened ? (
-            <Button size="sm" variant="outline" onClick={onConnected}>
-              I've connected Slack
-            </Button>
-          ) : null}
+          <Button size="sm" variant="outline" onClick={check}>
+            Check again
+          </Button>
         </div>
       </EmptyHeader>
     </Empty>
   );
 }
 
-function SlackWorkspace({
-  missingScopes,
-  onReconnected,
-}: {
-  readonly missingScopes: ReadonlyArray<string>;
-  readonly onReconnected: () => void;
-}) {
+function SlackWorkspace({ missingScopes }: { readonly missingScopes: ReadonlyArray<string> }) {
   const directory = useSlackState((state) => state.directory);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the Slack directory (identity, people, conversations) on the first visit each session
   useEffect(ensureSlackDirectory, []);
 
   if (directory.status === "error") {
-    if (directory.needsConnection) return <ConnectSlack onConnected={onReconnected} />;
+    if (directory.needsConnection) return <ConnectSlack needsReconnect />;
     return (
       <Empty className="flex-1">
         <EmptyHeader className="max-w-md">
@@ -156,10 +130,15 @@ function SlackWorkspace({
   return (
     <>
       {missingScopes.length > 0 ? (
-        <p className="shrink-0 border-b bg-warning/8 px-4 py-2 text-warning-foreground text-xs">
-          Your Slack connection is missing {missingScopes.join(", ")}. Reconnect Slack in TitleCat
-          Admin to use every feature.
-        </p>
+        <div className="flex shrink-0 items-center gap-3 border-b bg-warning/8 px-4 py-1.5 text-warning-foreground text-xs">
+          <p className="min-w-0 flex-1">
+            Panther needs new Slack permissions ({missingScopes.join(", ")}) for every feature to
+            work.
+          </p>
+          <Button size="xs" variant="outline" onClick={() => void connectAccount("slack")}>
+            Grant access
+          </Button>
+        </div>
       ) : null}
       <SlackShell directory={directory.directory} />
     </>

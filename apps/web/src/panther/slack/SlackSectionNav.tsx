@@ -46,8 +46,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
-import { fetchConnections } from "../titlecat/workspaceApi";
-import { useSharedTitlecatQuery } from "../useTitlecatQuery";
+import { useConnections } from "../connections/connections";
 import type { SlackConversation, SlackUser } from "./slackApi";
 import { conversationName, conversationTitle, userDisplayName, userLabel } from "./slackLogic";
 import { usePresence } from "./slackPresence";
@@ -69,7 +68,6 @@ import {
   type SidebarSync,
 } from "./slackSidebarStore";
 import {
-  SLACK_CONNECTIONS,
   useMentionedConversations,
   useSlackState,
   useUnreadConversations,
@@ -203,7 +201,7 @@ function SlackNav({ directory }: { readonly directory: SlackDirectory }) {
   const prefs = useSlackSidebar((state) => state.prefs);
   const sync = useSlackSidebar((state) => state.sync);
   const refusedScopes = useSlackState((state) => state.refusedScopes);
-  const connections = useSharedTitlecatQuery(SLACK_CONNECTIONS, fetchConnections);
+  const connections = useConnections();
   const [unreadsOnly, setUnreadsOnly] = useState(readUnreadsOnly);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<

@@ -33,8 +33,7 @@ import {
 import { toastManager } from "~/components/ui/toast";
 import { requestConfirmDialog } from "~/confirmDialog";
 
-import { fetchConnections } from "../titlecat/workspaceApi";
-import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
+import { connectAccount } from "../connections/connections";
 import {
   isMissingScopeError,
   isUnsupportedMethodError,
@@ -55,8 +54,6 @@ import {
 } from "./slackSidebar";
 import { updateSlackSidebar } from "./slackSidebarStore";
 import {
-  SLACK_CONNECTIONS,
-  clearRefusedScopes,
   closeSlackConversation,
   joinSlackConversation,
   leaveSlackConversation,
@@ -107,27 +104,8 @@ export interface SidebarActions {
   readonly summarize: (conversation: SlackConversation, range: SummaryRange) => void;
 }
 
-/** Opens Slack's OAuth again so new scopes are granted; the link is fetched fresh since it expires. */
-export async function reconnectSlack() {
-  const connections = await fetchConnections().catch(() => null);
-  const url = connections?.slack.connectUrl;
-  if (url !== undefined) window.open(url, "_blank", "noopener");
-  toastManager.add({
-    type: "info",
-    title: url === undefined ? "Reconnect Slack in TitleCat Admin" : "Finish reconnecting Slack",
-    description:
-      url === undefined
-        ? "Disconnect Slack and connect it again there to grant Panther the new permissions."
-        : "Approve the new permissions in the tab that opened, then come back here.",
-    actionProps: {
-      children: "I've reconnected",
-      onClick: () => {
-        clearRefusedScopes();
-        reloadSharedTitlecatQueries(SLACK_CONNECTIONS);
-      },
-    },
-  });
-}
+/** Opens Slack's consent page again, which grants any permissions Panther added since. */
+export const reconnectSlack = () => connectAccount("slack");
 
 export function reportFailure(title: string, error: unknown) {
   const missingScope = isMissingScopeError(error);

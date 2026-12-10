@@ -1,5 +1,5 @@
-import { useLocation } from "@tanstack/react-router";
-import { CircleUserRoundIcon, LogInIcon, LogOutIcon } from "lucide-react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { CircleUserRoundIcon, LogInIcon, LogOutIcon, PlugIcon } from "lucide-react";
 
 import {
   Menu,
@@ -13,14 +13,16 @@ import {
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
-import { fetchConnections } from "./titlecat/workspaceApi";
+import { useConnections } from "./connections/connections";
 import { signOutOfTitlecat, startTitlecatSignIn } from "./titlecat/titlecatAdmin";
-import { useTitlecatQuery, useTitlecatSignedIn } from "./useTitlecatQuery";
+import { useTitlecatSignedIn } from "./useTitlecatQuery";
 
 /** The app's one place to see and change the TitleCat account; sits with the sidebar's footer icons. */
 export function PantherAccountMenu() {
   const signedIn = useTitlecatSignedIn();
   const returnTo = useLocation({ select: (location) => location.href });
+  const navigate = useNavigate();
+  const openAccounts = () => void navigate({ to: "/settings/accounts" });
   const label = signedIn ? "TitleCat account" : "Sign in with TitleCat";
 
   const signIn = () => {
@@ -62,16 +64,26 @@ export function PantherAccountMenu() {
                 <SignedInIdentity />
               </MenuGroup>
               <MenuSeparator />
+              <MenuItem onClick={openAccounts}>
+                <PlugIcon />
+                Accounts and connections
+              </MenuItem>
               <MenuItem onClick={signOutOfTitlecat}>
                 <LogOutIcon />
                 Sign out of TitleCat
               </MenuItem>
             </>
           ) : (
-            <MenuItem onClick={signIn}>
-              <LogInIcon />
-              Sign in with TitleCat
-            </MenuItem>
+            <>
+              <MenuItem onClick={signIn}>
+                <LogInIcon />
+                Sign in with TitleCat
+              </MenuItem>
+              <MenuItem onClick={openAccounts}>
+                <PlugIcon />
+                Accounts and connections
+              </MenuItem>
+            </>
           )}
         </MenuPopup>
       </Menu>
@@ -80,7 +92,7 @@ export function PantherAccountMenu() {
 }
 
 function SignedInIdentity() {
-  const connections = useTitlecatQuery("panther-account", fetchConnections);
+  const connections = useConnections();
   return (
     <p className="truncate px-2 pb-1.5 text-sm text-foreground">
       {connections.status === "ready" ? connections.data.employee : "Signed in"}

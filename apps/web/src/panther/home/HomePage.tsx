@@ -19,8 +19,8 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { KitProposalList } from "../crm/KitProposals";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useUnreadConversations } from "../slack/slackStore";
-import { fetchConnections } from "../titlecat/workspaceApi";
-import { useSharedTitlecatQuery } from "../useTitlecatQuery";
+import { useConnections } from "../connections/connections";
+
 import {
   reloadHome,
   useHomeAttention,
@@ -62,7 +62,7 @@ const SUGGESTION_ICONS: Record<SuggestionId, LucideIcon> = {
 export function HomePage() {
   const view = useSearch({ from: "/_chat/home", select: (search) => search.view });
   const now = new Date(`${useNowMinute()}Z`);
-  const connections = useSharedTitlecatQuery("home-connections", fetchConnections);
+  const connections = useConnections();
   const attention = useHomeAttention();
   const events = useHomeCalendarEvents();
   const refresh = () => {

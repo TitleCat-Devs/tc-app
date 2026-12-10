@@ -1,5 +1,4 @@
 import { MailIcon, RotateCwIcon } from "lucide-react";
-import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -11,7 +10,7 @@ import {
 } from "../../components/ui/empty";
 import { Skeleton } from "../../components/ui/skeleton";
 import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
-import { fetchConnections } from "../titlecat/workspaceApi";
+import { connectAccount } from "../connections/connections";
 import { errorMessage } from "../errorMessage";
 
 /** Shown when Gmail calls fail; a 409 from the admin server means Google is not connected. */
@@ -22,17 +21,6 @@ export function MailErrorState({
   readonly error: unknown;
   readonly onRetry: () => void;
 }) {
-  const [connecting, setConnecting] = useState(false);
-
-  const connect = async () => {
-    setConnecting(true);
-    // connectUrl expires after a few minutes, so fetch a fresh one at click time.
-    const fresh = await fetchConnections().catch(() => null);
-    setConnecting(false);
-    const url = fresh?.google.connectUrl;
-    if (url) window.open(url, "_blank", "noopener");
-  };
-
   return (
     <Empty className="flex-1">
       <EmptyHeader className="max-w-md">
@@ -43,11 +31,11 @@ export function MailErrorState({
           <>
             <EmptyTitle>Connect Google first</EmptyTitle>
             <EmptyDescription>
-              Mail reads and sends from your own Gmail. Connect your Google account in TitleCat,
-              then come back and retry.
+              Mail reads and sends from your own Gmail. Connect your Google account, then come back
+              and retry.
             </EmptyDescription>
             <div className="mt-5 flex justify-center gap-2">
-              <Button size="sm" disabled={connecting} onClick={() => void connect()}>
+              <Button size="sm" onClick={() => void connectAccount("google")}>
                 Connect Google
               </Button>
               <Button size="sm" variant="outline" onClick={onRetry}>

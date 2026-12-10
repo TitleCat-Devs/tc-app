@@ -1443,9 +1443,6 @@ export async function loadMoreSearch(key: string) {
   }
 }
 
-/** Shared query key, so the page and its sidebar nav read one connections request. */
-export const SLACK_CONNECTIONS = "slack-connections";
-
 export const MENTIONS = "mentions";
 export const THREADS = "threads";
 export const SEARCH = "search";

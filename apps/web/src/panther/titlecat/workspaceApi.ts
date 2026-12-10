@@ -41,6 +41,8 @@ const ConnectionStatus = Schema.Struct({
   missingScopes: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Starts the provider's OAuth flow; sent only while disconnected and expires in ~10 minutes. */
   connectUrl: Schema.optionalKey(Schema.String),
+  /** The provider couldn't be checked (an outage), which isn't a disconnect. */
+  unavailable: Schema.optionalKey(Schema.Boolean),
 });
 export type ConnectionStatus = typeof ConnectionStatus.Type;
 
@@ -57,6 +59,27 @@ export async function fetchConnections(signal?: AbortSignal): Promise<WorkspaceC
     signal === undefined ? {} : { signal },
   );
   return decodeTitlecatResponse(WorkspaceConnections, response, "TitleCat connections");
+}
+
+export type ConnectionProvider = "google" | "slack";
+
+const ConnectLink = Schema.Struct({ url: Schema.String });
+
+/** A fresh consent link, also while connected, to reconnect or grant new permissions. */
+export async function fetchConnectLink(provider: ConnectionProvider): Promise<string> {
+  const response = await requestTitlecat<unknown>("/api/connections/connect", {
+    method: "POST",
+    body: { provider },
+  });
+  return decodeTitlecatResponse(ConnectLink, response, "TitleCat connect link").url;
+}
+
+/** Revokes this employee's own Google or Slack grant on the TitleCat server. */
+export async function disconnectProvider(provider: ConnectionProvider): Promise<void> {
+  await requestTitlecat<unknown>("/api/connections/disconnect", {
+    method: "POST",
+    body: { provider },
+  });
 }
 
 const nullableString = Schema.optionalKey(Schema.NullOr(Schema.String));

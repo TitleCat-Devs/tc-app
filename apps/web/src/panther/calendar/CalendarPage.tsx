@@ -21,7 +21,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
-import { fetchConnections } from "../titlecat/workspaceApi";
+import { connectAccount } from "../connections/connections";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { AgendaView } from "./AgendaView";
 import { type ChangeChoice, ChangeDialog, type ChangePrompt } from "./ChangeDialog";
@@ -61,17 +61,6 @@ const EMPTY_HINTS = {
   week: "No events this week",
   month: "No events this month",
 } as const;
-
-async function openGoogleConnection() {
-  // The connect link expires within minutes, so fetch a fresh one for each click.
-  const connections = await fetchConnections().catch(() => null);
-  const url = connections?.google.connectUrl;
-  if (url) {
-    window.open(url, "_blank", "noopener");
-  } else {
-    showError("Couldn't start the Google connection", "Try again from TitleCat Admin.");
-  }
-}
 
 /** Moves an event's form to `start`–`end` on the display calendar. */
 function movedDraft(
@@ -497,7 +486,7 @@ export function CalendarPage() {
             </EmptyDescription>
             <div className="mt-5 flex justify-center gap-2">
               {load.status === "needs-google" ? (
-                <Button size="sm" onClick={() => void openGoogleConnection()}>
+                <Button size="sm" onClick={() => void connectAccount("google")}>
                   Connect Google
                 </Button>
               ) : null}

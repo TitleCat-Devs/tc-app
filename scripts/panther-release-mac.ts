@@ -1,0 +1,239 @@
+#!/usr/bin/env node
+// Builds, signs (Developer ID in this keychain), notarizes (notarytool profile panther-notarize)
+// and publishes Panther for Apple silicon to the panther-updates feed. --dry-run skips the upload.
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { Command, Flag } from "effect/cli";
+import { FetchHttpClient, HttpClient } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+const FEED_URL = "https://d26dwlusf44lwh.cloudfront.net/mac";
+const STACK = "panther-updates";
+const NOTARY_PROFILE = "panther-notarize";
+// The titlecat profile's own credentials and region, never a stray session from the shell.
+const AWS_OVERRIDES = [
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_REGION",
+  "AWS_DEFAULT_REGION",
+];
+
+class ReleaseError extends Schema.TaggedError<ReleaseError>()("ReleaseError", {
+  message: Schema.String,
+}) {}
+
+const fail = (message: string) => Effect.fail(new ReleaseError({ message }));
+
+const run = Effect.fn("release.run")(function* (
+  command: string,
+  args: ReadonlyArray<string>,
+  env?: Record<string, string>,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make(command, args, {
+      stdout: "inherit",
+      stderr: "inherit",
+      ...(env === undefined ? {} : { env, extendEnv: true }),
+    }),
+  );
+  if (Number(yield* child.exitCode) !== 0) return yield* fail(`${command} ${args[0]} failed.`);
+});
+
+const read = Effect.fn("release.read")(function* (command: string, args: ReadonlyArray<string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  return (yield* spawner.string(ChildProcess.make(command, args))).trim();
+});
+
+const aws = Effect.fn("release.aws")(function* (args: ReadonlyArray<string>) {
+  const environment = yield* HostProcess.Environment;
+  const env = Object.fromEntries(
+    Object.entries(environment).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined && !AWS_OVERRIDES.includes(entry[0]),
+    ),
+  );
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const output = yield* spawner.string(
+    ChildProcess.make("aws", [...args, "--profile", "titlecat", "--region", "us-east-2"], {
+      env,
+      extendEnv: false,
+    }),
+  );
+  return output.trim();
+});
+
+/** 1.YYYYMMDD.N: always above the last release, and readable as a date. */
+const nextVersion = Effect.fn("release.nextVersion")(function* () {
+  const now = DateTime.toPartsUtc(yield* DateTime.now);
+  const day = `${now.year}${String(now.month).padStart(2, "0")}${String(now.day).padStart(2, "0")}`;
+  const client = yield* HttpClient.HttpClient;
+  const manifest = yield* client.get(`${FEED_URL}/latest-mac.yml`).pipe(
+    Effect.flatMap((response) => (response.status === 200 ? response.text : Effect.succeed(""))),
+    Effect.orElseSucceed(() => ""),
+  );
+  const previous = /^version:\s*(\S+)/m.exec(manifest)?.[1];
+  const [, previousDay, previousBuild] = /^1\.(\d{8})\.(\d+)$/.exec(previous ?? "") ?? [];
+  if (previousDay !== undefined && previousDay > day) {
+    return yield* fail(
+      `The feed already has ${previous}, newer than today. Check this Mac's date.`,
+    );
+  }
+  return `1.${day}.${previousDay === day ? Number(previousBuild) + 1 : 1}`;
+});
+
+const preflight = Effect.fn("release.preflight")(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin" || (yield* HostProcess.Architecture) !== "arm64") {
+    return yield* fail("Run this on an Apple silicon Mac.");
+  }
+  const identities = yield* read("security", ["find-identity", "-v", "-p", "codesigning"]);
+  if (!identities.includes("Developer ID Application")) {
+    return yield* fail("No Developer ID Application certificate in the keychain.");
+  }
+  yield* read("xcrun", ["notarytool", "history", "--keychain-profile", NOTARY_PROFILE]).pipe(
+    Effect.catch(() =>
+      fail(
+        `No working notarytool profile "${NOTARY_PROFILE}" (xcrun notarytool store-credentials).`,
+      ),
+    ),
+  );
+  if ((yield* read("git", ["status", "--porcelain"])) !== "") {
+    yield* Effect.logWarning("Building with uncommitted changes.");
+  }
+});
+
+/** Checks the app exactly as installed copies will receive it: from the update zip. */
+const verifyZip = Effect.fn("release.verifyZip")(function* (zipPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const unpacked = yield* fs.makeTempDirectoryScoped({ prefix: "panther-verify-" });
+  yield* run("ditto", ["-x", "-k", zipPath, unpacked]);
+  const app = (yield* fs.readDirectory(unpacked)).find((name) => name.endsWith(".app"));
+  if (app === undefined) return yield* fail("The update zip has no .app inside.");
+  const appPath = path.join(unpacked, app);
+  yield* run("codesign", ["--verify", "--deep", "--strict", appPath]);
+  yield* run("spctl", ["--assess", "--type", "execute", "--verbose", appPath]);
+  yield* run("xcrun", ["stapler", "validate", appPath]);
+});
+
+const publish = Effect.fn("release.publish")(function* (
+  outputDir: string,
+  files: ReadonlyArray<string>,
+) {
+  const path = yield* Path.Path;
+  const bucket = yield* aws([
+    "cloudformation",
+    "describe-stacks",
+    "--stack-name",
+    STACK,
+    "--query",
+    "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue",
+    "--output",
+    "text",
+  ]);
+  const upload = (file: string, key: string, extra: ReadonlyArray<string> = []) =>
+    aws([
+      "s3",
+      "cp",
+      path.join(outputDir, file),
+      `s3://${bucket}/mac/${key}`,
+      "--only-show-errors",
+      ...extra,
+    ]);
+  // Builds first and the manifest last, so a client that sees the new version can download it.
+  for (const file of files.filter((name) => !name.endsWith(".yml"))) yield* upload(file, file);
+  const dmg = files.find((name) => name.endsWith(".dmg"));
+  if (dmg !== undefined) yield* upload(dmg, "Panther-arm64.dmg", ["--cache-control", "no-cache"]);
+  yield* upload("latest-mac.yml", "latest-mac.yml", [
+    "--content-type",
+    "text/yaml",
+    "--cache-control",
+    "no-cache",
+  ]);
+});
+
+const command = Command.make(
+  "panther-release-mac",
+  { dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)) },
+  ({ dryRun }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = path.resolve(import.meta.dirname, "..");
+      const outputDir = path.join(repoRoot, "release", "panther-mac");
+
+      yield* preflight();
+      const version = yield* nextVersion();
+      yield* Effect.log(
+        `Building Panther ${version} for Apple silicon${dryRun ? " (dry run)" : ""}.`,
+      );
+      yield* run(
+        "node",
+        [
+          path.join(repoRoot, "scripts/build-desktop-artifact.ts"),
+          "--platform",
+          "mac",
+          "--target",
+          "dmg",
+          "--arch",
+          "arm64",
+          "--build-version",
+          version,
+          "--output-dir",
+          outputDir,
+          "--signed",
+        ],
+        {
+          // rustup installs to ~/.cargo/bin without touching the shell profile.
+          PATH: `${path.join(yield* HostProcess.HomeDirectory, ".cargo/bin")}:${(yield* HostProcess.Environment).PATH ?? ""}`,
+          T3CODE_MACOS_PASSKEYS: "off",
+          T3CODE_DESKTOP_UPDATE_URL: FEED_URL,
+          APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,
+        },
+      );
+
+      const files = (yield* fs.readDirectory(outputDir)).filter(
+        (name) => name.includes(version) || name === "latest-mac.yml",
+      );
+      const zip = files.find((name) => name.endsWith(".zip"));
+      if (zip === undefined || !files.includes("latest-mac.yml")) {
+        return yield* fail(
+          "The build made no update zip and latest-mac.yml, so apps couldn't update.",
+        );
+      }
+      yield* verifyZip(path.join(outputDir, zip));
+
+      if (dryRun) {
+        yield* Effect.log(
+          `Built, signed and notarized ${version} in ${outputDir}. Nothing uploaded.`,
+        );
+        return;
+      }
+      yield* publish(outputDir, files);
+      yield* Effect.log(
+        `Published Panther ${version}. Installed apps pick it up within the hour; new installs: ${FEED_URL}/Panther-arm64.dmg`,
+      );
+    }).pipe(Effect.scoped),
+).pipe(Command.withDescription("Build, sign, notarize and publish Panther for Apple silicon."));
+
+if (import.meta.main) {
+  Command.run(command, { version: "0.0.0" }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Logger.layer([Logger.consolePretty()]),
+        NodeServices.layer,
+        FetchHttpClient.layer,
+      ),
+    ),
+    NodeRuntime.runMain,
+  );
+}

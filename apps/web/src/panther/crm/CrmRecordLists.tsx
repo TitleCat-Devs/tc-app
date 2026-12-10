@@ -22,7 +22,7 @@ export function CrmProjectsPage() {
   const projects = useCrmProjects();
   return (
     <PantherPage title="Projects" actions={<RefreshButton onClick={reloadCrmLists} />}>
-      <CrmPageBody wide>
+      <CrmPageBody>
         <TitlecatQueryView state={projects} reason={CRM_REASON}>
           {(data) =>
             data.length === 0 ? (
@@ -108,7 +108,7 @@ export function CrmCompaniesPage() {
   );
   return (
     <PantherPage title="Companies" actions={<RefreshButton onClick={companies.reload} />}>
-      <CrmPageBody wide>
+      <CrmPageBody>
         <SearchForm
           initial={q}
           label="Search companies"
@@ -160,7 +160,7 @@ export function CrmPeoplePage() {
   );
   return (
     <PantherPage title="People" actions={<RefreshButton onClick={people.reload} />}>
-      <CrmPageBody wide>
+      <CrmPageBody>
         <SearchForm
           initial={q}
           label="Search people"

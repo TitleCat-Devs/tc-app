@@ -71,7 +71,7 @@ export function AgendaView({
 
   return (
     <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-      <ol className="mx-auto flex max-w-4xl flex-col px-4 py-2">
+      <ol className="mx-auto flex max-w-7xl flex-col px-4 py-2">
         {groups.map(({ day, items }) => {
           const isToday = day === today;
           return (

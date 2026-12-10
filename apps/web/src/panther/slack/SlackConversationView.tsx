@@ -18,7 +18,12 @@ import { getReadMark, markKey } from "./readState";
 import { fetchPermalink, type SlackConversation } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { SlackMeetButton } from "./SlackMeetButton";
-import { buildStreamRows, conversationName, conversationTitle } from "./slackLogic";
+import {
+  buildStreamRows,
+  conversationName,
+  conversationTitle,
+  isSlackSystemUser,
+} from "./slackLogic";
 import {
   EMPTY_LIST,
   dismissMissingFocus,
@@ -31,12 +36,12 @@ import {
   type ListTarget,
 } from "./slackStore";
 import { ConversationIcon } from "./SlackAvatar";
+import { SlackPresenceBadge } from "./SlackPresenceBadge";
 import { AboutTab, ConversationLinkTabs, FilesTab, hasAboutTab } from "./SlackConversationTabs";
 import type { ConversationTab } from "./slackRoute";
 import { SlackTabs } from "./SlackTabs";
 import { SlackComposer } from "./SlackComposer";
 import {
-  DmPresence,
   MembersButton,
   NotifyMenu,
   SearchInConversation,
@@ -81,6 +86,11 @@ export function SlackConversationView({
   const [lastReadOnOpen] = useState(() => getReadMark(readKey) ?? null);
   const [now] = useState(() => new Date());
   const name = conversationName(conversation, directory.users, directory.identity.user_id);
+  const partnerUser = directory.users.get(conversation.user ?? "");
+  const dmPartner =
+    conversation.is_im && !isSlackSystemUser(conversation.user) && partnerUser?.is_bot !== true
+      ? conversation.user
+      : undefined;
   const title = conversationTitle(conversation, directory.users, directory.identity.user_id);
   const newestTs = list.messages.at(-1)?.ts;
 
@@ -151,11 +161,15 @@ export function SlackConversationView({
             aria-label={conversation.is_im ? `View ${name}'s profile` : `View details for ${name}`}
             className="-mx-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 font-semibold text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           >
-            <ConversationIcon conversation={conversation} users={directory.users} size="sm" />
+            <span className="relative flex shrink-0">
+              <ConversationIcon conversation={conversation} users={directory.users} size="sm" />
+              {conversation.is_im ? (
+                <SlackPresenceBadge userId={dmPartner} surface="background" />
+              ) : null}
+            </span>
             <span className="min-w-0 truncate">{name}</span>
           </button>
         </h2>
-        {conversation.is_im && conversation.user ? <DmPresence userId={conversation.user} /> : null}
         <span className="flex min-w-0 flex-1 max-lg:hidden">
           {topic ? (
             <Tooltip>

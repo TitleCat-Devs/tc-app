@@ -1,12 +1,4 @@
-import {
-  BellIcon,
-  BellOffIcon,
-  BellRingIcon,
-  MoonIcon,
-  SearchIcon,
-  StarIcon,
-  UserIcon,
-} from "lucide-react";
+import { BellIcon, BellOffIcon, BellRingIcon, SearchIcon, StarIcon, UserIcon } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -26,9 +18,8 @@ import { cn } from "~/lib/utils";
 import type { SlackConversation } from "./slackApi";
 import { SlackAvatar } from "./SlackAvatar";
 import { useSlack } from "./slackContext";
-import { isSlackSystemUser, userLabel } from "./slackLogic";
+import { userLabel } from "./slackLogic";
 import { useConversationMembers } from "./slackMembers";
-import { usePausedUntil, usePresence } from "./slackPresence";
 import { appConversationIds, homeSection, notifyLevel, type NotifyLevel } from "./slackSidebar";
 import { updateSlackSidebar, useSlackSidebar } from "./slackSidebarStore";
 
@@ -203,37 +194,6 @@ export function MembersButton({ conversation }: { readonly conversation: SlackCo
         </span>
       )}
       {count === undefined ? null : <span className="tabular-nums">{count}</span>}
-    </HeaderTooltip>
-  );
-}
-
-/** A DM partner's presence beside their name, with Slack's snoozed-notifications mark. */
-export function DmPresence({ userId }: { readonly userId: string }) {
-  const { directory } = useSlack();
-  const app = isSlackSystemUser(userId) || directory.users.get(userId)?.is_bot === true;
-  const presence = usePresence(userId);
-  const paused = usePausedUntil(app ? undefined : userId);
-  if (presence === undefined && !paused) return null;
-  const label = [
-    presence === "active" ? "Active" : presence === "away" ? "Away" : null,
-    paused ? "notifications snoozed" : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  return (
-    <HeaderTooltip
-      label={label.charAt(0).toUpperCase() + label.slice(1)}
-      trigger={<span role="img" aria-label={label} className="flex shrink-0 items-center gap-1" />}
-    >
-      {presence !== undefined ? (
-        <span
-          className={cn(
-            "size-2 rounded-full border",
-            presence === "active" ? "border-success bg-success" : "border-muted-foreground",
-          )}
-        />
-      ) : null}
-      {paused ? <MoonIcon className="size-3 text-muted-foreground" /> : null}
     </HeaderTooltip>
   );
 }

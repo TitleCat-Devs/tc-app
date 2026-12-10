@@ -39,22 +39,11 @@ export function formatDay(value: string | null | undefined) {
   return (date.getFullYear() === new Date().getFullYear() ? dayFormat : dayYearFormat).format(date);
 }
 
-/** The scrolling body of a CRM page: one readable column, no in-page sidebar. */
-export function CrmPageBody({
-  children,
-  wide = false,
-}: {
-  readonly children: ReactNode;
-  readonly wide?: boolean;
-}) {
+/** The scrolling body of a CRM page: one column across the page, no in-page sidebar. */
+export function CrmPageBody({ children }: { readonly children: ReactNode }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div
-        className={cn(
-          "mx-auto flex w-full flex-col gap-6 px-4 pt-6 pb-12 sm:px-8",
-          wide ? "max-w-5xl" : "max-w-3xl",
-        )}
-      >
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pt-6 pb-12 sm:px-8">
         {children}
       </div>
     </div>

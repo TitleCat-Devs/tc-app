@@ -86,7 +86,7 @@ export function HomePage() {
     >
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         {view === undefined ? (
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 pt-8 pb-12 sm:px-8">
+          <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 pt-8 pb-12 sm:px-8">
             <div className="flex flex-col gap-3">
               <h2 className="text-muted-foreground text-sm">
                 {dateFormat.format(now)} · {greeting}
@@ -123,7 +123,7 @@ export function HomePage() {
             </HomeSection>
           </div>
         ) : (
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-8 pb-12 sm:px-8">
+          <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-8 pb-12 sm:px-8">
             <TitlecatQueryView state={attention} reason={reason}>
               {(groups) => (
                 <AttentionList group={groups.find((group) => group.id === view)} now={now} />

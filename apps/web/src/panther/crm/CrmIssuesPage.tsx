@@ -18,7 +18,7 @@ export function CrmIssuesPage() {
 
   return (
     <PantherPage title={title} actions={<RefreshButton onClick={reloadCrmLists} />}>
-      <CrmPageBody wide>
+      <CrmPageBody>
         {viewId === MY_ISSUES ? (
           <MyIssues />
         ) : (

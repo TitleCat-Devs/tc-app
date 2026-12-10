@@ -252,7 +252,7 @@ export function FilesTab({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-5 py-5">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-5 py-5">
         <InputGroup>
           <InputGroupAddon>
             <SearchIcon />
@@ -466,7 +466,7 @@ export function AboutTab({ conversation }: { readonly conversation: SlackConvers
   if (partner?.is_bot) {
     return (
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 py-6">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-5 py-6">
           <AppAbout user={partner} />
           <div className="rounded-xl border bg-muted/40 px-4 py-3 text-sm">
             <p className="font-semibold">Home tab</p>
@@ -481,7 +481,7 @@ export function AboutTab({ conversation }: { readonly conversation: SlackConvers
   }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto w-full max-w-3xl py-2">
+      <div className="mx-auto w-full max-w-7xl py-2">
         <ConversationDetails channel={conversation.id} />
       </div>
     </div>

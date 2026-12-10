@@ -21,6 +21,7 @@ import { useQuietThreadShell, useVisibleThreadShells } from "../../state/entitie
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { isBriefThread } from "../ai/briefPrompt";
 import { sessionActivity } from "../home/homeLogic";
+import { SessionLinkedItems } from "../links/SessionLinkedItems";
 import {
   closeSessionTab,
   openSessionInPanel,
@@ -112,6 +113,7 @@ export function SessionPanel() {
           </SharedTooltipTrigger>
         </div>
       </div>
+      {activeRef ? <SessionLinkedItems sessionKey={scopedThreadKey(activeRef)} /> : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {activeRef ? (
           <WorkflowThreadPane

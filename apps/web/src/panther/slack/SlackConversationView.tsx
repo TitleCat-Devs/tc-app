@@ -50,6 +50,9 @@ import {
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
 import { useVisibleInterval } from "./useVisibleInterval";
 import { useLiveFeedConnected } from "../liveEvents";
+import { AddToSessionButton } from "../links/AddToSessionButton";
+import { presentRefs, slackConversationRef } from "../links/itemRef";
+import { ItemPresence } from "../links/ItemPresence";
 
 const CONVERSATION_POLL_MS = 10_000;
 const LIVE_CONVERSATION_POLL_MS = 120_000;
@@ -197,6 +200,17 @@ export function SlackConversationView({
           <BotMessageSquareIcon />
           <span className="hidden sm:inline">Summarize with agent</span>
         </Button>
+        <ItemPresence itemId={`slack:${conversation.id}`} compact />
+        <AddToSessionButton
+          items={presentRefs([
+            slackConversationRef(
+              conversation.id,
+              conversation.is_im || conversation.is_mpim ? name : `#${name}`,
+            ),
+          ])}
+          noun="conversation"
+          iconOnly
+        />
         {conversation.is_im ? null : <MembersButton conversation={conversation} />}
         <SlackMeetButton channel={conversation.id} />
         {inSidebar && !conversation.is_im ? <NotifyMenu conversation={conversation} /> : null}

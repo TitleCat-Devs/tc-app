@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import { isTitlecatSignInRequired, openTitlecatStream } from "./titlecat/titlecatAdmin";
 
-// The admin server's change feed: Gmail, Calendar and Slack push notices over server-sent events,
+// The admin server's change feed: Gmail, Calendar, Slack and session presence push notices over server-sent events,
 // so sections refresh when something changes instead of waiting for their timers.
 
 export type SlackNoticeType = "message" | "message_changed" | "message_deleted" | "reaction";
@@ -17,7 +17,9 @@ export type LiveNotice =
       readonly ts: string;
       readonly threadTs: string | null;
       readonly user: string | null;
-    };
+    }
+  /** Someone linked, changed or ended an agent session on these items. */
+  | { readonly source: "presence"; readonly items: ReadonlyArray<string> };
 
 export type LiveEvent =
   | { readonly kind: "change"; readonly notice: LiveNotice }
@@ -105,6 +107,13 @@ export function readLiveEvent({ event, data }: SseMessage): LiveEvent | null {
           user: text(raw.user),
         },
       };
+    }
+    case "presence": {
+      if (!Array.isArray(raw.items)) return null;
+      const items = raw.items.filter(
+        (item): item is string => typeof item === "string" && item !== "",
+      );
+      return items.length === 0 ? null : { kind: "change", notice: { source: "presence", items } };
     }
     default:
       return null;

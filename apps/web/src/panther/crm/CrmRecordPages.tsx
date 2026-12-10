@@ -19,6 +19,8 @@ import {
 } from "./crmApi";
 import { fetchLinkedCompanies } from "./crmData";
 import { CLOSED_STATE_TYPES } from "./crmModel";
+import { ItemSessionsRow } from "../links/AddToSessionButton";
+import { crmCompanyRef, crmPersonRef, presentRefs } from "../links/itemRef";
 import { KitProposalList } from "./KitProposals";
 import {
   ActivityList,
@@ -96,6 +98,7 @@ export function CrmCompanyPage() {
                   ) : null}
                 </div>
                 <AssistantSlot
+                  links={presentRefs([crmCompanyRef(company.id, company.name)])}
                   item={{
                     id: `crm-company:${company.id}`,
                     kind: "company",
@@ -221,6 +224,10 @@ export function CrmPersonPage() {
                   </dl>
                   {person.summary ? <p className="text-pretty text-sm">{person.summary}</p> : null}
                 </div>
+                <ItemSessionsRow
+                  items={presentRefs([crmPersonRef(person.id, person.name || person.email || "")])}
+                  noun="person"
+                />
                 <OpenIssues filter={{ person: person.id }} />
                 <HomeSection title="Email threads">
                   <ActivityList activities={threads} empty="No email with this person yet." />

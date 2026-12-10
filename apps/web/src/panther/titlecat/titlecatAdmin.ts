@@ -371,7 +371,7 @@ export function decodeTitlecatResponse<A>(schema: Schema.Codec<A>, value: unknow
 }
 
 export interface TitlecatRequestOptions {
-  readonly method?: "GET" | "POST" | "PUT";
+  readonly method?: "GET" | "POST" | "PUT" | "DELETE";
   readonly query?: Readonly<Record<string, string>>;
   readonly body?: unknown;
   readonly signal?: AbortSignal;

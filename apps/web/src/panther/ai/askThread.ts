@@ -16,6 +16,8 @@ import { readProject } from "../../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import type { ItemRef } from "../links/itemRef";
+import { linkItemsToSession } from "../links/itemSessionsStore";
 import { openSessionInPanel } from "../sessions/sessionPanelStore";
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH, type PantherBriefKind } from "./briefPrompt";
 import type { BriefItem } from "./briefStore";
@@ -39,6 +41,8 @@ export interface AskThreadOptions {
   readonly rules?: ReadonlyArray<string>;
   /** The thread title; defaults to the question. */
   readonly title?: string;
+  /** Work items the session is about, so teammates see who is on them. */
+  readonly links?: ReadonlyArray<ItemRef>;
 }
 
 /** The first message of an ask thread: the question, how to behave, then the item as quoted data. */
@@ -157,7 +161,9 @@ export function useAskThread() {
       );
       return false;
     }
-    openSessionInPanel(scopeThreadRef(project.environmentId, threadId));
+    const ref = scopeThreadRef(project.environmentId, threadId);
+    linkItemsToSession(ref, options.links ?? [], { title, status: "working" });
+    openSessionInPanel(ref);
     return true;
   };
 }

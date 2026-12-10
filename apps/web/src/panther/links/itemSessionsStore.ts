@@ -1,0 +1,344 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { useEffect, useSyncExternalStore } from "react";
+
+import type { LiveEvent } from "../liveEvents";
+import { isTitlecatSignedIn, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import type { ItemRef } from "./itemRef";
+import {
+  deleteItemSession,
+  fetchMySessions,
+  type ItemSession,
+  MAX_QUERY_IDS,
+  MAX_SESSION_ITEMS,
+  putItemSession,
+  queryItemSessions,
+  type SessionReport,
+  type SessionStatus,
+} from "./itemSessionsApi";
+
+// Who works on which item, as the TitleCat admin server tracks it. Items on screen are queried in
+// batches and refetched when the change feed names them; this device's own linked sessions are
+// kept here too, so the reporter and the session panel share one copy of what the server holds.
+
+const QUERY_DELAY_MS = 300;
+const KEPT_RESULTS = 500;
+const EMPTY: ReadonlyArray<ItemSession> = [];
+
+const listeners = new Set<() => void>();
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+// Until the endpoints are deployed they answer 404; presence then stays hidden without errors.
+let unavailable = false;
+
+function noteFailure(error: unknown) {
+  if (titlecatErrorStatus(error) !== 404 || unavailable) return;
+  unavailable = true;
+  notify();
+}
+
+export function usePresenceAvailable(): boolean {
+  return useSyncExternalStore(subscribe, () => !unavailable);
+}
+
+const results = new Map<string, ReadonlyArray<ItemSession>>();
+const held = new Map<string, number>();
+const due = new Set<string>();
+let timer: ReturnType<typeof setTimeout> | null = null;
+let running: Promise<void> = Promise.resolve();
+
+function schedule() {
+  if (timer !== null || due.size === 0) return;
+  timer = setTimeout(() => {
+    timer = null;
+    running = running.then(runQueries);
+  }, QUERY_DELAY_MS);
+}
+
+async function runQueries() {
+  const ids = [...due].filter((id) => held.has(id));
+  due.clear();
+  if (ids.length === 0 || unavailable || !isTitlecatSignedIn()) return;
+  for (let start = 0; start < ids.length; start += MAX_QUERY_IDS) {
+    const chunk = ids.slice(start, start + MAX_QUERY_IDS);
+    try {
+      const sessions = await queryItemSessions(chunk);
+      for (const id of chunk) {
+        const linked = sessions.filter((session) => session.items.some((item) => item.id === id));
+        results.set(id, linked.length === 0 ? EMPTY : linked);
+      }
+    } catch (error) {
+      noteFailure(error);
+      return;
+    }
+  }
+  pruneResults();
+  notify();
+}
+
+function pruneResults() {
+  for (const id of results.keys()) {
+    if (results.size <= KEPT_RESULTS) return;
+    if (!held.has(id)) results.delete(id);
+  }
+}
+
+function refetch(ids: Iterable<string>) {
+  for (const id of ids) {
+    if (held.has(id)) due.add(id);
+    // A cached answer for an item off screen is out of date; the next view asks again.
+    else results.delete(id);
+  }
+  schedule();
+}
+
+function holdItem(id: string) {
+  held.set(id, (held.get(id) ?? 0) + 1);
+  if (!results.has(id)) {
+    due.add(id);
+    schedule();
+  }
+  return () => {
+    const count = (held.get(id) ?? 1) - 1;
+    if (count > 0) held.set(id, count);
+    else held.delete(id);
+  };
+}
+
+/** Every session linked to the item, newest first; empty while unknown or unavailable. */
+export function useItemSessions(id: string | null): ReadonlyArray<ItemSession> {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the item with the batched presence query while it is on screen
+  useEffect(() => (id === null ? undefined : holdItem(id)), [id]);
+  return useSyncExternalStore(subscribe, () =>
+    id === null || unavailable ? EMPTY : (results.get(id) ?? EMPTY),
+  );
+}
+
+/** What the server holds for one of this employee's sessions. */
+export interface MySession extends SessionReport {
+  /** The last push failed; the next reporter pass sends it again. */
+  readonly unsent?: boolean;
+}
+
+let mine: ReadonlyMap<string, MySession> = new Map();
+let loadingMine: Promise<void> | null = null;
+
+export const sessionRef = (session: {
+  readonly environmentId: string;
+  readonly threadId: string;
+}) => scopeThreadRef(EnvironmentId.make(session.environmentId), ThreadId.make(session.threadId));
+
+export function useMySessions(): ReadonlyMap<string, MySession> {
+  return useSyncExternalStore(subscribe, () => mine);
+}
+
+export function useMySession(key: string | null): MySession | null {
+  return useSyncExternalStore(subscribe, () =>
+    key === null || unavailable ? null : (mine.get(key) ?? null),
+  );
+}
+
+function setMine(next: ReadonlyMap<string, MySession>) {
+  mine = next;
+  notify();
+}
+
+/** Loads this employee's sessions from the server, keeping any change not yet sent. */
+export function loadMySessions(): Promise<void> {
+  if (unavailable || !isTitlecatSignedIn()) return Promise.resolve();
+  loadingMine ??= fetchMySessions()
+    .then((sessions) => {
+      const next = new Map<string, MySession>();
+      for (const session of sessions) {
+        if (session.environmentId === null || session.threadId === null) continue;
+        const { environmentId, threadId } = session;
+        next.set(scopedThreadKey(sessionRef({ environmentId, threadId })), {
+          environmentId,
+          threadId,
+          title: session.title ?? "",
+          private: session.private,
+          status: asStatus(session.status),
+          items: session.items,
+        });
+      }
+      for (const [key, session] of mine) {
+        if (session.unsent || sending.has(key)) next.set(key, session);
+      }
+      setMine(next);
+    }, noteFailure)
+    .finally(() => {
+      loadingMine = null;
+    });
+  return loadingMine;
+}
+
+const asStatus = (status: string): SessionStatus =>
+  status === "working" || status === "needs-you" ? status : "idle";
+
+// One push at a time per session, always sending the newest state, so pushes never land out of order.
+const sending = new Map<string, { again: boolean; changed: Set<string> }>();
+
+/**
+ * Sends the session's current state, or removes it when it is gone. `changed` names items whose
+ * presence the push alters; they are refetched once it lands.
+ */
+function push(
+  key: string,
+  target: { readonly environmentId: string; readonly threadId: string },
+  changed: ReadonlyArray<string> = [],
+) {
+  const current = sending.get(key);
+  if (current !== undefined) {
+    current.again = true;
+    for (const id of changed) current.changed.add(id);
+    return;
+  }
+  const state = { again: false, changed: new Set(changed) };
+  sending.set(key, state);
+  void (async () => {
+    do {
+      state.again = false;
+      const session = mine.get(key);
+      try {
+        if (session === undefined) {
+          await deleteItemSession(target.environmentId, target.threadId);
+        } else {
+          await putItemSession(reportOf(session));
+          markSent(key, session);
+        }
+      } catch (error) {
+        noteFailure(error);
+        const latest = mine.get(key);
+        if (latest !== undefined && !latest.unsent) {
+          setMine(new Map(mine).set(key, { ...latest, unsent: true }));
+        }
+      }
+    } while (state.again && !unavailable);
+    sending.delete(key);
+    // The feed tells every Panther, but this one shouldn't wait on the round trip.
+    refetch(state.changed);
+  })();
+}
+
+const reportOf = ({ unsent: _unsent, ...report }: MySession): SessionReport => report;
+
+function markSent(key: string, sent: MySession) {
+  const latest = mine.get(key);
+  if (latest?.unsent && latest === sent) {
+    const { unsent: _unsent, ...rest } = latest;
+    setMine(new Map(mine).set(key, rest));
+  }
+}
+
+function update(key: string, next: MySession | undefined) {
+  const before = mine.get(key);
+  const target = next ?? before;
+  if (target === undefined) return;
+  const map = new Map(mine);
+  if (next === undefined) map.delete(key);
+  else map.set(key, next);
+  setMine(map);
+  push(
+    key,
+    target,
+    [...(before?.items ?? []), ...(next?.items ?? [])].map((item) => item.id),
+  );
+}
+
+function mergeItems(existing: ReadonlyArray<ItemRef>, added: ReadonlyArray<ItemRef>) {
+  const byId = new Map(existing.map((item) => [item.id, item]));
+  for (const item of added) byId.set(item.id, item);
+  return [...byId.values()].slice(-MAX_SESSION_ITEMS);
+}
+
+/** Links `items` to the session, creating its record on the first link. */
+export function linkItemsToSession(
+  ref: ScopedThreadRef,
+  items: ReadonlyArray<ItemRef>,
+  defaults: { readonly title: string; readonly status: SessionStatus },
+) {
+  if (items.length === 0 || unavailable) return;
+  const key = scopedThreadKey(ref);
+  const existing = mine.get(key);
+  update(key, {
+    environmentId: ref.environmentId,
+    threadId: ref.threadId,
+    title: existing?.title || defaults.title,
+    private: existing?.private ?? false,
+    status: existing?.status ?? defaults.status,
+    items: mergeItems(existing?.items ?? [], items),
+  });
+}
+
+/** Unlinks items; a session left with none is removed from the server. */
+export function unlinkItemsFromSession(key: string, itemIds: ReadonlyArray<string>) {
+  const existing = mine.get(key);
+  if (existing === undefined) return;
+  const items = existing.items.filter((item) => !itemIds.includes(item.id));
+  if (items.length === existing.items.length) return;
+  update(key, items.length === 0 ? undefined : { ...existing, items });
+}
+
+export function setSessionPrivate(key: string, isPrivate: boolean) {
+  const existing = mine.get(key);
+  if (existing === undefined || existing.private === isPrivate) return;
+  update(key, { ...existing, private: isPrivate });
+}
+
+/** Sends a session's new title or status; a no-op when the server already has them. */
+export function reportSessionState(
+  key: string,
+  state: { readonly title: string; readonly status: SessionStatus },
+) {
+  const existing = mine.get(key);
+  if (existing === undefined) return;
+  const title = state.title || existing.title;
+  if (existing.title === title && existing.status === state.status) {
+    if (existing.unsent && !sending.has(key)) push(key, existing);
+    return;
+  }
+  const next = { ...existing, title, status: state.status };
+  setMine(new Map(mine).set(key, next));
+  push(
+    key,
+    next,
+    next.items.map((item) => item.id),
+  );
+}
+
+/** The session ended here (archived or deleted), so it stops showing on its items. */
+export function forgetSession(key: string) {
+  if (mine.has(key)) update(key, undefined);
+}
+
+/** Re-sends sessions at work, so viewers don't see them go idle. */
+export function sendHeartbeats() {
+  for (const [key, session] of mine) {
+    if (session.status !== "idle") push(key, session);
+  }
+}
+
+/** Refetches items the feed names, and everything after a reconnect or resync. */
+export function routePresenceEvent(event: LiveEvent) {
+  if (event.kind === "resync") {
+    refreshPresence();
+    return;
+  }
+  if (event.notice.source === "presence") refetch(event.notice.items);
+}
+
+export function refreshPresence() {
+  if (unavailable) {
+    unavailable = false;
+    notify();
+  }
+  refetch([...results.keys(), ...held.keys()]);
+  void loadMySessions();
+}

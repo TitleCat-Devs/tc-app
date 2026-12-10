@@ -16,6 +16,7 @@ import { cn, isMacPlatform } from "../../lib/utils";
 import type { BriefItem } from "../ai/briefStore";
 import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
+import type { ItemRef } from "../links/itemRef";
 import type { CrmActivity, CrmAddress, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
 import { PRIORITY_NAMES } from "./crmModel";
 
@@ -51,11 +52,17 @@ export function CrmPageBody({ children }: { readonly children: ReactNode }) {
 }
 
 /** The AI brief and scoped ask box on a record view. */
-export function AssistantSlot({ item }: { readonly item: BriefItem }) {
+export function AssistantSlot({
+  item,
+  links,
+}: {
+  readonly item: BriefItem;
+  readonly links?: ReadonlyArray<ItemRef>;
+}) {
   return (
     <div className="flex flex-col gap-3">
       <ItemBrief item={item} />
-      <ItemAsk item={item} />
+      <ItemAsk item={item} {...(links === undefined ? {} : { links })} />
     </div>
   );
 }

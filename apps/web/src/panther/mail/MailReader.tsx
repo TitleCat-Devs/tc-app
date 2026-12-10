@@ -39,6 +39,7 @@ import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailComposer, type ComposeRequest } from "./MailComposer";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { displayName, type ParsedMessage } from "./mime";
+import { emailItemRef, presentRefs } from "../links/itemRef";
 
 export interface ThreadActions {
   readonly archive: () => void;
@@ -169,6 +170,7 @@ export function MailReader({
   const inlineComposer =
     composer?.placement === "inline" && composer.seed.threadId === thread.id ? composer : null;
   const briefItem = mailBriefItem(thread.id, messages, myEmail);
+  const links = presentRefs([emailItemRef(sent, thread.id, subject)]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -258,7 +260,7 @@ export function MailReader({
                   : (text) => onReply("reply", undefined, text)
               }
             />
-            <ItemAsk item={briefItem} />
+            <ItemAsk item={briefItem} links={links} />
           </div>
           {!showImages && blockedImages.size > 0 ? (
             <div className="flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">

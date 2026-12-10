@@ -3,7 +3,8 @@ import { useLocation } from "@tanstack/react-router";
 import { useBackgroundRefresh } from "./backgroundRefresh";
 import { checkCalendarChanges } from "./calendar/calendarStore";
 import { refreshHomeCalendar, refreshHomeInBackground } from "./home/homeData";
-import { useLiveEvents, useLiveFeedConnected } from "./liveEvents";
+import { refreshPresence, routePresenceEvent } from "./links/itemSessionsStore";
+import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvents";
 import { createLiveRouter } from "./liveRouting";
 import { syncMailInBackground } from "./mail/mailSync";
 import {
@@ -35,6 +36,16 @@ const routeLiveEvent = createLiveRouter({
   syncSlack: () => Promise.all([refreshSlackInBackground(true), reloadOpenSlackLists()]),
 });
 
+function routeEvent(event: LiveEvent) {
+  routeLiveEvent(event);
+  routePresenceEvent(event);
+}
+
+function onFeedConnected() {
+  void reloadOpenSlackLists();
+  refreshPresence();
+}
+
 /**
  * Keeps every workspace section current wherever the user is, so a section opens on fresh data
  * and the switcher's dots are right. Each section asks its API what changed before loading more.
@@ -45,7 +56,7 @@ export function useWorkspaceBackgroundSync() {
   const onSlack = useLocation({
     select: (location) => location.pathname === "/slack" || location.pathname.startsWith("/slack/"),
   });
-  useLiveEvents(signedIn, routeLiveEvent, () => void reloadOpenSlackLists());
+  useLiveEvents(signedIn, routeEvent, onFeedConnected);
   // A new interval restarts each timer with a run, so connecting or dropping the feed catches up
   // on whatever its notices may have missed.
   useBackgroundRefresh(syncMailInBackground, live ? LIVE_MAIL_MS : MAIL_MS, signedIn, 15_000);

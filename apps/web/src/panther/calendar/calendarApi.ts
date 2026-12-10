@@ -72,6 +72,8 @@ const GoogleEvent = Schema.Struct({
   end: EventDateTime,
   recurrence: Schema.optionalKey(Schema.Array(Schema.String)),
   recurringEventId: optionalString,
+  /** The same for every guest's copy, unlike `id`. */
+  iCalUID: optionalString,
   originalStartTime: Schema.optionalKey(EventDateTime),
   transparency: Schema.optionalKey(Schema.Literals(["opaque", "transparent"])),
   visibility: Schema.optionalKey(Schema.Literals(["default", "public", "private", "confidential"])),

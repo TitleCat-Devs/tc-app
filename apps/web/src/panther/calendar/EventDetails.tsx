@@ -30,6 +30,7 @@ import type { CalendarListEntry, EventAttendee, GoogleEvent, ResponseStatus } fr
 import { type CalendarEntry, conferenceLink, invitationResponse } from "./calendarEvents";
 import { addDays, formatDay, formatTime, zoneAbbreviation } from "./calendarTime";
 import { descriptionHtml, eventBriefItem, reminderLabel, shortTimeRange } from "./eventText";
+import { calendarEventRef, presentRefs } from "../links/itemRef";
 
 const COLLAPSED_GUESTS = 8;
 
@@ -369,7 +370,7 @@ export function EventDetails({
         {prepItem !== null ? (
           <div className="mt-2 flex flex-col gap-2">
             <ItemBrief item={prepItem} label="Meeting prep" />
-            <ItemAsk item={prepItem} />
+            <ItemAsk item={prepItem} links={presentRefs([calendarEventRef(event)])} />
           </div>
         ) : null}
       </div>

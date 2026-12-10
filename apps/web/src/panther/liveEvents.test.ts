@@ -40,6 +40,12 @@ describe("readLiveEvent", () => {
       kind: "change",
       notice: slack,
     });
+    expect(
+      readLiveEvent({
+        event: "change",
+        data: JSON.stringify({ source: "presence", items: ["crm-issue:1", 2] }),
+      }),
+    ).toEqual({ kind: "change", notice: { source: "presence", items: ["crm-issue:1"] } });
     expect(readLiveEvent({ event: "resync", data: "" })).toEqual({ kind: "resync" });
     expect(readLiveEvent({ event: "hello", data: "{}" })).toBeNull();
     expect(readLiveEvent({ event: "change", data: "not json" })).toBeNull();

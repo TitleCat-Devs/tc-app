@@ -3,6 +3,7 @@ import {
   BotMessageSquareIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  Link2Icon,
   LinkIcon,
   MessageSquareTextIcon,
   PencilIcon,
@@ -10,6 +11,7 @@ import {
   Trash2Icon,
   EyeOffIcon,
   TypeIcon,
+  UnlinkIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -52,6 +54,9 @@ import { SlackMrkdwn } from "./SlackMrkdwn";
 import { reportFailure } from "./SlackSidebarMenus";
 import { isSystemMessage, SlackSystemRow } from "./SlackSystemRow";
 import { errorMessage } from "../errorMessage";
+import { useSessionLinkToggle } from "../links/AddToSessionButton";
+import { presentRefs, slackMessageId, slackMessageRef } from "../links/itemRef";
+import { ItemPresence } from "../links/ItemPresence";
 
 export const formatTime = (ts: string) =>
   tsToDate(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -307,6 +312,29 @@ function EditBox({
   );
 }
 
+/** Links the message to the session open beside the page; mounted only while the menu is open. */
+function SessionLinkItem({
+  channel,
+  ts,
+  title,
+}: {
+  readonly channel: string;
+  readonly ts: string;
+  readonly title: () => string;
+}) {
+  const link = useSessionLinkToggle(
+    presentRefs([slackMessageRef(channel, ts, title())]),
+    "message",
+  );
+  if (link === null) return null;
+  return (
+    <MenuItem onClick={link.toggle}>
+      {link.isLinked ? <UnlinkIcon /> : <Link2Icon />}
+      {link.isLinked ? "Unlink from session" : "Add to session"}
+    </MenuItem>
+  );
+}
+
 export function SlackMessageRow({
   channel,
   message,
@@ -516,6 +544,12 @@ export function SlackMessageRow({
         ) : null}
       </div>
 
+      <ItemPresence
+        itemId={slackMessageId(channel, message.ts)}
+        compact
+        className="absolute top-1.5 right-5"
+      />
+
       {/* Inside the row: virtualized rows clip anything drawn above them. */}
       {/* Stays shown while its picker or menu is open: those float outside the row, so hover leaves it. */}
       <div
@@ -582,6 +616,17 @@ export function SlackMessageRow({
               <LinkIcon />
               Copy link
             </MenuItem>
+            <SessionLinkItem
+              channel={channel}
+              ts={message.ts}
+              title={() =>
+                `${author.name}: ${messageBodies(message)
+                  .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+                  .join(" ")
+                  .replace(/\s+/g, " ")
+                  .slice(0, 120)}`
+              }
+            />
             <MenuItem onClick={() => void copyMessage()}>
               <TypeIcon />
               Copy message

@@ -12,6 +12,7 @@ import { CalendarSectionNav } from "./calendar/CalendarSectionNav";
 import { CrmSectionNav } from "./crm/CrmSectionNav";
 import { activeSessions } from "./home/homeLogic";
 import { HomeSectionNav } from "./home/HomeSectionNav";
+import { useItemSessionReporter } from "./links/useItemSessionReporter";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
 import { MailSectionNav } from "./mail/MailSectionNav";
 import { PantherWorkspaceNav } from "./PantherWorkspaceNav";
@@ -55,6 +56,7 @@ function clampHeight(height: number) {
 export function PantherSidebarTop() {
   // The sidebar is always mounted, so every section stays current wherever the user is.
   useWorkspaceBackgroundSync();
+  useItemSessionReporter();
   const section = useActiveSection();
   const sessionsHidden = usePantherSessionsHidden();
   const storedHeight = usePantherSidebarLayout((layout) => layout.sectionHeight);

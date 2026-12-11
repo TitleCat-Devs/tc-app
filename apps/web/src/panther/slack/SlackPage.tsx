@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { HashIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
@@ -18,10 +17,7 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { overlayOwnsKeys, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { connectAccount, reloadConnections, useConnections } from "../connections/connections";
-import { buildAgentPrompt, promptConversationLabel } from "./agentPrompt";
-import { fetchPermalink, type SlackMessage } from "./slackApi";
 import { SlackContext, type SlackActions } from "./slackContext";
-import { messageAuthor } from "./slackLogic";
 import { useSlackRoute } from "./slackRoute";
 import {
   SEARCH,
@@ -146,7 +142,6 @@ function SlackWorkspace({ missingScopes }: { readonly missingScopes: ReadonlyArr
 }
 
 function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
-  const navigate = useNavigate();
   const route = useSlackRoute(directory);
   const { view, thread, panel } = route;
   const { setOpenMobile } = useSidebarMobile();
@@ -177,30 +172,6 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
     [],
   );
 
-  const askAgent = async (
-    channel: string,
-    message: SlackMessage,
-    context: ReadonlyArray<SlackMessage>,
-  ) => {
-    const permalink = await fetchPermalink(channel, message.ts).catch(() => null);
-    const conversation = directory.conversationsById.get(channel);
-    const prompt = buildAgentPrompt({
-      conversation: conversation
-        ? promptConversationLabel(conversation, directory.users, directory.identity.user_id)
-        : "Slack",
-      message,
-      context,
-      permalink,
-      author: (item) => messageAuthor(item, directory.users, directory.bots),
-      names: {
-        user: (id) =>
-          directory.users.get(id)?.profile?.display_name || directory.users.get(id)?.real_name,
-        channel: (id) => directory.conversationsById.get(id)?.name,
-      },
-    });
-    void navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
-  };
-
   const actions: SlackActions = {
     directory,
     openConversation: route.openConversation,
@@ -211,7 +182,6 @@ function SlackShell({ directory }: { readonly directory: SlackDirectory }) {
     selectView: route.select,
     openCard: (channel, ts, attachment) =>
       route.openPanel({ kind: "card", channel, ts, attachment }),
-    askAgent: (channel, message, context) => void askAgent(channel, message, context),
   };
 
   return (

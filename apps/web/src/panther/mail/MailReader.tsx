@@ -39,7 +39,8 @@ import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailComposer, type ComposeRequest } from "./MailComposer";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { displayName, type ParsedMessage } from "./mime";
-import { emailItemRef, presentRefs } from "../links/itemRef";
+import { domainGroup, emailItemRef, presentRefs, sentryIssueRef } from "../links/itemRef";
+import { isSentryMail, sentryIssueFromMail } from "./sentryIssue";
 
 export interface ThreadActions {
   readonly archive: () => void;
@@ -170,7 +171,25 @@ export function MailReader({
   const inlineComposer =
     composer?.placement === "inline" && composer.seed.threadId === thread.id ? composer : null;
   const briefItem = mailBriefItem(thread.id, messages, myEmail);
-  const links = presentRefs([emailItemRef(sent, thread.id, subject)]);
+  const sender =
+    sent.find((message) => message.from?.email.toLowerCase() !== myEmail.toLowerCase())?.from ??
+    sent[0]?.from;
+  const sentry =
+    sender && isSentryMail({ from: sender.email, labels: shownLabels.map((label) => label.name) })
+      ? sentryIssueFromMail({
+          subject,
+          bodies: sent.flatMap((message) =>
+            [message.content.text, message.content.html].filter((body) => body !== null),
+          ),
+        })
+      : null;
+  const links = presentRefs([
+    emailItemRef(sent, thread.id, subject, {
+      group: domainGroup(sender?.email),
+      snippet: lastSent?.snippet,
+    }),
+    sentry && sentryIssueRef(sentry.groupId, sentry.title, sentry.url, sentry.project),
+  ]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

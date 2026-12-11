@@ -18,6 +18,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { ItemRef } from "../links/itemRef";
 import { linkItemsToSession } from "../links/itemSessionsStore";
+import { recordHandoff, sessionLinkRules } from "../links/sessionStart";
 import { openSessionInPanel } from "../sessions/sessionPanelStore";
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH, type PantherBriefKind } from "./briefPrompt";
 import type { BriefItem } from "./briefStore";
@@ -119,6 +120,7 @@ export function useAskThread() {
       return true;
     }
     const threadId = newThreadId();
+    const ref = scopeThreadRef(project.environmentId, threadId);
     const createdAt = new Date().toISOString();
     const title = (options.title ?? question).trim().slice(0, 80);
     const result = await startTurn({
@@ -128,7 +130,7 @@ export function useAskThread() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: buildAskPrompt(item, question, rules),
+          text: buildAskPrompt(item, question, [...rules, ...sessionLinkRules(ref)]),
           attachments: [],
         },
         modelSelection: launch.modelSelection,
@@ -161,8 +163,9 @@ export function useAskThread() {
       );
       return false;
     }
-    const ref = scopeThreadRef(project.environmentId, threadId);
-    linkItemsToSession(ref, options.links ?? [], { title, status: "working" });
+    const links = options.links ?? [];
+    linkItemsToSession(ref, links, { title, status: "working" });
+    recordHandoff(ref, question, links);
     openSessionInPanel(ref);
     return true;
   };

@@ -20,7 +20,7 @@ import {
 import { fetchLinkedCompanies } from "./crmData";
 import { CLOSED_STATE_TYPES } from "./crmModel";
 import { ItemSessionsRow } from "../links/AddToSessionButton";
-import { crmCompanyRef, crmPersonRef, presentRefs } from "../links/itemRef";
+import { companyGroup, crmCompanyRef, crmPersonRef, presentRefs } from "../links/itemRef";
 import { KitProposalList } from "./KitProposals";
 import {
   ActivityList,
@@ -98,7 +98,7 @@ export function CrmCompanyPage() {
                   ) : null}
                 </div>
                 <AssistantSlot
-                  links={presentRefs([crmCompanyRef(company.id, company.name)])}
+                  links={presentRefs([crmCompanyRef(company.id, company.name, company.summary)])}
                   item={{
                     id: `crm-company:${company.id}`,
                     kind: "company",
@@ -225,7 +225,12 @@ export function CrmPersonPage() {
                   {person.summary ? <p className="text-pretty text-sm">{person.summary}</p> : null}
                 </div>
                 <ItemSessionsRow
-                  items={presentRefs([crmPersonRef(person.id, person.name || person.email || "")])}
+                  items={presentRefs([
+                    crmPersonRef(person.id, person.name || person.email || "", {
+                      group: companyGroup(person.companyId),
+                      snippet: person.title,
+                    }),
+                  ])}
                   noun="person"
                 />
                 <OpenIssues filter={{ person: person.id }} />

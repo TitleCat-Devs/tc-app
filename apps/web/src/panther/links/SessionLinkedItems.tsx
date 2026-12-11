@@ -3,9 +3,12 @@ import { LockIcon, LockOpenIcon, XIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { itemHref } from "./itemRef";
+import { externalItemUrl, itemHref } from "./itemRef";
 import { setSessionPrivate, unlinkItemsFromSession, useMySession } from "./itemSessionsStore";
 import { ItemKindIcon } from "./ItemPresence";
+
+const CHIP_CLASS =
+  "flex min-w-0 items-center gap-1.5 self-stretch rounded-md pr-0.5 pl-1.5 outline-ring hover:bg-accent focus-visible:outline-2 disabled:hover:bg-transparent";
 
 /**
  * The work items the panel's session is linked to, as chips that open each item, with whether
@@ -26,23 +29,35 @@ export function SessionLinkedItems({ sessionKey }: { readonly sessionKey: string
       >
         {session.items.map((item) => {
           const href = itemHref(item);
+          const external = externalItemUrl(item);
           const title = item.title || "Untitled";
+          const label = (
+            <>
+              <ItemKindIcon kind={item.kind} className="size-3 text-muted-foreground" />
+              <span className="truncate">{title}</span>
+            </>
+          );
           return (
             <li
               key={item.id}
               className="group/chip flex h-6 max-w-56 shrink-0 items-center rounded-md border bg-background text-xs"
             >
-              <button
-                type="button"
-                disabled={href === null}
-                className="flex min-w-0 items-center gap-1.5 self-stretch rounded-md pr-0.5 pl-1.5 outline-ring hover:bg-accent focus-visible:outline-2 disabled:hover:bg-transparent"
-                onClick={() => {
-                  if (href !== null) void navigate({ href });
-                }}
-              >
-                <ItemKindIcon kind={item.kind} className="size-3 text-muted-foreground" />
-                <span className="truncate">{title}</span>
-              </button>
+              {external === null ? (
+                <button
+                  type="button"
+                  disabled={href === null}
+                  className={CHIP_CLASS}
+                  onClick={() => {
+                    if (href !== null) void navigate({ href });
+                  }}
+                >
+                  {label}
+                </button>
+              ) : (
+                <a href={external} target="_blank" rel="noopener noreferrer" className={CHIP_CLASS}>
+                  {label}
+                </a>
+              )}
               <button
                 type="button"
                 aria-label={`Unlink ${title}`}

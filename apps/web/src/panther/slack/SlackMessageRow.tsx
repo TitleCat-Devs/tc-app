@@ -1,6 +1,5 @@
 import {
   BotIcon,
-  BotMessageSquareIcon,
   ChevronRightIcon,
   EllipsisIcon,
   Link2Icon,
@@ -47,6 +46,7 @@ import {
 import { useIsVip } from "./slackSidebarStore";
 import { editMessage, markUnreadEverywhere, removeMessage, toggleReaction } from "./slackStore";
 import { MessageAttachments } from "./SlackAttachments";
+import { SlackAskPopover } from "./SlackAskPopover";
 import { SlackAvatar } from "./SlackAvatar";
 import { SlackBlocks } from "./SlackBlocks";
 import { MessageFiles } from "./SlackFiles";
@@ -55,7 +55,7 @@ import { reportFailure } from "./SlackSidebarMenus";
 import { isSystemMessage, SlackSystemRow } from "./SlackSystemRow";
 import { errorMessage } from "../errorMessage";
 import { useSessionLinkToggle } from "../links/AddToSessionButton";
-import { presentRefs, slackMessageId, slackMessageRef } from "../links/itemRef";
+import { type ItemRef, presentRefs, slackMessageId, slackMessageRef } from "../links/itemRef";
 import { ItemPresence } from "../links/ItemPresence";
 
 export const formatTime = (ts: string) =>
@@ -313,19 +313,8 @@ function EditBox({
 }
 
 /** Links the message to the session open beside the page; mounted only while the menu is open. */
-function SessionLinkItem({
-  channel,
-  ts,
-  title,
-}: {
-  readonly channel: string;
-  readonly ts: string;
-  readonly title: () => string;
-}) {
-  const link = useSessionLinkToggle(
-    presentRefs([slackMessageRef(channel, ts, title())]),
-    "message",
-  );
+function SessionLinkItem({ itemRef }: { readonly itemRef: () => ItemRef | null }) {
+  const link = useSessionLinkToggle(presentRefs([itemRef()]), "message");
   if (link === null) return null;
   return (
     <MenuItem onClick={link.toggle}>
@@ -357,7 +346,7 @@ export function SlackMessageRow({
   readonly inThread: boolean;
   readonly focused: boolean;
 }) {
-  const { directory, openThread, openProfile, askAgent } = useSlack();
+  const { directory, openThread, openProfile } = useSlack();
   const [editing, setEditing] = useState<{
     readonly text: string;
     readonly tokens: ReturnType<typeof decodeForEditing>["tokens"];
@@ -396,6 +385,15 @@ export function SlackMessageRow({
       />
     );
   }
+
+  const itemRef = () => {
+    const text = messageBodies(message)
+      .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return slackMessageRef(channel, message.ts, `${author.name}: ${text.slice(0, 120)}`, text);
+  };
 
   const react = (name: string) => {
     toggleReaction(channel, message.ts, name).catch((error: unknown) =>
@@ -579,9 +577,13 @@ export function SlackMessageRow({
             <MessageSquareTextIcon />
           </ToolbarButton>
         )}
-        <ToolbarButton label="Ask my agent" onClick={() => askAgent(channel, message, context())}>
-          <BotMessageSquareIcon />
-        </ToolbarButton>
+        <SlackAskPopover
+          channel={channel}
+          message={message}
+          context={context}
+          itemRef={itemRef}
+          onOpenChange={trackToolbarPopup}
+        />
         <Menu onOpenChange={trackToolbarPopup}>
           <Tooltip>
             <TooltipTrigger
@@ -616,17 +618,7 @@ export function SlackMessageRow({
               <LinkIcon />
               Copy link
             </MenuItem>
-            <SessionLinkItem
-              channel={channel}
-              ts={message.ts}
-              title={() =>
-                `${author.name}: ${messageBodies(message)
-                  .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
-                  .join(" ")
-                  .replace(/\s+/g, " ")
-                  .slice(0, 120)}`
-              }
-            />
+            <SessionLinkItem itemRef={itemRef} />
             <MenuItem onClick={() => void copyMessage()}>
               <TypeIcon />
               Copy message

@@ -24,7 +24,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { useAskThread } from "../ai/askThread";
-import { crmIssueRef, presentRefs } from "../links/itemRef";
+import { companyGroup, crmIssueRef, presentRefs } from "../links/itemRef";
 import { HomeSection } from "../home/HomeSection";
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
@@ -121,6 +121,12 @@ export function CrmIssuePage() {
     </PantherPage>
   );
 }
+
+const issueRef = (issue: CrmIssue, companies: ReadonlyArray<CrmCompany>) =>
+  crmIssueRef(issue.id, `${issue.identifier} ${issue.title}`, {
+    group: companyGroup(companies[0]?.id),
+    snippet: issueDescription(issue),
+  });
 
 function issueFacts(issue: CrmIssue) {
   return [
@@ -384,7 +390,7 @@ function IssueDetail({
       </div>
 
       <AssistantSlot
-        links={presentRefs([crmIssueRef(issue.id, `${issue.identifier} ${issue.title}`)])}
+        links={presentRefs([issueRef(issue, data.companies)])}
         item={{
           id: `crm-issue:${issue.id}`,
           kind: "issue",
@@ -495,7 +501,7 @@ function HandToAgentButton({
       {
         rules: handoffRules(issue.identifier),
         title,
-        links: presentRefs([crmIssueRef(issue.id, title)]),
+        links: presentRefs([issueRef(issue, companies)]),
       },
     );
     setStarting(false);

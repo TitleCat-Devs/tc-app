@@ -10,6 +10,8 @@ const ItemRefSchema = Schema.Struct({
   kind: Schema.String,
   title: Schema.String,
   url: Schema.optionalKey(Schema.String),
+  group: Schema.optionalKey(Schema.String),
+  snippet: Schema.optionalKey(Schema.String),
 });
 
 const ItemSessionSchema = Schema.Struct({
@@ -72,4 +74,42 @@ export async function queryItemSessions(
 export async function fetchMySessions(): Promise<ReadonlyArray<ItemSession>> {
   const response = await requestTitlecat<unknown>("/api/item-sessions/mine");
   return decodeTitlecatResponse(SessionList, response, "Your item sessions").sessions;
+}
+
+const MAX_HANDOFF_PROMPT = 4_000;
+
+/** Records that the employee started a session from these items with this prompt. */
+export async function postHandoff(handoff: {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly prompt: string;
+  readonly items: ReadonlyArray<ItemRef>;
+}): Promise<void> {
+  await requestTitlecat("/api/handoffs", {
+    method: "POST",
+    body: {
+      ...handoff,
+      prompt: handoff.prompt.slice(0, MAX_HANDOFF_PROMPT),
+      items: handoff.items.slice(0, MAX_SESSION_ITEMS),
+    },
+    read: true,
+  });
+}
+
+const Suggestions = Schema.Struct({
+  suggestions: Schema.Array(Schema.Struct({ prompt: Schema.String })),
+});
+
+/** This employee's past prompts for items like these, best first. */
+export async function fetchHandoffSuggestions(
+  items: ReadonlyArray<ItemRef>,
+): Promise<ReadonlyArray<string>> {
+  const response = await requestTitlecat<unknown>("/api/handoffs/suggestions", {
+    method: "POST",
+    body: { items: items.slice(0, MAX_SESSION_ITEMS) },
+    read: true,
+  });
+  return decodeTitlecatResponse(Suggestions, response, "Suggested prompts").suggestions.map(
+    (suggestion) => suggestion.prompt,
+  );
 }

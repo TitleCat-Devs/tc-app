@@ -48,6 +48,7 @@ import {
   StarToggle,
 } from "./SlackConversationHeader";
 import { SlackStream, StreamSkeleton, type SlackStreamRow } from "./SlackStream";
+import { useSummarizeConversation } from "./useSummarizeConversation";
 import { useVisibleInterval } from "./useVisibleInterval";
 import { useLiveFeedConnected } from "../liveEvents";
 import { AddToSessionButton } from "../links/AddToSessionButton";
@@ -81,7 +82,9 @@ export function SlackConversationView({
   readonly tab: ConversationTab | null;
   readonly onTabChange: (tab: ConversationTab | null) => void;
 }) {
-  const { directory, askAgent, openProfile, openDetails } = useSlack();
+  const { directory, openProfile, openDetails } = useSlack();
+  const summarize = useSummarizeConversation();
+  const [summarizing, setSummarizing] = useState(false);
   const target: ListTarget = { channel: conversation.id, threadTs: null };
   const list = useSlackState((state) => state.lists[listKey(target)] ?? EMPTY_LIST);
   const readKey = markKey(directory.identity.team_id, conversation.id);
@@ -191,10 +194,12 @@ export function SlackConversationView({
         <Button
           size="xs"
           variant="ghost"
-          disabled={list.messages.length === 0}
+          disabled={list.messages.length === 0 || summarizing}
           onClick={() => {
-            const last = list.messages.at(-1);
-            if (last) askAgent(conversation.id, last, list.messages);
+            setSummarizing(true);
+            void summarize(directory, conversation, { kind: "week" }).finally(() =>
+              setSummarizing(false),
+            );
           }}
         >
           <BotMessageSquareIcon />
@@ -206,6 +211,7 @@ export function SlackConversationView({
             slackConversationRef(
               conversation.id,
               conversation.is_im || conversation.is_mpim ? name : `#${name}`,
+              topic,
             ),
           ])}
           noun="conversation"

@@ -101,6 +101,7 @@ export function useSummarizeConversation() {
         slackConversationRef(
           conversation.id,
           conversation.is_im || conversation.is_mpim ? name : `#${name}`,
+          conversation.topic?.value || conversation.purpose?.value,
         ),
       ]),
     });

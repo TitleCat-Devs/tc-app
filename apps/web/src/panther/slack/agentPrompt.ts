@@ -1,5 +1,3 @@
-import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
-
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "../ai/briefPrompt";
 import type { BriefItem } from "../ai/briefStore";
 
@@ -38,35 +36,40 @@ function messageLine(
 }
 
 /**
- * The prompt "Ask my agent" opens a new thread with: the message, then as much recent context as
- * fits the deep link's prompt limit, oldest dropped first.
+ * The "Ask my agent" item: the message, then as much recent conversation before it as fits,
+ * oldest dropped first.
  */
-export function buildAgentPrompt(input: {
+export function messageBriefItem(input: {
+  readonly channel: string;
   readonly conversation: string;
   readonly message: SlackMessage;
   readonly context: ReadonlyArray<SlackMessage>;
-  readonly permalink: string | null;
+  readonly permalink: string;
   readonly author: (message: SlackMessage) => MessageAuthor;
   readonly names: MentionNames;
-}): string {
+}): BriefItem {
   const line = (message: SlackMessage) => messageLine(message, input.author, input.names);
   const head = [
-    `Help me with this Slack message from ${input.conversation}.`,
-    "",
-    "Message:",
+    `Slack message from ${input.conversation}:`,
     line(input.message),
-    ...(input.permalink ? ["", `Link: ${input.permalink}`] : []),
+    `Link: ${input.permalink}`,
   ].join("\n");
   const context = input.context
     .filter((message) => message.ts !== input.message.ts)
     .slice(-MAX_CONTEXT_MESSAGES)
     .map(line);
-  while (context.length > 0) {
-    const prompt = `${head}\n\nRecent conversation, oldest first:\n${context.join("\n")}`;
-    if (prompt.length <= PROMPT_LINK_MAX_PROMPT_LENGTH) return prompt;
-    context.shift();
-  }
-  return head.slice(0, PROMPT_LINK_MAX_PROMPT_LENGTH);
+  const text = () =>
+    context.length === 0
+      ? head
+      : `${head}\n\nRecent conversation before it, oldest first:\n${context.join("\n")}`;
+  while (context.length > 0 && text().length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH) context.shift();
+  return {
+    id: `slack-message:${input.channel}:${input.message.ts}`,
+    version: input.message.edited?.ts ?? input.message.ts,
+    kind: "slack-catch-up",
+    title: `Message in ${input.conversation}`,
+    context: text(),
+  };
 }
 
 /**

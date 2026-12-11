@@ -325,13 +325,33 @@ export function sendHeartbeats() {
   }
 }
 
+const MINE_REFRESH_MS = 2_000;
+let mineTimer: ReturnType<typeof setTimeout> | null = null;
+let mineLoadedAt = 0;
+
+// A notice names items, not sessions, so any one may be an agent linking items to a session of
+// this employee through the TitleCat tools; this employee's own sessions are reloaded to see it.
+function reloadMineSoon() {
+  if (mineTimer !== null) return;
+  mineTimer = setTimeout(
+    () => {
+      mineTimer = null;
+      mineLoadedAt = Date.now();
+      void loadMySessions();
+    },
+    Math.max(0, mineLoadedAt + MINE_REFRESH_MS - Date.now()),
+  );
+}
+
 /** Refetches items the feed names, and everything after a reconnect or resync. */
 export function routePresenceEvent(event: LiveEvent) {
   if (event.kind === "resync") {
     refreshPresence();
     return;
   }
-  if (event.notice.source === "presence") refetch(event.notice.items);
+  if (event.notice.source !== "presence") return;
+  refetch(event.notice.items);
+  reloadMineSoon();
 }
 
 export function refreshPresence() {

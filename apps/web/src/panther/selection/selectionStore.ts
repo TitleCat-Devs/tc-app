@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { toastManager } from "../../components/ui/toast";
 import type { ItemKind, ItemRef } from "../links/itemRef";
 import { MAX_SESSION_ITEMS } from "../links/itemSessionsApi";
+import type { WorkObject } from "../objects/workObject";
 
 /** What a selected item becomes when it is sent to an agent. */
 export interface LoadedItem {
@@ -10,6 +11,8 @@ export interface LoadedItem {
   readonly ref: ItemRef | null;
   /** Plain text the agent reads. */
   readonly content: string;
+  /** The item with who wrote it, when, and its thread, for kinds that have them. */
+  readonly object?: WorkObject;
 }
 
 /** Something picked on a Workspace page to bring into an agent session. */

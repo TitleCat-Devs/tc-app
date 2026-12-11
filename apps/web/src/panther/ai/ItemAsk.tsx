@@ -9,6 +9,7 @@ import { cn } from "../../lib/utils";
 import { ItemSessionsRow } from "../links/AddToSessionButton";
 import { itemKindNoun, type ItemRef } from "../links/itemRef";
 import { useHandoffSuggestions } from "../links/sessionStart";
+import type { WorkObject } from "../objects/workObject";
 import { ITEM_NOUN, useAskThread } from "./askThread";
 import type { BriefItem } from "./briefStore";
 
@@ -23,6 +24,7 @@ const SHOWN_SUGGESTIONS = 3;
 export function ItemAsk({
   item,
   links = [],
+  loadObjects,
   noun: nounOverride,
   initialQuestion = "",
   onStarted,
@@ -30,6 +32,8 @@ export function ItemAsk({
 }: {
   readonly item: BriefItem | null;
   readonly links?: ReadonlyArray<ItemRef>;
+  /** Reads what the session carries when it starts; without it the item goes as one object. */
+  readonly loadObjects?: () => Promise<ReadonlyArray<WorkObject>>;
   /** What the placeholder calls the item; defaults to its brief kind's noun. */
   readonly noun?: string;
   /** Starts the box filled and focused with this text selected, for the user to keep or replace. */
@@ -47,7 +51,8 @@ export function ItemAsk({
     const text = question.trim();
     if (item === null || text.length === 0 || starting) return;
     setStarting(true);
-    const started = await ask(item, text, { links });
+    const objects = loadObjects === undefined ? undefined : await loadObjects();
+    const started = await ask(item, text, { links, ...(objects ? { objects } : {}) });
     setStarting(false);
     if (!started) return;
     setQuestion("");

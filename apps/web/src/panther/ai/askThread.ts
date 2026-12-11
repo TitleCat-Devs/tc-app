@@ -16,9 +16,10 @@ import { readProject } from "../../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import type { ItemRef } from "../links/itemRef";
+import type { ItemKind, ItemRef } from "../links/itemRef";
 import { linkItemsToSession } from "../links/itemSessionsStore";
-import { recordHandoff, sessionLinkRules } from "../links/sessionStart";
+import { recordHandoff } from "../links/sessionStart";
+import { draftPrompt, sessionMessage, workObject, type WorkObject } from "../objects/workObject";
 import { openSessionInPanel } from "../sessions/sessionPanelStore";
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH, type PantherBriefKind } from "./briefPrompt";
 import type { BriefItem } from "./briefStore";
@@ -32,42 +33,36 @@ export const ITEM_NOUN: Record<PantherBriefKind, string> = {
   daily: "day",
 };
 
-const ASK_RULES = [
-  "When you need company context (customers, deals, tickets, teammates, what needs my attention), use the TitleCat tools such as ask_kit, company_info and what_needs_my_attention.",
-  "Do not send, post, reply to, change or delete anything on my behalf without asking me first. Draft text for me to review instead.",
-];
-
 export interface AskThreadOptions {
-  /** How the agent should behave; replaces the read-only ask rules. */
+  /** How the agent should behave; replaces the read-only workspace rules. */
   readonly rules?: ReadonlyArray<string>;
   /** The thread title; defaults to the question. */
   readonly title?: string;
   /** Work items the session is about, so teammates see who is on them. */
   readonly links?: ReadonlyArray<ItemRef>;
+  /** What the first message carries; defaults to the item as one object. */
+  readonly objects?: ReadonlyArray<WorkObject>;
 }
 
-/** The first message of an ask thread: the question, how to behave, then the item as quoted data. */
-function buildAskPrompt(
-  item: Pick<BriefItem, "kind" | "title" | "context">,
-  question: string,
-  rules: ReadonlyArray<string>,
-  maxContext = PANTHER_BRIEF_CONTEXT_MAX_LENGTH,
-): string {
-  const context =
-    item.context.length > maxContext
-      ? `…${item.context.slice(item.context.length - maxContext)}`
-      : item.context;
-  return [
-    question.trim(),
-    "",
-    `This is about the ${ITEM_NOUN[item.kind]} below, from my Panther workspace.`,
-    ...rules,
-    "",
-    `Title: ${item.title || "(untitled)"}`,
-    "<item>",
-    context,
-    "</item>",
-  ].join("\n");
+const BRIEF_ITEM_KINDS: Record<PantherBriefKind, ItemKind> = {
+  "mail-thread": "email",
+  "calendar-event": "calendar-event",
+  "slack-catch-up": "slack-conversation",
+  issue: "crm-issue",
+  company: "crm-company",
+  daily: "day",
+};
+
+/** A brief item as the object a session carries, named by the work item it is about. */
+function briefObject(item: BriefItem, ref: ItemRef | null): WorkObject {
+  const noun = ITEM_NOUN[item.kind];
+  return workObject({
+    kind: ref?.kind ?? BRIEF_ITEM_KINDS[item.kind],
+    title: item.title || "(untitled)",
+    ref,
+    body: item.context.slice(-PANTHER_BRIEF_CONTEXT_MAX_LENGTH),
+    details: { source: noun.charAt(0).toUpperCase() + noun.slice(1) },
+  });
 }
 
 // The model and mode a new thread in `project` starts with, as the composer would pick them.
@@ -110,12 +105,17 @@ export function useAskThread() {
     question: string,
     options: AskThreadOptions = {},
   ): Promise<boolean> => {
-    const rules = options.rules ?? ASK_RULES;
+    const objects = options.objects ?? [briefObject(item, options.links?.[0] ?? null)];
     const environmentId = scratchEnvironmentId(null);
     const project = environmentId === null ? null : await openScratchProject(environmentId);
     const launch = project === null ? null : resolveLaunch(project);
     if (project === null || launch === null) {
-      const prompt = buildAskPrompt(item, question, rules, PROMPT_LINK_MAX_PROMPT_LENGTH - 1_000);
+      const prompt = draftPrompt(
+        question,
+        objects,
+        PROMPT_LINK_MAX_PROMPT_LENGTH - 1_000,
+        options.rules,
+      );
       await navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
       return true;
     }
@@ -123,6 +123,7 @@ export function useAskThread() {
     const ref = scopeThreadRef(project.environmentId, threadId);
     const createdAt = new Date().toISOString();
     const title = (options.title ?? question).trim().slice(0, 80);
+    const { text, context } = sessionMessage(question, objects, ref, options.rules);
     const result = await startTurn({
       environmentId: project.environmentId,
       input: {
@@ -130,7 +131,8 @@ export function useAskThread() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: buildAskPrompt(item, question, [...rules, ...sessionLinkRules(ref)]),
+          text,
+          context,
           attachments: [],
         },
         modelSelection: launch.modelSelection,

@@ -7,7 +7,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { ItemAsk } from "../ai/ItemAsk";
 import { type ItemRef, presentRefs } from "../links/itemRef";
-import { messageBriefItem, promptConversationLabel } from "./agentPrompt";
+import { messageBriefItem, promptConversationLabel, slackMessageObject } from "./agentPrompt";
 import type { SlackMessage } from "./slackApi";
 import { useSlack } from "./slackContext";
 import { messageAuthor, tsToParam } from "./slackLogic";
@@ -18,13 +18,11 @@ const DEFAULT_QUESTION = "Help me with this message.";
 export function SlackAskPopover({
   channel,
   message,
-  context,
   itemRef,
   onOpenChange,
 }: {
   readonly channel: string;
   readonly message: SlackMessage;
-  readonly context: () => ReadonlyArray<SlackMessage>;
   readonly itemRef: () => ItemRef | null;
   readonly onOpenChange: (open: boolean) => void;
 }) {
@@ -52,7 +50,6 @@ export function SlackAskPopover({
           <AskAboutMessage
             channel={channel}
             message={message}
-            context={context}
             itemRef={itemRef}
             onStarted={() => setOpen(false)}
           />
@@ -65,13 +62,11 @@ export function SlackAskPopover({
 function AskAboutMessage({
   channel,
   message,
-  context,
   itemRef,
   onStarted,
 }: {
   readonly channel: string;
   readonly message: SlackMessage;
-  readonly context: () => ReadonlyArray<SlackMessage>;
   readonly itemRef: () => ItemRef | null;
   readonly onStarted: () => void;
 }) {
@@ -81,25 +76,40 @@ function AskAboutMessage({
   const permalink = `${directory.identity.url}archives/${channel}/${tsToParam(message.ts)}${
     reply ? `?${new URLSearchParams({ thread_ts: message.thread_ts ?? "", cid: channel })}` : ""
   }`;
+  const label = conversation
+    ? promptConversationLabel(conversation, directory.users, directory.identity.user_id)
+    : "Slack";
+  const author = (entry: SlackMessage) => messageAuthor(entry, directory.users, directory.bots);
+  const names = {
+    user: (id: string) =>
+      directory.users.get(id)?.profile?.display_name || directory.users.get(id)?.real_name,
+    channel: (id: string) => directory.conversationsById.get(id)?.name,
+  };
   const item = messageBriefItem({
     channel,
-    conversation: conversation
-      ? promptConversationLabel(conversation, directory.users, directory.identity.user_id)
-      : "Slack",
+    conversation: label,
     message,
-    context: context(),
     permalink,
-    author: (entry) => messageAuthor(entry, directory.users, directory.bots),
-    names: {
-      user: (id) =>
-        directory.users.get(id)?.profile?.display_name || directory.users.get(id)?.real_name,
-      channel: (id) => directory.conversationsById.get(id)?.name,
-    },
+    author,
+    names,
   });
+  const ref = itemRef();
   return (
     <ItemAsk
       item={item}
-      links={presentRefs([itemRef()])}
+      links={presentRefs([ref])}
+      loadObjects={async () => [
+        await slackMessageObject({
+          channel,
+          conversation: label,
+          message,
+          title: ref?.title ?? item.title,
+          ref,
+          permalink,
+          author,
+          names,
+        }),
+      ]}
       noun="message"
       initialQuestion={DEFAULT_QUESTION}
       onStarted={onStarted}

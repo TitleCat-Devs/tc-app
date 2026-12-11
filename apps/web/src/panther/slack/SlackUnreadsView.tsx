@@ -158,9 +158,6 @@ function UnreadConversation({ conversation }: { readonly conversation: SlackConv
                 message={row.message}
                 grouped={row.grouped}
                 merged={row.merged}
-                context={() =>
-                  list.messages.filter((message) => compareTs(message.ts, row.message.ts) <= 0)
-                }
                 inThread={false}
                 focused={false}
                 withDay

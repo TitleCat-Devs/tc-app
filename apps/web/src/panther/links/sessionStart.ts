@@ -5,16 +5,7 @@ import { isTitlecatSignedIn, titlecatErrorStatus } from "../titlecat/titlecatAdm
 import type { ItemRef } from "./itemRef";
 import { fetchHandoffSuggestions, postHandoff } from "./itemSessionsApi";
 
-// What every session Panther starts from work items shares: the agent learns its session id so it
-// can link related items itself, and the prompt is recorded so the next similar item suggests it.
-
-/** Lines for a session's first message that let its agent link items it finds to the session. */
-export function sessionLinkRules(ref: ScopedThreadRef): ReadonlyArray<string> {
-  return [
-    `Panther session: ${ref.environmentId}/${ref.threadId}`,
-    "When you find work items related to this task, such as a Sentry issue, a customer email, a Slack message or a CRM issue, link them to this session with the TitleCat tool link_session_items so teammates see who is on them. Item ids: sentry:<groupId>, email:<root Message-ID without angle brackets>, slack:<channelId>:<ts>, slack:<channelId>, crm-issue:<uuid>, crm-company:<uuid>, crm-person:<uuid>, calendar:<iCalUID>.",
-  ];
-}
+// Each hand-off's prompt is recorded, so the next similar item suggests it.
 
 /** Remembers that this employee handed `items` to the session with `prompt`; best effort. */
 export function recordHandoff(

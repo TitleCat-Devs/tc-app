@@ -245,8 +245,6 @@ function ThreadCard({ thread }: { readonly thread: ThreadRef }) {
     markRead();
     openConversation(channel, threadTs, { threadTs, focusTs: null });
   };
-  const contextBefore = (ts: string) => () =>
-    messages.filter((message) => compareTs(message.ts, ts) < 0);
 
   return (
     <section
@@ -304,7 +302,6 @@ function ThreadCard({ thread }: { readonly thread: ThreadRef }) {
               channel={channel}
               message={thread.myLatest}
               grouped={false}
-              context={() => []}
               inThread
               focused={false}
               withDay
@@ -318,7 +315,6 @@ function ThreadCard({ thread }: { readonly thread: ThreadRef }) {
               channel={channel}
               message={parent}
               grouped={false}
-              context={() => []}
               inThread
               focused={false}
               withDay
@@ -351,7 +347,6 @@ function ThreadCard({ thread }: { readonly thread: ThreadRef }) {
                 channel={channel}
                 message={row.message}
                 grouped={row.grouped}
-                context={contextBefore(row.message.ts)}
                 inThread
                 focused={false}
                 withDay

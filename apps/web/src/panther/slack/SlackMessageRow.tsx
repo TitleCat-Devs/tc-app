@@ -331,7 +331,6 @@ export function SlackMessageRow({
   channel,
   message,
   grouped,
-  context,
   inThread,
   focused,
   withDay = false,
@@ -344,8 +343,6 @@ export function SlackMessageRow({
   readonly merged?: ReadonlyArray<SlackMessage> | undefined;
   /** Adds the day to the time, as in Slack's Threads view where there are no day dividers. */
   readonly withDay?: boolean;
-  /** Messages before this one, for "Ask my agent". */
-  readonly context: () => ReadonlyArray<SlackMessage>;
   readonly inThread: boolean;
   readonly focused: boolean;
 }) {
@@ -607,7 +604,6 @@ export function SlackMessageRow({
         <SlackAskPopover
           channel={channel}
           message={message}
-          context={context}
           itemRef={itemRef}
           onOpenChange={trackToolbarPopup}
         />

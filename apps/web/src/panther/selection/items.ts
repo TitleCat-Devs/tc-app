@@ -3,7 +3,7 @@ import { formatMailDate, messageText } from "../mail/compose";
 import { getThread } from "../mail/gmailApi";
 import { readMailAccount, readThreadBody } from "../mail/mailStore";
 import { formatAddress, type ParsedMessage, parseMessage, splitQuotedText } from "../mail/mime";
-import { messageLine } from "../slack/agentPrompt";
+import { slackMessageObject } from "../slack/agentPrompt";
 import type { MentionNames } from "../slack/mrkdwn";
 import { fetchPermalink, type SlackMessage } from "../slack/slackApi";
 import type { MessageAuthor } from "../slack/slackLogic";
@@ -48,14 +48,18 @@ export function slackMessageItem(input: {
     title: input.title,
     load: async () => {
       const permalink = await fetchPermalink(channel, message.ts).catch(() => null);
-      return {
-        ref: slackMessageRef(channel, message.ts, input.title, message.text),
-        content: lines([
-          `Slack message in ${input.conversation}${message.thread_ts && message.thread_ts !== message.ts ? ", a thread reply" : ""}:`,
-          messageLine(message, input.author, input.names),
-          permalink && `Link: ${permalink}`,
-        ]),
-      };
+      const ref = slackMessageRef(channel, message.ts, input.title, message.text);
+      const object = await slackMessageObject({
+        channel,
+        conversation: input.conversation,
+        message,
+        title: input.title,
+        ref,
+        permalink,
+        author: input.author,
+        names: input.names,
+      });
+      return { ref, content: object.body, object };
     },
   };
 }

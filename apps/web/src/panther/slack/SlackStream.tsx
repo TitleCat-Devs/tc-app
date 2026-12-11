@@ -17,9 +17,8 @@ import { toastManager } from "~/components/ui/toast";
 
 import { errorMessage } from "../errorMessage";
 
-import type { SlackMessage } from "./slackApi";
 import { useSlack } from "./slackContext";
-import { compareTs, type StreamRow } from "./slackLogic";
+import type { StreamRow } from "./slackLogic";
 import {
   EMPTY_LIST,
   discardSend,
@@ -185,7 +184,6 @@ function StreamDay({
 export function SlackStream({
   target,
   rows,
-  messages,
   focusTs,
   header,
   anchorEnd = true,
@@ -193,7 +191,6 @@ export function SlackStream({
 }: {
   readonly target: ListTarget;
   readonly rows: ReadonlyArray<SlackStreamRow>;
-  readonly messages: ReadonlyArray<SlackMessage>;
   readonly focusTs: string | null;
   readonly header: ReactNode;
   /**
@@ -270,8 +267,6 @@ export function SlackStream({
     ? rows.flatMap((row, index) => (row.kind === "day" ? [index] : []))
     : undefined;
 
-  const contextBefore = (ts: string) => () =>
-    messages.filter((message) => compareTs(message.ts, ts) <= 0);
   const onJump = anchorEnd
     ? (oldest: string) =>
         void jumpToTime(target, oldest).catch((error: unknown) =>
@@ -364,7 +359,6 @@ export function SlackStream({
                   merged={item.merged}
                   inThread={target.threadTs !== null}
                   focused={item.message.ts === focusTs}
-                  context={contextBefore(item.message.ts)}
                 />
               );
           }

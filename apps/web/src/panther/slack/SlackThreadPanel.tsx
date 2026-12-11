@@ -118,7 +118,6 @@ export function SlackThreadPanel({
           key={threadTs}
           target={target}
           rows={rows}
-          messages={list.messages}
           focusTs={focusTs}
           header={null}
           anchorEnd={false}

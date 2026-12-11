@@ -1,11 +1,16 @@
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "../ai/briefPrompt";
 import type { BriefItem } from "../ai/briefStore";
+import type { ItemRef } from "../links/itemRef";
+import { workObject, type WorkObject, type WorkObjectEntry } from "../objects/workObject";
 
 import { mrkdwnToPlainText, parseMrkdwn, type MentionNames } from "./mrkdwn";
-import type { SlackConversation, SlackMessage, SlackUser } from "./slackApi";
+import {
+  fetchReplies,
+  type SlackConversation,
+  type SlackMessage,
+  type SlackUser,
+} from "./slackApi";
 import { conversationName, messageBodies, tsToDate, type MessageAuthor } from "./slackLogic";
-
-const MAX_CONTEXT_MESSAGES = 15;
 
 /** How prompts name a conversation: "#general", or "a direct message with Ana". */
 export function promptConversationLabel(
@@ -17,7 +22,18 @@ export function promptConversationLabel(
   return conversation.is_im || conversation.is_mpim ? `a direct message with ${name}` : `#${name}`;
 }
 
-export function messageLine(
+/** A message's text with names resolved and its files listed. */
+function messageText(message: SlackMessage, names: MentionNames) {
+  const text = messageBodies(message)
+    .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+    .join("\n");
+  const files = (message.files ?? [])
+    .map((file) => `[file: ${file.name ?? file.title ?? file.id}]`)
+    .join(" ");
+  return [text, files].filter(Boolean).join(" ");
+}
+
+function messageLine(
   message: SlackMessage,
   author: (message: SlackMessage) => MessageAuthor,
   names: MentionNames,
@@ -26,50 +42,75 @@ export function messageLine(
     dateStyle: "medium",
     timeStyle: "short",
   });
-  const text = messageBodies(message)
-    .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
-    .join("\n");
-  const files = (message.files ?? [])
-    .map((file) => `[file: ${file.name ?? file.title ?? file.id}]`)
-    .join(" ");
-  return `${author(message).name} (${when}): ${[text, files].filter(Boolean).join(" ")}`;
+  return `${author(message).name} (${when}): ${messageText(message, names)}`;
 }
 
-/**
- * The "Ask my agent" item: the message, then as much recent conversation before it as fits,
- * oldest dropped first.
- */
+/** The "Ask my agent" item: just the message; the session reads it as an object with its thread. */
 export function messageBriefItem(input: {
   readonly channel: string;
   readonly conversation: string;
   readonly message: SlackMessage;
-  readonly context: ReadonlyArray<SlackMessage>;
   readonly permalink: string;
   readonly author: (message: SlackMessage) => MessageAuthor;
   readonly names: MentionNames;
 }): BriefItem {
-  const line = (message: SlackMessage) => messageLine(message, input.author, input.names);
-  const head = [
-    `Slack message from ${input.conversation}:`,
-    line(input.message),
-    `Link: ${input.permalink}`,
-  ].join("\n");
-  const context = input.context
-    .filter((message) => message.ts !== input.message.ts)
-    .slice(-MAX_CONTEXT_MESSAGES)
-    .map(line);
-  const text = () =>
-    context.length === 0
-      ? head
-      : `${head}\n\nRecent conversation before it, oldest first:\n${context.join("\n")}`;
-  while (context.length > 0 && text().length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH) context.shift();
   return {
     id: `slack-message:${input.channel}:${input.message.ts}`,
     version: input.message.edited?.ts ?? input.message.ts,
     kind: "slack-catch-up",
     title: `Message in ${input.conversation}`,
-    context: text(),
+    context: [
+      `Slack message from ${input.conversation}:`,
+      messageLine(input.message, input.author, input.names),
+      `Link: ${input.permalink}`,
+    ].join("\n"),
   };
+}
+
+/**
+ * A Slack message as a session carries it: who wrote it, when, and the rest of its own thread.
+ * The channel's other messages stay out; the agent can read more of Slack itself when it needs to.
+ */
+export async function slackMessageObject(input: {
+  readonly channel: string;
+  /** "#general", or "a direct message with Ana". */
+  readonly conversation: string;
+  readonly message: SlackMessage;
+  readonly title: string;
+  readonly ref: ItemRef | null;
+  readonly permalink: string | null;
+  readonly author: (message: SlackMessage) => MessageAuthor;
+  readonly names: MentionNames;
+}): Promise<WorkObject> {
+  const { channel, message } = input;
+  const threadTs = message.thread_ts ?? ((message.reply_count ?? 0) > 0 ? message.ts : undefined);
+  const replies =
+    threadTs === undefined ? [] : await fetchReplies(channel, threadTs).catch(() => []);
+  const entry = (item: SlackMessage): WorkObjectEntry => {
+    const author = input.author(item);
+    return {
+      author: author.name,
+      ...(author.image ? { avatarUrl: author.image } : {}),
+      at: tsToDate(item.ts).toISOString(),
+      body: messageText(item, input.names),
+    };
+  };
+  const main = entry(message);
+  const thread = replies.filter((reply) => reply.ts !== message.ts).map(entry);
+  return workObject({
+    kind: "slack-message",
+    title: input.title,
+    ref: input.ref,
+    body: main.body,
+    details: {
+      source: threadTs === undefined ? input.conversation : `Thread in ${input.conversation}`,
+      author: main.author,
+      avatarUrl: main.avatarUrl,
+      at: main.at,
+      link: input.permalink ?? undefined,
+      ...(thread.length > 0 ? { thread } : {}),
+    },
+  });
 }
 
 /**

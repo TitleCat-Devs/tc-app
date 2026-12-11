@@ -17,7 +17,8 @@ import { linkItemsToSession } from "../links/itemSessionsStore";
 import type { SessionStatus } from "../links/itemSessionsApi";
 import type { SelectableItem } from "../selection/selectionStore";
 import { recordHandoff } from "../links/sessionStart";
-import { buildSelectionPrompt, itemFile, loadSelection, type SentItem } from "./selectionPrompt";
+import { draftPrompt, sessionMessage } from "../objects/workObject";
+import { itemFile, loadSelection, type SentItem } from "./selectionPrompt";
 
 function warnUnloaded(failed: ReadonlyArray<string>) {
   if (failed.length === 0) return;
@@ -30,8 +31,8 @@ function warnUnloaded(failed: ReadonlyArray<string>) {
 }
 
 /**
- * Starts a session about the selected items: the request, then every item's content, in the first
- * message, with the session linked to them. Returns the new session, or null when none started
+ * Starts a session about the selected items: the request, with each item as a chip whose content
+ * the agent reads, and the session linked to them. Returns the new session, or null when none started
  * (no ready model opens a draft with the prompt instead).
  */
 export function useStartSelectionSession() {
@@ -49,8 +50,9 @@ export function useStartSelectionSession() {
     const project = environmentId === null ? null : await openScratchProject(environmentId);
     const launch = project === null ? null : resolveLaunch(project);
     if (project === null || launch === null) {
-      const prompt = buildSelectionPrompt(request, sent, null).slice(
-        0,
+      const prompt = draftPrompt(
+        request,
+        sent.map((item) => item.object),
         PROMPT_LINK_MAX_PROMPT_LENGTH,
       );
       await navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
@@ -60,6 +62,11 @@ export function useStartSelectionSession() {
     const ref = scopeThreadRef(project.environmentId, threadId);
     const createdAt = new Date().toISOString();
     const title = request.trim().slice(0, 80);
+    const { text, context } = sessionMessage(
+      request,
+      sent.map((item) => item.object),
+      ref,
+    );
     const result = await startTurn({
       environmentId: project.environmentId,
       input: {
@@ -67,7 +74,8 @@ export function useStartSelectionSession() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: buildSelectionPrompt(request, sent, ref),
+          text,
+          context,
           attachments: [],
         },
         modelSelection: launch.modelSelection,

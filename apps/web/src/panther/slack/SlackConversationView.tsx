@@ -280,7 +280,6 @@ export function SlackConversationView({
               key={conversation.id}
               target={target}
               rows={rows}
-              messages={list.messages}
               focusTs={focusTs}
               onStartReached={() => void loadOlder(target)}
               header={

@@ -12,7 +12,7 @@ import { newMessageId, newThreadId } from "../../lib/utils";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { resolveLaunch } from "../ai/askThread";
-import { sessionLinkRules } from "../links/sessionStart";
+import { sessionMessage } from "../objects/workObject";
 
 /**
  * Starts a session from a typed prompt in the scratch project, with the model a new thread there
@@ -37,6 +37,12 @@ export function useStartSession() {
     }
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
+    // The note carries the session id, so the agent can link the items it works on.
+    const { text, context } = sessionMessage(
+      prompt,
+      [],
+      scopeThreadRef(project.environmentId, threadId),
+    );
     const result = await startTurn({
       environmentId: project.environmentId,
       input: {
@@ -44,12 +50,8 @@ export function useStartSession() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          // The session id lets the agent link the items it works on (link_session_items).
-          text: [
-            prompt,
-            "",
-            ...sessionLinkRules(scopeThreadRef(project.environmentId, threadId)),
-          ].join("\n"),
+          text,
+          context,
           attachments: [],
         },
         modelSelection: launch.modelSelection,

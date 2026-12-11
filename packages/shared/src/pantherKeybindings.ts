@@ -44,9 +44,5 @@ export const PANTHER_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "k", command: "panther.calendar.previous", when: "calendarPageOpen && !editableFocus" },
   { key: "c", command: "panther.calendar.newEvent", when: "calendarPageOpen && !editableFocus" },
   { key: "r", command: "panther.calendar.refresh", when: "calendarPageOpen && !editableFocus" },
-  { key: "alt+arrowdown", command: "panther.slack.nextConversation", when: "slackPageOpen" },
-  { key: "alt+arrowup", command: "panther.slack.previousConversation", when: "slackPageOpen" },
-  { key: "alt+shift+arrowdown", command: "panther.slack.nextUnread", when: "slackPageOpen" },
-  { key: "alt+shift+arrowup", command: "panther.slack.previousUnread", when: "slackPageOpen" },
   { key: "mod+enter", command: "panther.crm.markDone", when: "crmIssuePageOpen && !editableFocus" },
 ];

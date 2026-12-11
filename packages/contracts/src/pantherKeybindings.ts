@@ -29,9 +29,5 @@ export const PANTHER_KEYBINDING_COMMANDS = [
   "panther.calendar.previous",
   "panther.calendar.newEvent",
   "panther.calendar.refresh",
-  "panther.slack.nextConversation",
-  "panther.slack.previousConversation",
-  "panther.slack.nextUnread",
-  "panther.slack.previousUnread",
   "panther.crm.markDone",
 ] as const;

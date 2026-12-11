@@ -37,9 +37,5 @@ export const PANTHER_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> 
   "panther.calendar.previous": "Calendar: Previous Period",
   "panther.calendar.newEvent": "Calendar: New Event",
   "panther.calendar.refresh": "Calendar: Refresh",
-  "panther.slack.nextConversation": "Slack: Next Conversation",
-  "panther.slack.previousConversation": "Slack: Previous Conversation",
-  "panther.slack.nextUnread": "Slack: Next Unread Conversation",
-  "panther.slack.previousUnread": "Slack: Previous Unread Conversation",
   "panther.crm.markDone": "CRM: Mark Issue Done",
 };

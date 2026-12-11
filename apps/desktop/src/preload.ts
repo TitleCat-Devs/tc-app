@@ -13,7 +13,10 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
-import { PANTHER_OPEN_MEETING_CHANNEL } from "./panther/channels.ts";
+import {
+  PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL,
+  PANTHER_OPEN_MEETING_CHANNEL,
+} from "./panther/channels.ts";
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -140,6 +143,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   openMeeting: (url) => ipcRenderer.invoke(PANTHER_OPEN_MEETING_CHANNEL, url),
+  getSlackWebviewConfig: () => ipcRenderer.invoke(PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);

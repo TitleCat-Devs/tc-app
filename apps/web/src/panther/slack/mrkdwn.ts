@@ -1,7 +1,4 @@
-import { emojiFor } from "./emoji";
-
-// Slack mrkdwn as a node tree. Rendering walks the tree into React elements, so message text is
-// never parsed as HTML.
+// Slack mrkdwn as a node tree, for turning Slack message bodies into plain text for agent prompts.
 export type MrkdwnNode =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "bold" | "italic" | "strike"; readonly children: ReadonlyArray<MrkdwnNode> }
@@ -16,17 +13,17 @@ export type MrkdwnNode =
 
 const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
 
-export const decodeEntities = (text: string) =>
+const decodeEntities = (text: string) =>
   text.replace(/&(?:amp|lt|gt);/g, (entity) => ENTITIES[entity] ?? entity);
 
 /** Only web and mail links become anchors; anything else stays text. */
-export const isSafeUrl = (url: string) => /^(?:https?:|mailto:)/i.test(url);
+const isSafeUrl = (url: string) => /^(?:https?:|mailto:)/i.test(url);
 
 export const escapeMrkdwn = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** A `<...>` token: a link, mention, channel, group, broadcast or date. */
-export function angleToken(body: string): MrkdwnNode {
+function angleToken(body: string): MrkdwnNode {
   const pipe = body.indexOf("|");
   const target = pipe === -1 ? body : body.slice(0, pipe);
   const label = pipe === -1 ? null : decodeEntities(body.slice(pipe + 1)) || null;
@@ -53,15 +50,12 @@ const FORMAT: Readonly<Record<string, "bold" | "italic" | "strike">> = {
 };
 
 const WORD = /[\p{L}\p{N}]/u;
-export const isWordChar = (char: string | undefined) => char !== undefined && WORD.test(char);
-export const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
+const isWordChar = (char: string | undefined) => char !== undefined && WORD.test(char);
+const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
 
 const ANGLE = /^<([^<>\n]+)>/;
 const INLINE_CODE = /^`([^`\n]+)`/;
-/** A `:shortcode:` at the start of the input. */
-export const EMOJI = /^:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/;
-/** Every `:shortcode:` in a text, for `matchAll`. */
-export const EMOJI_SHORTCODES = /:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/g;
+const EMOJI = /^:([a-z0-9_+'-]+(?:::skin-tone-[2-6])?):/;
 
 /** End index of an atomic token (angle link or inline code) starting at `index`, if any. */
 function atomicEnd(source: string, index: number) {
@@ -134,7 +128,7 @@ function parseInline(source: string): MrkdwnNode[] {
       !isWordChar(source[index + emoji[0].length])
     ) {
       flush();
-      nodes.push({ type: "emoji", name: emoji[1]!, glyph: emojiFor(emoji[1]!) ?? null });
+      nodes.push({ type: "emoji", name: emoji[1]!, glyph: null });
       index += emoji[0].length - 1;
       continue;
     }
@@ -179,7 +173,6 @@ function mergeText(nodes: ReadonlyArray<MrkdwnNode>): MrkdwnNode[] {
 
 const FENCE = /```([\s\S]*?)```/g;
 
-/** Quote and code blocks render as block elements, so the line breaks around them are dropped. */
 export function parseMrkdwn(source: string): ReadonlyArray<MrkdwnNode> {
   const nodes: MrkdwnNode[] = [];
   let last = 0;
@@ -203,7 +196,7 @@ export interface MentionNames {
   readonly channel: (id: string) => string | undefined;
 }
 
-/** Text for prompts, previews and notifications: names resolved, formatting markers dropped. */
+/** Text for agent prompts and object previews: names resolved, formatting markers dropped. */
 export function mrkdwnToPlainText(nodes: ReadonlyArray<MrkdwnNode>, names: MentionNames): string {
   return nodes
     .map((node): string => {
@@ -236,7 +229,7 @@ export function mrkdwnToPlainText(nodes: ReadonlyArray<MrkdwnNode>, names: Menti
         case "broadcast":
           return `@${node.name}`;
         case "emoji":
-          return emojiFor(node.name) ?? `:${node.name}:`;
+          return node.glyph ?? `:${node.name}:`;
       }
     })
     .join("");

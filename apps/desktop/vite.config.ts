@@ -181,6 +181,14 @@ export default defineConfig({
       entry: ["src/panther/granola-sw-preload.ts"],
     },
     {
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/panther/slack-overlay-preload.ts"],
+    },
+    {
       // Sandboxed preloads must be self-contained, without shared runtime chunks.
       format: "cjs",
       outDir: "dist-electron",

@@ -2,45 +2,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { SlackConversation, SlackUser } from "./slackApi";
 import {
-  compareTs,
   conversationName,
-  isUnread,
   messageAuthor,
   messageBodies,
-  seedReadMarks,
   tsFromParam,
   tsToParam,
   unresolvedUserIds,
 } from "./slackLogic";
 import { parseSlackSearch, slackSearchMessageTs, slackWebUrl } from "./slackRoute";
-
-describe("compareTs", () => {
-  it("orders by seconds then micros without float rounding", () => {
-    expect(compareTs("1712345678.123450", "1712345678.12345")).toBe(0);
-    expect(compareTs("1712345678.000009", "1712345678.000010")).toBeLessThan(0);
-    expect(compareTs("999999999.999999", "1000000000.000000")).toBeLessThan(0);
-  });
-});
-
-describe("unread marks", () => {
-  it("counts a conversation unread only after a stored mark", () => {
-    expect(isUnread("1700000002.000000", "1700000001.000000")).toBe(true);
-    expect(isUnread("1700000001.000000", "1700000001.000000")).toBe(false);
-    expect(isUnread("1700000002.000000", undefined)).toBe(false);
-  });
-
-  it("seeds marks only for conversations without one", () => {
-    expect(
-      seedReadMarks(
-        new Map([
-          ["T:C1", "2.0"],
-          ["T:C2", "5.0"],
-        ]),
-        { "T:C1": "1.0" },
-      ),
-    ).toEqual({ "T:C2": "5.0" });
-  });
-});
 
 describe("names", () => {
   const users = new Map<string, SlackUser>([

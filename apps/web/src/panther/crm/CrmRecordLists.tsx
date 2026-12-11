@@ -1,9 +1,9 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
+import { PantherLink, usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listCompanies, listPeople } from "./crmApi";
@@ -32,7 +32,7 @@ export function CrmProjectsPage() {
                 const target = formatDay(project.targetDate);
                 return (
                   <li key={project.id}>
-                    <Link
+                    <PantherLink
                       to="/crm/projects/$projectId"
                       params={{ projectId: project.id }}
                       className={CRM_ROW_CLASS}
@@ -51,7 +51,7 @@ export function CrmProjectsPage() {
                           {target}
                         </span>
                       ) : null}
-                    </Link>
+                    </PantherLink>
                   </li>
                 );
               })}
@@ -99,8 +99,9 @@ function SearchForm({
 }
 
 export function CrmCompaniesPage() {
-  const navigate = useNavigate();
-  const q = useSearch({ from: "/_chat/crm/companies/", select: (search) => search.q }) ?? "";
+  const navigate = usePantherNavigate();
+  const { searchParams } = usePantherLocation();
+  const q = searchParams.get("q") ?? "";
   const companies = useTitlecatQuery(`crm-companies:${q}`, (signal) =>
     listCompanies(q, signal).then((response) => response.companies),
   );
@@ -121,7 +122,7 @@ export function CrmCompaniesPage() {
             <CrmList>
               {data.map((company) => (
                 <li key={company.id}>
-                  <Link
+                  <PantherLink
                     to="/crm/companies/$companyId"
                     params={{ companyId: company.id }}
                     className={CRM_ROW_CLASS}
@@ -135,7 +136,7 @@ export function CrmCompaniesPage() {
                     <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
                       {formatDay(company.lastActivityAt)}
                     </span>
-                  </Link>
+                  </PantherLink>
                 </li>
               ))}
             </CrmList>
@@ -147,8 +148,9 @@ export function CrmCompaniesPage() {
 }
 
 export function CrmPeoplePage() {
-  const navigate = useNavigate();
-  const q = useSearch({ from: "/_chat/crm/people/", select: (search) => search.q }) ?? "";
+  const navigate = usePantherNavigate();
+  const { searchParams } = usePantherLocation();
+  const q = searchParams.get("q") ?? "";
   const [page, setPage] = useState({ q, page: 1 });
   const current = page.q === q ? page.page : 1;
   const people = useTitlecatQuery(`crm-people:${q}:${current}`, (signal) =>

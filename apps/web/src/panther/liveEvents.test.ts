@@ -67,8 +67,7 @@ describe("createLiveRouter", () => {
     const actions = {
       syncMail: vi.fn(() => Promise.resolve()),
       syncCalendar: vi.fn(() => Promise.resolve()),
-      syncSlackConversation: vi.fn(() => Promise.resolve()),
-      syncSlack: vi.fn(() => Promise.resolve()),
+      onSlackNotice: vi.fn(() => Promise.resolve()),
     } satisfies LiveActions;
     return { actions, route: createLiveRouter(actions) };
   }
@@ -87,8 +86,8 @@ describe("createLiveRouter", () => {
     route({ kind: "change", notice: { source: "gmail", historyId: "10" } });
     route({ kind: "change", notice: { source: "gmail", historyId: "11" } });
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(actions.syncSlackConversation).toHaveBeenCalledTimes(2);
-    expect(actions.syncSlackConversation).toHaveBeenCalledWith("C1", [
+    expect(actions.onSlackNotice).toHaveBeenCalledTimes(2);
+    expect(actions.onSlackNotice).toHaveBeenCalledWith("C1", [
       expect.objectContaining({ ts: "1" }),
       expect.objectContaining({ ts: "2" }),
     ]);
@@ -104,17 +103,17 @@ describe("createLiveRouter", () => {
   it("never overlaps runs for one conversation", async () => {
     const { actions, route } = setup();
     let finish = () => {};
-    actions.syncSlackConversation.mockImplementationOnce(
+    actions.onSlackNotice.mockImplementationOnce(
       () => new Promise<void>((resolve) => (finish = resolve)),
     );
     route(slack("C1", "1"));
     await vi.advanceTimersByTimeAsync(300);
     route(slack("C1", "2"));
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(actions.syncSlackConversation).toHaveBeenCalledOnce();
+    expect(actions.onSlackNotice).toHaveBeenCalledOnce();
     finish();
     await vi.advanceTimersByTimeAsync(0);
-    expect(actions.syncSlackConversation).toHaveBeenCalledTimes(2);
+    expect(actions.onSlackNotice).toHaveBeenCalledTimes(2);
   });
 
   it("refreshes every source on resync, asking Gmail for its historyId", async () => {
@@ -124,6 +123,5 @@ describe("createLiveRouter", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(actions.syncMail).toHaveBeenCalledExactlyOnceWith(null);
     expect(actions.syncCalendar).toHaveBeenCalledOnce();
-    expect(actions.syncSlack).toHaveBeenCalledOnce();
   });
 });

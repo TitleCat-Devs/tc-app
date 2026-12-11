@@ -1,4 +1,3 @@
-import { Link, useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   Building2Icon,
@@ -7,12 +6,16 @@ import {
   ExternalLinkIcon,
   HourglassIcon,
   MailIcon,
+  MessageSquarePlusIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
+import { crmIssueRef, presentRefs } from "../links/itemRef";
+import { workObject } from "../objects/workObject";
+import { PantherLink, usePantherNavigate, usePantherPanelHost } from "../panel/pantherRouter";
 import type { AttentionItem } from "../titlecat/workspaceApi";
 import {
   attentionChip,
@@ -47,13 +50,13 @@ export function AttentionGroups({
       {groups.map((group) => (
         <div key={group.id} className="flex flex-col gap-2">
           <h4 className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <Link
+            <PantherLink
               to="/home"
               search={{ view: group.id }}
               className="rounded-sm font-medium text-foreground outline-ring hover:underline"
             >
               {group.title}
-            </Link>
+            </PantherLink>
             <span className="tabular-nums">{group.items.length}</span>
           </h4>
           <AttentionList group={group} now={now} limit={ROWS_PER_GROUP} />
@@ -82,13 +85,13 @@ export function AttentionList({
       ))}
       {group.items.length > shown.length ? (
         <li>
-          <Link
+          <PantherLink
             to="/home"
             search={{ view: group.id }}
             className="flex px-4 py-2 text-muted-foreground text-xs outline-ring hover:bg-accent/40 hover:text-foreground"
           >
             Show {group.items.length - shown.length} more
-          </Link>
+          </PantherLink>
         </li>
       ) : null}
     </ul>
@@ -124,23 +127,32 @@ function TargetLink({
 }) {
   if (target?.kind === "draft") {
     return (
-      <Link to="/crm/drafts/$draftId" params={{ draftId: target.draftId }} className={className}>
+      <PantherLink
+        to="/crm/drafts/$draftId"
+        params={{ draftId: target.draftId }}
+        className={className}
+      >
         {children}
-      </Link>
+      </PantherLink>
     );
   }
   if (target?.kind === "issue") {
     return (
-      <Link to="/crm/issues/$issueId" params={{ issueId: target.issueId }} className={className}>
+      <PantherLink
+        to="/crm/issues/$issueId"
+        params={{ issueId: target.issueId }}
+        className={className}
+      >
         {children}
-      </Link>
+      </PantherLink>
     );
   }
   return <div className={className}>{children}</div>;
 }
 
 function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly now: Date }) {
-  const navigate = useNavigate();
+  const navigate = usePantherNavigate();
+  const panelHost = usePantherPanelHost();
   const Icon = SOURCE_ICONS[attentionSource(item)];
   const chip = attentionChip(item, now);
   const source = item.sources?.[0]?.url;
@@ -171,14 +183,41 @@ function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly no
         </div>
       </TargetLink>
       <div className="flex shrink-0 items-center gap-1">
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          onClick={() => void navigate({ href: newThreadHref(attentionPrompt(item)) })}
-        >
-          <BotIcon />
-          Hand to agent
-        </Button>
+        {panelHost !== null ? (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            onClick={() => {
+              const title = item.identifier ? `${item.identifier} ${item.title}` : item.title;
+              const ref = crmIssueRef(item.id, title, {
+                snippet: detail ?? undefined,
+              });
+              const object = workObject({
+                kind: "crm-issue",
+                title,
+                ref,
+                body: attentionPrompt(item),
+                details: {
+                  source: "Attention",
+                  link: source,
+                },
+              });
+              panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
+            }}
+          >
+            <MessageSquarePlusIcon />
+            Add to thread
+          </Button>
+        ) : (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            onClick={() => void navigate({ href: newThreadHref(attentionPrompt(item)) })}
+          >
+            <BotIcon />
+            Hand to agent
+          </Button>
+        )}
         {source || issueId ? (
           <Menu>
             <MenuTrigger
@@ -188,7 +227,7 @@ function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly no
             </MenuTrigger>
             <MenuPopup align="end">
               {issueId ? (
-                <MenuItem render={<Link to="/crm/issues/$issueId" params={{ issueId }} />}>
+                <MenuItem render={<PantherLink to="/crm/issues/$issueId" params={{ issueId }} />}>
                   <CircleDotIcon />
                   Open issue
                 </MenuItem>

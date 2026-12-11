@@ -1,4 +1,4 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import type { DesktopPreviewWebviewConfig } from "@t3tools/contracts";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -16,6 +16,7 @@ import { errorMessage } from "../errorMessage";
 import { presentRefs, slackMessageRef } from "../links/itemRef";
 import { sessionRef, useItemSessions } from "../links/itemSessionsStore";
 import { sessionDisplay } from "../links/presenceDisplay";
+import { usePantherLocation, usePantherPanelHost } from "../panel/pantherRouter";
 import { usePeople } from "../people/peopleDirectory";
 import { PantherPage } from "../PantherPage";
 import { useStartPantherSession } from "../sessions/startSession";
@@ -29,13 +30,17 @@ import {
   tsToParam,
   type MentionNames,
 } from "./slackLogic";
-import { SLACK_WEB_HOME_URL, slackSearchMessageTs, slackWebUrl } from "./slackRoute";
+import {
+  parseSlackSearch,
+  SLACK_WEB_HOME_URL,
+  slackSearchMessageTs,
+  slackWebUrl,
+} from "./slackRoute";
 import {
   ensureBots,
   ensureConversation,
   ensureSlackDirectory,
   ensureUsers,
-  markChannelReadLocally,
   readSlackDirectory,
   useSlackState,
 } from "./slackStore";
@@ -185,7 +190,8 @@ function asString(value: unknown): string | null {
  * hover "Ask agent"). On web, links out to Slack in a browser tab.
  */
 export function SlackPage() {
-  const search = useSearch({ from: "/_chat/slack" });
+  const { searchParams } = usePantherLocation();
+  const search = parseSlackSearch(Object.fromEntries(searchParams.entries()));
   const directory = useSlackState((state) => state.directory);
   const webviewRef = useRef<SlackWebviewElement | null>(null);
   const [activeContext, setActiveContext] = useState<{
@@ -292,6 +298,7 @@ function SlackWebviewSurface({
 }) {
   const config = useSlackWebviewConfig();
   const navigate = useNavigate();
+  const panelHost = usePantherPanelHost();
   const startSession = useStartPantherSession();
   const webviewRef = useRef<SlackWebviewElement | null>(null);
   const domReadyRef = useRef(false);
@@ -329,12 +336,16 @@ function SlackWebviewSurface({
       askingKeysRef.current.add(key);
       try {
         const { ref, object, title } = await resolveSlackMessagePayload(channelId, ts, threadTs);
-        await startSession({
-          prompt: DEFAULT_ASK_QUESTION,
-          links: presentRefs([ref]),
-          objects: [object],
-          title,
-        });
+        if (panelHost !== null) {
+          panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
+        } else {
+          await startSession({
+            prompt: DEFAULT_ASK_QUESTION,
+            links: presentRefs([ref]),
+            objects: [object],
+            title,
+          });
+        }
       } catch (error) {
         toastManager.add({
           type: "error",
@@ -358,7 +369,6 @@ function SlackWebviewSurface({
         const nextTeamId = asString(data.teamId);
         const nextChannelId = asString(data.channelId);
         onContextChange({ teamId: nextTeamId, channelId: nextChannelId });
-        if (nextChannelId !== null) markChannelReadLocally(nextChannelId);
         return;
       }
       case SLACK_VISIBLE_CHANNEL: {

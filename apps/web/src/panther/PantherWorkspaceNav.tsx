@@ -18,12 +18,15 @@ import {
 } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { cn } from "../lib/utils";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
 import { useHomeUnseen } from "./home/homeData";
 import { useItemSessionReporter } from "./links/useItemSessionReporter";
 import { useMailUnseen } from "./mail/mailStore";
-import { useSlackUnread } from "./slack/slackStore";
+import { parsePantherHref } from "./panel/pantherSurface";
+import { useActiveThreadRef } from "./panel/useActiveThreadRef";
+import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
 /** Width of Panther's desktop vertical workspace rail, matching `--workspace-topbar-height`. */
@@ -87,7 +90,6 @@ const isAt = (pathname: string, to: WorkspacePagePath) =>
 const UNSEEN_LABELS: Partial<Record<WorkspacePagePath, string>> = {
   "/home": "new attention items",
   "/mail": "new mail",
-  "/slack": "unread",
 };
 
 /** Sections with something the user hasn't seen. Being on a section marks it seen. */
@@ -95,13 +97,18 @@ function useUnseenSections(pathname: string): Partial<Record<WorkspacePagePath, 
   return {
     "/home": useHomeUnseen(isAt(pathname, "/home")),
     "/mail": useMailUnseen(isAt(pathname, "/mail")),
-    "/slack": useSlackUnread(),
   };
 }
 
 function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | "horizontal" }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const activeThreadRef = useActiveThreadRef();
+  const activeRightPanelSurface = useRightPanelStore((state) =>
+    activeThreadRef === null
+      ? null
+      : selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
+  );
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const unseen = useUnseenSections(pathname);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -109,6 +116,15 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
 
   const go = (to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
+    if (activeThreadRef !== null) {
+      const target = parsePantherHref(to);
+      if (target !== null) {
+        useRightPanelStore
+          .getState()
+          .openPanther(activeThreadRef, target, { preserveExistingHref: true });
+        return;
+      }
+    }
     void navigate({ to });
   };
 
@@ -118,7 +134,12 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
       className={cn(vertical ? "items-center" : "mb-1 flex-row items-center justify-between")}
     >
       {WORKSPACE_PAGES.map(({ to, label, Icon, command }) => {
-        const active = isAt(pathname, to);
+        const panelTarget = parsePantherHref(to);
+        const active =
+          activeThreadRef !== null
+            ? activeRightPanelSurface?.kind === "panther" &&
+              activeRightPanelSurface.section === panelTarget?.section
+            : isAt(pathname, to);
         const shortcut = workspaceShortcutLabel(keybindings, command);
         const dot = !active && unseen[to] === true;
         return (
@@ -159,13 +180,24 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
  * Mail, Calendar, Slack, and TitleCat stay one click away even when the threads sidebar collapses.
  */
 export function PantherWorkspaceRail() {
-  // Always mounted inside the workspace shell so background sync and presence stay live.
+  // Always mounted inside the workspace shell so background sync, presence, and panel promotion stay live.
   useWorkspaceBackgroundSync();
   useItemSessionReporter();
+  usePromotePageToPanel();
   const navigate = useNavigate();
+  const activeThreadRef = useActiveThreadRef();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const goFromShortcut = useEffectEvent((to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
+    if (activeThreadRef !== null) {
+      const target = parsePantherHref(to);
+      if (target !== null) {
+        useRightPanelStore
+          .getState()
+          .openPanther(activeThreadRef, target, { preserveExistingHref: true });
+        return;
+      }
+    }
     void navigate({ to });
   });
 

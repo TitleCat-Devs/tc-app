@@ -1,4 +1,3 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArchiveIcon,
   FileIcon,
@@ -18,6 +17,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../../components/ui/sidebar";
+import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { SectionNavLabel } from "../PantherNavParts";
 import { useClosePageSidebar } from "../PantherPage";
 import { ALL_MAIL, SYSTEM_FOLDERS, unreadBadge, userLabelsForList } from "./mailModel";
@@ -35,11 +35,11 @@ const FOLDER_ICONS: Readonly<Record<string, LucideIcon>> = {
 
 /** Mail's folders and labels inside the Mail page, matching Gmail's left categories column. */
 export function MailSectionNav({ onCompose }: { readonly onCompose: () => void }) {
-  const navigate = useNavigate();
-  const search = useSearch({ strict: false });
+  const navigate = usePantherNavigate();
+  const { searchParams } = usePantherLocation();
   const folders = useMailFolders();
   const closePageSidebar = useClosePageSidebar();
-  const selected = search.q ? undefined : (search.label ?? "INBOX");
+  const selected = searchParams.get("q") ? undefined : (searchParams.get("label") ?? "INBOX");
   const userLabels = folders?.labels ? userLabelsForList([...folders.labels.values()]) : [];
 
   const row = (id: string, name: string, Icon: LucideIcon) => {

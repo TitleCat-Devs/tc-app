@@ -746,6 +746,11 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     handler: ComposerContextInsertionHandler | null,
   ) => (() => void) | undefined;
+  // Panther: inserts inline context reference tokens (e.g. `panther-item`) at caret or end of prompt.
+  insertInlineReferences: (
+    threadRef: ComposerThreadTarget,
+    references: ReadonlyArray<ComposerContextReference>,
+  ) => void;
   setReviewComments: (
     threadRef: ComposerThreadTarget,
     comments: ReadonlyArray<ReviewCommentContext>,
@@ -4376,6 +4381,24 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
             else nextDraftsByThreadKey[threadKey] = nextDraft;
             return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        insertInlineReferences: (threadRef, references) => {
+          if (references.length === 0) return;
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          const placedAtCaret = contextInsertionHandlers.get(threadKey)?.(references) ?? false;
+          if (placedAtCaret) return;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const prompt = ensureInlineContextReferences(existing.prompt, references);
+            if (prompt === existing.prompt) return state;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: { ...existing, prompt },
+              },
+            };
           });
         },
         addEnvironmentContexts: (threadRef, records, options) => {

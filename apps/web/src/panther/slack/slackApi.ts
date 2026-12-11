@@ -303,11 +303,6 @@ function fetchHistory(
   );
 }
 
-export async function fetchLatestMessage(channel: string, signal?: AbortSignal) {
-  const page = await fetchHistory(channel, { limit: 1 }, signal);
-  return page.messages[0];
-}
-
 export async function fetchReplies(channel: string, ts: string, signal?: AbortSignal) {
   return collectPages(async (cursor) => {
     const page = await slackGet(

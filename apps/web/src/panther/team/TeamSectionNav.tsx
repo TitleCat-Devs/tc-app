@@ -1,4 +1,3 @@
-import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Building2Icon, UsersRoundIcon } from "lucide-react";
 
 import {
@@ -7,14 +6,15 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../../components/ui/sidebar";
+import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { SectionNavLabel } from "../PantherNavParts";
 import { useClosePageSidebar } from "../PantherPage";
 import { useCrmTeams } from "./teamData";
 
 /** The CRM sidebar's Teams group: every team's feed, then one per customer team. */
 export function TeamSectionNav() {
-  const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = usePantherNavigate();
+  const { pathname } = usePantherLocation();
   const closePageSidebar = useClosePageSidebar();
   const teams = useCrmTeams();
 

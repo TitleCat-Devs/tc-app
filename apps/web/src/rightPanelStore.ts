@@ -19,6 +19,12 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import {
+  decodePantherSurface,
+  pantherSurface,
+  type PantherSurface,
+  type PantherSurfaceTarget,
+} from "./panther/panel/pantherSurface";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -34,6 +40,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "panther",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -119,7 +126,9 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  // Panther: workspace section tabs (Home, CRM, Mail, Calendar, Slack, TitleCat) beside any thread.
+  | PantherSurface;
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -201,8 +210,26 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "panther"
     >,
+  ) => void;
+  // Panther: opens or focuses a workspace tab (Mail, Slack, CRM, Calendar, Home, TitleCat).
+  openPanther: (
+    ref: ScopedThreadRef,
+    target: PantherSurfaceTarget,
+    options?: { readonly preserveExistingHref?: boolean },
+  ) => void;
+  updatePantherSurface: (
+    ref: ScopedThreadRef,
+    surfaceId: string,
+    patch: { readonly href?: string; readonly title?: string | undefined },
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -291,7 +318,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "panther"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -330,6 +364,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "panther"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -717,6 +752,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
+                      return decoded === null ? [] : [decoded];
+                    }
+                    if (surface.kind === "panther") {
+                      const decoded = decodePantherSurface(surface);
                       return decoded === null ? [] : [decoded];
                     }
                     if (
@@ -1224,6 +1263,36 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           userAction(state, scopedThreadKey(ref), (current) =>
             upsertSurface(current, terminalSurface(terminalId)),
           ),
+        ),
+      openPanther: (ref, target, options) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const candidate = pantherSurface(target);
+            if (options?.preserveExistingHref) {
+              const existing = current.surfaces.find((surface) => surface.id === candidate.id);
+              if (existing !== undefined) {
+                return { ...current, isOpen: true, activeSurfaceId: existing.id };
+              }
+            }
+            return upsertSurface(current, candidate);
+          }),
+        ),
+      updatePantherSurface: (ref, surfaceId, patch) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) => {
+              if (surface.id !== surfaceId || surface.kind !== "panther") return surface;
+              const nextTitle = "title" in patch ? patch.title?.trim() : surface.title;
+              return {
+                id: surface.id,
+                kind: "panther",
+                section: surface.section,
+                href: patch.href ?? surface.href,
+                ...(nextTitle ? { title: nextTitle } : {}),
+              };
+            }),
+          })),
         ),
       splitTerminal: (ref, surfaceId, terminalId, direction = "horizontal") =>
         set((state) =>

@@ -1,10 +1,10 @@
-import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { HomeSection } from "../home/HomeSection";
+import { PantherLink } from "../panel/pantherRouter";
 import { decideKitProposal, type CrmKitProposal } from "./crmApi";
 
 import { CrmList } from "./CrmParts";
@@ -64,13 +64,13 @@ export function KitProposalList({
                   <span className="truncate font-medium">{proposal.title}</span>
                 </p>
                 {company ? (
-                  <Link
+                  <PantherLink
                     to="/crm/companies/$companyId"
                     params={{ companyId: proposal.companyId }}
                     className="mt-1 inline-block rounded-sm text-muted-foreground text-xs outline-ring hover:text-foreground hover:underline"
                   >
                     {company}
-                  </Link>
+                  </PantherLink>
                 ) : null}
                 <p className="mt-1 line-clamp-3 text-muted-foreground text-xs">{proposal.body}</p>
               </div>

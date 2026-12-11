@@ -130,7 +130,10 @@ export function fitWorkObject(object: WorkObject, max: number): WorkObject {
   return fitted;
 }
 
-function workObjectRecord(object: WorkObject, max: number): ComposerContextRecord {
+export function workObjectRecord(
+  object: WorkObject,
+  max = RECORD_MAX_CHARS,
+): ComposerContextRecord {
   return {
     version: 1,
     kind: WORK_OBJECT_KIND,

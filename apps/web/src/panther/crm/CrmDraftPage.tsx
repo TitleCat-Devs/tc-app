@@ -1,4 +1,3 @@
-import { Link, useParams } from "@tanstack/react-router";
 import { EllipsisIcon, PaperclipIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -29,6 +28,7 @@ import { reloadHome } from "../home/homeData";
 import { HomeSection } from "../home/HomeSection";
 import { MailHtmlFrame } from "../mail/MailHtmlFrame";
 import { prepareMailHtml } from "../mail/mailHtml";
+import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -53,10 +53,7 @@ import { errorMessage } from "../errorMessage";
 
 /** `/crm/drafts/$draftId`: review, fill and send an email Kit or a teammate drafted. */
 export function CrmDraftPage() {
-  const draftId = useParams({
-    from: "/_chat/crm/drafts/$draftId",
-    select: (params) => params.draftId,
-  });
+  const draftId = usePantherPathParam("/crm/drafts/");
   const detail = useTitlecatQuery(`crm-draft:${draftId}`, (signal) => getDraft(draftId, signal));
   return (
     <CrmPage title="Review draft" actions={<RefreshButton onClick={detail.reload} />}>
@@ -228,24 +225,24 @@ function DraftReview({
           {draft.bcc ? <Fact label="Bcc">{draft.bcc}</Fact> : null}
           {company ? (
             <Fact label="Company">
-              <Link
+              <PantherLink
                 to="/crm/companies/$companyId"
                 params={{ companyId: company.id }}
                 className="underline-offset-2 hover:underline"
               >
                 {company.name}
-              </Link>
+              </PantherLink>
             </Fact>
           ) : null}
           {issue ? (
             <Fact label="Issue">
-              <Link
+              <PantherLink
                 to="/crm/issues/$issueId"
                 params={{ issueId: issue.id }}
                 className="underline-offset-2 hover:underline"
               >
                 {issue.identifier} {issue.title}
-              </Link>
+              </PantherLink>
             </Fact>
           ) : null}
         </dl>

@@ -1,4 +1,3 @@
-import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Building2Icon,
   CircleUserIcon,
@@ -14,6 +13,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../../components/ui/sidebar";
+import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { SectionNavCount, SectionNavLabel } from "../PantherNavParts";
 import { useClosePageSidebar } from "../PantherPage";
 import { TeamSectionNav } from "../team/TeamSectionNav";
@@ -23,15 +23,15 @@ type CrmListPath = "/crm/projects" | "/crm/companies" | "/crm/people";
 
 /** The CRM's issue views and record lists inside CRM pages. */
 export function CrmSectionNav() {
-  const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const view = useSearch({ strict: false, select: (search) => search.view });
+  const navigate = usePantherNavigate();
+  const { pathname, searchParams } = usePantherLocation();
+  const view = searchParams.get("view");
   const closePageSidebar = useClosePageSidebar();
   const myIssues = useCrmMyIssues();
   const views = useCrmViews();
   const projects = useCrmProjects();
   const onIssues = pathname === "/crm" || pathname === "/crm/";
-  const selectedView = onIssues ? (typeof view === "string" ? view : MY_ISSUES) : null;
+  const selectedView = onIssues ? view || MY_ISSUES : null;
 
   const openView = (id: string) => {
     closePageSidebar();

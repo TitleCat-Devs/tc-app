@@ -1,4 +1,3 @@
-import { Link, useParams } from "@tanstack/react-router";
 import {
   BotIcon,
   Building2Icon,
@@ -27,6 +26,7 @@ import { ItemAsk } from "../ai/ItemAsk";
 import { presentRefs } from "../links/itemRef";
 import { HomeSection } from "../home/HomeSection";
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
+import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useStartPantherSession } from "../sessions/startSession";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
@@ -85,7 +85,7 @@ async function fetchIssue(issueId: string, signal: AbortSignal): Promise<IssueBu
 
 /** `/crm/issues/$issueId`. */
 export function CrmIssuePage() {
-  const issueId = useParams({ from: "/_chat/crm/issues/$issueId", select: (p) => p.issueId });
+  const issueId = usePantherPathParam("/crm/issues/");
   const bundle = useTitlecatQuery(`crm-issue:${issueId}`, (signal) => fetchIssue(issueId, signal));
   const ready = bundle.status === "ready" ? bundle.data.issue : null;
   return (
@@ -220,7 +220,7 @@ function IssueDetail({
     <>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-          <h2 className="min-w-0 flex-1 text-balance font-semibold text-xl tracking-tight">
+          <h2 className="min-w-56 flex-1 text-balance font-semibold text-xl tracking-tight">
             {issue.title}
           </h2>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -374,13 +374,13 @@ function IssueMeta({
             {companies.map((company, index) => (
               <Fragment key={company.id}>
                 {index > 0 ? " · " : null}
-                <Link
+                <PantherLink
                   to="/crm/companies/$companyId"
                   params={{ companyId: company.id }}
                   className="rounded-sm outline-ring hover:text-foreground hover:underline focus-visible:outline-2"
                 >
                   {company.name}
-                </Link>
+                </PantherLink>
               </Fragment>
             ))}
           </span>
@@ -445,7 +445,7 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
       <CrmList>
         {data.people.map((person) => (
           <li key={person.id}>
-            <Link
+            <PantherLink
               to="/crm/people/$personId"
               params={{ personId: person.id }}
               className={CRM_ROW_CLASS}
@@ -455,12 +455,12 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
               {person.title ? (
                 <span className="shrink-0 text-muted-foreground text-xs">{person.title}</span>
               ) : null}
-            </Link>
+            </PantherLink>
           </li>
         ))}
         {data.drafts.map((draft) => (
           <li key={draft.id}>
-            <Link
+            <PantherLink
               to="/crm/drafts/$draftId"
               params={{ draftId: draft.id }}
               className={CRM_ROW_CLASS}
@@ -479,7 +479,7 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
               ) : (
                 <Badge variant="info">Review draft</Badge>
               )}
-            </Link>
+            </PantherLink>
           </li>
         ))}
       </CrmList>

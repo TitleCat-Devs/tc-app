@@ -1,5 +1,4 @@
-import { useSearch } from "@tanstack/react-router";
-
+import { usePantherLocation } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import type { CrmIssueView } from "./crmApi";
@@ -8,7 +7,8 @@ import { CRM_REASON, CrmEmpty, CrmPage, IssueList } from "./CrmParts";
 
 /** `/crm`: one issue view, chosen in the sidebar. */
 export function CrmIssuesPage() {
-  const viewId = useSearch({ from: "/_chat/crm/", select: (search) => search.view }) ?? MY_ISSUES;
+  const { searchParams } = usePantherLocation();
+  const viewId = searchParams.get("view") || MY_ISSUES;
   const views = useCrmViews();
   const saved =
     viewId === MY_ISSUES || views.status !== "ready"

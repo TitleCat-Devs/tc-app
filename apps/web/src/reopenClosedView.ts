@@ -165,6 +165,9 @@ export async function reopenClosedView(
       break;
     case "workflow-run":
       return false;
+    case "panther":
+      panels.openPanther(ref, surface);
+      break;
     default:
       panels.open(ref, surface.kind);
   }

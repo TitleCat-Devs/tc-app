@@ -8,39 +8,7 @@ import type {
   SlackUser,
 } from "./slackApi";
 
-/** Slack timestamps are `seconds.micros` strings; compare them without float rounding. */
-export function compareTs(a: string, b: string): number {
-  const [aSeconds = "0", aMicros = ""] = a.split(".");
-  const [bSeconds = "0", bMicros = ""] = b.split(".");
-  if (aSeconds.length !== bSeconds.length) return aSeconds.length - bSeconds.length;
-  if (aSeconds !== bSeconds) return aSeconds < bSeconds ? -1 : 1;
-  const aPadded = aMicros.padEnd(6, "0");
-  const bPadded = bMicros.padEnd(6, "0");
-  return aPadded === bPadded ? 0 : aPadded < bPadded ? -1 : 1;
-}
-
 export const tsToDate = (ts: string) => new Date(Number(ts.split(".")[0]) * 1000);
-
-/**
- * A conversation is unread when its newest message is after the locally stored last-read mark.
- * With no mark yet it counts as read: the first visit seeds marks instead of flagging everything.
- */
-export function isUnread(latestTs: string | undefined, lastReadTs: string | undefined): boolean {
-  if (latestTs === undefined || lastReadTs === undefined) return false;
-  return compareTs(latestTs, lastReadTs) > 0;
-}
-
-/** Marks to store for conversations seen for the first time, at their current newest message. */
-export function seedReadMarks(
-  latest: ReadonlyMap<string, string>,
-  marks: Readonly<Record<string, string>>,
-): Record<string, string> {
-  const seeded: Record<string, string> = {};
-  for (const [conversation, ts] of latest) {
-    if (marks[conversation] === undefined) seeded[conversation] = ts;
-  }
-  return seeded;
-}
 
 export function userDisplayName(user: SlackUser | undefined): string | undefined {
   if (user === undefined) return undefined;

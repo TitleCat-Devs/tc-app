@@ -6,11 +6,10 @@ export interface LiveActions {
   /** `historyId` is null when the sync must ask Gmail for it. */
   readonly syncMail: (historyId: string | null) => Promise<unknown>;
   readonly syncCalendar: () => Promise<unknown>;
-  readonly syncSlackConversation: (
+  readonly onSlackNotice?: (
     channel: string,
     notices: ReadonlyArray<SlackNotice>,
   ) => Promise<unknown>;
-  readonly syncSlack: () => Promise<unknown>;
 }
 
 interface Timing {
@@ -24,7 +23,6 @@ interface Timing {
 const MAIL: Timing = { delayMs: 1_000, minGapMs: 10_000 };
 const CALENDAR: Timing = { delayMs: 1_000, minGapMs: 5_000 };
 const SLACK_CONVERSATION: Timing = { delayMs: 300, minGapMs: 0 };
-const SLACK_ALL: Timing = { delayMs: 300, minGapMs: 10_000 };
 
 /**
  * Turns feed events into section refreshes: notices for one key within a short window share a
@@ -80,7 +78,6 @@ export function createLiveRouter(actions: LiveActions, now: () => number = Date.
     if (event.kind === "resync") {
       mail(null);
       calendar(null);
-      queue("slack", SLACK_ALL, null, actions.syncSlack);
       return;
     }
     const { notice } = event;
@@ -90,8 +87,9 @@ export function createLiveRouter(actions: LiveActions, now: () => number = Date.
       case "calendar":
         return calendar(notice);
       case "slack":
+        if (actions.onSlackNotice === undefined) return;
         queue(`slack:${notice.channel}`, SLACK_CONVERSATION, notice, (notices) =>
-          actions.syncSlackConversation(
+          actions.onSlackNotice!(
             notice.channel,
             notices.filter((entry): entry is SlackNotice => entry?.source === "slack"),
           ),

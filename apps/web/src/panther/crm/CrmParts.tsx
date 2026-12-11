@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import {
   CalendarIcon,
   CircleAlertIcon,
@@ -13,6 +12,7 @@ import {
 import type { ReactNode } from "react";
 
 import { cn, isMacPlatform } from "../../lib/utils";
+import { PantherLink } from "../panel/pantherRouter";
 import { PantherPage } from "../PantherPage";
 import type { CrmActivity, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
 import { addressText, PRIORITY_NAMES } from "./crmModel";
@@ -138,7 +138,11 @@ function IssueRow({
   const due = formatDay(issue.dueDate);
   return (
     <li>
-      <Link to="/crm/issues/$issueId" params={{ issueId: issue.id }} className={CRM_ROW_CLASS}>
+      <PantherLink
+        to="/crm/issues/$issueId"
+        params={{ issueId: issue.id }}
+        className={CRM_ROW_CLASS}
+      >
         <PriorityIcon priority={issue.priority} className="text-muted-foreground" />
         <span className="w-16 shrink-0 truncate text-muted-foreground text-xs tabular-nums">
           {issue.identifier}
@@ -156,7 +160,7 @@ function IssueRow({
         <span className="hidden w-28 shrink-0 truncate text-end text-muted-foreground text-xs sm:block">
           {issue.assignee?.name ?? issue.assignee?.email ?? "Unassigned"}
         </span>
-      </Link>
+      </PantherLink>
     </li>
   );
 }
@@ -188,14 +192,18 @@ export function PersonRow({ person }: { readonly person: CrmPerson }) {
   const detail = [person.title, person.email].filter(Boolean).join(" · ");
   return (
     <li>
-      <Link to="/crm/people/$personId" params={{ personId: person.id }} className={CRM_ROW_CLASS}>
+      <PantherLink
+        to="/crm/people/$personId"
+        params={{ personId: person.id }}
+        className={CRM_ROW_CLASS}
+      >
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{person.name || person.email}</span>
           {detail ? (
             <span className="block truncate text-muted-foreground text-xs">{detail}</span>
           ) : null}
         </span>
-      </Link>
+      </PantherLink>
     </li>
   );
 }
@@ -239,13 +247,13 @@ export function ActivityList({
         return (
           <li key={activity.id}>
             {activity.kind === "email" && activity.threadId ? (
-              <Link
+              <PantherLink
                 to="/crm/threads/$threadId"
                 params={{ threadId: activity.threadId }}
                 className={CRM_ROW_CLASS}
               >
                 {body}
-              </Link>
+              </PantherLink>
             ) : (
               <div className="flex items-center gap-3 px-4 py-2">{body}</div>
             )}

@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
 import { type LinkedThreadSurface, linkedThreadRouteParams } from "../linkedThreadSurface";
+import type { PantherSurface } from "../panther/panel/pantherSurface";
 import { type ThreadSurface, useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 
@@ -12,9 +13,13 @@ import { buildThreadRouteParams } from "../threadRoutes";
  */
 export function useOpenSurfaceInMainView(panelRef: ScopedThreadRef | null) {
   const navigate = useNavigate();
-  return (surface: ThreadSurface | LinkedThreadSurface) => {
+  return (surface: ThreadSurface | LinkedThreadSurface | PantherSurface) => {
     if (panelRef === null) return;
     useRightPanelStore.getState().closeSurface(panelRef, surface.id);
+    if (surface.kind === "panther") {
+      void navigate({ href: surface.href });
+      return;
+    }
     if (surface.kind === "linked-thread") {
       void navigate({
         to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",

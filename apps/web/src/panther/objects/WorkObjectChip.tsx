@@ -14,10 +14,14 @@ import {
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
-import { ContextChipPopover } from "~/components/contextChipParts";
+import { ContextChipPopover, UnresolvedChip } from "~/components/contextChipParts";
 import { Button } from "~/components/ui/button";
+import { useRightPanelStore } from "~/rightPanelStore";
 
 import { externalItemUrl, itemHref, itemKindNoun, type ItemKind } from "../links/itemRef";
+import { usePantherDraftContextRecord } from "../panel/pantherComposerContextStore";
+import { parsePantherHref } from "../panel/pantherSurface";
+import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import {
   readWorkObject,
   SESSION_NOTE_KIND,
@@ -38,6 +42,22 @@ export function renderPantherContextReference(
   if (record.kind !== WORK_OBJECT_KIND) return undefined;
   const object = Option.getOrUndefined(readWorkObject(record.payload));
   return object === undefined ? undefined : <WorkObjectChip object={object} />;
+}
+
+/** Renders a draft `panther-item` chip inside TipTap's composer from Panther's draft context store. */
+export function PantherDraftContextChip({
+  contextId,
+  label,
+}: {
+  readonly contextId: string;
+  readonly label: string;
+}) {
+  const record = usePantherDraftContextRecord(contextId);
+  if (record !== undefined && "payload" in record) {
+    const object = Option.getOrUndefined(readWorkObject(record.payload));
+    if (object !== undefined) return <WorkObjectChip object={object} />;
+  }
+  return <UnresolvedChip label={label} tooltip="Panther work item" />;
 }
 
 function WorkObjectIcon({ kind, className }: { kind: ItemKind; className?: string }) {
@@ -78,10 +98,20 @@ function WorkObjectChip({ object }: { object: WorkObject }) {
 /** The item as its page would show it: where it's from, who wrote it, and its thread. */
 function WorkObjectCard({ object }: { object: WorkObject }) {
   const navigate = useNavigate();
+  const activeThreadRef = useActiveThreadRef();
   const ref = workObjectRef(object);
   const href = ref === null ? null : itemHref(ref);
   const external = (ref === null ? null : externalItemUrl(ref)) ?? object.link ?? null;
   const thread = object.thread ?? [];
+  const openHref = () => {
+    if (href === null) return;
+    const pantherTarget = parsePantherHref(href);
+    if (pantherTarget !== null && activeThreadRef !== null) {
+      useRightPanelStore.getState().openPanther(activeThreadRef, pantherTarget);
+      return;
+    }
+    void navigate({ href });
+  };
   return (
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
@@ -89,7 +119,7 @@ function WorkObjectCard({ object }: { object: WorkObject }) {
         <span className="min-w-0 truncate">{object.source}</span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {href !== null ? (
-            <Button size="xs" variant="ghost" onClick={() => void navigate({ href })}>
+            <Button size="xs" variant="ghost" onClick={openHref}>
               Open
             </Button>
           ) : null}

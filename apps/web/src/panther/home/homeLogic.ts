@@ -366,7 +366,6 @@ export function homeSuggestions(input: {
   readonly groups: ReadonlyArray<AttentionGroup>;
   readonly next: TodayEvent | null;
   readonly now: Date;
-  readonly slackUnread: number;
 }): ReadonlyArray<HomeSuggestion> {
   const reply = input.groups.find((group) => group.id === "replies")?.items[0];
   const { next } = input;
@@ -402,13 +401,11 @@ export function homeSuggestions(input: {
           ].join("\n"),
         }
       : null,
-    input.slackUnread > 0
-      ? {
-          id: "slack" as const,
-          label: "Catch up on Slack",
-          prompt:
-            "Catch me up on my unread Slack conversations: what was discussed, what is asked of me, and what needs a reply today. Do not post anything without asking me.",
-        }
-      : null,
+    {
+      id: "slack" as const,
+      label: "Catch up on Slack",
+      prompt:
+        "Catch me up on my recent Slack conversations: what was discussed, what is asked of me, and what needs a reply today. Do not post anything without asking me.",
+    },
   ].filter((suggestion) => suggestion !== null);
 }

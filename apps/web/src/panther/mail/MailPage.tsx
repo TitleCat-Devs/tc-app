@@ -1,4 +1,4 @@
-import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { ArrowLeftIcon, RotateCwIcon, SearchIcon, XIcon } from "lucide-react";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -8,13 +8,19 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/u
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
+import { domainGroup, emailItemRef, presentRefs } from "../links/itemRef";
 import { registerPageCommands } from "../pageShortcuts";
+import {
+  usePantherLocation,
+  usePantherNavigate,
+  usePantherPanelHost,
+} from "../panel/pantherRouter";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
-import { buildAgentDraftPrompt } from "./agentPrompt";
+import { buildAgentDraftPrompt, mailThreadObject } from "./agentPrompt";
 import { deriveReply, draftSeed, type ReplyMode } from "./compose";
-import { modifyThread, trashThread, untrashThread } from "./gmailApi";
+import { getThread, modifyThread, trashThread, untrashThread } from "./gmailApi";
 import { type ComposeAttachment, type ComposeRequest, MailComposer } from "./MailComposer";
 import {
   invertChange,
@@ -99,8 +105,14 @@ function draftRequest(draft: ParsedMessage, messages: readonly ParsedMessage[]):
 }
 
 function MailClient({ myEmail }: { readonly myEmail: string }) {
-  const search = useSearch({ from: "/_chat/mail" });
-  const navigate = useNavigate();
+  const { searchParams } = usePantherLocation();
+  const search = {
+    label: searchParams.get("label") || undefined,
+    q: searchParams.get("q") || undefined,
+    thread: searchParams.get("thread") || undefined,
+  };
+  const navigate = usePantherNavigate();
+  const panelHost = usePantherPanelHost();
   const router = useRouter();
   const view: MailView = search.q
     ? { kind: "search", q: search.q }
@@ -311,9 +323,56 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
 
   const draftWithAgent = () => {
     if (messages.length === 0) return;
+    if (panelHost !== null && detail !== undefined) {
+      const sent = messages.filter((message) => !message.labelIds.includes("DRAFT"));
+      const sender =
+        sent.find((message) => message.from?.email.toLowerCase() !== myEmail.toLowerCase())?.from ??
+        sent[0]?.from;
+      const subject = messages[0]?.subject || "(no subject)";
+      const ref = emailItemRef(sent, detail.id, subject, {
+        group: domainGroup(sender?.email),
+        snippet: sent.at(-1)?.snippet,
+      });
+      const object = mailThreadObject({ messages, ref, myEmail });
+      if (object !== null) {
+        panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
+        return;
+      }
+    }
     const prompt = buildAgentDraftPrompt(messages, myEmail);
     void navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
   };
+
+  const addMailRowToThread = panelHost
+    ? (summary: { readonly id: string; readonly subject: string }) => {
+        void getThread(summary.id)
+          .then((fetched) => {
+            const parsed = (fetched.messages ?? []).map(parseMessage);
+            const sent = parsed.filter((message) => !message.labelIds.includes("DRAFT"));
+            const sender =
+              sent.find((message) => message.from?.email.toLowerCase() !== myEmail.toLowerCase())
+                ?.from ?? sent[0]?.from;
+            const subject = parsed[0]?.subject || summary.subject || "(no subject)";
+            const ref = emailItemRef(sent, fetched.id, subject, {
+              group: domainGroup(sender?.email),
+              snippet: sent.at(-1)?.snippet,
+            });
+            const object = mailThreadObject({ messages: parsed, ref, myEmail });
+            if (object !== null) {
+              panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
+            }
+          })
+          .catch((error: unknown) => {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Couldn't load email for thread",
+                description: errorMessage(error),
+              }),
+            );
+          });
+      }
+    : undefined;
 
   const refresh = async () => {
     setRefreshing(true);
@@ -560,6 +619,7 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
               onArchive={(thread) => actionsFor(thread.id).archive()}
               onTrash={(thread) => actionsFor(thread.id).trash()}
               onToggleRead={(thread) => actionsFor(thread.id).toggleRead()}
+              onAddToThread={addMailRowToThread}
             />
           )}
         </section>

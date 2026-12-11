@@ -2,6 +2,7 @@ import {
   ArchiveIcon,
   MailIcon,
   MailOpenIcon,
+  MessageSquarePlusIcon,
   PaperclipIcon,
   StarIcon,
   Trash2Icon,
@@ -62,6 +63,7 @@ export function MailThreadList({
   onArchive,
   onTrash,
   onToggleRead,
+  onAddToThread,
 }: {
   readonly view: MailView;
   readonly threads: readonly ThreadSummary[];
@@ -75,6 +77,7 @@ export function MailThreadList({
   readonly onArchive: (thread: ThreadSummary) => void;
   readonly onTrash: (thread: ThreadSummary) => void;
   readonly onToggleRead: (thread: ThreadSummary) => void;
+  readonly onAddToThread?: ((thread: ThreadSummary) => void) | undefined;
 }) {
   if (threads.length === 0) {
     const copy = emptyCopy(view);
@@ -105,6 +108,7 @@ export function MailThreadList({
             onArchive={onArchive}
             onTrash={onTrash}
             onToggleRead={onToggleRead}
+            onAddToThread={onAddToThread}
           />
         ))}
       </ul>
@@ -125,6 +129,7 @@ function ThreadRow({
   onArchive,
   onTrash,
   onToggleRead,
+  onAddToThread,
 }: {
   readonly thread: ThreadSummary;
   readonly labels: ReadonlyMap<string, GmailLabel>;
@@ -135,6 +140,7 @@ function ThreadRow({
   readonly onArchive: (thread: ThreadSummary) => void;
   readonly onTrash: (thread: ThreadSummary) => void;
   readonly onToggleRead: (thread: ThreadSummary) => void;
+  readonly onAddToThread?: ((thread: ThreadSummary) => void) | undefined;
 }) {
   const unread = isUnread(thread.labelIds);
   const starred = thread.labelIds.includes("STARRED");
@@ -238,6 +244,16 @@ function ThreadRow({
           {formatListDate(thread.date, now)}
         </span>
         <div className="pointer-events-auto hidden items-center gap-0.5 group-focus-within:flex group-hover:flex">
+          {onAddToThread ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Add email to thread"
+              onClick={() => onAddToThread(thread)}
+            >
+              <MessageSquarePlusIcon />
+            </Button>
+          ) : null}
           {inInbox ? (
             <Button
               size="icon-xs"

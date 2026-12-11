@@ -64,6 +64,8 @@ import {
   UnresolvedChip,
 } from "./contextChipParts";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { PantherDraftContextChip } from "../panther/objects/WorkObjectChip";
+import { WORK_OBJECT_KIND } from "../panther/objects/workObject";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
   readonly file: File | null;
@@ -653,6 +655,9 @@ export function ComposerContextReferenceChip(props: {
   contextId: string;
   label: string;
 }): ReactElement {
+  if (props.kind === WORK_OBJECT_KIND) {
+    return <PantherDraftContextChip contextId={props.contextId} label={props.label} />;
+  }
   const records = use(ComposerContextRecordsContext);
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,

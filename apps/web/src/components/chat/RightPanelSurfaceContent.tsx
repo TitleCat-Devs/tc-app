@@ -19,6 +19,8 @@ import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore"
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import type { PantherSurface } from "../../panther/panel/pantherSurface";
+import { PantherRightPanelHost } from "../../panther/panel/PantherSurfaceContent";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -89,10 +91,54 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  // Panther: open workspace tabs kept mounted across tab switches so webviews stay alive.
+  readonly pantherSurfaces?: ReadonlyArray<PantherSurface>;
+}) {
+  const { surface, threadRef, visible } = props;
+  const pantherHost =
+    props.pantherSurfaces && props.pantherSurfaces.length > 0 ? (
+      <PantherRightPanelHost
+        surfaces={props.pantherSurfaces}
+        activeSurfaceId={props.activeSurfaceId}
+        visible={visible}
+        threadRef={threadRef}
+        composerDraftTarget={props.composerDraftTarget}
+      />
+    ) : null;
+  if (surface === null || surface.kind === "panther") return pantherHost;
+  return (
+    <>
+      {pantherHost}
+      <StandardRightPanelSurfaceContent {...props} surface={surface} />
+    </>
+  );
+}
+
+function StandardRightPanelSurfaceContent(props: {
+  readonly surface: Exclude<RightPanelSurface, PantherSurface>;
+  readonly activeSurfaceId: string | null;
+  readonly threadRef: ScopedThreadRef;
+  readonly environmentId: EnvironmentId;
+  readonly visible: boolean;
+  readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  readonly keybindings: ResolvedKeybindingsConfig;
+  readonly previewScripts: ReadonlyArray<ProjectScript> | undefined;
+  readonly workspaceMutationId: string | null;
+  readonly workspaceRevision: string | null;
+  readonly getShortcutContext: () => ShortcutMatchContext;
+  readonly onSendAnnotation: (
+    annotation: PreviewAnnotationPayload,
+    image: ComposerImageAttachment | null,
+  ) => void;
+  readonly onCloseSurface: (surface: RightPanelSurface) => void;
+  readonly terminal: RightPanelTerminalProps;
+  readonly pullRequest: RightPanelPullRequestProps;
+  readonly issuesSupported: boolean;
+  readonly files: RightPanelFileProps;
+  readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
-  if (surface === null) return null;
   switch (surface.kind) {
     case "preview":
       return (

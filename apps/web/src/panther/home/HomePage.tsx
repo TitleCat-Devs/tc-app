@@ -1,4 +1,3 @@
-import { Link, useSearch } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
   CalendarClockIcon,
@@ -15,9 +14,9 @@ import { Spinner } from "../../components/ui/spinner";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useConnections } from "../connections/connections";
 import { KitProposalList } from "../crm/KitProposals";
+import { PantherLink, usePantherLocation } from "../panel/pantherRouter";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useStartPantherSession } from "../sessions/startSession";
-import { useUnreadConversations } from "../slack/slackStore";
 import { AttentionGroups, AttentionList } from "./HomeAttention";
 import {
   reloadHome,
@@ -32,6 +31,7 @@ import {
   greetingFor,
   GROUP_TITLES,
   homeSuggestions,
+  isAttentionGroupId,
   nextMeeting,
   type AttentionGroup,
   type AttentionGroupId,
@@ -56,7 +56,9 @@ const SUGGESTION_ICONS: Record<SuggestionId, LucideIcon> = {
 };
 
 export function HomePage() {
-  const view = useSearch({ from: "/_chat/home", select: (search) => search.view });
+  const { searchParams } = usePantherLocation();
+  const rawView = searchParams.get("view");
+  const view = isAttentionGroupId(rawView) ? rawView : undefined;
   const now = new Date(`${useNowMinute()}Z`);
   const connections = useConnections();
   const attention = useHomeAttention();
@@ -137,7 +139,7 @@ function AttentionFilterPills({
       <Button
         size="sm-pill"
         variant={activeView === undefined ? "secondary" : "ghost"}
-        render={<Link to="/home" />}
+        render={<PantherLink to="/home" />}
       >
         All
       </Button>
@@ -149,7 +151,7 @@ function AttentionFilterPills({
             key={id}
             size="sm-pill"
             variant={active ? "secondary" : "ghost"}
-            render={<Link to="/home" search={{ view: id }} />}
+            render={<PantherLink to="/home" search={{ view: id }} />}
           >
             <span>{GROUP_TITLES[id]}</span>
             <span className="text-muted-foreground tabular-nums">{count}</span>
@@ -170,7 +172,6 @@ function HomeComposer({
   readonly now: Date;
 }) {
   const startSession = useStartPantherSession();
-  const slackUnread = useUnreadConversations().size;
   const [prompt, setPrompt] = useState("");
   const [starting, setStarting] = useState(false);
   const start = async (text: string, clearInput: boolean) => {
@@ -181,7 +182,7 @@ function HomeComposer({
     setStarting(false);
     if (ref !== null && clearInput) setPrompt("");
   };
-  const suggestions = homeSuggestions({ groups, next, now, slackUnread });
+  const suggestions = homeSuggestions({ groups, next, now });
   return (
     <div className="flex flex-col gap-3">
       <form

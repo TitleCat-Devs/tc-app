@@ -126,6 +126,12 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { pantherSurfaceTitle, type PantherSectionId } from "~/panther/panel/pantherSurface";
+import {
+  PantherAddSurfaceMenuItems,
+  PantherEmptyStateSection,
+  PantherSurfaceIcon,
+} from "~/panther/panel/pantherSurfaceMeta";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -157,9 +163,9 @@ export interface RightPanelTabsProps {
   onRenameDevice?: (surfaceId: string, title: string) => void;
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
-  /** Moves a subagent, side chat or linked thread tab to the main screen. */
+  /** Moves a subagent, side chat, linked thread or Panther workspace tab to the main screen. */
   onOpenInMainView?: (
-    surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
+    surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" | "panther" }>,
   ) => void;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
@@ -178,6 +184,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Panther: opens a workspace section tab (Home, CRM, Mail, Calendar, Slack, TitleCat). */
+  onAddPanther?: ((section: PantherSectionId) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -362,6 +370,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Panther: opens a workspace section tab (Home, CRM, Mail, Calendar, Slack, TitleCat). */
+  onAddPanther?: ((section: PantherSectionId) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -608,6 +618,7 @@ function RightPanelEmptyState(props: {
             ),
           )}
         </div>
+        {props.onAddPanther ? <PantherEmptyStateSection onAddPanther={props.onAddPanther} /> : null}
       </div>
     </div>
   );
@@ -649,6 +660,8 @@ function surfaceTitle(
       return surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
+    case "panther":
+      return pantherSurfaceTitle(surface);
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
@@ -745,6 +758,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "panther":
+      return <PantherSurfaceIcon section={surface.section} />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1350,7 +1365,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
-  const canAddSurface = addSurfaceActions.some((action) => action.available);
+  const canAddSurface =
+    addSurfaceActions.some((action) => action.available) || props.onAddPanther !== undefined;
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
@@ -1408,7 +1424,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (surfaceIndex < 0) return;
 
     const items: ContextMenuItem<TabContextMenuAction>[] = [];
-    if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
+    if (
+      (surface.kind === "thread" ||
+        surface.kind === "linked-thread" ||
+        surface.kind === "panther") &&
+      props.onOpenInMainView
+    ) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
     }
     if (surface.kind === "device" && props.onRenameDevice)
@@ -1464,7 +1485,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     );
     switch (action) {
       case "open-in-main-view":
-        if (surface.kind === "thread" || surface.kind === "linked-thread") {
+        if (
+          surface.kind === "thread" ||
+          surface.kind === "linked-thread" ||
+          surface.kind === "panther"
+        ) {
           props.onOpenInMainView?.(surface);
         }
         break;
@@ -1773,6 +1798,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {props.onAddPanther ? (
+                      <PantherAddSurfaceMenuItems
+                        onAddPanther={props.onAddPanther}
+                        onSelect={() => setAddSurfaceMenuOpen(false)}
+                      />
+                    ) : null}
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -1838,7 +1869,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div className="relative flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
@@ -1852,6 +1883,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddPanther={props.onAddPanther}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

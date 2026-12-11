@@ -1,11 +1,12 @@
 import DOMPurify from "dompurify";
-import { CalendarClockIcon, NotebookPenIcon, VideoIcon } from "lucide-react";
+import { CalendarClockIcon, MessageSquarePlusIcon, NotebookPenIcon, VideoIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { calendarEventRef, presentRefs } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
+import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useStartPantherSession } from "../sessions/startSession";
 import { HomeSection } from "./HomeSection";
 import { dayLabel, startsIn, type TodayEvent } from "./homeLogic";
@@ -79,6 +80,7 @@ function buildMeetingPrep(event: TodayEvent, start: Date) {
 
 /** The meeting in progress or coming next; Prep starts a meeting-prep session with your agent. */
 export function NextUpCard({ event, now }: { readonly event: TodayEvent; readonly now: Date }) {
+  const panelHost = usePantherPanelHost();
   const startSession = useStartPantherSession();
   const [starting, setStarting] = useState(false);
   const start = event.start ?? now;
@@ -89,8 +91,12 @@ export function NextUpCard({ event, now }: { readonly event: TodayEvent; readonl
   ].filter((part) => part !== null);
 
   const onPrep = () => {
-    setStarting(true);
     const { object, ref } = buildMeetingPrep(event, start);
+    if (panelHost !== null) {
+      panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
+      return;
+    }
+    setStarting(true);
     void startSession({
       prompt: PREP_REQUEST,
       title: `Prep: ${event.title}`,
@@ -126,8 +132,14 @@ export function NextUpCard({ event, now }: { readonly event: TodayEvent; readonl
             </Button>
           ) : null}
           <Button size="sm" variant="outline" disabled={starting} onClick={onPrep}>
-            {starting ? <Spinner /> : <NotebookPenIcon />}
-            Prep
+            {starting ? (
+              <Spinner />
+            ) : panelHost !== null ? (
+              <MessageSquarePlusIcon />
+            ) : (
+              <NotebookPenIcon />
+            )}
+            {panelHost !== null ? "Add to thread" : "Prep"}
           </Button>
         </div>
       </div>

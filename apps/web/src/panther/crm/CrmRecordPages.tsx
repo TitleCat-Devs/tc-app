@@ -1,10 +1,10 @@
-import { Link, useParams } from "@tanstack/react-router";
 import { Building2Icon, PaperclipIcon } from "lucide-react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { Badge } from "../../components/ui/badge";
 import { ItemAsk } from "../ai/ItemAsk";
 import { HomeSection } from "../home/HomeSection";
+import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -67,10 +67,7 @@ function OpenIssues({ filter }: { readonly filter: { company: string } | { perso
 }
 
 export function CrmCompanyPage() {
-  const companyId = useParams({
-    from: "/_chat/crm/companies/$companyId",
-    select: (params) => params.companyId,
-  });
+  const companyId = usePantherPathParam("/crm/companies/");
   const detail = useTitlecatQuery(`crm-company:${companyId}`, (signal) =>
     getCompanyTimeline(companyId, signal),
   );
@@ -140,10 +137,7 @@ function KitProposals({ companyId }: { readonly companyId: string }) {
 }
 
 export function CrmPersonPage() {
-  const personId = useParams({
-    from: "/_chat/crm/people/$personId",
-    select: (params) => params.personId,
-  });
+  const personId = usePantherPathParam("/crm/people/");
   const detail = useTitlecatQuery(`crm-person:${personId}`, (signal) =>
     getPerson(personId, signal),
   );
@@ -166,13 +160,13 @@ export function CrmPersonPage() {
                   <Fact label="Title">{person.title || "Not set"}</Fact>
                   <Fact label="Company">
                     {company ? (
-                      <Link
+                      <PantherLink
                         to="/crm/companies/$companyId"
                         params={{ companyId: company.id }}
                         className="underline-offset-2 hover:underline"
                       >
                         {company.name}
-                      </Link>
+                      </PantherLink>
                     ) : (
                       "Not set"
                     )}
@@ -219,10 +213,7 @@ export function CrmPersonPage() {
 }
 
 export function CrmProjectPage() {
-  const projectId = useParams({
-    from: "/_chat/crm/projects/$projectId",
-    select: (params) => params.projectId,
-  });
+  const projectId = usePantherPathParam("/crm/projects/");
   const detail = useTitlecatQuery(`crm-project:${projectId}`, (signal) =>
     Promise.all([
       getProject(projectId, signal),
@@ -284,10 +275,7 @@ const messageTime = new Intl.DateTimeFormat("en-US", {
 });
 
 export function CrmThreadPage() {
-  const threadId = useParams({
-    from: "/_chat/crm/threads/$threadId",
-    select: (params) => params.threadId,
-  });
+  const threadId = usePantherPathParam("/crm/threads/");
   const thread = useTitlecatQuery(`crm-thread:${threadId}`, async (signal) => {
     const result = await getThread(threadId, signal);
     return { ...result, companies: await fetchLinkedCompanies(result.companyIds, signal) };
@@ -312,7 +300,10 @@ export function CrmThreadPage() {
                       variant="outline"
                       size="lg"
                       render={
-                        <Link to="/crm/companies/$companyId" params={{ companyId: company.id }} />
+                        <PantherLink
+                          to="/crm/companies/$companyId"
+                          params={{ companyId: company.id }}
+                        />
                       }
                     >
                       <Building2Icon />

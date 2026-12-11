@@ -277,6 +277,18 @@ export function linkItemsToSession(
   });
 }
 
+/** Removes `itemIds` from the session, dropping its record when no linked items remain. */
+export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyArray<string>) {
+  if (itemIds.length === 0 || unavailable) return;
+  const key = scopedThreadKey(ref);
+  const existing = mine.get(key);
+  if (existing === undefined) return;
+  const drop = new Set(itemIds);
+  const remaining = existing.items.filter((item) => !drop.has(item.id));
+  if (remaining.length === existing.items.length) return;
+  update(key, remaining.length === 0 ? undefined : { ...existing, items: remaining });
+}
+
 /** Sends a session's new title or status; a no-op when the server already has them. */
 export function reportSessionState(
   key: string,

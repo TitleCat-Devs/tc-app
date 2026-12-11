@@ -7,10 +7,13 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "../components/CommandPalette.logic";
+import { useRightPanelStore } from "../rightPanelStore";
 import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
+import { parsePantherHref } from "./panel/pantherSurface";
+import { useActiveThreadRef } from "./panel/useActiveThreadRef";
 import type { SlackConversation } from "./slack/slackApi";
 import { conversationTitle, userDisplayName } from "./slack/slackLogic";
-import { useSlackState, useUnreadConversations, type SlackDirectory } from "./slack/slackStore";
+import { useSlackState, type SlackDirectory } from "./slack/slackStore";
 
 function slackConversationIcon(conversation: SlackConversation) {
   if (conversation.is_im || conversation.is_mpim) {
@@ -22,10 +25,9 @@ function slackConversationIcon(conversation: SlackConversation) {
   return <HashIcon className={ITEM_ICON_CLASS} />;
 }
 
-/** Slack's Cmd+K quick switcher: every conversation, unread then most recent first. */
+/** Slack's Cmd+K quick switcher: every conversation in the cached directory, sorted by title. */
 function slackConversationItems(
   directory: SlackDirectory,
-  unread: ReadonlySet<string>,
   open: (channel: string) => Promise<void>,
 ): CommandPaletteActionItem[] {
   const me = directory.identity.user_id;
@@ -37,12 +39,10 @@ function slackConversationItems(
     )
     .map((conversation) => ({
       conversation,
-      unread: unread.has(conversation.id),
-      latest: Number(directory.latest.get(conversation.id) ?? 0),
+      title: conversationTitle(conversation, directory.users, me),
     }))
-    .toSorted((a, b) => Number(b.unread) - Number(a.unread) || b.latest - a.latest)
-    .map(({ conversation, unread: isUnread }) => {
-      const title = conversationTitle(conversation, directory.users, me);
+    .toSorted((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }))
+    .map(({ conversation, title }) => {
       const user = conversation.is_im ? directory.users.get(conversation.user ?? "") : undefined;
       const realName = user?.real_name ?? user?.profile?.real_name;
       return {
@@ -54,15 +54,6 @@ function slackConversationItems(
         ].filter((term) => term !== ""),
         title,
         ...(realName && realName !== title ? { description: realName } : {}),
-        ...(isUnread
-          ? {
-              titleTrailingContent: (
-                <span className="ms-1.5 inline-block size-1.5 shrink-0 rounded-full bg-foreground">
-                  <span className="sr-only">Unread</span>
-                </span>
-              ),
-            }
-          : {}),
         icon: slackConversationIcon(conversation),
         run: () => open(conversation.id),
       };
@@ -77,8 +68,8 @@ export function useWorkspacePaletteItems(
   navigate: (to: WorkspacePagePath) => Promise<void>,
 ): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   const navigateTo = useNavigate();
+  const activeThreadRef = useActiveThreadRef();
   const directory = useSlackState((state) => state.directory);
-  const unread = useUnreadConversations();
   const pages: CommandPaletteActionItem[] = WORKSPACE_PAGES.map(
     ({ to, label, Icon, terms }): CommandPaletteActionItem => ({
       kind: "action",
@@ -86,11 +77,28 @@ export function useWorkspacePaletteItems(
       searchTerms: ["workspace", label, ...terms],
       title: `Open ${label}`,
       icon: <Icon className={ITEM_ICON_CLASS} />,
-      run: () => navigate(to),
+      run: async () => {
+        if (activeThreadRef !== null) {
+          const target = parsePantherHref(to);
+          if (target !== null) {
+            useRightPanelStore
+              .getState()
+              .openPanther(activeThreadRef, target, { preserveExistingHref: true });
+            return;
+          }
+        }
+        await navigate(to);
+      },
     }),
   );
   if (directory.status !== "ready") return pages;
-  const conversations = slackConversationItems(directory.directory, unread, async (channel) => {
+  const conversations = slackConversationItems(directory.directory, async (channel) => {
+    if (activeThreadRef !== null) {
+      useRightPanelStore
+        .getState()
+        .openPanther(activeThreadRef, { section: "slack", href: `/slack?c=${channel}` });
+      return;
+    }
     await navigateTo({ to: "/slack", search: { c: channel } });
   });
   return [

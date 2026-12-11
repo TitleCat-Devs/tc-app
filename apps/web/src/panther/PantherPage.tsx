@@ -12,6 +12,8 @@ import { Spinner } from "../components/ui/spinner";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { usePantherPanelHost } from "./panel/pantherRouter";
+import { pantherSectionLabel } from "./panel/pantherSurface";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
@@ -30,10 +32,12 @@ const SECTION_SIDEBAR_BASE_CLASS =
 function PageSidebarColumn({
   label,
   scrollKey,
+  embedded,
   children,
 }: {
   readonly label: string;
   readonly scrollKey?: string | undefined;
+  readonly embedded: boolean;
   readonly children: ReactNode;
 }) {
   const ref = useRef<HTMLElement | null>(null);
@@ -53,7 +57,11 @@ function PageSidebarColumn({
       onScroll={(event) => {
         if (scrollKey) sidebarScrollPositions.set(scrollKey, event.currentTarget.scrollTop);
       }}
-      className={`hidden w-52 shrink-0 border-r bg-background md:flex ${SECTION_SIDEBAR_BASE_CLASS}`}
+      className={`${
+        embedded
+          ? "hidden w-48 shrink-0 border-r bg-background @2xl:flex"
+          : "hidden w-52 shrink-0 border-r bg-background md:flex"
+      } ${SECTION_SIDEBAR_BASE_CLASS}`}
     >
       {children}
     </aside>
@@ -61,8 +69,8 @@ function PageSidebarColumn({
 }
 
 /**
- * Shell for every Panther page: T3's page header and inset, an optional in-page section sidebar
- * (with a slide-over sheet on narrow viewports), and the page's body.
+ * Shell for every Panther page: full-page T3 inset + page header when routed directly, or a
+ * compact container-aware pane when embedded as a tab inside a thread's right panel.
  */
 export function PantherPage({
   title,
@@ -80,6 +88,73 @@ export function PantherPage({
   readonly children: ReactNode;
 }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const panelHost = usePantherPanelHost();
+  const embedded = panelHost !== null;
+  const tabTitle =
+    typeof title === "string" &&
+    panelHost !== null &&
+    title !== pantherSectionLabel(panelHost.section) &&
+    title !== "Issues" &&
+    title !== "My issues"
+      ? title
+      : undefined;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflects the active CRM/Mail item title in the right-panel tab strip
+  useEffect(() => {
+    panelHost?.setTitle(tabTitle);
+  }, [panelHost, tabTitle]);
+
+  const body = (
+    <div className="flex min-h-0 flex-1">
+      {sidebar ? (
+        <>
+          <PageSidebarColumn label={sidebarLabel} scrollKey={sidebarScrollKey} embedded={embedded}>
+            {sidebar}
+          </PageSidebarColumn>
+          <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+            <SheetPopup side="left" className="w-64 max-w-[80vw]">
+              <SheetHeader>
+                <SheetTitle>{sidebarLabel}</SheetTitle>
+              </SheetHeader>
+              <ClosePageSidebarContext value={() => setMobileNavOpen(false)}>
+                <div className={`flex min-h-0 flex-1 ${SECTION_SIDEBAR_BASE_CLASS}`}>{sidebar}</div>
+              </ClosePageSidebarContext>
+            </SheetPopup>
+          </Sheet>
+        </>
+      ) : null}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+    </div>
+  );
+
+  if (embedded) {
+    const showToolbar = Boolean(sidebar || actions || tabTitle);
+    return (
+      <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        {showToolbar ? (
+          <div className="flex h-9 shrink-0 items-center gap-1.5 border-b bg-background px-2.5">
+            {sidebar ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Open ${sidebarLabel}`}
+                className="@2xl:hidden"
+                onClick={() => setMobileNavOpen(true)}
+              >
+                <PanelLeftIcon />
+              </Button>
+            ) : null}
+            {tabTitle ? (
+              <span className="min-w-0 truncate font-medium text-foreground text-xs">{title}</span>
+            ) : null}
+            <div className="min-w-0 flex-1" />
+            {actions ? <div className="flex items-center gap-1">{actions}</div> : null}
+          </div>
+        ) : null}
+        {body}
+      </div>
+    );
+  }
 
   return (
     <SidebarInset
@@ -108,28 +183,7 @@ export function PantherPage({
           <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">{actions}</div>
         ) : null}
       </WorkspacePageHeader>
-      <div className="flex min-h-0 flex-1">
-        {sidebar ? (
-          <>
-            <PageSidebarColumn label={sidebarLabel} scrollKey={sidebarScrollKey}>
-              {sidebar}
-            </PageSidebarColumn>
-            <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-              <SheetPopup side="left" className="w-64 max-w-[80vw]">
-                <SheetHeader>
-                  <SheetTitle>{sidebarLabel}</SheetTitle>
-                </SheetHeader>
-                <ClosePageSidebarContext value={() => setMobileNavOpen(false)}>
-                  <div className={`flex min-h-0 flex-1 ${SECTION_SIDEBAR_BASE_CLASS}`}>
-                    {sidebar}
-                  </div>
-                </ClosePageSidebarContext>
-              </SheetPopup>
-            </Sheet>
-          </>
-        ) : null}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-      </div>
+      {body}
     </SidebarInset>
   );
 }

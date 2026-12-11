@@ -9,18 +9,21 @@ import {
   type LucideIcon,
   MailIcon,
   MessageSquareIcon,
+  Unlink2Icon,
   UserIcon,
 } from "lucide-react";
 import { useState } from "react";
 
+import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { usePantherNavigate } from "../panel/pantherRouter";
 import { usePerson } from "../people/peopleDirectory";
 import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession, SessionStatus } from "./itemSessionsApi";
-import { sessionRef, useItemSessions } from "./itemSessionsStore";
+import { sessionRef, unlinkItemsFromSession, useItemSessions } from "./itemSessionsStore";
 import { presenceSummary, sessionDisplay } from "./presenceDisplay";
 
 const KIND_ICONS: Partial<Record<ItemKind, LucideIcon>> = {
@@ -108,8 +111,16 @@ function OwnerAvatar({
   );
 }
 
-function LinkedItemRow({ item, mine }: { readonly item: ItemRef; readonly mine: boolean }) {
-  const navigate = useNavigate();
+function LinkedItemRow({
+  item,
+  mine,
+  onUnlink,
+}: {
+  readonly item: ItemRef;
+  readonly mine: boolean;
+  readonly onUnlink?: (() => void) | undefined;
+}) {
+  const navigate = usePantherNavigate();
   // An email's path names the linker's own Gmail thread, which another mailbox doesn't have.
   const href = mine || item.kind !== "email" ? itemHref(item) : null;
   const external = externalItemUrl(item);
@@ -125,33 +136,45 @@ function LinkedItemRow({ item, mine }: { readonly item: ItemRef; readonly mine: 
     </>
   );
   return (
-    <li>
+    <li className="flex items-start gap-1">
       {external !== null ? (
         <a
           href={external}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex w-full items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
+          className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
         >
           {content}
         </a>
       ) : href === null ? (
-        <span className="flex items-start gap-2 px-2 py-1 text-sm">{content}</span>
+        <span className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1 text-sm">{content}</span>
       ) : (
         <button
           type="button"
-          className="flex w-full items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
+          className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
           onClick={() => void navigate({ href })}
         >
           {content}
         </button>
       )}
+      {onUnlink ? (
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={`Unlink ${item.title || "item"}`}
+          className="mt-0.5 shrink-0"
+          onClick={onUnlink}
+        >
+          <Unlink2Icon />
+        </Button>
+      ) : null}
     </li>
   );
 }
 
 function SessionDetails({ session }: { readonly session: ItemSession }) {
   const display = sessionDisplay(session);
+  const thread = display.thread;
   return (
     <div className="flex w-64 flex-col gap-2">
       <div className="flex items-center gap-2">
@@ -170,7 +193,16 @@ function SessionDetails({ session }: { readonly session: ItemSession }) {
           <p className="text-muted-foreground text-xs">Linked to</p>
           <ul className="-mx-2 flex flex-col">
             {session.items.map((item) => (
-              <LinkedItemRow key={item.id} item={item} mine={session.mine} />
+              <LinkedItemRow
+                key={item.id}
+                item={item}
+                mine={session.mine}
+                onUnlink={
+                  session.mine && thread !== null
+                    ? () => unlinkItemsFromSession(sessionRef(thread), [item.id])
+                    : undefined
+                }
+              />
             ))}
           </ul>
         </div>

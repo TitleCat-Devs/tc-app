@@ -1,4 +1,3 @@
-import { Link, useParams } from "@tanstack/react-router";
 import {
   CalendarIcon,
   ChevronDownIcon,
@@ -24,6 +23,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { formatDay, CRM_REASON, CrmEmpty, CrmList, CrmPage, StateDot } from "../crm/CrmParts";
 import { ItemPresence } from "../links/ItemPresence";
+import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -61,7 +61,7 @@ const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "
  * newest first, grouped by day. Raw on purpose: nothing summarized or reordered.
  */
 export function TeamFeedPage() {
-  const team = useParams({ strict: false, select: (params) => params.companyId }) ?? ALL_TEAMS;
+  const team = usePantherPathParam("/crm/teams/") || ALL_TEAMS;
   const teams = useCrmTeams();
   const filters = useFeedFilters();
   const key = feedKey(team, filters);
@@ -278,21 +278,21 @@ function FeedRowItem({ row }: { readonly row: FeedRow }) {
   return (
     <li className="flex items-center hover:bg-accent/40">
       {row.target?.kind === "issue" ? (
-        <Link
+        <PantherLink
           to="/crm/issues/$issueId"
           params={{ issueId: row.target.id }}
           className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2"
         >
           {body}
-        </Link>
+        </PantherLink>
       ) : row.target?.kind === "thread" ? (
-        <Link
+        <PantherLink
           to="/crm/threads/$threadId"
           params={{ threadId: row.target.id }}
           className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2"
         >
           {body}
-        </Link>
+        </PantherLink>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4">{body}</div>
       )}

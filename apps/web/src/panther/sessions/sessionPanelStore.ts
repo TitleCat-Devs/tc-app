@@ -1,24 +1,77 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { useSyncExternalStore } from "react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import {
+  createEnvironmentRpcCommand,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  CommandId,
+  type EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 
-const STORAGE_KEY = "panther:session-panel";
+import { stackedThreadToast, toastManager } from "../../components/ui/toast";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { m } from "../../i18n/messages";
+import { newThreadId, randomUUID } from "../../lib/utils";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import {
+  selectThreadRightPanelState,
+  type ThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { waitForThreadShell } from "../../state/entities";
+import {
+  readEnvironment,
+  readPrimaryEnvironmentId,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { projectEnvironment } from "../../state/projects";
+import { threadEnvironment } from "../../state/threads";
+import { resolveLaunch } from "../ai/askThread";
+import { readTitlecatProject } from "../project/titlecatProject";
 
-/** The `active` key of the tab that starts a new session. */
-export const NEW_SESSION_TAB = "new";
+/** Synthetic thread id keying Panther's shared right panel inside T3's `useRightPanelStore`. */
+const PANTHER_PANEL_THREAD_ID = ThreadId.make("panther-panel");
 
-/** The sessions open beside every Panther page, so a session stays put while you move between them. */
+const panelRefCache = new Map<EnvironmentId, ScopedThreadRef>();
+
+function pantherPanelRef(environmentId: EnvironmentId): ScopedThreadRef {
+  let ref = panelRefCache.get(environmentId);
+  if (ref === undefined) {
+    ref = scopeThreadRef(environmentId, PANTHER_PANEL_THREAD_ID);
+    panelRefCache.set(environmentId, ref);
+  }
+  return ref;
+}
+
+export function readPantherPanelRef(): ScopedThreadRef | null {
+  const environmentId = readPrimaryEnvironmentId();
+  return environmentId === null ? null : pantherPanelRef(environmentId);
+}
+
+export function usePantherPanelRef(): ScopedThreadRef | null {
+  const environmentId = usePrimaryEnvironmentId();
+  return environmentId === null ? null : pantherPanelRef(environmentId);
+}
+
+/** Legacy-compatible projection of Panther's right panel for callers reading open session tabs. */
 export interface SessionPanelState {
   readonly open: boolean;
   readonly maximized: boolean;
   readonly tabs: ReadonlyArray<ScopedThreadRef>;
-  /** Whether the new-session tab is open; it sits after the session tabs. */
   readonly newTab: boolean;
-  /** Key of the shown tab, by `scopedThreadKey` or `NEW_SESSION_TAB`; null when none is open. */
   readonly active: string | null;
 }
 
-const EMPTY: SessionPanelState = {
+const EMPTY_SESSION_PANEL_STATE: SessionPanelState = {
   open: false,
   maximized: false,
   tabs: [],
@@ -26,134 +79,226 @@ const EMPTY: SessionPanelState = {
   active: null,
 };
 
-function readState(): SessionPanelState {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-    if (typeof parsed !== "object" || parsed === null) return EMPTY;
-    const { open, tabs, newTab, active } = parsed as Record<string, unknown>;
-    const refs = Array.isArray(tabs)
-      ? tabs.flatMap((tab: unknown) => {
-          const { environmentId, threadId } = (tab ?? {}) as Record<string, unknown>;
-          return typeof environmentId === "string" && typeof threadId === "string"
-            ? [scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId))]
-            : [];
-        })
-      : [];
-    const keys = tabKeys({ tabs: refs, newTab: newTab === true });
-    return {
-      open: open === true,
-      maximized: false,
-      tabs: refs,
-      newTab: newTab === true,
-      active: typeof active === "string" && keys.includes(active) ? active : (keys[0] ?? null),
-    };
-  } catch {
-    return EMPTY;
+let cachedPanelEnvId: EnvironmentId | null = null;
+let cachedPanelState: ThreadRightPanelState | null = null;
+let cachedSessionState: SessionPanelState = EMPTY_SESSION_PANEL_STATE;
+
+function projectSessionPanelState(
+  panelRef: ScopedThreadRef | null,
+  panel: ThreadRightPanelState,
+): SessionPanelState {
+  if (panelRef === null) return EMPTY_SESSION_PANEL_STATE;
+  const { environmentId } = panelRef;
+  if (cachedPanelEnvId === environmentId && cachedPanelState === panel) {
+    return cachedSessionState;
   }
-}
-
-let state = readState();
-const listeners = new Set<() => void>();
-let newSessionDraft = "";
-
-function update(next: SessionPanelState) {
-  state = next;
-  try {
-    const { open, tabs, newTab, active } = next;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ open, tabs, newTab, active }));
-  } catch {
-    // Storage can be unavailable (private windows); the panel still works for this session.
-  }
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  const tabs = panel.surfaces.flatMap((surface) =>
+    surface.kind === "thread" ? [scopeThreadRef(environmentId, surface.threadId)] : [],
+  );
+  const activeSurface = panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId);
+  const active =
+    activeSurface?.kind === "thread"
+      ? scopedThreadKey(scopeThreadRef(environmentId, activeSurface.threadId))
+      : null;
+  cachedPanelEnvId = environmentId;
+  cachedPanelState = panel;
+  cachedSessionState = {
+    open: panel.isOpen,
+    maximized: panel.maximized === true,
+    tabs,
+    newTab: false,
+    active,
+  };
+  return cachedSessionState;
 }
 
 export function useSessionPanel<A>(select: (state: SessionPanelState) => A): A {
-  return useSyncExternalStore(subscribe, () => select(state));
+  const panelRef = usePantherPanelRef();
+  const panel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, panelRef),
+  );
+  return select(projectSessionPanelState(panelRef, panel));
 }
 
-export function readSessionPanelOpen(): boolean {
-  return state.open;
+export function useSessionPanelOpen(): boolean {
+  const panelRef = usePantherPanelRef();
+  return useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, panelRef).isOpen,
+  );
 }
 
-export function readSessionPanelActive(): string | null {
-  return state.active;
-}
-
-/** Tab keys in strip order. */
-function tabKeys(panel: Pick<SessionPanelState, "tabs" | "newTab">): ReadonlyArray<string> {
-  const keys = panel.tabs.map(scopedThreadKey);
-  return panel.newTab ? [...keys, NEW_SESSION_TAB] : keys;
-}
-
-/** Shows `ref` in the panel, opening it, and adds a tab when it isn't open yet. */
-export function openSessionInPanel(ref: ScopedThreadRef) {
-  const key = scopedThreadKey(ref);
-  const tabs = state.tabs.some((tab) => scopedThreadKey(tab) === key)
-    ? state.tabs
-    : [...state.tabs, ref];
-  update({ ...state, open: true, tabs, active: key });
-}
-
-/** Opens the panel on the new-session tab, adding it when it isn't open yet. */
-export function openNewSessionTab() {
-  update({ ...state, open: true, newTab: true, active: NEW_SESSION_TAB });
-}
-
-/** The new-session tab became `ref`: the session takes its place. */
-export function replaceNewSessionTab(ref: ScopedThreadRef) {
-  const key = scopedThreadKey(ref);
-  const tabs = state.tabs.some((tab) => scopedThreadKey(tab) === key)
-    ? state.tabs
-    : [...state.tabs, ref];
-  newSessionDraft = "";
-  update({ ...state, open: true, tabs, newTab: false, active: key });
-}
-
-export function selectSessionTab(key: string) {
-  update({ ...state, active: key });
-}
-
-/** Closes a tab and shows its neighbour; closing the last one closes the panel. */
-export function closeSessionTab(key: string) {
-  const keys = tabKeys(state);
-  const index = keys.indexOf(key);
-  if (index === -1) return;
-  const remaining = keys.toSpliced(index, 1);
-  const tabs =
-    key === NEW_SESSION_TAB ? state.tabs : state.tabs.filter((tab) => scopedThreadKey(tab) !== key);
-  if (key === NEW_SESSION_TAB) newSessionDraft = "";
-  const active =
-    state.active === key
-      ? (remaining[Math.min(index, remaining.length - 1)] ?? null)
-      : state.active;
-  update({
-    ...state,
-    tabs,
-    newTab: state.newTab && key !== NEW_SESSION_TAB,
-    active,
-    open: state.open && remaining.length > 0,
+export function useSessionPanelMaximized(): boolean {
+  const panelRef = usePantherPanelRef();
+  return useRightPanelStore((state) => {
+    const panel = selectThreadRightPanelState(state.byThreadKey, panelRef);
+    return panel.isOpen && panel.maximized === true;
   });
 }
 
-export function setSessionPanelOpen(open: boolean) {
-  update({ ...state, open, maximized: open && state.maximized });
+export function readSessionPanelOpen(): boolean {
+  const panelRef = readPantherPanelRef();
+  return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef).isOpen;
 }
 
-export function toggleSessionPanelMaximized() {
-  if (!state.open) return;
-  update({ ...state, maximized: !state.maximized });
+/** Shows `ref` in Panther's right panel, opening the panel and adding a tab when needed. */
+export function openSessionInPanel(ref: ScopedThreadRef): void {
+  const panelRef = readPantherPanelRef() ?? pantherPanelRef(ref.environmentId);
+  if (panelRef.environmentId !== ref.environmentId) return;
+  useRightPanelStore.getState().openThread(panelRef, ref.threadId);
 }
 
-/** What was typed in the new-session tab, kept while another tab is shown. */
-export function readNewSessionDraft(): string {
-  return newSessionDraft;
+export function setSessionPanelOpen(open: boolean): void {
+  const panelRef = readPantherPanelRef();
+  if (panelRef === null) return;
+  const store = useRightPanelStore.getState();
+  if (open) {
+    store.show(panelRef);
+  } else {
+    store.setMaximized(panelRef, false);
+    store.close(panelRef);
+  }
 }
 
-export function writeNewSessionDraft(text: string) {
-  newSessionDraft = text;
+export function toggleSessionPanelMaximized(): void {
+  const panelRef = readPantherPanelRef();
+  if (panelRef === null) return;
+  const store = useRightPanelStore.getState();
+  const current = selectThreadRightPanelState(store.byThreadKey, panelRef);
+  if (!current.isOpen) {
+    requestWorkspaceFocus({ area: "panel" });
+    store.show(panelRef);
+    store.setMaximized(panelRef, true);
+    return;
+  }
+  const nextMaximized = current.maximized !== true;
+  if (nextMaximized) requestWorkspaceFocus({ area: "panel" });
+  store.setMaximized(panelRef, nextMaximized);
+}
+
+const launchSessionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:panther:session-launch",
+  tag: ORCHESTRATION_V2_WS_METHODS.launchThread,
+});
+
+async function resolveDefaultSessionProject(): Promise<EnvironmentProject | null> {
+  const project = readTitlecatProject();
+  if (project !== null) return project;
+  const environmentId = readPrimaryEnvironmentId();
+  if (environmentId === null) return null;
+  const environment = readEnvironment(environmentId);
+  if (
+    availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig) === null
+  ) {
+    return null;
+  }
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    projectEnvironment.openScratch,
+    { environmentId, input: {} },
+    { label: projectEnvironment.openScratch.label, reportFailure: false, reportDefect: true },
+  );
+  return result._tag === "Success" ? result.value : null;
+}
+
+async function launchIdleSession(
+  resolveProject: () => Promise<EnvironmentProject | null>,
+): Promise<void> {
+  const project = await resolveProject();
+  const launch = project === null ? null : resolveLaunch(project);
+  if (project === null || launch === null) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: "Could not start a new session",
+        description:
+          project === null
+            ? "No project or scratch workspace is available."
+            : "No ready model is configured for this project.",
+      }),
+    );
+    return;
+  }
+  const panelRef = readPantherPanelRef() ?? pantherPanelRef(project.environmentId);
+  if (panelRef.environmentId !== project.environmentId) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: "Could not start a new session",
+        description: "The session project belongs to a different environment.",
+      }),
+    );
+    return;
+  }
+  const threadId = newThreadId();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    launchSessionCommand,
+    {
+      environmentId: project.environmentId,
+      input: {
+        commandId: CommandId.make(randomUUID()),
+        creationSource: "web",
+        threadId,
+        projectId: project.id,
+        title: "New session",
+        modelSelection: launch.modelSelection,
+        runtimeMode: launch.runtimeMode,
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not start a new session",
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "An error occurred.",
+        }),
+      );
+    }
+    return;
+  }
+  const targetRef = scopeThreadRef(project.environmentId, threadId);
+  if (!(await waitForThreadShell(targetRef))) {
+    void runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.delete,
+      { environmentId: project.environmentId, input: { threadId, onlyIfUnused: true } },
+      { reportFailure: false },
+    );
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: "Could not start a new session",
+        description: "The session was created, but it did not reach this client.",
+      }),
+    );
+    return;
+  }
+  useRightPanelStore.getState().openThread(panelRef, threadId);
+  requestWorkspaceFocus({
+    area: "panel",
+    selector: `[data-panther-session-pane="${CSS.escape(threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+  });
+}
+
+let launchingSession: Promise<void> | null = null;
+
+/**
+ * Launches an idle session thread in the session project and opens it in Panther's right panel,
+ * giving the tab T3's real composer right away.
+ */
+export function openNewSessionTab(
+  resolveProject: () => Promise<EnvironmentProject | null> = resolveDefaultSessionProject,
+): Promise<void> {
+  if (launchingSession !== null) return launchingSession;
+  const run = launchIdleSession(resolveProject).finally(() => {
+    if (launchingSession === run) launchingSession = null;
+  });
+  launchingSession = run;
+  return run;
 }

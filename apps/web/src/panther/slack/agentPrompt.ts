@@ -1,15 +1,20 @@
-import type { BriefItem } from "../ai/briefStore";
 import type { ItemRef } from "../links/itemRef";
 import { workObject, type WorkObject, type WorkObjectEntry } from "../objects/workObject";
 
-import { mrkdwnToPlainText, parseMrkdwn, type MentionNames } from "./mrkdwn";
 import {
   fetchReplies,
   type SlackConversation,
   type SlackMessage,
   type SlackUser,
 } from "./slackApi";
-import { conversationName, messageBodies, tsToDate, type MessageAuthor } from "./slackLogic";
+import {
+  conversationName,
+  formatSlackText,
+  messageBodies,
+  tsToDate,
+  type MentionNames,
+  type MessageAuthor,
+} from "./slackLogic";
 
 /** How prompts name a conversation: "#general", or "a direct message with Ana". */
 export function promptConversationLabel(
@@ -24,46 +29,12 @@ export function promptConversationLabel(
 /** A message's text with names resolved and its files listed. */
 function messageText(message: SlackMessage, names: MentionNames) {
   const text = messageBodies(message)
-    .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+    .map((body) => formatSlackText(body, names))
     .join("\n");
   const files = (message.files ?? [])
     .map((file) => `[file: ${file.name ?? file.title ?? file.id}]`)
     .join(" ");
   return [text, files].filter(Boolean).join(" ");
-}
-
-function messageLine(
-  message: SlackMessage,
-  author: (message: SlackMessage) => MessageAuthor,
-  names: MentionNames,
-) {
-  const when = tsToDate(message.ts).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-  return `${author(message).name} (${when}): ${messageText(message, names)}`;
-}
-
-/** The "Ask agent" item: just the message; the session reads it as an object with its thread. */
-export function messageBriefItem(input: {
-  readonly channel: string;
-  readonly conversation: string;
-  readonly message: SlackMessage;
-  readonly permalink: string | null;
-  readonly author: (message: SlackMessage) => MessageAuthor;
-  readonly names: MentionNames;
-}): BriefItem {
-  return {
-    id: `slack-message:${input.channel}:${input.message.ts}`,
-    version: input.message.edited?.ts ?? input.message.ts,
-    kind: "slack-catch-up",
-    title: `Message in ${input.conversation}`,
-    context: [
-      `Slack message from ${input.conversation}:`,
-      messageLine(input.message, input.author, input.names),
-      ...(input.permalink ? [`Link: ${input.permalink}`] : []),
-    ].join("\n"),
-  };
 }
 
 /**

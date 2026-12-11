@@ -22,12 +22,8 @@ TitleCat, Google Meet) on top of T3 Code and merges upstream every week
   by `rebrandDisplayStrings`, so upstream's new "T3 Code" strings need no edit.
 - Panther's own views are English-only; `apps/web/src/panther/**` is outside the
   translation lint, so upstream's translation catalogs stay untouched.
-- Build on T3's own threads instead of adding server RPCs. Item briefs
-  (`apps/web/src/panther/ai/briefThread.ts`) are ordinary threads in the No project that ask for
-  structured output (`outputSchema`), tagged `panther-brief`, which every client hides from thread lists
-  (`FORK_HIDDEN_THREAD_TAGS`), archived once read and deleted after a week. Opening one from a
-  brief untags it into an ordinary session. The TitleCat admin server keeps each brief per employee and item
-  version (`/api/briefs`), so a brief is written again only when its item changes.
+- Build on T3's own threads instead of adding server RPCs. Background threads tagged with any tag
+  in `FORK_HIDDEN_THREAD_TAGS` stay hidden from thread lists on every client.
 
 ## Merging upstream
 

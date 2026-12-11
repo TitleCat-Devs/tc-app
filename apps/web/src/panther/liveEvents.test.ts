@@ -68,7 +68,6 @@ describe("createLiveRouter", () => {
       syncMail: vi.fn(() => Promise.resolve()),
       syncCalendar: vi.fn(() => Promise.resolve()),
       syncSlackConversation: vi.fn(() => Promise.resolve()),
-      syncSlackMentions: vi.fn(() => Promise.resolve()),
       syncSlack: vi.fn(() => Promise.resolve()),
     } satisfies LiveActions;
     return { actions, route: createLiveRouter(actions) };
@@ -94,9 +93,6 @@ describe("createLiveRouter", () => {
       expect.objectContaining({ ts: "2" }),
     ]);
     expect(actions.syncMail).toHaveBeenCalledExactlyOnceWith("11");
-    expect(actions.syncSlackMentions).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(actions.syncSlackMentions).toHaveBeenCalledOnce();
 
     route({ kind: "change", notice: { source: "gmail", historyId: "12" } });
     await vi.advanceTimersByTimeAsync(5_000);

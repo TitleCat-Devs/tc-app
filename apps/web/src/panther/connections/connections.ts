@@ -2,7 +2,6 @@ import { toastManager } from "../../components/ui/toast";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { readLocalApi } from "../../localApi";
 import { errorMessage } from "../errorMessage";
-import { clearRefusedScopes } from "../slack/slackStore";
 import {
   disconnectProvider,
   fetchConnectLink,
@@ -29,11 +28,10 @@ export const PROVIDER_NAMES: Readonly<Record<ConnectionProvider, string>> = {
 const WATCH_MS = 15 * 60_000;
 let stopWatching: (() => void) | null = null;
 
-function refreshOnReturn(provider: ConnectionProvider, onReturn: (() => void) | undefined) {
+function refreshOnReturn(onReturn: (() => void) | undefined) {
   stopWatching?.();
   const refresh = () => {
     if (document.visibilityState !== "visible") return;
-    if (provider === "slack") clearRefusedScopes();
     reloadConnections();
     onReturn?.();
   };
@@ -68,7 +66,7 @@ export async function connectAccount(provider: ConnectionProvider, onReturn?: ()
     });
     return;
   }
-  refreshOnReturn(provider, onReturn);
+  refreshOnReturn(onReturn);
   toastManager.add({
     type: "info",
     title: `Finish connecting ${name} in your browser`,

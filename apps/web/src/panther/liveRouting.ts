@@ -10,7 +10,6 @@ export interface LiveActions {
     channel: string,
     notices: ReadonlyArray<SlackNotice>,
   ) => Promise<unknown>;
-  readonly syncSlackMentions: () => Promise<unknown>;
   readonly syncSlack: () => Promise<unknown>;
 }
 
@@ -25,8 +24,6 @@ interface Timing {
 const MAIL: Timing = { delayMs: 1_000, minGapMs: 10_000 };
 const CALENDAR: Timing = { delayMs: 1_000, minGapMs: 5_000 };
 const SLACK_CONVERSATION: Timing = { delayMs: 300, minGapMs: 0 };
-// Mentions come from Slack's search API, which Slack rate-limits hardest.
-const SLACK_MENTIONS: Timing = { delayMs: 2_000, minGapMs: 30_000 };
 const SLACK_ALL: Timing = { delayMs: 300, minGapMs: 10_000 };
 
 /**
@@ -78,7 +75,6 @@ export function createLiveRouter(actions: LiveActions, now: () => number = Date.
     });
   const calendar = (notice: LiveNotice | null) =>
     queue("calendar", CALENDAR, notice, () => actions.syncCalendar());
-  const mentions = () => queue("slack:mentions", SLACK_MENTIONS, null, actions.syncSlackMentions);
 
   return (event: LiveEvent) => {
     if (event.kind === "resync") {
@@ -100,7 +96,6 @@ export function createLiveRouter(actions: LiveActions, now: () => number = Date.
             notices.filter((entry): entry is SlackNotice => entry?.source === "slack"),
           ),
         );
-        if (notice.type === "message") mentions();
     }
   };
 }

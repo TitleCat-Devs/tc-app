@@ -635,9 +635,6 @@ function noteLatest(channel: string, ts: string) {
   });
 }
 
-/** Kept for connections.ts after a Slack reconnect; Slack web now handles write scopes itself. */
-export function clearRefusedScopes() {}
-
 export function useUnreadConversations(): ReadonlySet<string> {
   const marks = useReadMarks();
   const directory = useSlackState((current) => current.directory);

@@ -1,9 +1,7 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { Link, useSearch } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
   CalendarClockIcon,
-  ChevronRightIcon,
   ListChecksIcon,
   type LucideIcon,
   MailIcon,
@@ -15,38 +13,34 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Spinner } from "../../components/ui/spinner";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { useVisibleThreadShells } from "../../state/entities";
-import { buildThreadRouteParams } from "../../threadRoutes";
-import { useStartPantherSession } from "../sessions/startSession";
+import { useConnections } from "../connections/connections";
 import { KitProposalList } from "../crm/KitProposals";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { useStartPantherSession } from "../sessions/startSession";
 import { useUnreadConversations } from "../slack/slackStore";
-import { useConnections } from "../connections/connections";
-
+import { AttentionGroups, AttentionList } from "./HomeAttention";
 import {
   reloadHome,
   useHomeAttention,
   useHomeCalendarEvents,
   useHomeKitSuggestions,
 } from "./homeData";
-import { AttentionGroups, AttentionList } from "./HomeAttention";
-import { DailyBrief } from "./HomeDailyBrief";
-import { NextUpCard } from "./HomeNextUp";
-import { HomeSection } from "./HomeSection";
-import { HomeSectionNav } from "./HomeSectionNav";
-import { ConnectGoogleCard } from "./HomeToday";
 import {
-  activeSessions,
+  ATTENTION_GROUP_IDS,
   attentionSummary,
   firstNameFrom,
-  GROUP_TITLES,
   greetingFor,
+  GROUP_TITLES,
   homeSuggestions,
   nextMeeting,
   type AttentionGroup,
+  type AttentionGroupId,
   type SuggestionId,
   type TodayEvent,
 } from "./homeLogic";
+import { NextUpCard } from "./HomeNextUp";
+import { HomeSection } from "./HomeSection";
+import { ConnectGoogleCard } from "./HomeToday";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
   weekday: "long",
@@ -82,62 +76,87 @@ export function HomePage() {
   const reason = "Your tasks, drafts and follow-ups come from TitleCat.";
 
   return (
-    <PantherPage
-      title={view === undefined ? "Home" : GROUP_TITLES[view]}
-      actions={<RefreshButton onClick={refresh} />}
-      sidebar={<HomeSectionNav />}
-      sidebarLabel="Home navigation"
-      sidebarScrollKey="home"
-    >
+    <PantherPage title="Home" actions={<RefreshButton onClick={refresh} />}>
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        {view === undefined ? (
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 pt-8 pb-12 sm:px-8">
-            <div className="flex flex-col gap-3">
-              <h2 className="text-muted-foreground text-sm">
-                {dateFormat.format(now)} · {greeting}
-              </h2>
-              {attention.status === "ready" ? (
-                <DailyBrief groups={attention.data} now={now} />
-              ) : null}
-            </div>
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 pt-8 pb-12 sm:px-8">
+          <h2 className="text-muted-foreground text-sm">
+            {dateFormat.format(now)} · {greeting}
+          </h2>
 
-            {next !== null ? <NextUpCard event={next} now={now} /> : null}
+          {next !== null ? <NextUpCard event={next} now={now} /> : null}
 
-            <HomeComposer
-              groups={attention.status === "ready" ? attention.data : []}
-              next={next}
-              now={now}
-            />
-            <YourSessions />
+          <HomeComposer
+            groups={attention.status === "ready" ? attention.data : []}
+            next={next}
+            now={now}
+          />
 
-            {connections.status === "ready" && !connections.data.google.connected ? (
-              <ConnectGoogleCard onRefresh={refresh} />
-            ) : null}
+          {connections.status === "ready" && !connections.data.google.connected ? (
+            <ConnectGoogleCard onRefresh={refresh} />
+          ) : null}
 
-            <KitSuggests />
+          <KitSuggests />
 
-            <HomeSection
-              title="Needs your attention"
-              description={
-                attention.status === "ready" ? attentionSummary(attention.data) : "From TitleCat"
-              }
-            >
-              <TitlecatQueryView state={attention} reason={reason}>
-                {(groups) => <AttentionGroups groups={groups} now={now} />}
-              </TitlecatQueryView>
-            </HomeSection>
-          </div>
-        ) : (
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-8 pb-12 sm:px-8">
+          <HomeSection
+            title="Needs your attention"
+            description={
+              attention.status === "ready" ? attentionSummary(attention.data) : "From TitleCat"
+            }
+          >
             <TitlecatQueryView state={attention} reason={reason}>
               {(groups) => (
-                <AttentionList group={groups.find((group) => group.id === view)} now={now} />
+                <div className="flex flex-col gap-4">
+                  <AttentionFilterPills groups={groups} activeView={view} />
+                  {view === undefined ? (
+                    <AttentionGroups groups={groups} now={now} />
+                  ) : (
+                    <AttentionList group={groups.find((group) => group.id === view)} now={now} />
+                  )}
+                </div>
               )}
             </TitlecatQueryView>
-          </div>
-        )}
+          </HomeSection>
+        </div>
       </div>
     </PantherPage>
+  );
+}
+
+function AttentionFilterPills({
+  groups,
+  activeView,
+}: {
+  readonly groups: ReadonlyArray<AttentionGroup>;
+  readonly activeView: AttentionGroupId | undefined;
+}) {
+  const counts = new Map(groups.map((group) => [group.id, group.items.length] as const));
+  const shown = ATTENTION_GROUP_IDS.filter((id) => counts.has(id) || activeView === id);
+  if (shown.length <= 1 && activeView === undefined) return null;
+  return (
+    <div role="navigation" aria-label="Filter attention items" className="flex flex-wrap gap-1.5">
+      <Button
+        size="sm-pill"
+        variant={activeView === undefined ? "secondary" : "ghost"}
+        render={<Link to="/home" />}
+      >
+        All
+      </Button>
+      {shown.map((id) => {
+        const count = counts.get(id) ?? 0;
+        const active = activeView === id;
+        return (
+          <Button
+            key={id}
+            size="sm-pill"
+            variant={active ? "secondary" : "ghost"}
+            render={<Link to="/home" search={{ view: id }} />}
+          >
+            <span>{GROUP_TITLES[id]}</span>
+            <span className="text-muted-foreground tabular-nums">{count}</span>
+          </Button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -222,42 +241,5 @@ function KitSuggests() {
       companyNames={kit.data.companyNames}
       onDecided={kit.reload}
     />
-  );
-}
-
-function YourSessions() {
-  const navigate = useNavigate();
-  const sessions = activeSessions(useVisibleThreadShells());
-  if (sessions.length === 0) return null;
-  return (
-    <HomeSection title="Your sessions">
-      <div className="flex flex-wrap gap-2">
-        {sessions.map(({ thread, state, label }) => (
-          <Button
-            key={`${thread.environmentId}:${thread.id}`}
-            size="sm-pill"
-            variant="outline"
-            onClick={() =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-              })
-            }
-          >
-            <span
-              aria-hidden
-              className={
-                state === "needs-you"
-                  ? "size-2 shrink-0 rounded-full bg-warning"
-                  : "size-2 shrink-0 rounded-full bg-info"
-              }
-            />
-            <span className="max-w-56 truncate">{thread.title}</span>
-            <span className="text-muted-foreground">{label}</span>
-            <ChevronRightIcon />
-          </Button>
-        ))}
-      </div>
-    </HomeSection>
   );
 }

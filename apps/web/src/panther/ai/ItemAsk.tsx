@@ -2,61 +2,48 @@ import { ArrowUpIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { ItemPresence } from "../links/ItemPresence";
 import type { ItemRef } from "../links/itemRef";
 import { useHandoffSuggestions } from "../links/sessionStart";
 import type { WorkObject } from "../objects/workObject";
-import { ITEM_NOUN, useAskThread } from "./askThread";
-import type { BriefItem } from "./briefStore";
+import { useStartPantherSession } from "../sessions/startSession";
 
 const SHOWN_SUGGESTIONS = 3;
 
 /**
- * A one-line question about the open item. Sending starts an agent thread seeded with the item,
- * which reaches company context through the TitleCat tools and asks before acting. With `links`,
- * the session is linked to the items, teammates' sessions on each show below the box, and the
- * employee's past prompts for similar items are offered while the box is empty.
+ * A one-line question about the open item. Sending starts an agent thread seeded with its
+ * `WorkObject` chips, links the items for teammate presence, and offers past prompts while empty.
  */
 export function ItemAsk({
-  item,
+  noun,
   links = [],
   loadObjects,
-  noun: nounOverride,
-  initialQuestion = "",
-  onStarted,
+  disabled = false,
   className,
 }: {
-  readonly item: BriefItem | null;
+  readonly noun: string;
   readonly links?: ReadonlyArray<ItemRef>;
-  /** Reads what the session carries when it starts; without it the item goes as one object. */
-  readonly loadObjects?: () => Promise<ReadonlyArray<WorkObject>>;
-  /** What the placeholder calls the item; defaults to its brief kind's noun. */
-  readonly noun?: string;
-  /** Starts the box filled and focused with this text selected, for the user to keep or replace. */
-  readonly initialQuestion?: string;
-  readonly onStarted?: () => void;
+  readonly loadObjects: () => Promise<ReadonlyArray<WorkObject>>;
+  readonly disabled?: boolean;
   readonly className?: string;
 }) {
-  const ask = useAskThread();
-  const [question, setQuestion] = useState(initialQuestion);
+  const startSession = useStartPantherSession();
+  const [question, setQuestion] = useState("");
   const [starting, setStarting] = useState(false);
   const suggestions = useHandoffSuggestions(links).slice(0, SHOWN_SUGGESTIONS);
-  const noun = nounOverride ?? (item ? ITEM_NOUN[item.kind] : "item");
 
   const submit = async () => {
     const text = question.trim();
-    if (item === null || text.length === 0 || starting) return;
+    if (disabled || text.length === 0 || starting) return;
     setStarting(true);
-    const objects = loadObjects === undefined ? undefined : await loadObjects();
-    const started = await ask(item, text, { links, ...(objects ? { objects } : {}) });
+    const objects = await loadObjects();
+    const ref = await startSession({ prompt: text, objects, links });
     setStarting(false);
-    if (!started) return;
-    setQuestion("");
-    onStarted?.();
+    if (ref !== null) setQuestion("");
   };
 
   return (
@@ -73,13 +60,7 @@ export function ItemAsk({
             onChange={(event) => setQuestion(event.currentTarget.value)}
             placeholder={`Ask about this ${noun}…`}
             aria-label={`Ask your agent about this ${noun}`}
-            disabled={item === null || starting}
-            autoFocus={initialQuestion !== ""}
-            onFocus={(event) => {
-              if (initialQuestion !== "" && event.currentTarget.value === initialQuestion) {
-                event.currentTarget.select();
-              }
-            }}
+            disabled={disabled || starting}
             onKeyDown={(event) => {
               if (event.key === "Escape") event.currentTarget.blur();
             }}
@@ -90,16 +71,14 @@ export function ItemAsk({
               size="icon-xs"
               variant="ghost"
               aria-label="Ask"
-              disabled={item === null || starting || question.trim().length === 0}
+              disabled={disabled || starting || question.trim().length === 0}
             >
               {starting ? <Spinner size="sm" tone="muted" /> : <ArrowUpIcon />}
             </Button>
           </InputGroupAddon>
         </InputGroup>
       </form>
-      {(question === "" || question === initialQuestion) &&
-      item !== null &&
-      suggestions.length > 0 ? (
+      {question === "" && !disabled && suggestions.length > 0 ? (
         <ul aria-label="Prompts you used before" className="flex flex-wrap gap-1">
           {suggestions.map((prompt) => (
             <li key={prompt} className="flex min-w-0 max-w-full">

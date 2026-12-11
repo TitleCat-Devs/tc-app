@@ -13,11 +13,6 @@ import {
 import type { ReactNode } from "react";
 
 import { cn, isMacPlatform } from "../../lib/utils";
-import type { BriefItem } from "../ai/briefStore";
-import { ItemAsk } from "../ai/ItemAsk";
-import { ItemBrief } from "../ai/ItemBrief";
-import type { ItemRef } from "../links/itemRef";
-import type { WorkObject } from "../objects/workObject";
 import { PantherPage } from "../PantherPage";
 import type { CrmActivity, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
 import { addressText, PRIORITY_NAMES } from "./crmModel";
@@ -67,25 +62,6 @@ export function CrmPage({
         </div>
       </div>
     </PantherPage>
-  );
-}
-
-/** The AI brief and scoped ask box on a record view. */
-export function AssistantSlot({
-  item,
-  links,
-  loadObjects,
-}: {
-  readonly item: BriefItem;
-  readonly links?: ReadonlyArray<ItemRef>;
-  /** What a question's session carries: the record as a work object. */
-  readonly loadObjects: () => Promise<ReadonlyArray<WorkObject>>;
-}) {
-  return (
-    <div className="flex flex-col gap-3">
-      <ItemBrief item={item} />
-      <ItemAsk item={item} loadObjects={loadObjects} {...(links === undefined ? {} : { links })} />
-    </div>
   );
 }
 

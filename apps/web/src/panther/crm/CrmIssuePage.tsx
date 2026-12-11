@@ -23,12 +23,12 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
-import { useAskThread } from "../ai/askThread";
-import type { BriefItem } from "../ai/briefStore";
+import { ItemAsk } from "../ai/ItemAsk";
 import { presentRefs } from "../links/itemRef";
 import { HomeSection } from "../home/HomeSection";
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { useStartPantherSession } from "../sessions/startSession";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -57,7 +57,6 @@ import {
 } from "./crmModel";
 import { crmIssueItemRef, loadCrmIssueObject } from "./crmObject";
 import {
-  AssistantSlot,
   CRM_REASON,
   CRM_ROW_CLASS,
   CrmList,
@@ -122,28 +121,6 @@ export function CrmIssuePage() {
 
 function issueDescription(issue: CrmIssue) {
   return issue.description?.trim() ? issue.description : null;
-}
-
-/** What the page's AI brief summarizes; sessions carry the issue as a work object instead. */
-function issueBriefItem(issue: CrmIssue): BriefItem {
-  const description = issueDescription(issue);
-  return {
-    id: `crm-issue:${issue.id}`,
-    kind: "issue",
-    title: `${issue.identifier} ${issue.title}`,
-    context: [
-      `Issue ${issue.identifier}: ${issue.title}`,
-      `Status: ${issue.state.name ?? "none"}`,
-      issue.dueDate ? `Due: ${issue.dueDate}` : null,
-      issue.project?.name ? `Project: ${issue.project.name}` : null,
-      issue.labels.nodes.length > 0
-        ? `Labels: ${issue.labels.nodes.map((label) => label.name).join(", ")}`
-        : null,
-      description ? `Description:\n${description}` : null,
-    ]
-      .filter((line) => line !== null)
-      .join("\n"),
-  };
 }
 
 function handoffRules(identifier: string) {
@@ -353,9 +330,9 @@ function IssueDetail({
         ) : null}
       </div>
 
-      <AssistantSlot
+      <ItemAsk
+        noun="issue"
         links={presentRefs([crmIssueItemRef(issue, data.companies)])}
-        item={issueBriefItem(issue)}
         loadObjects={async () => [await loadCrmIssueObject(issue, data.companies)]}
       />
 
@@ -436,14 +413,15 @@ function HandToAgentButton({
   readonly issue: CrmIssue;
   readonly companies: ReadonlyArray<CrmCompany>;
 }) {
-  const ask = useAskThread();
+  const startSession = useStartPantherSession();
   const [starting, setStarting] = useState(false);
 
   const handOff = async () => {
     if (starting) return;
     setStarting(true);
     const object = await loadCrmIssueObject(issue, companies);
-    await ask(issueBriefItem(issue), `Work on ${issue.identifier}: ${issue.title}`, {
+    await startSession({
+      prompt: `Work on ${issue.identifier}: ${issue.title}`,
       rules: handoffRules(issue.identifier),
       title: `${issue.identifier} ${issue.title}`,
       links: presentRefs([crmIssueItemRef(issue, companies)]),

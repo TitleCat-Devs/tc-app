@@ -1,7 +1,5 @@
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 
-import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "../ai/briefPrompt";
-import type { BriefItem } from "../ai/briefStore";
 import type { ItemRef } from "../links/itemRef";
 import { workObject, type WorkObject, type WorkObjectEntry } from "../objects/workObject";
 
@@ -76,24 +74,6 @@ export function buildAgentDraftPrompt(
     `Subject: ${subject}`,
   ].join("\n");
   return fitThread(intro, sent, maxLength);
-}
-
-/** The open thread as a brief and ask item; null until it has a sent message. */
-export function mailBriefItem(
-  threadId: string,
-  messages: readonly ParsedMessage[],
-  myEmail: string,
-): BriefItem | null {
-  const sent = sentMessages(messages);
-  const newest = sent.at(-1);
-  if (newest === undefined) return null;
-  return {
-    id: `mail:${threadId}`,
-    version: newest.id,
-    kind: "mail-thread",
-    title: sent[0]?.subject || "(no subject)",
-    context: fitThread(`I am ${myEmail}.`, sent, PANTHER_BRIEF_CONTEXT_MAX_LENGTH),
-  };
 }
 
 /**

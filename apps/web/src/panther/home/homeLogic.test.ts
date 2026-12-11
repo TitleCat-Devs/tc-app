@@ -1,9 +1,7 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { AttentionItem } from "../titlecat/workspaceApi";
 import {
-  activeSessions,
   attentionChip,
   attentionPrompt,
   attentionSummary,
@@ -14,7 +12,6 @@ import {
   newThreadHref,
   nextMeeting,
   startsIn,
-  upcomingEvents,
   type CalendarEvent,
 } from "./homeLogic";
 
@@ -108,44 +105,6 @@ describe("prompts", () => {
   });
 });
 
-describe("activeSessions", () => {
-  const thread = (id: string, overrides: Partial<EnvironmentThreadShell>): EnvironmentThreadShell =>
-    ({
-      environmentId: "env",
-      id,
-      title: id,
-      archivedAt: null,
-      deletedAt: null,
-      updatedAt: "2026-12-06T08:00:00.000Z",
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      pendingBackgroundTasks: [],
-      runtime: null,
-      source: { tags: [] },
-      ...overrides,
-    }) as unknown as EnvironmentThreadShell;
-
-  it("lists running and waiting-on-you threads, those asking for the user first", () => {
-    const sessions = activeSessions([
-      thread("idle", {}),
-      thread("working", {
-        runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
-        updatedAt: "2026-12-06T09:00:00.000Z",
-      }),
-      thread("asking", { hasPendingUserInput: true }),
-      thread("archived", { hasPendingUserInput: true, archivedAt: "2026-12-01T00:00:00.000Z" }),
-      thread("brief", {
-        runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
-        source: { tags: ["panther-brief"] } as unknown as EnvironmentThreadShell["source"],
-      }),
-    ]);
-    expect(sessions.map((session) => [session.thread.id, session.label])).toEqual([
-      ["asking", "Needs your answer"],
-      ["working", "Working"],
-    ]);
-  });
-});
-
 describe("calendar", () => {
   const now = new Date("2026-12-06T15:00:00Z");
   const events: ReadonlyArray<CalendarEvent> = [
@@ -174,13 +133,6 @@ describe("calendar", () => {
       end: { dateTime: "2026-12-07T18:00:00Z" },
     },
   ];
-
-  it("keeps today's remaining events, drops declined ones and finds Meet links", () => {
-    expect(upcomingEvents(events, now).map((event) => [event.id, event.joinUrl])).toEqual([
-      ["allday", null],
-      ["meet", "https://meet.google.com/abc"],
-    ]);
-  });
 
   it("finds the next meeting today, else tomorrow's first within 36 hours", () => {
     const next = nextMeeting(events, now);

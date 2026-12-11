@@ -37,12 +37,15 @@ describe("expiredKeys", () => {
 
   it("keeps only the newest entries under a capped prefix", () => {
     const entries = new Map(
-      Array.from({ length: 103 }, (_, index) => [`brief:mail:${index}`, at(index / 10)] as const),
+      Array.from(
+        { length: 23 },
+        (_, index) => [`query:team-feed:${index}`, at(index / 10)] as const,
+      ),
     );
     expect(expiredKeys(entries, NOW).toSorted()).toEqual([
-      "brief:mail:100",
-      "brief:mail:101",
-      "brief:mail:102",
+      "query:team-feed:20",
+      "query:team-feed:21",
+      "query:team-feed:22",
     ]);
   });
 });

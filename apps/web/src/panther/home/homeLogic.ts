@@ -4,8 +4,6 @@ import {
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 
-import { isBriefThread } from "../ai/briefPrompt";
-import type { UnreadCount } from "../mail/mailModel";
 import type { AttentionItem } from "../titlecat/workspaceApi";
 
 export function greetingFor(now: Date): string {
@@ -203,13 +201,7 @@ export function attentionTarget(item: AttentionItem): AttentionTarget | null {
   return UUID.test(item.id) ? { kind: "issue", issueId: item.id } : null;
 }
 
-export type SessionState = "needs-you" | "working";
-
-export interface ActiveSession {
-  readonly thread: EnvironmentThreadShell;
-  readonly state: SessionState;
-  readonly label: string;
-}
+type SessionState = "needs-you" | "working";
 
 const SESSION_LABELS: Partial<Record<ThreadListStatus, { state: SessionState; label: string }>> = {
   approval: { state: "needs-you", label: "Needs approval" },
@@ -224,31 +216,6 @@ export function sessionActivity(
   thread: EnvironmentThreadShell,
 ): { state: SessionState; label: string } | undefined {
   return SESSION_LABELS[resolveThreadListStatus(thread)];
-}
-
-/**
- * Threads that are running or waiting on the user, the ones asking for the user first. Threads
- * writing briefs are Panther's own and stay out.
- */
-export function activeSessions(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  limit = 6,
-): ReadonlyArray<ActiveSession> {
-  const sessions: Array<ActiveSession> = [];
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.deletedAt !== null || isBriefThread(thread.source)) {
-      continue;
-    }
-    const status = sessionActivity(thread);
-    if (status !== undefined) sessions.push({ thread, ...status });
-  }
-  return sessions
-    .toSorted(
-      (left, right) =>
-        Number(right.state === "needs-you") - Number(left.state === "needs-you") ||
-        right.thread.updatedAt.localeCompare(left.thread.updatedAt),
-    )
-    .slice(0, limit);
 }
 
 export interface CalendarEvent {
@@ -344,22 +311,6 @@ function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<Tod
     );
 }
 
-/** Today's remaining events the user hasn't declined, all-day events first. */
-export function upcomingEvents(
-  events: ReadonlyArray<CalendarEvent>,
-  now: Date,
-  limit = 4,
-): ReadonlyArray<TodayEvent> {
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  return attendedEvents(events)
-    .filter((event) =>
-      event.allDay
-        ? event.start === null || daysBetween(now, event.start) === 0
-        : event.start !== null && event.start < tomorrow && (event.end ?? event.start) >= now,
-    )
-    .slice(0, limit);
-}
-
 const NEXT_UP_WINDOW_MS = 36 * 3_600_000;
 
 /** The meeting in progress or starting next within 36 hours; all-day events aren't meetings. */
@@ -400,25 +351,7 @@ export function dayLabel(date: Date, now: Date): string {
   }).format(date);
 }
 
-/** `YYYY-MM-DD` in local time. */
-function civilDate(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 const clockFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-const longDate = new Intl.DateTimeFormat("en-US", {
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-  year: "numeric",
-});
-
-function eventTime(event: TodayEvent) {
-  if (event.allDay || event.start === null) return "All day";
-  const start = clockFormat.format(event.start);
-  return event.end === null ? start : `${start}–${clockFormat.format(event.end)}`;
-}
 
 export type SuggestionId = "plan" | "reply" | "prep" | "slack";
 
@@ -478,82 +411,4 @@ export function homeSuggestions(input: {
         }
       : null,
   ].filter((suggestion) => suggestion !== null);
-}
-
-const BRIEF_ITEMS_PER_GROUP = 12;
-
-function briefLine(item: AttentionItem, now: Date) {
-  const companies = item.companies?.map((company) => company.name).join(", ");
-  return `- ${[
-    `${item.identifier ? `${item.identifier} ` : ""}${item.title}`,
-    companies,
-    attentionChip(item, now)?.label,
-    item.input_question ? `Question for me: ${item.input_question}` : null,
-    item.next_action ? `Next action: ${item.next_action}` : null,
-    item.waiting && item.waiting_for ? `Waiting for: ${item.waiting_for}` : null,
-    (item.drafts?.length ?? 0) > 0 ? "Draft reply ready for review" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ")}`;
-}
-
-/**
- * What the "Your day" brief is written from. `signature` changes only when the work or the day's
- * meetings do, so the brief isn't rewritten as each meeting ends or new mail arrives.
- */
-export function dailyBriefInput(input: {
-  readonly now: Date;
-  readonly groups: ReadonlyArray<AttentionGroup>;
-  readonly events: ReadonlyArray<CalendarEvent> | null;
-  readonly unreadInbox: UnreadCount | null;
-}): {
-  readonly id: string;
-  readonly title: string;
-  readonly context: string;
-  readonly signature: string;
-} {
-  const { now, groups, events, unreadInbox } = input;
-  const today = events === null ? [] : upcomingEvents(events, startOfDay(now), 50);
-  const remaining = events === null ? [] : upcomingEvents(events, now, 50);
-  const drafts = groups.find((group) => group.id === "replies")?.items.length ?? 0;
-  const context = [
-    `Today is ${longDate.format(now)}. It is now ${clockFormat.format(now)}.`,
-    unreadInbox === null
-      ? null
-      : `Unread inbox threads: ${unreadInbox.more ? `more than ${unreadInbox.count}` : unreadInbox.count}.`,
-    `Drafts awaiting my review: ${drafts}.`,
-    "",
-    events === null
-      ? "Calendar: not connected."
-      : remaining.length === 0
-        ? "Remaining meetings today: none."
-        : [
-            "Remaining meetings today:",
-            ...remaining.map(
-              (event) =>
-                `- ${eventTime(event)} ${event.title}${event.attendees > 1 ? ` (${event.attendees} attendees)` : ""}`,
-            ),
-          ].join("\n"),
-    ...groups.flatMap((group) => [
-      "",
-      `${group.title} (${group.items.length}):`,
-      ...group.items.slice(0, BRIEF_ITEMS_PER_GROUP).map((item) => briefLine(item, now)),
-    ]),
-  ]
-    .filter((line) => line !== null)
-    .join("\n");
-  const signature = [
-    ...groups.flatMap((group) =>
-      group.items.map(
-        (item) => `${group.id}:${item.id}:${item.due_date ?? ""}:${item.review_at ?? ""}`,
-      ),
-    ),
-    ...today.map((event) => `event:${event.id}:${event.start?.toISOString() ?? ""}`),
-  ].join("\n");
-  return {
-    id: `daily:${civilDate(now)}`,
-    title: `Your day, ${longDate.format(now)}`,
-    context,
-    signature,
-  };
 }

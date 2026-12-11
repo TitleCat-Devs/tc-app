@@ -93,7 +93,7 @@ function TitlecatRow({
       title={
         <RowTitle icon={<CatIcon className="size-4 text-muted-foreground" />}>TitleCat</RowTitle>
       }
-      description="Your company account. Home, CRM and briefs come from TitleCat, and it holds your Google and Slack connections."
+      description="Your company account. Home and CRM come from TitleCat, and it holds your Google and Slack connections."
       status={
         signedIn ? (
           <Status tone="ok">{employee === null ? "Signed in" : `Signed in as ${employee}`}</Status>

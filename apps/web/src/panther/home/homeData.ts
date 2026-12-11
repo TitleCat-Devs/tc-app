@@ -1,8 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { getCompany, listKitProposals, type CrmKitProposal } from "../crm/crmApi";
-import { countUnreadThreads } from "../mail/gmailApi";
-import { useMailFolders } from "../mail/mailStore";
 import { readCache, subscribeCache, useCacheLoaded, writeCache } from "../persistedCache";
 import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import { fetchAttention, workspaceRequest } from "../titlecat/workspaceApi";
@@ -14,10 +12,9 @@ import {
 } from "../useTitlecatQuery";
 import { groupAttention, type AttentionGroup, type CalendarEvent } from "./homeLogic";
 
-// Home's page and its sidebar nav read the same data through these shared keys.
+// Home and background sync share these query keys.
 const ATTENTION_KEY = "home-attention";
 const CALENDAR_KEY = "home-calendar";
-const INBOX_KEY = "home-inbox";
 const KIT_KEY = "home-kit-proposals";
 
 export type GoogleResult<A> =
@@ -62,12 +59,6 @@ function fetchCalendarEvents(signal: AbortSignal) {
   );
 }
 
-const INBOX = "INBOX";
-
-function fetchUnreadInboxCount(signal: AbortSignal) {
-  return whenConnected(countUnreadThreads(INBOX, signal));
-}
-
 export interface KitSuggestions {
   readonly proposals: ReadonlyArray<CrmKitProposal>;
   readonly companyNames: ReadonlyMap<string, string>;
@@ -105,18 +96,6 @@ export const useHomeAttention = () => useSharedTitlecatQuery(ATTENTION_KEY, fetc
 export const useHomeCalendarEvents = () =>
   useSharedTitlecatQuery(CALENDAR_KEY, fetchCalendarEvents);
 export const useHomeKitSuggestions = () => useSharedTitlecatQuery(KIT_KEY, fetchKitSuggestions);
-
-/**
- * The inbox's unread-thread count, counted the same way as the Mail section. Once Mail has
- * loaded its folders, their live count wins, so reading mail there updates Home too.
- */
-export function useHomeUnreadInbox() {
-  const folders = useMailFolders();
-  const query = useSharedTitlecatQuery(INBOX_KEY, fetchUnreadInboxCount);
-  const live = folders?.unread.get(INBOX);
-  if (live === undefined || query.status !== "ready" || !query.data.connected) return query;
-  return { ...query, data: { connected: true as const, data: live } };
-}
 
 const SEEN_KEY = "seen:home";
 
@@ -164,5 +143,5 @@ export function refreshHomeCalendar() {
 }
 
 export function reloadHome() {
-  reloadSharedTitlecatQueries(ATTENTION_KEY, CALENDAR_KEY, INBOX_KEY, KIT_KEY);
+  reloadSharedTitlecatQueries(ATTENTION_KEY, CALENDAR_KEY, KIT_KEY);
 }

@@ -27,7 +27,6 @@ const routeLiveEvent = createLiveRouter({
   syncMail: (historyId) => syncMailInBackground(historyId ?? undefined),
   syncCalendar,
   syncSlackConversation: applySlackChanges,
-  syncSlackMentions: () => Promise.resolve(),
   syncSlack: () => refreshSlackInBackground(true),
 });
 

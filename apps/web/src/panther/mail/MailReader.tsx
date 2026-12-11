@@ -33,9 +33,8 @@ import {
 } from "../../components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { ItemAsk } from "../ai/ItemAsk";
-import { ItemBrief } from "../ai/ItemBrief";
 import { usePageShortcutLabel } from "../pageShortcuts";
-import { mailBriefItem, mailThreadObject } from "./agentPrompt";
+import { mailThreadObject } from "./agentPrompt";
 import type { ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailComposer, type ComposeRequest } from "./MailComposer";
@@ -192,7 +191,6 @@ export function MailReader({
 
   const inlineComposer =
     composer?.placement === "inline" && composer.seed.threadId === thread.id ? composer : null;
-  const briefItem = mailBriefItem(thread.id, messages, myEmail);
   const sender =
     sent.find((message) => message.from?.email.toLowerCase() !== myEmail.toLowerCase())?.from ??
     sent[0]?.from;
@@ -316,24 +314,15 @@ export function MailReader({
               </Badge>
             ))}
           </div>
-          <div className="flex flex-col gap-2">
-            <ItemBrief
-              item={briefItem}
-              onUseReply={
-                inlineComposer || replyTo === null
-                  ? undefined
-                  : (text) => onReply("reply", undefined, text)
-              }
-            />
-            <ItemAsk
-              item={briefItem}
-              links={links}
-              loadObjects={async () => {
-                const object = mailThreadObject({ messages, ref: threadRef, myEmail });
-                return object === null ? [] : [object];
-              }}
-            />
-          </div>
+          <ItemAsk
+            noun="email"
+            disabled={sent.length === 0}
+            links={links}
+            loadObjects={async () => {
+              const object = mailThreadObject({ messages, ref: threadRef, myEmail });
+              return object === null ? [] : [object];
+            }}
+          />
           {!showImages && blockedImages.size > 0 ? (
             <div className="flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">
               <ImageIcon className="size-3.5" />

@@ -1,10 +1,8 @@
-import { escapeMrkdwn } from "./mrkdwn";
 import type {
   SlackAttachment,
   SlackBlock,
   SlackBot,
   SlackConversation,
-  SlackElement,
   SlackMessage,
   SlackTextObject,
   SlackUser,
@@ -140,68 +138,7 @@ const isLinkUnfurl = (attachment: SlackAttachment) =>
 const textOf = (value: string | SlackTextObject | undefined): string =>
   typeof value === "string" ? value : (value?.text ?? "");
 
-function inlineToMrkdwn(element: SlackElement): string {
-  switch (element.type) {
-    case "text":
-      return escapeMrkdwn(textOf(element.text));
-    case "link":
-    case "attachment_mention":
-      return element.url
-        ? `<${element.url}${textOf(element.text) ? `|${escapeMrkdwn(textOf(element.text))}` : ""}>`
-        : "";
-    case "user":
-      return `<@${element.user_id ?? ""}>`;
-    case "channel":
-      return `<#${element.channel_id ?? ""}>`;
-    case "usergroup":
-      return `<!subteam^${element.usergroup_id ?? ""}>`;
-    case "broadcast":
-      return `<!${element.range ?? "here"}>`;
-    case "emoji":
-      return element.name ? `:${element.name}:` : "";
-    case "date":
-      return (
-        element.fallback ??
-        (element.timestamp ? new Date(element.timestamp * 1000).toLocaleString() : "")
-      );
-    default:
-      return escapeMrkdwn(textOf(element.text));
-  }
-}
-
-const inlinesToMrkdwn = (elements: ReadonlyArray<SlackElement> | undefined) =>
-  (elements ?? []).map(inlineToMrkdwn).join("");
-
-function richTextToMrkdwn(elements: ReadonlyArray<SlackElement> | undefined): string {
-  return (elements ?? [])
-    .map((element) => {
-      switch (element.type) {
-        case "rich_text_section":
-          return inlinesToMrkdwn(element.elements).replace(/^\n+|\n+$/g, "");
-        case "rich_text_list":
-          return (element.elements ?? [])
-            .map((item, index) => {
-              const marker =
-                element.style === "ordered" ? `${(element.offset ?? 0) + index + 1}.` : "•";
-              return `${"  ".repeat(element.indent ?? 0)}${marker} ${inlinesToMrkdwn(item.elements)}`;
-            })
-            .join("\n");
-        case "rich_text_quote":
-          return inlinesToMrkdwn(element.elements)
-            .split("\n")
-            .map((line) => `&gt; ${line}`)
-            .join("\n");
-        case "rich_text_preformatted":
-          return `\`\`\`${(element.elements ?? []).map((run) => textOf(run.text) || run.url || "").join("")}\`\`\``;
-        default:
-          return "";
-      }
-    })
-    .filter(Boolean)
-    .join("\n");
-}
-
-function blocksToMrkdwn(blocks: ReadonlyArray<SlackBlock> | undefined): string[] {
+function blockTexts(blocks: ReadonlyArray<SlackBlock> | undefined): string[] {
   return (blocks ?? []).flatMap((block): string[] => {
     switch (block.type) {
       case "section":
@@ -209,7 +146,8 @@ function blocksToMrkdwn(blocks: ReadonlyArray<SlackBlock> | undefined): string[]
           Boolean,
         );
       case "header":
-        return textOf(block.text) ? [`*${textOf(block.text)}*`] : [];
+      case "markdown":
+        return textOf(block.text) ? [textOf(block.text)] : [];
       case "context": {
         const text = (block.elements ?? [])
           .map((element) => textOf(element.text))
@@ -217,40 +155,48 @@ function blocksToMrkdwn(blocks: ReadonlyArray<SlackBlock> | undefined): string[]
           .join("  ");
         return text ? [text] : [];
       }
-      case "rich_text": {
-        const text = richTextToMrkdwn(block.elements);
-        return text ? [text] : [];
-      }
-      case "markdown":
-        return textOf(block.text) ? [textOf(block.text)] : [];
-      case "table":
-        return [
-          (block.rows ?? [])
-            .map((row) =>
-              row
-                .map((cell) =>
-                  cell === null
-                    ? ""
-                    : cell.type === "rich_text"
-                      ? richTextToMrkdwn(cell.elements)
-                      : escapeMrkdwn(textOf(cell.text)),
-                )
-                .join(" | "),
-            )
-            .join("\n"),
-        ];
       default:
         return [];
     }
   });
 }
 
+export interface MentionNames {
+  readonly user: (id: string) => string | undefined;
+  readonly channel: (id: string) => string | undefined;
+}
+
+/** Resolves Slack `<@U...>`, `<#C...|name>`, `<url|label>` tokens and HTML entities for prompts. */
+export function formatSlackText(text: string, names: MentionNames): string {
+  return text
+    .replace(/<([^<>]+)>/g, (_match, inner: string) => {
+      const pipe = inner.indexOf("|");
+      const target = pipe === -1 ? inner : inner.slice(0, pipe);
+      const label = pipe === -1 ? undefined : inner.slice(pipe + 1);
+      if (target.startsWith("@")) {
+        const id = target.slice(1);
+        return `@${names.user(id) ?? label ?? id}`;
+      }
+      if (target.startsWith("#")) {
+        const id = target.slice(1);
+        return `#${names.channel(id) ?? label ?? id}`;
+      }
+      if (target.startsWith("!subteam^")) return `@${label ?? "group"}`;
+      if (target.startsWith("!date^")) return label ?? "";
+      if (target.startsWith("!")) return `@${label ?? target.slice(1)}`;
+      return label ? `${label} (${target})` : target;
+    })
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
 /**
- * A message's content as mrkdwn, for agent prompts. Bots often put the real content in blocks or
+ * A message's text content for agent prompts. Bots often put the real content in blocks or
  * attachments and keep `text` as a notification fallback, so those win.
  */
 export function messageBodies(message: SlackMessage): string[] {
-  const blockText = blocksToMrkdwn(message.blocks);
+  const blockText = blockTexts(message.blocks);
   const bodies = blockText.length > 0 ? blockText : message.text ? [message.text] : [];
   for (const attachment of message.attachments ?? []) {
     if (isLinkUnfurl(attachment)) continue;
@@ -258,15 +204,15 @@ export function messageBodies(message: SlackMessage): string[] {
       attachment.pretext,
       attachment.author_name,
       attachment.title_link && attachment.title
-        ? `*<${attachment.title_link}|${attachment.title}>*`
-        : attachment.title && `*${attachment.title}*`,
+        ? `${attachment.title} (${attachment.title_link})`
+        : attachment.title,
       attachment.text,
-      ...(attachment.fields ?? []).map((field) => `*${field.title ?? ""}*\n${field.value ?? ""}`),
-      ...blocksToMrkdwn(attachment.blocks),
+      ...(attachment.fields ?? []).map((field) => `${field.title ?? ""}\n${field.value ?? ""}`),
+      ...blockTexts(attachment.blocks),
       attachment.footer,
     ].filter((part): part is string => !!part);
     const text = parts.length > 0 ? parts.join("\n") : attachment.fallback;
-    if (text) bodies.push(text.replace(/^/gm, "&gt; "));
+    if (text) bodies.push(text.replace(/^/gm, "> "));
   }
   return bodies;
 }

@@ -12,17 +12,23 @@ import { isElectron } from "~/env";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
-import { useAskThread } from "../ai/askThread";
 import { errorMessage } from "../errorMessage";
 import { presentRefs, slackMessageRef } from "../links/itemRef";
 import { sessionRef, useItemSessions } from "../links/itemSessionsStore";
 import { sessionDisplay } from "../links/presenceDisplay";
 import { usePeople } from "../people/peopleDirectory";
 import { PantherPage } from "../PantherPage";
-import { messageBriefItem, promptConversationLabel, slackMessageObject } from "./agentPrompt";
-import { mrkdwnToPlainText, parseMrkdwn, type MentionNames } from "./mrkdwn";
+import { useStartPantherSession } from "../sessions/startSession";
+import { promptConversationLabel, slackMessageObject } from "./agentPrompt";
 import { fetchMessage, fetchPermalink, type SlackMessage } from "./slackApi";
-import { conversationTitle, messageAuthor, messageBodies, tsToParam } from "./slackLogic";
+import {
+  conversationTitle,
+  formatSlackText,
+  messageAuthor,
+  messageBodies,
+  tsToParam,
+  type MentionNames,
+} from "./slackLogic";
 import { SLACK_WEB_HOME_URL, slackSearchMessageTs, slackWebUrl } from "./slackRoute";
 import {
   ensureBots,
@@ -146,7 +152,7 @@ async function resolveSlackMessagePayload(channelId: string, ts: string, threadT
   const channelTitle = conversation ? conversationTitle(conversation, users, myUserId) : "Slack";
   const sender = author(message).name;
   const plainBody = messageBodies(message)
-    .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+    .map((body) => formatSlackText(body, names))
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
@@ -156,25 +162,17 @@ async function resolveSlackMessagePayload(channelId: string, ts: string, threadT
   const permalink =
     fetchedPermalink ?? fallbackPermalink(channelId, ts, message.thread_ts ?? threadTs);
   const ref = slackMessageRef(channelId, ts, title, plainBody || message.text);
-  const item = messageBriefItem({
-    channel: channelId,
-    conversation: label,
-    message,
-    permalink,
-    author,
-    names,
-  });
   const object = await slackMessageObject({
     channel: channelId,
     conversation: label,
     message,
-    title: ref?.title ?? item.title,
+    title: ref?.title ?? `Message in ${label}`,
     ref,
     permalink,
     author,
     names,
   });
-  return { item, ref, object, title };
+  return { ref, object, title };
 }
 
 function asString(value: unknown): string | null {
@@ -294,7 +292,7 @@ function SlackWebviewSurface({
 }) {
   const config = useSlackWebviewConfig();
   const navigate = useNavigate();
-  const ask = useAskThread();
+  const startSession = useStartPantherSession();
   const webviewRef = useRef<SlackWebviewElement | null>(null);
   const domReadyRef = useRef(false);
   const [domReady, setDomReady] = useState(false);
@@ -330,12 +328,9 @@ function SlackWebviewSurface({
       if (askingKeysRef.current.has(key)) return;
       askingKeysRef.current.add(key);
       try {
-        const { item, ref, object, title } = await resolveSlackMessagePayload(
-          channelId,
-          ts,
-          threadTs,
-        );
-        await ask(item, DEFAULT_ASK_QUESTION, {
+        const { ref, object, title } = await resolveSlackMessagePayload(channelId, ts, threadTs);
+        await startSession({
+          prompt: DEFAULT_ASK_QUESTION,
           links: presentRefs([ref]),
           objects: [object],
           title,

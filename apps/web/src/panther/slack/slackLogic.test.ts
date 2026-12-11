@@ -74,7 +74,7 @@ describe("names", () => {
     ]);
   });
 
-  it("extracts text from Block Kit sections and rich text", () => {
+  it("extracts text from Block Kit sections and headers", () => {
     expect(
       messageBodies({
         ts: "1.0",
@@ -84,7 +84,7 @@ describe("names", () => {
           { type: "section", text: { type: "mrkdwn", text: "CPU high" } },
         ],
       }),
-    ).toEqual(["*Alert*", "CPU high"]);
+    ).toEqual(["Alert", "CPU high"]);
   });
 });
 
@@ -105,7 +105,7 @@ describe("slack route", () => {
       "https://app.slack.com/client/T123/C123/1712345678.000100",
     );
     expect(slackWebUrl("T123", "C123")).toBe("https://app.slack.com/client/T123/C123");
-    expect(slackWebUrl(null, "C123")).toBe("https://app.slack.com/client");
+    expect(slackWebUrl(null, "C123")).toBe("https://titlecat.slack.com/");
     expect(parseSlackSearch({ c: "bad id", msg: "p1712345678000100" })).toEqual({
       c: undefined,
       at: undefined,

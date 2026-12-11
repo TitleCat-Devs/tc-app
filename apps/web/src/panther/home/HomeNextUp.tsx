@@ -4,10 +4,9 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
-import { useAskThread } from "../ai/askThread";
-import type { BriefItem } from "../ai/briefStore";
 import { calendarEventRef, presentRefs } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
+import { useStartPantherSession } from "../sessions/startSession";
 import { HomeSection } from "./HomeSection";
 import { dayLabel, startsIn, type TodayEvent } from "./homeLogic";
 
@@ -75,20 +74,12 @@ function buildMeetingPrep(event: TodayEvent, start: Date) {
       fields,
     },
   });
-  const item: BriefItem = {
-    id: `calendar:${event.iCalUID ?? event.id}`,
-    kind: "calendar-event",
-    title: event.title,
-    context: [event.title, ...fields.map((field) => `${field.label}: ${field.value}`), body]
-      .filter(Boolean)
-      .join("\n"),
-  };
-  return { item, object, ref };
+  return { object, ref };
 }
 
 /** The meeting in progress or coming next; Prep starts a meeting-prep session with your agent. */
 export function NextUpCard({ event, now }: { readonly event: TodayEvent; readonly now: Date }) {
-  const askThread = useAskThread();
+  const startSession = useStartPantherSession();
   const [starting, setStarting] = useState(false);
   const start = event.start ?? now;
   const countdown = startsIn(start, now);
@@ -99,8 +90,9 @@ export function NextUpCard({ event, now }: { readonly event: TodayEvent; readonl
 
   const onPrep = () => {
     setStarting(true);
-    const { item, object, ref } = buildMeetingPrep(event, start);
-    void askThread(item, PREP_REQUEST, {
+    const { object, ref } = buildMeetingPrep(event, start);
+    void startSession({
+      prompt: PREP_REQUEST,
       title: `Prep: ${event.title}`,
       links: presentRefs([ref]),
       objects: [object],

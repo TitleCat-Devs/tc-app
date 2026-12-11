@@ -17,14 +17,19 @@ import {
   useSidebarMobile,
 } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { isElectron } from "../env";
+import { cn } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useHomeUnseen } from "./home/homeData";
 import { useMailUnseen } from "./mail/mailStore";
 import { useSlackUnread } from "./slack/slackStore";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
+/** Width of Panther's desktop vertical workspace rail, matching `--workspace-topbar-height`. */
+export const PANTHER_RAIL_WIDTH = 52;
+
 /**
- * Panther's Workspace pages, in tab-bar order. `command` is the keybinding that jumps to each after
+ * Panther's Workspace pages, in rail order. `command` is the keybinding that jumps to each after
  * "g"; `terms` also find them in the command palette.
  */
 export const WORKSPACE_PAGES = [
@@ -96,44 +101,49 @@ function useUnseenSections(pathname: string): Partial<Record<WorkspacePagePath, 
   };
 }
 
-/** Panther's Workspace switcher: one row of icons at the top of the app sidebar. */
-export function PantherWorkspaceNav() {
+function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | "horizontal" }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebarMobile();
+  const unseen = useUnseenSections(pathname);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const vertical = orientation === "vertical";
+
   const go = (to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
     void navigate({ to });
   };
-  const goFromShortcut = useEffectEvent(go);
-  const unseen = useUnseenSections(pathname);
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the "g then letter" jumps listen on the window
-  useEffect(() => registerWorkspaceShortcuts(WORKSPACE_PAGES, (tab) => goFromShortcut(tab.to)), []);
 
   return (
-    <SidebarMenu aria-label="Workspace" className="mb-1 flex-row items-center justify-between">
+    <SidebarMenu
+      aria-label="Workspace"
+      className={cn(vertical ? "items-center" : "mb-1 flex-row items-center justify-between")}
+    >
       {WORKSPACE_PAGES.map(({ to, label, Icon, command }) => {
         const active = isAt(pathname, to);
         const shortcut = workspaceShortcutLabel(keybindings, command);
         const dot = !active && unseen[to] === true;
         return (
-          <SidebarMenuItem key={to} className="flex-1">
+          <SidebarMenuItem key={to} className={vertical ? "shrink-0" : "flex-1"}>
             <SharedTooltipTrigger
               label={shortcut ? `${label} (${shortcut})` : label}
+              side={vertical ? "right" : "bottom"}
               render={
                 <SidebarMenuButton
                   aria-label={dot ? `${label}, ${UNSEEN_LABELS[to]}` : label}
                   isActive={active}
-                  className="relative justify-center"
+                  size={vertical ? "icon" : "default"}
+                  className={cn("relative", !vertical && "justify-center")}
                   onClick={() => go(to)}
                 >
                   <Icon />
                   {dot ? (
                     <span
                       aria-hidden
-                      className="absolute top-[calc(50%-10px)] left-[calc(50%+4px)] size-1.5 rounded-full bg-info"
+                      className={cn(
+                        "absolute size-1.5 rounded-full bg-info",
+                        vertical ? "top-1 right-1" : "top-[calc(50%-10px)] left-[calc(50%+4px)]",
+                      )}
                     />
                   ) : null}
                 </SidebarMenuButton>
@@ -143,5 +153,52 @@ export function PantherWorkspaceNav() {
         );
       })}
     </SidebarMenu>
+  );
+}
+
+/**
+ * Panther's desktop vertical workspace rail, pinned to the left of the main sidebar so Home, CRM,
+ * Mail, Calendar, Slack, and TitleCat stay one click away even when the threads sidebar collapses.
+ */
+export function PantherWorkspaceRail() {
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const goFromShortcut = useEffectEvent((to: WorkspacePagePath) => {
+    if (isMobile) setOpenMobile(false);
+    void navigate({ to });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the "g then letter" jumps listen on the window
+  useEffect(() => registerWorkspaceShortcuts(WORKSPACE_PAGES, (tab) => goFromShortcut(tab.to)), []);
+
+  return (
+    <nav
+      aria-label="Workspace"
+      data-panther-rail=""
+      className="relative z-20 hidden h-dvh w-(--panther-rail-width) shrink-0 flex-col text-sidebar-foreground select-none md:flex"
+    >
+      {/* Top cap matches the expanded sidebar header or collapsed page header with no right border,
+          so macOS traffic lights spanning x=16..68px never cross a vertical divider. */}
+      <div
+        className={cn(
+          "h-[var(--workspace-topbar-height)] shrink-0 bg-sidebar surface-grain",
+          isElectron && "drag-region",
+          "[[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:border-b [[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:border-border [[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:bg-background [[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:bg-none",
+          "[[data-sidebar-drag-state=collapsed]_&]:border-b [[data-sidebar-drag-state=collapsed]_&]:border-border [[data-sidebar-drag-state=collapsed]_&]:bg-background [[data-sidebar-drag-state=collapsed]_&]:bg-none",
+        )}
+      />
+      <div className="flex min-h-0 flex-1 flex-col items-center border-r border-sidebar-border bg-sidebar surface-grain py-2">
+        <WorkspaceButtons orientation="vertical" />
+      </div>
+    </nav>
+  );
+}
+
+/** Mobile-only horizontal workspace switcher rendered inside the slide-over sidebar sheet. */
+export function PantherWorkspaceNav({ className }: { readonly className?: string }) {
+  return (
+    <div className={className}>
+      <WorkspaceButtons orientation="horizontal" />
+    </div>
   );
 }

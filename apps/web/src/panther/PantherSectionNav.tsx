@@ -92,8 +92,10 @@ export function PantherSidebarTop() {
   };
 
   return (
-    <SidebarGroup className={cn(sessionsHidden && "min-h-0 flex-1")}>
-      <PantherWorkspaceNav />
+    <SidebarGroup
+      className={cn(sessionsHidden && "min-h-0 flex-1", section === null && "md:hidden")}
+    >
+      <PantherWorkspaceNav className="md:hidden" />
       {section ? (
         <>
           <div

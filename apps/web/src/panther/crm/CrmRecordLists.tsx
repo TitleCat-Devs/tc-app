@@ -5,6 +5,8 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { crmCompanyItem } from "../selection/items";
+import { SelectableListItem } from "../selection/useSelectable";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listCompanies, listPeople } from "./crmApi";
 import { reloadCrmLists, useCrmProjects } from "./crmData";
@@ -123,7 +125,11 @@ export function CrmCompaniesPage() {
             ) : (
               <CrmList>
                 {data.map((company) => (
-                  <li key={company.id}>
+                  <SelectableListItem
+                    key={company.id}
+                    itemKey={`crm-company:${company.id}`}
+                    build={() => crmCompanyItem(company)}
+                  >
                     <Link
                       to="/crm/companies/$companyId"
                       params={{ companyId: company.id }}
@@ -139,7 +145,7 @@ export function CrmCompaniesPage() {
                         {formatDay(company.lastActivityAt)}
                       </span>
                     </Link>
-                  </li>
+                  </SelectableListItem>
                 ))}
               </CrmList>
             )

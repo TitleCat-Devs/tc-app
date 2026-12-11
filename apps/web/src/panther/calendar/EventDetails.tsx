@@ -20,6 +20,8 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 
 import { ItemAsk } from "../ai/ItemAsk";
+import { calendarEntryItem, calendarEntryKey } from "../selection/items";
+import { SelectMenuItem } from "../selection/useSelectable";
 import { ItemBrief } from "../ai/ItemBrief";
 import { eventTitle } from "./EventChip";
 import { FormRow } from "./FormRow";
@@ -254,6 +256,12 @@ export function EventDetails({
               <BotIcon />
               Prep with my agent
             </MenuItem>
+            {entry.freeBusy ? null : (
+              <SelectMenuItem
+                itemKey={calendarEntryKey(entry)}
+                build={() => calendarEntryItem(entry)}
+              />
+            )}
             {event.htmlLink ? (
               <MenuItem
                 render={<a href={event.htmlLink} target="_blank" rel="noopener noreferrer" />}

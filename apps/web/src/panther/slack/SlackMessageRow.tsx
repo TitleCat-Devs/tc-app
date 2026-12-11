@@ -57,6 +57,9 @@ import { errorMessage } from "../errorMessage";
 import { useSessionLinkToggle } from "../links/AddToSessionButton";
 import { type ItemRef, presentRefs, slackMessageId, slackMessageRef } from "../links/itemRef";
 import { ItemPresence } from "../links/ItemPresence";
+import { slackMessageItem, slackMessageKey } from "../selection/items";
+import { SELECTED_ROW_CLASS, SelectMenuItem, useSelectable } from "../selection/useSelectable";
+import { promptConversationLabel } from "./agentPrompt";
 
 export const formatTime = (ts: string) =>
   tsToDate(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -374,6 +377,27 @@ export function SlackMessageRow({
       directory.users.get(id)?.profile?.display_name || directory.users.get(id)?.real_name,
     channel: (id: string) => directory.conversationsById.get(id)?.name,
   };
+  const linkTitle = () =>
+    `${author.name}: ${messageBodies(message)
+      .map((body) => mrkdwnToPlainText(parseMrkdwn(body), names))
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .slice(0, 120)}`;
+  const selectKey = slackMessageKey(channel, message.ts);
+  const buildSelection = () => {
+    const conversation = directory.conversationsById.get(channel);
+    return slackMessageItem({
+      channel,
+      message,
+      conversation: conversation
+        ? promptConversationLabel(conversation, directory.users, me)
+        : "Slack",
+      title: linkTitle(),
+      author: (item) => messageAuthor(item, directory.users, directory.bots),
+      names,
+    });
+  };
+  const selectable = useSelectable(selectKey, buildSelection);
 
   if (isSystemMessage(message)) {
     return (
@@ -447,12 +471,15 @@ export function SlackMessageRow({
 
   return (
     <div
+      data-selected={selectable.selected ? "" : undefined}
+      onClickCapture={selectable.onClickCapture}
       className={cn(
         "group relative flex gap-3 px-5 hover:bg-muted/60",
         grouped ? "py-0.5" : "pt-2 pb-1",
         mentionsMe &&
           "bg-warning/8 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-warning hover:bg-warning/12",
         focused && "bg-info/10",
+        selectable.selected && SELECTED_ROW_CLASS,
       )}
     >
       <div className="w-9 shrink-0">
@@ -619,6 +646,7 @@ export function SlackMessageRow({
               Copy link
             </MenuItem>
             <SessionLinkItem itemRef={itemRef} />
+            <SelectMenuItem itemKey={selectKey} build={buildSelection} />
             <MenuItem onClick={() => void copyMessage()}>
               <TypeIcon />
               Copy message

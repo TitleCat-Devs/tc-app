@@ -16,6 +16,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
+import { FloatingChat, FloatingChatToggle } from "./floating/FloatingChat";
 import { SessionPanel, useSessionPanelShortcuts } from "./sessions/SessionPanel";
 import { setSessionPanelOpen, useSessionPanel } from "./sessions/sessionPanelStore";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
@@ -43,7 +44,7 @@ export function PantherPage({
       className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none"
     >
       {/* Hidden, not unmounted, under a maximized panel, so the page keeps its place. */}
-      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", pageHidden && "hidden")}>
+      <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", pageHidden && "hidden")}>
         <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
           <WorkspaceBreadcrumb ariaLabel="Page">
             <WorkspaceBreadcrumbItem current>
@@ -53,10 +54,12 @@ export function PantherPage({
           <div className="min-w-0 flex-1" />
           <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
             {actions}
+            <FloatingChatToggle />
             <SessionPanelToggle />
           </div>
         </WorkspacePageHeader>
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        <FloatingChat />
       </div>
       <SessionPanel />
     </SidebarInset>

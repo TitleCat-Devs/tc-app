@@ -15,6 +15,7 @@ export const PANTHER_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> 
   "panther.go.calendar": "Workspace: Jump to Calendar",
   "panther.go.slack": "Workspace: Jump to Slack",
   "panther.go.titlecat": "Workspace: Jump to TitleCat",
+  "panther.chat.open": "Workspace: Open Agent Chat",
   "panther.mail.next": "Mail: Next Conversation",
   "panther.mail.previous": "Mail: Previous Conversation",
   "panther.mail.backToList": "Mail: Back to List",

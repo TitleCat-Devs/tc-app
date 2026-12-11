@@ -9,6 +9,8 @@ import {
 } from "~/components/ui/empty";
 import { cn } from "~/lib/utils";
 
+import { calendarEntryItem, calendarEntryKey } from "../selection/items";
+import { SelectableListItem } from "../selection/useSelectable";
 import { eventTitle } from "./EventChip";
 import { type CalendarEntry, conferenceLink } from "./calendarEvents";
 import { type CivilDate, addDays, formatDay, formatTime, parseCivilDate } from "./calendarTime";
@@ -100,7 +102,12 @@ export function AgendaView({
               </button>
               <ul className="flex min-w-0 flex-1 flex-col">
                 {items.map((entry) => (
-                  <li key={entry.key}>
+                  <SelectableListItem
+                    key={entry.key}
+                    itemKey={entry.freeBusy ? null : calendarEntryKey(entry)}
+                    build={() => calendarEntryItem(entry)}
+                    className="rounded-md"
+                  >
                     <button
                       type="button"
                       data-entry-key={entry.key}
@@ -141,7 +148,7 @@ export function AgendaView({
                         </span>
                       ) : null}
                     </button>
-                  </li>
+                  </SelectableListItem>
                 ))}
               </ul>
             </li>

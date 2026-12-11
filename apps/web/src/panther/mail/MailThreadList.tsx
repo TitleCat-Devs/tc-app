@@ -6,6 +6,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../componen
 import { Skeleton } from "../../components/ui/skeleton";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
+import { mailThreadItem, mailThreadKey } from "../selection/items";
+import { SELECTED_ROW_CLASS, useSelectable } from "../selection/useSelectable";
 import { SenderAvatar } from "./MailMessageView";
 import {
   formatListDate,
@@ -139,14 +141,18 @@ function ThreadRow({
 }) {
   const unread = isUnread(thread.labelIds);
   const starred = thread.labelIds.includes("STARRED");
+  const selectable = useSelectable(mailThreadKey(thread.id), () => mailThreadItem(thread));
   return (
     <li
       data-thread-id={thread.id}
+      data-selected={selectable.selected ? "" : undefined}
+      onClickCapture={selectable.onClickCapture}
       className={cn(
         "group relative border-b",
         selected
           ? "bg-accent before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-primary"
           : "hover:bg-accent/50",
+        selectable.selected && SELECTED_ROW_CLASS,
       )}
     >
       <button

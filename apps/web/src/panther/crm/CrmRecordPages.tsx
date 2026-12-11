@@ -18,13 +18,13 @@ import {
   type CrmAddress,
 } from "./crmApi";
 import { fetchLinkedCompanies } from "./crmData";
-import { CLOSED_STATE_TYPES } from "./crmModel";
+import { addressText, CLOSED_STATE_TYPES } from "./crmModel";
+import { crmCompanyObject } from "./crmObject";
 import { ItemSessionsRow } from "../links/AddToSessionButton";
 import { companyGroup, crmCompanyRef, crmPersonRef, presentRefs } from "../links/itemRef";
 import { KitProposalList } from "./KitProposals";
 import {
   ActivityList,
-  addressText,
   AssistantSlot,
   CRM_REASON,
   CrmEmpty,
@@ -99,6 +99,9 @@ export function CrmCompanyPage() {
                 </div>
                 <AssistantSlot
                   links={presentRefs([crmCompanyRef(company.id, company.name, company.summary)])}
+                  loadObjects={() =>
+                    Promise.resolve([crmCompanyObject(company, { people, activities })])
+                  }
                   item={{
                     id: `crm-company:${company.id}`,
                     kind: "company",

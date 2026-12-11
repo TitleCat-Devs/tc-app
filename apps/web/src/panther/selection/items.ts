@@ -1,21 +1,28 @@
-import { mailBriefItem } from "../mail/agentPrompt";
-import { formatMailDate, messageText } from "../mail/compose";
+import { mailThreadObject } from "../mail/agentPrompt";
+import { messageText } from "../mail/compose";
 import { getThread } from "../mail/gmailApi";
 import { readMailAccount, readThreadBody } from "../mail/mailStore";
-import { formatAddress, type ParsedMessage, parseMessage, splitQuotedText } from "../mail/mime";
+import { type ParsedMessage, parseMessage, splitQuotedText } from "../mail/mime";
 import { slackMessageObject } from "../slack/agentPrompt";
 import type { MentionNames } from "../slack/mrkdwn";
 import { fetchPermalink, type SlackMessage } from "../slack/slackApi";
 import type { MessageAuthor } from "../slack/slackLogic";
 import type { CalendarEntry } from "../calendar/calendarEvents";
 import { calendarStore } from "../calendar/calendarStore";
-import { eventBriefItem } from "../calendar/eventText";
+import { calendarEventObject } from "../calendar/eventText";
 import type { CrmCompany, CrmIssue, CrmPerson } from "../crm/crmApi";
+import {
+  type CrmCompanyName,
+  crmCompanyObject,
+  crmIssueItemRef,
+  crmPersonObject,
+  loadCrmIssueObject,
+} from "../crm/crmObject";
+import type { WorkObject } from "../objects/workObject";
 import {
   domainGroup,
   calendarEventRef,
   crmCompanyRef,
-  crmIssueRef,
   crmPersonRef,
   emailItemRef,
   type ItemRef,
@@ -26,9 +33,6 @@ import type { SelectableItem } from "./selectionStore";
 
 // One builder per kind of Workspace item. Each captures what its row knows when it is selected,
 // and reads the rest (a whole mail thread, a permalink) only when the selection is sent.
-
-const lines = (values: ReadonlyArray<string | null | undefined | false>) =>
-  values.filter((value): value is string => typeof value === "string" && value !== "").join("\n");
 
 export const slackMessageKey = slackMessageId;
 
@@ -88,16 +92,16 @@ export function mailThreadItem(thread: {
     title,
     load: async () => {
       const messages = await threadMessages(thread.id);
-      const item = mailBriefItem(thread.id, messages, readMailAccount() ?? "unknown");
       const sent = sentOnly(messages);
       const last = sent.at(-1);
-      return {
-        ref: emailItemRef(sent, thread.id, title, {
-          group: domainGroup(sent[0]?.from?.email),
-          snippet: last ? splitQuotedText(messageText(last)).body : null,
-        }),
-        content: item === null ? `Email thread: ${title}` : `Subject: ${title}\n${item.context}`,
-      };
+      const ref = emailItemRef(sent, thread.id, title, {
+        group: domainGroup(sent[0]?.from?.email),
+        snippet: last ? splitQuotedText(messageText(last)).body : null,
+      });
+      const object = mailThreadObject({ messages, ref, myEmail: readMailAccount() });
+      return object === null
+        ? { ref, content: `Email thread: ${title}` }
+        : { ref, content: object.body, object };
     },
   };
 }
@@ -109,81 +113,56 @@ export function mailMessageItem(
   message: ParsedMessage,
   thread: { readonly ref: ItemRef | null },
 ): SelectableItem {
-  const from = message.from ? formatAddress(message.from) : "Unknown sender";
   const subject = message.subject || "(no subject)";
   return {
     key: mailMessageKey(message.id),
     kind: "email",
     title: `${message.from?.name || message.from?.email || "Unknown"}: ${subject}`,
-    load: () =>
-      Promise.resolve({
+    load: () => {
+      const object = mailThreadObject({
+        messages: [message],
         ref: thread.ref,
-        content: lines([
-          `Subject: ${subject}`,
-          `From: ${from}, ${formatMailDate(message.date)}`,
-          message.to.length > 0 && `To: ${message.to.map(formatAddress).join(", ")}`,
-          message.cc.length > 0 && `Cc: ${message.cc.map(formatAddress).join(", ")}`,
-          "",
-          splitQuotedText(messageText(message)).body,
-        ]),
-      }),
+        myEmail: readMailAccount(),
+      });
+      return Promise.resolve(
+        object === null
+          ? { ref: thread.ref, content: `Email: ${subject}` }
+          : { ref: thread.ref, content: object.body, object },
+      );
+    },
   };
 }
 
-const crmItem = (ref: ItemRef | null, content: string): SelectableItem | null =>
+const crmItem = (
+  ref: ItemRef | null,
+  object: () => WorkObject | Promise<WorkObject>,
+): SelectableItem | null =>
   ref === null
     ? null
     : {
         key: ref.id,
         kind: ref.kind,
         title: ref.title,
-        load: () => Promise.resolve({ ref, content }),
+        load: async () => {
+          const loaded = await object();
+          return { ref, content: loaded.body, object: loaded };
+        },
       };
 
 export function crmIssueItem(
   issue: CrmIssue,
-  companies: ReadonlyArray<{ readonly name: string }> = [],
+  companies: ReadonlyArray<CrmCompanyName> = [],
 ): SelectableItem | null {
-  const description = issue.description?.trim();
-  return crmItem(
-    crmIssueRef(issue.id, `${issue.identifier} ${issue.title}`, { snippet: issue.description }),
-    lines([
-      `CRM issue ${issue.identifier}: ${issue.title}`,
-      `Issue id: ${issue.id}`,
-      `Status: ${issue.state.name ?? "none"}`,
-      `Assignee: ${issue.assignee?.name ?? issue.assignee?.email ?? "unassigned"}`,
-      issue.dueDate && `Due: ${issue.dueDate}`,
-      issue.project?.name && `Project: ${issue.project.name}`,
-      companies.length > 0 && `Companies: ${companies.map((company) => company.name).join(", ")}`,
-      description && `Description:\n${description}`,
-    ]),
-  );
+  return crmItem(crmIssueItemRef(issue, companies), () => loadCrmIssueObject(issue, companies));
 }
 
 export function crmCompanyItem(company: CrmCompany): SelectableItem | null {
-  return crmItem(
-    crmCompanyRef(company.id, company.name),
-    lines([
-      `Company: ${company.name}`,
-      `Company id: ${company.id}`,
-      company.domains?.length ? `Domains: ${company.domains.join(", ")}` : null,
-      company.stage && `Stage: ${company.stage}`,
-      company.status && `Status: ${company.status}`,
-      company.summary && `Summary: ${company.summary}`,
-    ]),
-  );
+  return crmItem(crmCompanyRef(company.id, company.name), () => crmCompanyObject(company));
 }
 
 export function crmPersonItem(person: CrmPerson): SelectableItem | null {
-  return crmItem(
-    crmPersonRef(person.id, person.name || person.email),
-    lines([
-      `Person: ${person.name || person.email}`,
-      `Person id: ${person.id}`,
-      `Email: ${person.email}`,
-      person.title && `Title: ${person.title}`,
-      person.summary && `Summary: ${person.summary}`,
-    ]),
+  return crmItem(crmPersonRef(person.id, person.name || person.email), () =>
+    crmPersonObject(person),
   );
 }
 
@@ -195,11 +174,13 @@ export function calendarEntryItem(entry: CalendarEntry): SelectableItem {
     kind: "calendar-event",
     title: entry.event.summary?.trim() || "(No title)",
     load: () => {
-      const { timeZone, hour12 } = calendarStore.getSnapshot().settings;
-      return Promise.resolve({
-        ref: calendarEventRef(entry.event),
-        content: eventBriefItem(entry, timeZone, hour12).context,
+      const { settings, calendars } = calendarStore.getSnapshot();
+      const object = calendarEventObject(entry, {
+        timeZone: settings.timeZone,
+        hour12: settings.hour12,
+        calendar: calendars.find((calendar) => calendar.id === entry.calendarId),
       });
+      return Promise.resolve({ ref: calendarEventRef(entry.event), content: object.body, object });
     },
   };
 }

@@ -564,13 +564,9 @@ export function SlackMessageRow({
             onOpen={() => openThread(channel, message.thread_ts ?? message.ts)}
           />
         ) : null}
+        {/* Under the message, where the hover toolbar can't cover it. */}
+        <ItemPresence itemId={slackMessageId(channel, message.ts)} className="mt-1" />
       </div>
-
-      <ItemPresence
-        itemId={slackMessageId(channel, message.ts)}
-        compact
-        className="absolute top-1.5 right-5"
-      />
 
       {/* Inside the row: virtualized rows clip anything drawn above them. */}
       {/* Stays shown while its picker or menu is open: those float outside the row, so hover leaves it. */}

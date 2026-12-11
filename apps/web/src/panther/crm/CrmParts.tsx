@@ -19,8 +19,9 @@ import { ItemBrief } from "../ai/ItemBrief";
 import type { ItemRef } from "../links/itemRef";
 import { crmIssueItem, crmPersonItem } from "../selection/items";
 import { SelectableListItem } from "../selection/useSelectable";
-import type { CrmActivity, CrmAddress, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
-import { PRIORITY_NAMES } from "./crmModel";
+import type { WorkObject } from "../objects/workObject";
+import type { CrmActivity, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
+import { addressText, PRIORITY_NAMES } from "./crmModel";
 
 export const CRM_REASON = "Issues and CRM records come from TitleCat.";
 
@@ -57,14 +58,17 @@ export function CrmPageBody({ children }: { readonly children: ReactNode }) {
 export function AssistantSlot({
   item,
   links,
+  loadObjects,
 }: {
   readonly item: BriefItem;
   readonly links?: ReadonlyArray<ItemRef>;
+  /** What a question's session carries: the record as a work object. */
+  readonly loadObjects: () => Promise<ReadonlyArray<WorkObject>>;
 }) {
   return (
     <div className="flex flex-col gap-3">
       <ItemBrief item={item} />
-      <ItemAsk item={item} {...(links === undefined ? {} : { links })} />
+      <ItemAsk item={item} loadObjects={loadObjects} {...(links === undefined ? {} : { links })} />
     </div>
   );
 }
@@ -211,12 +215,6 @@ const ACTIVITY_ICONS: Readonly<Record<string, LucideIcon>> = {
   email: MailIcon,
   meeting: CalendarIcon,
 };
-
-export function addressText(address: CrmAddress | string | null | undefined) {
-  if (!address) return null;
-  if (typeof address === "string") return address;
-  return address.name || address.email || null;
-}
 
 /** Recent emails, meetings and notes; an email opens its thread in the reader. */
 export function ActivityList({

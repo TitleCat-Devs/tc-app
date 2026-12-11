@@ -1,5 +1,6 @@
 import { escapeHtml } from "../escapeHtml";
 import type {
+  CrmAddress,
   CrmIssue,
   CrmIssueFields,
   CrmIssueFilters,
@@ -38,6 +39,12 @@ export function transitionOutcome(type: CrmStateType | null | undefined) {
   if (type === "completed") return "complete" as const;
   if (type === "canceled") return "dismiss" as const;
   return null;
+}
+
+export function addressText(address: CrmAddress | string | null | undefined) {
+  if (!address) return null;
+  if (typeof address === "string") return address;
+  return address.name || address.email || null;
 }
 
 export function isClosedState(type: CrmStateType | null | undefined) {

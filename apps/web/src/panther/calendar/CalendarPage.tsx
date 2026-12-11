@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -51,7 +50,9 @@ import {
   zonedTimeToEpoch,
 } from "./calendarTime";
 import { type EventDraft, draftEnd, draftFromEvent, draftStart, newDraft } from "./eventForm";
-import { prepPrompt } from "./eventText";
+import { calendarEventObject, eventBriefItem, PREP_REQUEST } from "./eventText";
+import { useAskThread } from "../ai/askThread";
+import { calendarEventRef, presentRefs } from "../links/itemRef";
 import { describeRule } from "./recurrence";
 import { errorMessage } from "../errorMessage";
 
@@ -101,7 +102,7 @@ let editorSessions = 0;
 const nextEditorSession = () => ++editorSessions;
 
 export function CalendarPage() {
-  const navigate = useNavigate();
+  const askAgent = useAskThread();
   const snapshot = useCalendarSnapshot();
   const { settings, calendars, entries, load } = snapshot;
   const timeZone = settings.timeZone;
@@ -373,9 +374,19 @@ export function CalendarPage() {
   };
 
   const prep = (entry: CalendarEntry) => {
-    const recurrence = describeRule(loadedSeries?.recurrence);
-    const text = prepPrompt(entry, timeZone, settings.hour12, recurrence);
-    void navigate({ href: `/new?prompt=${encodeURIComponent(text)}` });
+    const hour12 = settings.hour12;
+    void askAgent(eventBriefItem(entry, timeZone, hour12), PREP_REQUEST, {
+      title: `Prep: ${entry.event.summary?.trim() || "meeting"}`,
+      links: presentRefs([calendarEventRef(entry.event)]),
+      objects: [
+        calendarEventObject(entry, {
+          timeZone,
+          hour12,
+          calendar: calendarsById.get(entry.calendarId),
+          recurrence: describeRule(loadedSeries?.recurrence),
+        }),
+      ],
+    });
   };
 
   const goToDay = (day: CivilDate) => route.show({ date: day === today ? null : day, view: "day" });

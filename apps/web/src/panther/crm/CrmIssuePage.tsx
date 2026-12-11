@@ -24,7 +24,8 @@ import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { useAskThread } from "../ai/askThread";
-import { companyGroup, crmIssueRef, presentRefs } from "../links/itemRef";
+import type { BriefItem } from "../ai/briefStore";
+import { presentRefs } from "../links/itemRef";
 import { HomeSection } from "../home/HomeSection";
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
@@ -34,10 +35,8 @@ import {
   checkpointTask,
   getIssueLinks,
   getTask,
-  listIssueComments,
   transitionIssue,
   updateIssue,
-  type CrmComment,
   type CrmCompany,
   type CrmIssue,
   type CrmIssueFields,
@@ -56,6 +55,7 @@ import {
   reopenState,
   transitionOutcome,
 } from "./crmModel";
+import { crmIssueItemRef, loadCrmIssueObject } from "./crmObject";
 import {
   AssistantSlot,
   CRM_REASON,
@@ -122,30 +122,30 @@ export function CrmIssuePage() {
   );
 }
 
-const issueRef = (issue: CrmIssue, companies: ReadonlyArray<CrmCompany>) =>
-  crmIssueRef(issue.id, `${issue.identifier} ${issue.title}`, {
-    group: companyGroup(companies[0]?.id),
-    snippet: issueDescription(issue),
-  });
-
-function issueFacts(issue: CrmIssue) {
-  return [
-    `Issue ${issue.identifier}: ${issue.title}`,
-    `Status: ${issue.state.name ?? "none"}`,
-    issue.dueDate ? `Due: ${issue.dueDate}` : null,
-    issue.project?.name ? `Project: ${issue.project.name}` : null,
-    issue.labels.nodes.length > 0
-      ? `Labels: ${issue.labels.nodes.map((label) => label.name).join(", ")}`
-      : null,
-  ];
-}
-
 function issueDescription(issue: CrmIssue) {
   return issue.description?.trim() ? issue.description : null;
 }
 
-function joinLines(lines: ReadonlyArray<string | null>) {
-  return lines.filter((line) => line !== null).join("\n");
+/** What the page's AI brief summarizes; sessions carry the issue as a work object instead. */
+function issueBriefItem(issue: CrmIssue): BriefItem {
+  const description = issueDescription(issue);
+  return {
+    id: `crm-issue:${issue.id}`,
+    kind: "issue",
+    title: `${issue.identifier} ${issue.title}`,
+    context: [
+      `Issue ${issue.identifier}: ${issue.title}`,
+      `Status: ${issue.state.name ?? "none"}`,
+      issue.dueDate ? `Due: ${issue.dueDate}` : null,
+      issue.project?.name ? `Project: ${issue.project.name}` : null,
+      issue.labels.nodes.length > 0
+        ? `Labels: ${issue.labels.nodes.map((label) => label.name).join(", ")}`
+        : null,
+      description ? `Description:\n${description}` : null,
+    ]
+      .filter((line) => line !== null)
+      .join("\n"),
+  };
 }
 
 function handoffRules(identifier: string) {
@@ -154,40 +154,6 @@ function handoffRules(identifier: string) {
     `Post your progress and findings as a comment on ${identifier} with the TitleCat post_issue_comment tool, so the team can follow along in the CRM.`,
     "Never send email, and never change CRM records (status, assignee, due date, drafts) without asking me first.",
   ];
-}
-
-/** The issue as an agent needs it to work it: facts, companies, description and the discussion. */
-function handoffContext(
-  issue: CrmIssue,
-  companies: ReadonlyArray<CrmCompany>,
-  comments: ReadonlyArray<CrmComment> | null,
-) {
-  const description = issueDescription(issue);
-  const discussion =
-    comments === null
-      ? "Comments: couldn’t be loaded; read them with read_issue_comments."
-      : comments.length === 0
-        ? "Comments: none yet."
-        : [
-            "Comments, oldest first:",
-            // The CRM lists comments newest first.
-            ...comments
-              .toReversed()
-              .map(
-                (comment) =>
-                  `- ${comment.user?.name ?? "Someone"}${comment.createdAt ? ` (${comment.createdAt})` : ""}: ${comment.body}`,
-              ),
-          ].join("\n");
-  return joinLines([
-    ...issueFacts(issue),
-    `Issue id: ${issue.id}`,
-    `Assignee: ${issue.assignee?.name ?? issue.assignee?.email ?? "unassigned"}`,
-    companies.length > 0
-      ? `Linked companies: ${companies.map((company) => `${company.name} (id ${company.id})`).join(", ")}`
-      : null,
-    description ? `Description:\n${description}` : null,
-    discussion,
-  ]);
 }
 
 function IssueDetail({
@@ -390,16 +356,9 @@ function IssueDetail({
       </div>
 
       <AssistantSlot
-        links={presentRefs([issueRef(issue, data.companies)])}
-        item={{
-          id: `crm-issue:${issue.id}`,
-          kind: "issue",
-          title: `${issue.identifier} ${issue.title}`,
-          context: joinLines([
-            ...issueFacts(issue),
-            description ? `Description:\n${description}` : null,
-          ]),
-        }}
+        links={presentRefs([crmIssueItemRef(issue, data.companies)])}
+        item={issueBriefItem(issue)}
+        loadObjects={async () => [await loadCrmIssueObject(issue, data.companies)]}
       />
 
       {description ? (
@@ -485,25 +444,13 @@ function HandToAgentButton({
   const handOff = async () => {
     if (starting) return;
     setStarting(true);
-    const comments = await listIssueComments(issue.id).then(
-      (page) => page.nodes,
-      () => null,
-    );
-    const title = `${issue.identifier} ${issue.title}`;
-    await ask(
-      {
-        id: `crm-issue:${issue.id}`,
-        kind: "issue",
-        title,
-        context: handoffContext(issue, companies, comments),
-      },
-      `Work on ${issue.identifier}: ${issue.title}`,
-      {
-        rules: handoffRules(issue.identifier),
-        title,
-        links: presentRefs([issueRef(issue, companies)]),
-      },
-    );
+    const object = await loadCrmIssueObject(issue, companies);
+    await ask(issueBriefItem(issue), `Work on ${issue.identifier}: ${issue.title}`, {
+      rules: handoffRules(issue.identifier),
+      title: `${issue.identifier} ${issue.title}`,
+      links: presentRefs([crmIssueItemRef(issue, companies)]),
+      objects: [object],
+    });
     setStarting(false);
   };
 

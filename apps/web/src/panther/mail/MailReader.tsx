@@ -33,7 +33,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
 import { usePageShortcutLabel } from "../pageShortcuts";
-import { mailBriefItem } from "./agentPrompt";
+import { mailBriefItem, mailThreadObject } from "./agentPrompt";
 import type { ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailComposer, type ComposeRequest } from "./MailComposer";
@@ -183,11 +183,12 @@ export function MailReader({
           ),
         })
       : null;
+  const threadRef = emailItemRef(sent, thread.id, subject, {
+    group: domainGroup(sender?.email),
+    snippet: lastSent?.snippet,
+  });
   const links = presentRefs([
-    emailItemRef(sent, thread.id, subject, {
-      group: domainGroup(sender?.email),
-      snippet: lastSent?.snippet,
-    }),
+    threadRef,
     sentry && sentryIssueRef(sentry.groupId, sentry.title, sentry.url, sentry.project),
   ]);
 
@@ -279,7 +280,14 @@ export function MailReader({
                   : (text) => onReply("reply", undefined, text)
               }
             />
-            <ItemAsk item={briefItem} links={links} />
+            <ItemAsk
+              item={briefItem}
+              links={links}
+              loadObjects={async () => {
+                const object = mailThreadObject({ messages, ref: threadRef, myEmail });
+                return object === null ? [] : [object];
+              }}
+            />
           </div>
           {!showImages && blockedImages.size > 0 ? (
             <div className="flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">
@@ -316,7 +324,7 @@ export function MailReader({
                   onToggle={() => toggle(message.id)}
                   onReply={(mode) => onReply(mode, message)}
                   onBlockedImages={reportBlockedImages}
-                  threadItem={links[0] ?? null}
+                  threadItem={threadRef}
                 />
               ),
             )}

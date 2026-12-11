@@ -109,13 +109,21 @@ function WorkObjectCard({ object }: { object: WorkObject }) {
         <p className="font-medium text-sm leading-snug">{object.title}</p>
       )}
       <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
-        <Entry entry={object} />
+        {object.fields && object.fields.length > 0 ? (
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+            {object.fields.map((field) => (
+              <Fragment key={field.label}>
+                <dt className="text-muted-foreground">{field.label}</dt>
+                <dd className="min-w-0 break-words">{field.value}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        ) : null}
+        {object.body.trim() !== "" || object.author !== undefined ? <Entry entry={object} /> : null}
         {thread.length > 0 ? (
           <div className="flex flex-col gap-3 border-l pl-3">
             <p className="text-muted-foreground text-xs">
-              {thread.length === 1
-                ? "1 more message in the thread"
-                : `${thread.length} more messages in the thread`}
+              {threadHeading(object.kind, thread.length)}
             </p>
             {thread.map((entry) => (
               <Entry
@@ -128,6 +136,20 @@ function WorkObjectCard({ object }: { object: WorkObject }) {
       </div>
     </div>
   );
+}
+
+function threadHeading(kind: ItemKind, count: number) {
+  const plural = (one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
+  switch (kind) {
+    case "crm-issue":
+      return plural("comment", "comments");
+    case "crm-company":
+      return "Recent activity";
+    case "email":
+      return plural("earlier message", "earlier messages");
+    default:
+      return plural("more message in the thread", "more messages in the thread");
+  }
 }
 
 const timeLabel = (at: string | undefined) => {

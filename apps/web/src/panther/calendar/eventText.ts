@@ -1,11 +1,12 @@
 import DOMPurify from "dompurify";
 
-import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
-
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "../ai/briefPrompt";
 import type { BriefItem } from "../ai/briefStore";
 import { escapeHtml } from "../escapeHtml";
+import { calendarEventRef } from "../links/itemRef";
+import { workObject, type WorkObject } from "../objects/workObject";
 
+import type { CalendarListEntry, GoogleEvent } from "./calendarApi";
 import { type CalendarEntry, conferenceLink } from "./calendarEvents";
 import { addDays, formatDay, formatTime, minutesIntoDay } from "./calendarTime";
 
@@ -143,6 +144,22 @@ function person(attendee: { readonly email?: string; readonly displayName?: stri
     : (attendee.email ?? "");
 }
 
+const LISTED_GUESTS = 40;
+
+/** Each guest with their response, such as `Ana <ana@example.com> (accepted)`. */
+function guestLines(event: GoogleEvent) {
+  const attendees = (event.attendees ?? []).filter((attendee) => !attendee.resource);
+  const lines = attendees
+    .slice(0, LISTED_GUESTS)
+    .map(
+      (attendee) =>
+        `${person(attendee)} (${RESPONSE_LABELS[attendee.responseStatus ?? "needsAction"]})`,
+    );
+  return attendees.length > LISTED_GUESTS
+    ? [...lines, `and ${attendees.length - LISTED_GUESTS} more`]
+    : lines;
+}
+
 // The event as plain text: when, where, who and the description, kept under `maxLength`.
 function eventContext(
   entry: CalendarEntry,
@@ -161,16 +178,8 @@ function eventContext(
   const link = conferenceLink(event);
   if (link !== null) lines.push(`Video call: ${link}`);
   if (event.organizer) lines.push(`Organizer: ${person(event.organizer)}`);
-  const attendees = (event.attendees ?? []).filter((attendee) => !attendee.resource);
-  if (attendees.length > 0) {
-    lines.push("Guests:");
-    for (const attendee of attendees.slice(0, 40)) {
-      lines.push(
-        `- ${person(attendee)} (${RESPONSE_LABELS[attendee.responseStatus ?? "needsAction"]})`,
-      );
-    }
-    if (attendees.length > 40) lines.push(`- and ${attendees.length - 40} more`);
-  }
+  const guests = guestLines(event);
+  if (guests.length > 0) lines.push("Guests:", ...guests.map((guest) => `- ${guest}`));
   if (event.htmlLink) lines.push(`Google Calendar: ${event.htmlLink}`);
   const header = lines.join("\n");
   const description = event.description ? htmlToText(event.description) : "";
@@ -181,19 +190,9 @@ function eventContext(
   return `${header}\n\nDescription:\n${body}`;
 }
 
-const PREP_INSTRUCTIONS =
+/** What "Prep with my agent" asks; the meeting itself rides along as an object. */
+export const PREP_REQUEST =
   "Help me prepare for this meeting. Pull in relevant context from my email, CRM, tickets and recent sessions, then give me a short brief: who is attending and their context, what is likely to come up, open questions and follow-ups I owe, and a suggested agenda.";
-
-/** The first message of a "Prep with my agent" thread, kept under the deep link's length limit. */
-export function prepPrompt(
-  entry: CalendarEntry,
-  timeZone: string,
-  hour12: boolean,
-  recurrence: string | null,
-) {
-  const room = PROMPT_LINK_MAX_PROMPT_LENGTH - PREP_INSTRUCTIONS.length - 2;
-  return `${PREP_INSTRUCTIONS}\n\n${eventContext(entry, timeZone, hour12, recurrence, room)}`;
-}
 
 /**
  * The event as a meeting prep brief and ask item. The series rule loads after the event opens,
@@ -206,4 +205,45 @@ export function eventBriefItem(entry: CalendarEntry, timeZone: string, hour12: b
     title: entry.event.summary ?? "(No title)",
     context: eventContext(entry, timeZone, hour12, null, PANTHER_BRIEF_CONTEXT_MAX_LENGTH),
   };
+}
+
+/**
+ * The event as a session carries it: its facts as fields, the organizer as author, and the
+ * description as body. It is read when the session starts, so it can name the series' rule.
+ */
+export function calendarEventObject(
+  entry: CalendarEntry,
+  options: {
+    readonly timeZone: string;
+    readonly hour12: boolean;
+    /** The calendar the event is on; it names the source unless it is the primary one. */
+    readonly calendar?: CalendarListEntry | undefined;
+    /** The series' rule in words, once loaded. */
+    readonly recurrence?: string | null | undefined;
+  },
+): WorkObject {
+  const { event } = entry;
+  const { timeZone, hour12, calendar } = options;
+  const fields = [
+    { label: "When", value: `${whenText(entry, timeZone, hour12)} (${timeZone})` },
+    { label: "Repeats", value: options.recurrence ?? "" },
+    { label: "Where", value: event.location ?? "" },
+    { label: "Video call", value: conferenceLink(event) ?? "" },
+    { label: "Organizer", value: event.organizer ? person(event.organizer) : "" },
+    { label: "Guests", value: guestLines(event).join(", ") },
+  ].filter((field) => field.value !== "");
+  return workObject({
+    kind: "calendar-event",
+    title: event.summary?.trim() || "(No title)",
+    ref: calendarEventRef(event),
+    body: event.description ? htmlToText(event.description) : "",
+    details: {
+      source:
+        calendar && !calendar.primary ? (calendar.summaryOverride ?? calendar.summary) : "Meeting",
+      // An all-day event has no time of its own; When already names the day.
+      at: entry.allDay ? undefined : new Date(entry.start).toISOString(),
+      link: event.htmlLink,
+      fields,
+    },
+  });
 }

@@ -28,6 +28,9 @@ const WorkObjectEntry = Schema.Struct({
 });
 export type WorkObjectEntry = typeof WorkObjectEntry.Type;
 
+const WorkObjectField = Schema.Struct({ label: Schema.String, value: Schema.String });
+export type WorkObjectField = typeof WorkObjectField.Type;
+
 /** What a session carries of one work item: enough to show it and for the agent to work on it. */
 export const WorkObject = Schema.Struct({
   kind: Schema.String,
@@ -44,9 +47,15 @@ export const WorkObject = Schema.Struct({
   avatarUrl: Schema.optional(Schema.String),
   /** ISO time it was written or happens. */
   at: Schema.optional(Schema.String),
+  /** Facts shown as a grid, such as When, Status or Assignee. */
+  fields: Schema.optional(Schema.Array(WorkObjectField)),
   body: Schema.String,
   /** The rest of its thread, oldest first. */
   thread: Schema.optional(Schema.Array(WorkObjectEntry)),
+  /** Other work items it names, by item id, so the agent can link or look them up; not shown. */
+  related: Schema.optional(
+    Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  ),
 });
 export type WorkObject = typeof WorkObject.Type;
 
@@ -89,7 +98,10 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 
 function withoutUndefined<A extends object>(value: A): A {
   return Object.fromEntries(
-    Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== ""),
+    Object.entries(value).filter(
+      ([, entry]) =>
+        entry !== undefined && entry !== "" && !(Array.isArray(entry) && entry.length === 0),
+    ),
   ) as A;
 }
 
@@ -212,8 +224,10 @@ export function workObjectText(object: WorkObject, max = RECORD_MAX_CHARS): stri
   return clip(
     [
       `${capitalize(itemKindNoun(object.kind))}: ${object.title}`,
-      `From ${object.source}`,
+      object.source,
       "",
+      ...(object.fields ?? []).map((field) => `${field.label}: ${field.value}`),
+      ...(object.fields?.length ? [""] : []),
       entryLine(object),
       ...(thread.length === 0 ? [] : ["", "Thread, oldest first:", ...thread.map(entryLine)]),
       ...(object.link ? ["", `Link: ${object.link}`] : []),

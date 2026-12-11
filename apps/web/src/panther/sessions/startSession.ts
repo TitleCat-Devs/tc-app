@@ -6,7 +6,7 @@ import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import { useNavigate } from "@tanstack/react-router";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { useScratchProject } from "../../hooks/useScratchProject";
+import { useSessionProject } from "./sessionProject";
 import { m } from "../../i18n/messages";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { threadEnvironment } from "../../state/threads";
@@ -15,18 +15,17 @@ import { resolveLaunch } from "../ai/askThread";
 import { sessionMessage } from "../objects/workObject";
 
 /**
- * Starts a session from a typed prompt in the scratch project, with the model a new thread there
+ * Starts a session from a typed prompt in the session project, with the model a new thread there
  * starts with. Without a ready model it opens a draft with the prompt instead, so the user can pick
  * one there; it resolves to null then, and when the start fails.
  */
 export function useStartSession() {
   const navigate = useNavigate();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const sessionProject = useSessionProject();
 
   return async (prompt: string): Promise<ScopedThreadRef | null> => {
-    const environmentId = scratchEnvironmentId(null);
-    const project = environmentId === null ? null : await openScratchProject(environmentId);
+    const project = await sessionProject();
     const launch = project === null ? null : resolveLaunch(project);
     if (project === null || launch === null) {
       const search = new URLSearchParams({

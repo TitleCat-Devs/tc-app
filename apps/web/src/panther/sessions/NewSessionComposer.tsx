@@ -9,11 +9,13 @@ import {
   replaceNewSessionTab,
   writeNewSessionDraft,
 } from "./sessionPanelStore";
+import { useTitlecatProject } from "../project/titlecatProject";
 import { useStartSession } from "./startSession";
 
 /** The new-session tab: a prompt that starts a session in this tab when sent. */
 export function NewSessionComposer() {
   const start = useStartSession();
+  const { project } = useTitlecatProject();
   const [text, setText] = useState(readNewSessionDraft);
   const [starting, setStarting] = useState(false);
   const prompt = text.trim();
@@ -35,8 +37,9 @@ export function NewSessionComposer() {
       }}
     >
       <p className="px-1 text-muted-foreground text-xs">
-        Starts a session in your scratch project. It stays here while you work on the page beside
-        it.
+        {project === null
+          ? "Starts a session without a project. Choose your TitleCat project in Settings, under Accounts, so the agent can read the code."
+          : `Starts a session in ${project.title}. It stays here while you work on the page beside it.`}
       </p>
       <Textarea
         autoFocus

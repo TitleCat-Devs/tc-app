@@ -8,7 +8,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { useScratchProject } from "../../hooks/useScratchProject";
+import { useSessionProject } from "../sessions/sessionProject";
 import { m } from "../../i18n/messages";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
@@ -98,7 +98,7 @@ export function resolveLaunch(project: EnvironmentProject) {
 export function useAskThread() {
   const navigate = useNavigate();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const sessionProject = useSessionProject();
 
   return async (
     item: BriefItem,
@@ -106,8 +106,7 @@ export function useAskThread() {
     options: AskThreadOptions = {},
   ): Promise<boolean> => {
     const objects = options.objects ?? [briefObject(item, options.links?.[0] ?? null)];
-    const environmentId = scratchEnvironmentId(null);
-    const project = environmentId === null ? null : await openScratchProject(environmentId);
+    const project = await sessionProject();
     const launch = project === null ? null : resolveLaunch(project);
     if (project === null || launch === null) {
       const prompt = draftPrompt(

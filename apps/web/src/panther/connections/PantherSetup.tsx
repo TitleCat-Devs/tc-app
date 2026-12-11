@@ -11,7 +11,7 @@ import { AccountRows } from "./AccountRows";
 import { useConnections } from "./connections";
 import { completeSetup } from "./setupState";
 
-/** First-run onboarding: sign in to TitleCat, then connect Google and Slack. */
+/** First-run onboarding: sign in to TitleCat, connect Google and Slack, and pick the TitleCat project. */
 export function PantherSetup() {
   const navigate = useNavigate();
   const signedIn = useTitlecatSignedIn();
@@ -41,8 +41,9 @@ export function PantherSetup() {
                 Set up Panther
               </h1>
               <p className="max-w-prose text-pretty text-muted-foreground text-sm">
-                Panther works as you in TitleCat, Google and Slack. Sign in and connect them once
-                here. You can reconnect or disconnect any of them later in Settings, under Accounts.
+                Panther works as you in TitleCat, Google and Slack, and its agents work in your
+                TitleCat checkout. Set them up once here. You can change any of them later in
+                Settings, under Accounts.
               </p>
             </div>
             <AccountRows mode="setup" />

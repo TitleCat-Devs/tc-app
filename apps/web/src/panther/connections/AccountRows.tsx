@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
+import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { signOutOfTitlecat, startTitlecatSignIn } from "../titlecat/titlecatAdmin";
 import type { ConnectionProvider, ConnectionStatus } from "../titlecat/workspaceApi";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
@@ -243,6 +244,7 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
       />
       <ProviderRow mode={mode} provider="google" status={statusOf("google")} />
       <ProviderRow mode={mode} provider="slack" status={statusOf("slack")} />
+      <TitlecatProjectRow mode={mode} />
     </SettingsSection>
   );
 }

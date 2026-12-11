@@ -1,6 +1,6 @@
 import type { KeybindingRule } from "@t3tools/contracts";
 
-// Single-letter keys follow Gmail and Google Calendar. "g" arms the Workspace jump; the next key
+// Single-letter keys follow Gmail. "g" arms the Workspace jump; the next key
 // resolves with `workspaceJumpPending`, so both halves of "g then h" can be rebound.
 export const PANTHER_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "g", command: "panther.go", when: "!editableFocus" },
@@ -23,27 +23,6 @@ export const PANTHER_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "f", command: "panther.mail.forward", when: "mailPageOpen && !editableFocus" },
   { key: "c", command: "panther.mail.compose", when: "mailPageOpen && !editableFocus" },
   { key: "/", command: "panther.mail.search", when: "mailPageOpen && !editableFocus" },
-  { key: "d", command: "panther.calendar.day", when: "calendarPageOpen && !editableFocus" },
-  { key: "w", command: "panther.calendar.week", when: "calendarPageOpen && !editableFocus" },
-  { key: "m", command: "panther.calendar.month", when: "calendarPageOpen && !editableFocus" },
-  { key: "a", command: "panther.calendar.agenda", when: "calendarPageOpen && !editableFocus" },
-  { key: "t", command: "panther.calendar.today", when: "calendarPageOpen && !editableFocus" },
-  {
-    key: "arrowright",
-    command: "panther.calendar.next",
-    when: "calendarPageOpen && !editableFocus",
-  },
-  { key: "n", command: "panther.calendar.next", when: "calendarPageOpen && !editableFocus" },
-  { key: "j", command: "panther.calendar.next", when: "calendarPageOpen && !editableFocus" },
-  {
-    key: "arrowleft",
-    command: "panther.calendar.previous",
-    when: "calendarPageOpen && !editableFocus",
-  },
-  { key: "p", command: "panther.calendar.previous", when: "calendarPageOpen && !editableFocus" },
-  { key: "k", command: "panther.calendar.previous", when: "calendarPageOpen && !editableFocus" },
-  { key: "c", command: "panther.calendar.newEvent", when: "calendarPageOpen && !editableFocus" },
-  { key: "r", command: "panther.calendar.refresh", when: "calendarPageOpen && !editableFocus" },
   { key: "alt+arrowdown", command: "panther.slack.nextConversation", when: "slackPageOpen" },
   { key: "alt+arrowup", command: "panther.slack.previousConversation", when: "slackPageOpen" },
   { key: "alt+shift+arrowdown", command: "panther.slack.nextUnread", when: "slackPageOpen" },

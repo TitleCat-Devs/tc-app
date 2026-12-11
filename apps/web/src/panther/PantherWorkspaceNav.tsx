@@ -18,7 +18,6 @@ import {
 } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useCalendarUnseen } from "./calendar/calendarStore";
 import { useHomeUnseen } from "./home/homeData";
 import { useMailUnseen } from "./mail/mailStore";
 import { useSlackUnread } from "./slack/slackStore";
@@ -85,7 +84,6 @@ export const isWorkspacePagePath = (pathname: string) =>
 const UNSEEN_LABELS: Partial<Record<WorkspacePagePath, string>> = {
   "/home": "new attention items",
   "/mail": "new mail",
-  "/calendar": "new invitations",
   "/slack": "unread",
 };
 
@@ -94,7 +92,6 @@ function useUnseenSections(pathname: string): Partial<Record<WorkspacePagePath, 
   return {
     "/home": useHomeUnseen(isAt(pathname, "/home")),
     "/mail": useMailUnseen(isAt(pathname, "/mail")),
-    "/calendar": useCalendarUnseen(isAt(pathname, "/calendar")),
     "/slack": useSlackUnread(),
   };
 }

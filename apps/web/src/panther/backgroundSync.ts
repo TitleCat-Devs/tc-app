@@ -1,7 +1,6 @@
 import { useLocation } from "@tanstack/react-router";
 
 import { useBackgroundRefresh } from "./backgroundRefresh";
-import { checkCalendarChanges } from "./calendar/calendarStore";
 import { refreshHomeCalendar, refreshHomeInBackground } from "./home/homeData";
 import { refreshPresence, routePresenceEvent } from "./links/itemSessionsStore";
 import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvents";
@@ -24,8 +23,9 @@ const LIVE_MAIL_MS = 600_000;
 const LIVE_SLACK_MS = 300_000;
 const LIVE_CALENDAR_MS = 600_000;
 
-async function syncCalendar() {
-  if (await checkCalendarChanges()) refreshHomeCalendar();
+function syncCalendar() {
+  refreshHomeCalendar();
+  return Promise.resolve();
 }
 
 const routeLiveEvent = createLiveRouter({

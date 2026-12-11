@@ -61,10 +61,3 @@ export function usePerson(email: string | null | undefined): Person | undefined 
     email ? readCache<People>(KEY)?.byEmail.get(email.toLowerCase()) : undefined,
   );
 }
-
-/** Everyone the directory knows, by lowercase email, for suggesting people as the user types. */
-export function usePeople(): ReadonlyMap<string, Person> | undefined {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the Slack directory at most twice a day
-  useEffect(ensurePeople, []);
-  return useSyncExternalStore(subscribeCache, () => readCache<People>(KEY)?.byEmail);
-}

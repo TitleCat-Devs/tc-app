@@ -12,8 +12,10 @@ import { Spinner } from "../components/ui/spinner";
 import { Toggle } from "../components/ui/toggle";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { SessionPanel, useSessionPanelShortcuts } from "./sessions/SessionPanel";
 import { setSessionPanelOpen, useSessionPanel } from "./sessions/sessionPanelStore";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
@@ -33,7 +35,8 @@ export function PantherPage({
   readonly children: ReactNode;
 }) {
   useSessionPanelShortcuts();
-  const pageHidden = useSessionPanel((state) => state.open && state.maximized);
+  const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const pageHidden = useSessionPanel((state) => state.open && state.maximized) && !sheet;
   return (
     <SidebarInset
       {...workspaceAreaProps("conversation", 1, "Workspace page")}

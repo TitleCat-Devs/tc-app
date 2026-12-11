@@ -1,24 +1,22 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
-import { useNavigate } from "@tanstack/react-router";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { useComposerDraftStore } from "../../composerDraftStore";
-import { useSessionProject } from "../sessions/sessionProject";
 import { m } from "../../i18n/messages";
-import { newMessageId, newThreadId } from "../../lib/utils";
+import { newMessageId } from "../../lib/utils";
+import { readThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { resolveLaunch } from "../ai/askThread";
-import { linkItemsToSession } from "../links/itemSessionsStore";
 import type { SessionStatus } from "../links/itemSessionsApi";
-import type { SelectableItem } from "../selection/selectionStore";
+import { linkItemsToSession } from "../links/itemSessionsStore";
 import { recordHandoff } from "../links/sessionStart";
-import { draftPrompt, sessionMessage } from "../objects/workObject";
-import { itemFile, loadSelection, type SentItem } from "./selectionPrompt";
+import { sessionMessage } from "../objects/workObject";
+import type { SelectableItem } from "../selection/selectionStore";
+import { useStartPantherSession } from "../sessions/startSession";
+import { loadSelection } from "./selectionPrompt";
+
+const FALLBACK_CONTEXT_PROMPT = "Added context from Panther";
 
 function warnUnloaded(failed: ReadonlyArray<string>) {
   if (failed.length === 0) return;
@@ -31,14 +29,11 @@ function warnUnloaded(failed: ReadonlyArray<string>) {
 }
 
 /**
- * Starts a session about the selected items: the request, with each item as a chip whose content
- * the agent reads, and the session linked to them. Returns the new session, or null when none started
- * (no ready model opens a draft with the prompt instead).
+ * Starts a session about the selected items: the request, with each item as a `panther-item` chip
+ * whose content the agent reads, linked to them and opened in the right panel.
  */
 export function useStartSelectionSession() {
-  const navigate = useNavigate();
-  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const sessionProject = useSessionProject();
+  const startSession = useStartPantherSession();
 
   return async (
     request: string,
@@ -46,30 +41,42 @@ export function useStartSelectionSession() {
   ): Promise<ScopedThreadRef | null> => {
     const { sent, refs, failed } = await loadSelection(items);
     warnUnloaded(failed);
-    const project = await sessionProject();
-    const launch = project === null ? null : resolveLaunch(project);
-    if (project === null || launch === null) {
-      const prompt = draftPrompt(
-        request,
-        sent.map((item) => item.object),
-        PROMPT_LINK_MAX_PROMPT_LENGTH,
-      );
-      await navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
-      return null;
-    }
-    const threadId = newThreadId();
-    const ref = scopeThreadRef(project.environmentId, threadId);
-    const createdAt = new Date().toISOString();
-    const title = request.trim().slice(0, 80);
+    return startSession({
+      prompt: request,
+      objects: sent.map((item) => item.object),
+      links: refs,
+    });
+  };
+}
+
+/**
+ * Sends a message with the selected items as real `panther-item` chips to an existing session,
+ * linking the items and recording the handoff.
+ */
+export function useSendSelectionToSession() {
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+
+  return async (
+    target: ScopedThreadRef,
+    request: string,
+    items: ReadonlyArray<SelectableItem>,
+    session: { readonly title: string; readonly status: SessionStatus },
+  ): Promise<boolean> => {
+    const trimmed = request.trim();
+    if (trimmed.length === 0 && items.length === 0) return false;
+    const { sent, refs, failed } = await loadSelection(items);
+    warnUnloaded(failed);
+    const prompt = trimmed || FALLBACK_CONTEXT_PROMPT;
     const { text, context } = sessionMessage(
-      request,
+      prompt,
       sent.map((item) => item.object),
-      ref,
+      target,
     );
+    const shell = readThreadShell(target);
     const result = await startTurn({
-      environmentId: project.environmentId,
+      environmentId: target.environmentId,
       input: {
-        threadId,
+        threadId: target.threadId,
         message: {
           messageId: newMessageId(),
           role: "user",
@@ -77,54 +84,26 @@ export function useStartSelectionSession() {
           context,
           attachments: [],
         },
-        modelSelection: launch.modelSelection,
-        runtimeMode: launch.runtimeMode,
-        interactionMode: "default",
-        titleSeed: request.trim(),
-        bootstrap: {
-          createThread: {
-            projectId: project.id,
-            title,
-            modelSelection: launch.modelSelection,
-            runtimeMode: launch.runtimeMode,
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdAt,
-          },
-        },
-        createdAt,
+        runtimeMode: shell?.runtimeMode ?? "approval-required",
+        interactionMode: shell?.interactionMode ?? "default",
+        createdAt: new Date().toISOString(),
       },
     });
     if (result._tag === "Failure") {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not start the session",
+          title: "Could not send to the session",
           description:
             thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "An error occurred.",
         }),
       );
-      return null;
+      return false;
     }
-    linkItemsToSession(ref, refs, { title, status: "working" });
-    recordHandoff(ref, request, refs);
-    return ref;
+    if (refs.length > 0) {
+      linkItemsToSession(target, refs, session);
+      recordHandoff(target, prompt, refs);
+    }
+    return true;
   };
-}
-
-/**
- * Brings the selected items into an existing session: links them, and puts each into its composer
- * as a file chip, so the next message carries them. Nothing is sent.
- */
-export async function addSelectionToSession(
-  ref: ScopedThreadRef,
-  items: ReadonlyArray<SelectableItem>,
-  session: { readonly title: string; readonly status: SessionStatus },
-): Promise<ReadonlyArray<SentItem>> {
-  const { sent, refs, failed } = await loadSelection(items);
-  warnUnloaded(failed);
-  linkItemsToSession(ref, refs, session);
-  useComposerDraftStore.getState().addFiles(ref, sent.map(itemFile), { appendReference: true });
-  return sent;
 }

@@ -1,26 +1,6 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { useNavigate } from "@tanstack/react-router";
-
-import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { useSessionProject } from "../sessions/sessionProject";
-import { m } from "../../i18n/messages";
-import { newMessageId, newThreadId } from "../../lib/utils";
-import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
-import { readProject } from "../../state/entities";
-import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
-import { threadEnvironment } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { ItemKind, ItemRef } from "../links/itemRef";
-import { linkItemsToSession } from "../links/itemSessionsStore";
-import { recordHandoff } from "../links/sessionStart";
-import { draftPrompt, sessionMessage, workObject, type WorkObject } from "../objects/workObject";
-import { openSessionInPanel } from "../sessions/sessionPanelStore";
+import { workObject, type WorkObject } from "../objects/workObject";
+import { useStartPantherSession } from "../sessions/startSession";
 import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH, type PantherBriefKind } from "./briefPrompt";
 import type { BriefItem } from "./briefStore";
 
@@ -65,40 +45,12 @@ function briefObject(item: BriefItem, ref: ItemRef | null): WorkObject {
   });
 }
 
-// The model and mode a new thread in `project` starts with, as the composer would pick them.
-export function resolveLaunch(project: EnvironmentProject) {
-  const projectRef = scopeProjectRef(project.environmentId, project.id);
-  const settings = readEnvironment(project.environmentId)?.serverConfig?.settings;
-  if (!settings) return null;
-  const providers = readEnvironmentProviders(project.environmentId) ?? [];
-  const projectSettings = resolveProjectSettings(
-    settings,
-    project.id,
-    readProject(projectRef) ?? undefined,
-  ).settings;
-  const { selection } = resolveNewThreadModelSelection({
-    defaultSelection:
-      projectSettings.defaultModelSelection ??
-      resolveProjectDefaultProviderModelSelection(providers, settings, project.id),
-    fallbackSelection: settings.fallbackModelSelection ?? null,
-    providers,
-    settings,
-    projectId: project.id,
-    now: Date.now(),
-  });
-  return selection
-    ? { modelSelection: selection, runtimeMode: projectSettings.defaultRuntimeMode }
-    : null;
-}
-
 /**
- * Starts a real agent thread about `item` and opens it beside the page. Without a ready model it opens a draft
- * with the same prompt, so the user can pick one there.
+ * Starts a real agent thread about `item` and opens it beside the page. Without a ready model it
+ * opens a draft with the same prompt, so the user can pick one there.
  */
 export function useAskThread() {
-  const navigate = useNavigate();
-  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const sessionProject = useSessionProject();
+  const startSession = useStartPantherSession();
 
   return async (
     item: BriefItem,
@@ -106,68 +58,13 @@ export function useAskThread() {
     options: AskThreadOptions = {},
   ): Promise<boolean> => {
     const objects = options.objects ?? [briefObject(item, options.links?.[0] ?? null)];
-    const project = await sessionProject();
-    const launch = project === null ? null : resolveLaunch(project);
-    if (project === null || launch === null) {
-      const prompt = draftPrompt(
-        question,
-        objects,
-        PROMPT_LINK_MAX_PROMPT_LENGTH - 1_000,
-        options.rules,
-      );
-      await navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
-      return true;
-    }
-    const threadId = newThreadId();
-    const ref = scopeThreadRef(project.environmentId, threadId);
-    const createdAt = new Date().toISOString();
-    const title = (options.title ?? question).trim().slice(0, 80);
-    const { text, context } = sessionMessage(question, objects, ref, options.rules);
-    const result = await startTurn({
-      environmentId: project.environmentId,
-      input: {
-        threadId,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text,
-          context,
-          attachments: [],
-        },
-        modelSelection: launch.modelSelection,
-        runtimeMode: launch.runtimeMode,
-        interactionMode: "default",
-        titleSeed: (options.title ?? question).trim(),
-        bootstrap: {
-          createThread: {
-            projectId: project.id,
-            title,
-            modelSelection: launch.modelSelection,
-            runtimeMode: launch.runtimeMode,
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdAt,
-          },
-        },
-        createdAt,
-      },
+    const ref = await startSession({
+      prompt: question,
+      objects,
+      ...(options.links === undefined ? {} : { links: options.links }),
+      ...(options.rules === undefined ? {} : { rules: options.rules }),
+      ...(options.title === undefined ? {} : { title: options.title }),
     });
-    if (result._tag === "Failure") {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Could not start the thread",
-          description:
-            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "An error occurred.",
-        }),
-      );
-      return false;
-    }
-    const links = options.links ?? [];
-    linkItemsToSession(ref, links, { title, status: "working" });
-    recordHandoff(ref, question, links);
-    openSessionInPanel(ref);
-    return true;
+    return ref !== null;
   };
 }

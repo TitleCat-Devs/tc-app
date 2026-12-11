@@ -301,45 +301,6 @@ export function SlackPage() {
   );
 }
 
-/**
- * Optional keep-alive wrapper for mounting a persistent Slack `<webview>` at app-layout level so
- * active Slack huddles stay connected while navigating to other Panther pages.
- */
-export function SlackKeepAliveHost({
-  active,
-  channelId,
-  messageTs,
-  onContextChange,
-  onWebview,
-}: {
-  readonly active: boolean;
-  readonly channelId?: string | undefined;
-  readonly messageTs?: string | null | undefined;
-  readonly onContextChange?: (context: {
-    readonly teamId: string | null;
-    readonly channelId: string | null;
-  }) => void;
-  readonly onWebview?: (webview: SlackWebviewElement | null) => void;
-}) {
-  const directory = useSlackState((state) => state.directory);
-  const teamId = directory.status === "ready" ? directory.directory.identity.team_id : null;
-  if (!isElectron || window.desktopBridge?.getSlackWebviewConfig === undefined) return null;
-  return (
-    <div
-      aria-hidden={!active}
-      className={active ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}
-    >
-      <SlackWebviewSurface
-        teamId={teamId}
-        targetChannelId={channelId}
-        targetMessageTs={messageTs ?? null}
-        onWebview={(webview) => onWebview?.(webview)}
-        onContextChange={(context) => onContextChange?.(context)}
-      />
-    </div>
-  );
-}
-
 function SlackWebviewSurface({
   teamId,
   targetChannelId,
@@ -432,9 +393,8 @@ function SlackWebviewSurface({
           title: "Couldn't open agent for Slack message",
           description: errorMessage(error),
         });
-      } finally {
-        askingKeysRef.current.delete(key);
       }
+      askingKeysRef.current.delete(key);
     },
   );
 

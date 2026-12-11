@@ -228,12 +228,3 @@ export function useStartPantherSession() {
     return ref;
   };
 }
-
-/**
- * Starts a session from a typed prompt without opening the panel itself (callers such as the
- * panel's new-session tab place the returned ref directly).
- */
-export function useStartSession() {
-  const start = useStartPantherSession();
-  return (prompt: string): Promise<ScopedThreadRef | null> => start({ prompt, openInPanel: false });
-}

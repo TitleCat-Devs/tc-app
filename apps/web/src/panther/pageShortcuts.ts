@@ -11,8 +11,6 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 
 const PAGE_CONTEXTS = {
   mail: "mailPageOpen",
-  calendar: "calendarPageOpen",
-  slack: "slackPageOpen",
   crm: "crmIssuePageOpen",
 } as const;
 type Page = keyof typeof PAGE_CONTEXTS;

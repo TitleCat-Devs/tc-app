@@ -20,7 +20,7 @@ import {
  * Linking the item to the session shown in the panel, or unlinking it when it already is; null
  * while the panel has no session open.
  */
-export function useSessionLinkToggle(items: ReadonlyArray<ItemRef>, noun: string) {
+function useSessionLinkToggle(items: ReadonlyArray<ItemRef>, noun: string) {
   const activeRef = useSessionPanel(
     (state) =>
       (state.open && state.tabs.find((tab) => scopedThreadKey(tab) === state.active)) || null,
@@ -53,7 +53,7 @@ export function useSessionLinkToggle(items: ReadonlyArray<ItemRef>, noun: string
   };
 }
 
-export function AddToSessionButton({
+function AddToSessionButton({
   items,
   noun,
   named = false,

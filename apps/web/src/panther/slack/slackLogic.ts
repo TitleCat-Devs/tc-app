@@ -1,5 +1,3 @@
-import { formatBytes } from "@t3tools/shared/formatBytes";
-
 import { escapeMrkdwn } from "./mrkdwn";
 import type {
   SlackAttachment,
@@ -271,10 +269,6 @@ export function messageBodies(message: SlackMessage): string[] {
     if (text) bodies.push(text.replace(/^/gm, "&gt; "));
   }
   return bodies;
-}
-
-export function formatFileSize(bytes: number | undefined): string | undefined {
-  return bytes === undefined ? undefined : formatBytes(bytes);
 }
 
 export interface MessageAuthor {

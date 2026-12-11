@@ -53,6 +53,13 @@ function ensurePeople() {
   });
 }
 
+/** All known colleagues keyed by lowercase email, or undefined before the directory loads. */
+export function usePeople(): ReadonlyMap<string, Person> | undefined {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the Slack directory at most twice a day
+  useEffect(ensurePeople, []);
+  return useSyncExternalStore(subscribeCache, () => readCache<People>(KEY)?.byEmail);
+}
+
 /** The person behind `email`, or undefined when the directory doesn't know them. */
 export function usePerson(email: string | null | undefined): Person | undefined {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the Slack directory at most twice a day

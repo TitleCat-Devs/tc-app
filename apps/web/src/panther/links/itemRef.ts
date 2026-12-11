@@ -112,12 +112,6 @@ export function emailItemRef(
   );
 }
 
-export const slackConversationRef = (channel: string, title: string, snippet?: string | null) =>
-  itemRef("slack-conversation", `slack:${channel}`, title, undefined, {
-    group: channelGroup(channel),
-    snippet,
-  });
-
 export const slackMessageRef = (
   channel: string,
   ts: string,

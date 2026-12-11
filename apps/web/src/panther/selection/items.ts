@@ -3,10 +3,6 @@ import { messageText } from "../mail/compose";
 import { getThread } from "../mail/gmailApi";
 import { readMailAccount, readThreadBody } from "../mail/mailStore";
 import { type ParsedMessage, parseMessage, splitQuotedText } from "../mail/mime";
-import { slackMessageObject } from "../slack/agentPrompt";
-import type { MentionNames } from "../slack/mrkdwn";
-import { fetchPermalink, type SlackMessage } from "../slack/slackApi";
-import type { MessageAuthor } from "../slack/slackLogic";
 import type { CrmCompany, CrmIssue, CrmPerson } from "../crm/crmApi";
 import {
   type CrmCompanyName,
@@ -23,7 +19,6 @@ import {
   emailItemRef,
   type ItemRef,
   slackMessageId,
-  slackMessageRef,
 } from "../links/itemRef";
 import type { SelectableItem } from "./selectionStore";
 
@@ -31,38 +26,6 @@ import type { SelectableItem } from "./selectionStore";
 // and reads the rest (a whole mail thread, a permalink) only when the selection is sent.
 
 export const slackMessageKey = slackMessageId;
-
-export function slackMessageItem(input: {
-  readonly channel: string;
-  readonly message: SlackMessage;
-  /** "#general", or "a direct message with Ana". */
-  readonly conversation: string;
-  readonly title: string;
-  readonly author: (message: SlackMessage) => MessageAuthor;
-  readonly names: MentionNames;
-}): SelectableItem {
-  const { channel, message } = input;
-  return {
-    key: slackMessageKey(channel, message.ts),
-    kind: "slack-message",
-    title: input.title,
-    load: async () => {
-      const permalink = await fetchPermalink(channel, message.ts).catch(() => null);
-      const ref = slackMessageRef(channel, message.ts, input.title, message.text);
-      const object = await slackMessageObject({
-        channel,
-        conversation: input.conversation,
-        message,
-        title: input.title,
-        ref,
-        permalink,
-        author: input.author,
-        names: input.names,
-      });
-      return { ref, content: object.body, object };
-    },
-  };
-}
 
 async function threadMessages(threadId: string): Promise<ReadonlyArray<ParsedMessage>> {
   const email = readMailAccount();

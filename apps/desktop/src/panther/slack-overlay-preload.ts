@@ -11,7 +11,7 @@ import {
 
 // ID-only overlay bridge for Slack web (`https://app.slack.com/*`). Never reads message text:
 // only extracts channel and message timestamp IDs from URLs and container attributes so Panther
-// can render teammate presence badges, unlink sessions, and hover "Add to thread".
+// can render inline linked-thread pills and a native-feeling "Add to thread" toolbar action.
 
 interface PresenceBadge {
   readonly owner: string;
@@ -39,7 +39,9 @@ const CHANNEL_ATTR = "data-panther-slack-channel";
 const TS_ATTR = "data-panther-slack-ts";
 const THREAD_TS_ATTR = "data-panther-slack-thread-ts";
 const OVERLAY_ATTR = "data-panther-slack-overlay";
+const ACTIONS_SELECTOR = '[data-qa="message_actions"], .c-message_actions__container';
 
+const SVG_NS = "http://www.w3.org/2000/svg";
 const CLIENT_URL_RE = /^\/client\/([TE][A-Z0-9]+)(?:\/([CDG][A-Z0-9]+))?/;
 const ARCHIVES_RE = /\/archives\/([CDG][A-Z0-9]+)\/p(\d{1,12})(\d{6})/;
 const SLACK_TS_RE = /^(\d{1,12}\.\d{6})$/;
@@ -105,6 +107,68 @@ function parseMessageId(row: Element, fallbackChannelId: string | null): ParsedM
   }
 }
 
+function readRowMessageId(row: Element | null): ParsedMessageId | null {
+  if (row === null) return null;
+  const key = row.getAttribute(ROW_ATTR);
+  const channelId = row.getAttribute(CHANNEL_ATTR);
+  const ts = row.getAttribute(TS_ATTR);
+  if (!key || !channelId || !ts) return null;
+  const rawThreadTs = row.getAttribute(THREAD_TS_ATTR);
+  return {
+    key,
+    channelId,
+    ts,
+    threadTs: rawThreadTs && rawThreadTs.length > 0 ? rawThreadTs : null,
+  };
+}
+
+function createSvgIcon(
+  paths: ReadonlyArray<string>,
+  size: number,
+  strokeWidth = 1.9,
+): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", String(strokeWidth));
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+const ICON_ADD_TO_THREAD = [
+  "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+  "M12 7v6",
+  "M9 10h6",
+];
+const ICON_CHECK = ["M20 6 9 17l-5-5"];
+const ICON_THREAD_SPARK = [
+  "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
+];
+const ICON_CHEVRON_DOWN = ["m6 9 6 6 6-6"];
+const ICON_EXTERNAL = [
+  "M15 3h6v6",
+  "M10 14 21 3",
+  "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+];
+const ICON_UNLINK = [
+  "m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71",
+  "m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71",
+  "m8 2 0 3",
+  "m2 8 3 0",
+  "m16 19 0 3",
+  "m19 16 3 0",
+];
+
 function ensureStyles(): void {
   if (document.getElementById(STYLE_ID) !== null) return;
   const target = document.head ?? document.documentElement;
@@ -115,35 +179,205 @@ function ensureStyles(): void {
 [${ROW_ATTR}] {
   position: relative;
 }
-[${OVERLAY_ATTR}="tray"] {
-  position: absolute;
-  right: 14px;
-  bottom: 4px;
-  z-index: 20;
+
+/* Align Panther's sibling action pill cleanly to the left of Slack's native hover action bar. */
+[data-qa="message_actions"]:has(> [${OVERLAY_ATTR}="toolbar-wrap"]),
+.c-message_actions__container:has(> [${OVERLAY_ATTR}="toolbar-wrap"]) {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+}
+[${OVERLAY_ATTR}="toolbar-wrap"] {
+  order: -1;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
+  background: rgb(var(--sk_primary_background, 26, 29, 33));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+  flex-shrink: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+[${OVERLAY_ATTR}="toolbar-wrap"][data-inline="true"] {
+  height: auto;
+  padding: 0 5px 0 0;
+  margin-right: 2px;
+  border: 0;
+  border-right: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+[${OVERLAY_ATTR}="toolbar-btn"] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  pointer-events: none;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgb(var(--sk_primary_foreground, 209, 210, 211));
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
 }
-[${OVERLAY_ATTR}="presence"] {
+[${OVERLAY_ATTR}="toolbar-btn"][data-compact="icon"] {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+[${OVERLAY_ATTR}="toolbar-btn"] svg {
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+[${OVERLAY_ATTR}="toolbar-btn"]:hover {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+[${OVERLAY_ATTR}="toolbar-btn"][data-added="true"] {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+[${OVERLAY_ATTR}="toolbar-btn"][data-added="true"] svg {
+  color: #4ade80;
+}
+[${OVERLAY_ATTR}="toolbar-btn"]:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+/* Fallback hover button only if Slack's native action bar isn't mounted inside the row. */
+[${OVERLAY_ATTR}="fallback-ask"] {
+  position: absolute;
+  top: 4px;
+  right: 16px;
+  z-index: 15;
   display: inline-flex;
   align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
+  border-radius: 8px;
+  background: rgb(var(--sk_primary_background, 26, 29, 33));
+  color: rgb(var(--sk_primary_foreground, 209, 210, 211));
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease;
+}
+[${OVERLAY_ATTR}="fallback-ask"] svg {
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+[${OVERLAY_ATTR}="fallback-ask"]:hover {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+[${ROW_ATTR}]:hover:not(:has([${OVERLAY_ATTR}="toolbar-wrap"])) > [${OVERLAY_ATTR}="fallback-ask"],
+[${OVERLAY_ATTR}="fallback-ask"]:focus-visible {
+  opacity: 1;
   pointer-events: auto;
+}
+[${ROW_ATTR}]:has([${OVERLAY_ATTR}="toolbar-wrap"]) > [${OVERLAY_ATTR}="fallback-ask"] {
+  display: none;
+}
+
+/* Inline linked-thread footer aligned with the message body and reactions. */
+[${OVERLAY_ATTR}="presence"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 [${OVERLAY_ATTR}="presence"]:empty {
   display: none;
+}
+[${OVERLAY_ATTR}="session-pill"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 8px 0 6px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+[${OVERLAY_ATTR}="session-pill"]:hover {
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+}
+[${OVERLAY_ATTR}="session-pill"]:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+[${OVERLAY_ATTR}="session-pill"][data-status="working"] {
+  background: rgba(29, 155, 209, 0.13);
+  border-color: rgba(56, 189, 248, 0.34);
+}
+[${OVERLAY_ATTR}="session-pill"][data-status="working"]:hover {
+  background: rgba(29, 155, 209, 0.2);
+  border-color: rgba(56, 189, 248, 0.48);
+}
+[${OVERLAY_ATTR}="session-pill"][data-status="needs-you"] {
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(251, 191, 36, 0.36);
+}
+[${OVERLAY_ATTR}="session-pill"][data-status="needs-you"]:hover {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.5);
+}
+[${OVERLAY_ATTR}="pill-icon"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #60a5fa;
+}
+[${OVERLAY_ATTR}="session-pill"][data-status="working"] [${OVERLAY_ATTR}="pill-icon"] {
+  color: #38bdf8;
+}
+[${OVERLAY_ATTR}="session-pill"][data-status="needs-you"] [${OVERLAY_ATTR}="pill-icon"] {
+  color: #fbbf24;
+}
+[${OVERLAY_ATTR}="avatar-stack"] {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 [${OVERLAY_ATTR}="avatar"] {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   margin-left: -4px;
   padding: 0;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  border: 1.5px solid rgb(var(--sk_primary_background, 26, 29, 33));
   border-radius: 9999px;
   background: #334155;
   color: #f8fafc;
@@ -152,11 +386,16 @@ function ensureStyles(): void {
   line-height: 1;
   text-transform: uppercase;
   overflow: visible;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
 }
 [${OVERLAY_ATTR}="avatar"]:first-child {
   margin-left: 0;
+}
+[${OVERLAY_ATTR}="avatar"][data-size="md"] {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+  border-color: color-mix(in srgb, currentColor 12%, transparent);
 }
 [${OVERLAY_ATTR}="avatar"] img {
   width: 100%;
@@ -165,82 +404,65 @@ function ensureStyles(): void {
   object-fit: cover;
   display: block;
 }
-[${OVERLAY_ATTR}="dot"] {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.95);
+[${OVERLAY_ATTR}="pill-label"] {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
 }
-[${OVERLAY_ATTR}="dot"][data-status="working"] {
-  background: #3b82f6;
-}
-[${OVERLAY_ATTR}="dot"][data-status="needs-you"] {
-  background: #f59e0b;
-}
-[${OVERLAY_ATTR}="more"] {
-  margin-left: 3px;
-  font-size: 10px;
-  font-weight: 600;
-  color: #64748b;
-  background: rgba(255, 255, 255, 0.85);
-  border-radius: 9999px;
-  padding: 0 4px;
-  line-height: 16px;
-  cursor: pointer;
-  border: 0;
-}
-[${OVERLAY_ATTR}="ask"] {
+[${OVERLAY_ATTR}="pill-status"] {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid rgba(128, 128, 128, 0.28);
-  border-radius: 9999px;
-  background: rgba(24, 24, 27, 0.84);
-  color: #fafafa;
+  flex-shrink: 0;
   font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 110ms ease, background-color 110ms ease;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  font-weight: 600;
 }
-[${OVERLAY_ATTR}="ask"]:hover {
-  background: rgba(24, 24, 27, 0.96);
+[${OVERLAY_ATTR}="pill-status"][data-status="working"] {
+  color: #38bdf8;
 }
-[${ROW_ATTR}]:hover [${OVERLAY_ATTR}="ask"],
-[${ROW_ATTR}]:focus-within [${OVERLAY_ATTR}="ask"],
-[${OVERLAY_ATTR}="ask"]:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
+[${OVERLAY_ATTR}="pill-status"][data-status="needs-you"] {
+  color: #fbbf24;
 }
+[${OVERLAY_ATTR}="pill-dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+[${OVERLAY_ATTR}="pill-chevron"] {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.55;
+  margin-left: -1px;
+}
+
+/* Linked threads popover anchored cleanly above/below the inline session pill. */
 [${OVERLAY_ATTR}="popover"] {
   position: fixed;
   z-index: 99999;
-  width: 272px;
+  width: 300px;
   max-width: calc(100vw - 24px);
   padding: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  background: #18181b;
-  color: #f4f4f5;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
+  border-radius: 12px;
+  background: rgb(var(--sk_primary_background, 24, 24, 27));
+  color: rgb(var(--sk_primary_foreground, 244, 244, 245));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38), 0 2px 6px rgba(0, 0, 0, 0.2);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-size: 12px;
   line-height: 1.35;
 }
 [${OVERLAY_ATTR}="popover-heading"] {
   margin: 0 0 6px;
-  padding: 0 4px;
+  padding: 2px 4px 0;
   font-size: 11px;
   font-weight: 600;
-  color: #a1a1aa;
+  opacity: 0.6;
 }
 [${OVERLAY_ATTR}="popover-list"] {
   display: flex;
@@ -253,28 +475,30 @@ function ensureStyles(): void {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
+  padding: 6px 7px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
 }
 [${OVERLAY_ATTR}="popover-info"] {
   min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 [${OVERLAY_ATTR}="popover-title"] {
   font-size: 12px;
   font-weight: 500;
-  color: #fafafa;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 [${OVERLAY_ATTR}="popover-meta"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 11px;
-  color: #a1a1aa;
+  opacity: 0.65;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -286,39 +510,40 @@ function ensureStyles(): void {
   flex-shrink: 0;
 }
 [${OVERLAY_ATTR}="popover-btn"] {
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #e4e4e7;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: inherit;
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease;
 }
 [${OVERLAY_ATTR}="popover-btn"]:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 [${OVERLAY_ATTR}="popover-btn"][data-tone="danger"] {
-  color: #fca5a5;
-  border-color: rgba(248, 113, 113, 0.25);
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.28);
   background: rgba(239, 68, 68, 0.1);
 }
 [${OVERLAY_ATTR}="popover-btn"][data-tone="danger"]:hover {
-  background: rgba(239, 68, 68, 0.22);
-  color: #fecaca;
+  background: rgba(239, 68, 68, 0.2);
 }
 `;
   target.appendChild(style);
 }
 
-function buildAvatarElement(badge: PresenceBadge, tag: "button" | "span"): HTMLElement {
-  const chip = document.createElement(tag);
-  if (chip instanceof HTMLButtonElement) chip.type = "button";
+function buildAvatarElement(badge: PresenceBadge, size: "sm" | "md" = "sm"): HTMLSpanElement {
+  const chip = document.createElement("span");
   chip.setAttribute(OVERLAY_ATTR, "avatar");
-  chip.title = `${badge.name} (${badge.statusLabel}): ${badge.title}`;
+  if (size === "md") chip.setAttribute("data-size", "md");
   if (badge.photo) {
     const img = document.createElement("img");
     img.src = badge.photo;
@@ -331,44 +556,68 @@ function buildAvatarElement(badge: PresenceBadge, tag: "button" | "span"): HTMLE
   } else {
     chip.appendChild(document.createTextNode(badge.name.slice(0, 1) || "?"));
   }
-  if (badge.status !== "idle") {
-    const dot = document.createElement("span");
-    dot.setAttribute(OVERLAY_ATTR, "dot");
-    dot.setAttribute("data-status", badge.status);
-    chip.appendChild(dot);
-  }
   return chip;
 }
 
-function createOverlayTray(
-  channelId: string,
-  ts: string,
-  threadTs: string | null,
-): HTMLSpanElement {
-  const tray = document.createElement("span");
-  tray.setAttribute(OVERLAY_ATTR, "tray");
+function createAddButton(
+  overlayKind: "toolbar-btn" | "fallback-ask",
+  getMessage: () => ParsedMessageId | null,
+  labelMode: "full" | "short" | "icon" = "full",
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute(OVERLAY_ATTR, overlayKind);
+  button.setAttribute("aria-label", "Add message to thread");
+  if (labelMode === "icon") {
+    button.setAttribute("data-compact", "icon");
+    button.title = "Add to thread";
+  }
 
-  const presence = document.createElement("span");
-  presence.setAttribute(OVERLAY_ATTR, "presence");
-  tray.appendChild(presence);
+  const idleText = labelMode === "full" ? "Add to thread" : labelMode === "short" ? "Add" : "";
+  const renderIdle = () => {
+    button.removeAttribute("data-added");
+    if (idleText) {
+      button.replaceChildren(
+        createSvgIcon(ICON_ADD_TO_THREAD, 14),
+        document.createTextNode(idleText),
+      );
+    } else {
+      button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 15));
+    }
+  };
+  renderIdle();
 
-  const ask = document.createElement("button");
-  ask.type = "button";
-  ask.setAttribute(OVERLAY_ATTR, "ask");
-  ask.setAttribute("aria-label", "Add message to thread");
-  ask.textContent = "Add to thread";
-  ask.addEventListener("click", (event) => {
+  let resetTimer: number | null = null;
+  button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    const message = getMessage();
+    if (message === null) return;
     sendToHost(PANTHER_SLACK_ASK_CHANNEL, {
       type: PANTHER_SLACK_ASK_CHANNEL,
-      channelId,
-      ts,
-      ...(threadTs ? { threadTs } : {}),
+      channelId: message.channelId,
+      ts: message.ts,
+      ...(message.threadTs ? { threadTs: message.threadTs } : {}),
     });
+    button.setAttribute("data-added", "true");
+    if (labelMode === "icon") {
+      button.replaceChildren(createSvgIcon(ICON_CHECK, 15));
+    } else {
+      button.replaceChildren(createSvgIcon(ICON_CHECK, 14), document.createTextNode("Added"));
+    }
+    if (resetTimer !== null) window.clearTimeout(resetTimer);
+    resetTimer = window.setTimeout(() => {
+      resetTimer = null;
+      if (button.isConnected) renderIdle();
+    }, 1100);
   });
-  tray.appendChild(ask);
-  return tray;
+  return button;
+}
+
+function aggregateStatus(badges: ReadonlyArray<PresenceBadge>): "working" | "needs-you" | "idle" {
+  if (badges.some((badge) => badge.status === "needs-you")) return "needs-you";
+  if (badges.some((badge) => badge.status === "working")) return "working";
+  return "idle";
 }
 
 function install(): void {
@@ -381,6 +630,7 @@ function install(): void {
   let lastVisibleSignature = "";
   let presenceByKey: Readonly<Record<string, ReadonlyArray<PresenceBadge>>> = {};
   const rowsByKey = new Map<string, Set<Element>>();
+  let hoveredRow: Element | null = null;
   let scanScheduled = false;
   let openPopover: {
     readonly key: string;
@@ -398,14 +648,9 @@ function install(): void {
     const rect = anchor.getBoundingClientRect();
     const popRect = popover.getBoundingClientRect();
     const margin = 12;
-    const left = Math.max(
-      margin,
-      Math.min(window.innerWidth - popRect.width - margin, rect.right - popRect.width),
-    );
-    const fitsAbove = rect.top - popRect.height - 8 >= margin;
-    const top = fitsAbove
-      ? rect.top - popRect.height - 6
-      : Math.min(window.innerHeight - popRect.height - margin, rect.bottom + 6);
+    const left = Math.max(margin, Math.min(window.innerWidth - popRect.width - margin, rect.left));
+    const fitsBelow = rect.bottom + popRect.height + 8 <= window.innerHeight - margin;
+    const top = fitsBelow ? rect.bottom + 6 : Math.max(margin, rect.top - popRect.height - 6);
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = `${Math.round(top)}px`;
   };
@@ -428,7 +673,7 @@ function install(): void {
       const row = document.createElement("div");
       row.setAttribute(OVERLAY_ATTR, "popover-row");
 
-      row.appendChild(buildAvatarElement(badge, "span"));
+      row.appendChild(buildAvatarElement(badge, "md"));
 
       const info = document.createElement("div");
       info.setAttribute(OVERLAY_ATTR, "popover-info");
@@ -437,7 +682,13 @@ function install(): void {
       title.textContent = badge.title || "Untitled thread";
       const meta = document.createElement("span");
       meta.setAttribute(OVERLAY_ATTR, "popover-meta");
-      meta.textContent = `${badge.name} · ${badge.statusLabel}`;
+      if (badge.status !== "idle") {
+        const dot = document.createElement("span");
+        dot.setAttribute(OVERLAY_ATTR, "pill-dot");
+        dot.style.color = badge.status === "needs-you" ? "#fbbf24" : "#38bdf8";
+        meta.appendChild(dot);
+      }
+      meta.appendChild(document.createTextNode(`${badge.name} · ${badge.statusLabel}`));
       info.appendChild(title);
       info.appendChild(meta);
       row.appendChild(info);
@@ -455,7 +706,8 @@ function install(): void {
         const openBtn = document.createElement("button");
         openBtn.type = "button";
         openBtn.setAttribute(OVERLAY_ATTR, "popover-btn");
-        openBtn.textContent = "Open";
+        openBtn.appendChild(createSvgIcon(ICON_EXTERNAL, 11));
+        openBtn.appendChild(document.createTextNode("Open"));
         openBtn.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -472,7 +724,9 @@ function install(): void {
         unlinkBtn.type = "button";
         unlinkBtn.setAttribute(OVERLAY_ATTR, "popover-btn");
         unlinkBtn.setAttribute("data-tone", "danger");
-        unlinkBtn.textContent = "Unlink";
+        unlinkBtn.setAttribute("aria-label", `Unlink ${badge.title || "thread"}`);
+        unlinkBtn.appendChild(createSvgIcon(ICON_UNLINK, 11));
+        unlinkBtn.appendChild(document.createTextNode("Unlink"));
         unlinkBtn.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -540,27 +794,125 @@ function install(): void {
     container.replaceChildren();
     if (badges.length === 0) return;
 
-    const shown = badges.slice(0, 4);
-    for (const badge of shown) {
-      const chip = buildAvatarElement(badge, "button");
-      chip.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        togglePopoverFor(key, container);
-      });
-      container.appendChild(chip);
+    const status = aggregateStatus(badges);
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.setAttribute(OVERLAY_ATTR, "session-pill");
+    if (status !== "idle") pill.setAttribute("data-status", status);
+
+    const primary = badges[0]!;
+    const labelText =
+      badges.length === 1 ? primary.title || "Linked thread" : `${badges.length} linked threads`;
+    const activeStatusText =
+      status === "needs-you"
+        ? "Needs you"
+        : status === "working"
+          ? badges.length === 1
+            ? "Working"
+            : `${badges.filter((b) => b.status === "working").length} working`
+          : null;
+
+    pill.setAttribute(
+      "aria-label",
+      badges.length === 1
+        ? `Linked thread: ${labelText} (${primary.statusLabel})`
+        : `${badges.length} linked threads`,
+    );
+
+    const iconWrap = document.createElement("span");
+    iconWrap.setAttribute(OVERLAY_ATTR, "pill-icon");
+    iconWrap.appendChild(createSvgIcon(ICON_THREAD_SPARK, 12, 2));
+    pill.appendChild(iconWrap);
+
+    const avatars = document.createElement("span");
+    avatars.setAttribute(OVERLAY_ATTR, "avatar-stack");
+    for (const badge of badges.slice(0, 3)) {
+      avatars.appendChild(buildAvatarElement(badge, "sm"));
     }
-    if (badges.length > shown.length) {
-      const more = document.createElement("button");
-      more.type = "button";
-      more.setAttribute(OVERLAY_ATTR, "more");
-      more.textContent = `+${badges.length - shown.length}`;
-      more.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        togglePopoverFor(key, container);
-      });
-      container.appendChild(more);
+    pill.appendChild(avatars);
+
+    const label = document.createElement("span");
+    label.setAttribute(OVERLAY_ATTR, "pill-label");
+    label.textContent = labelText;
+    pill.appendChild(label);
+
+    if (activeStatusText !== null) {
+      const statusEl = document.createElement("span");
+      statusEl.setAttribute(OVERLAY_ATTR, "pill-status");
+      statusEl.setAttribute("data-status", status);
+      const dot = document.createElement("span");
+      dot.setAttribute(OVERLAY_ATTR, "pill-dot");
+      statusEl.appendChild(dot);
+      statusEl.appendChild(document.createTextNode(activeStatusText));
+      pill.appendChild(statusEl);
+    }
+
+    const chevron = document.createElement("span");
+    chevron.setAttribute(OVERLAY_ATTR, "pill-chevron");
+    chevron.appendChild(createSvgIcon(ICON_CHEVRON_DOWN, 11, 2));
+    pill.appendChild(chevron);
+
+    pill.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      togglePopoverFor(key, pill);
+    });
+
+    container.appendChild(pill);
+  };
+
+  const ensureToolbarButton = (
+    actionsContainer: Element,
+    owningRow: Element | null,
+    resolveMessage: () => ParsedMessageId | null,
+  ) => {
+    if (actionsContainer.querySelector(`:scope > [${OVERLAY_ATTR}="toolbar-wrap"]`) !== null) {
+      return;
+    }
+    const containerStyle = window.getComputedStyle(actionsContainer);
+    const hasOwnSurface =
+      (containerStyle.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+        containerStyle.backgroundColor !== "transparent") ||
+      Number.parseFloat(containerStyle.borderTopWidth) > 0;
+    const group = actionsContainer.querySelector<HTMLElement>(
+      '.c-message_actions__group, [role="group"]',
+    );
+    const groupStyle = group ? window.getComputedStyle(group) : null;
+    const rowWidth =
+      (owningRow instanceof HTMLElement ? owningRow.clientWidth : 0) ||
+      actionsContainer.parentElement?.clientWidth ||
+      window.innerWidth;
+    const labelMode: "full" | "short" | "icon" =
+      rowWidth >= 500 ? "full" : rowWidth >= 420 ? "short" : "icon";
+
+    const wrap = document.createElement("div");
+    wrap.setAttribute(OVERLAY_ATTR, "toolbar-wrap");
+    if (hasOwnSurface) {
+      wrap.setAttribute("data-inline", "true");
+    } else if (group && groupStyle) {
+      if (group.offsetHeight >= 28 && group.offsetHeight <= 44) {
+        wrap.style.height = `${group.offsetHeight}px`;
+      }
+      if (groupStyle.borderRadius && groupStyle.borderRadius !== "0px") {
+        wrap.style.borderRadius = groupStyle.borderRadius;
+      }
+    }
+    wrap.appendChild(createAddButton("toolbar-btn", resolveMessage, labelMode));
+    actionsContainer.appendChild(wrap);
+  };
+
+  const attachToolbarButtons = () => {
+    const containers = document.querySelectorAll(ACTIONS_SELECTOR);
+    for (const container of containers) {
+      const owningRow =
+        container.closest(`[${ROW_ATTR}]`) ??
+        container.closest('[data-qa="virtual-list-item"]')?.querySelector(`[${ROW_ATTR}]`) ??
+        null;
+      ensureToolbarButton(
+        container,
+        owningRow,
+        () => readRowMessageId(owningRow) ?? readRowMessageId(hoveredRow),
+      );
     }
   };
 
@@ -576,14 +928,21 @@ function install(): void {
     });
   };
 
-  const applyRowDecorations = (row: Element, key: string) => {
-    const presenceEl = row.querySelector(
-      `:scope > [${OVERLAY_ATTR}="tray"] > [${OVERLAY_ATTR}="presence"]`,
-    );
-    if (presenceEl !== null) {
-      const badges = presenceByKey[key] ?? [];
-      renderPresenceInto(presenceEl, key, badges);
+  const ensurePresenceContainer = (row: Element): Element => {
+    const host = row.querySelector(".c-message_kit__gutter__right") ?? row;
+    let presence = host.querySelector(`:scope > [${OVERLAY_ATTR}="presence"]`);
+    if (presence === null) {
+      presence = document.createElement("div");
+      presence.setAttribute(OVERLAY_ATTR, "presence");
+      host.appendChild(presence);
     }
+    return presence;
+  };
+
+  const applyRowDecorations = (row: Element, key: string) => {
+    const presenceEl = ensurePresenceContainer(row);
+    const badges = presenceByKey[key] ?? [];
+    renderPresenceInto(presenceEl, key, badges);
   };
 
   const applyAllDecorations = () => {
@@ -631,11 +990,10 @@ function install(): void {
           target.setAttribute(CHANNEL_ATTR, parsed.channelId);
           target.setAttribute(TS_ATTR, parsed.ts);
           target.setAttribute(THREAD_TS_ATTR, parsed.threadTs ?? "");
-          const oldTray = target.querySelector(`:scope > [${OVERLAY_ATTR}="tray"]`);
-          oldTray?.remove();
-          target.appendChild(createOverlayTray(parsed.channelId, parsed.ts, parsed.threadTs));
-        } else if (target.querySelector(`:scope > [${OVERLAY_ATTR}="tray"]`) === null) {
-          target.appendChild(createOverlayTray(parsed.channelId, parsed.ts, parsed.threadTs));
+          target.querySelector(`:scope > [${OVERLAY_ATTR}="fallback-ask"]`)?.remove();
+          target.appendChild(createAddButton("fallback-ask", () => readRowMessageId(target)));
+        } else if (target.querySelector(`:scope > [${OVERLAY_ATTR}="fallback-ask"]`) === null) {
+          target.appendChild(createAddButton("fallback-ask", () => readRowMessageId(target)));
         }
 
         let set = nextRowsByKey.get(parsed.key);
@@ -649,6 +1007,8 @@ function install(): void {
 
       rowsByKey.clear();
       for (const [key, set] of nextRowsByKey) rowsByKey.set(key, set);
+
+      attachToolbarButtons();
 
       const visibleKeys = [...rowsByKey.keys()].sort();
       const signature = visibleKeys.join(",");
@@ -687,6 +1047,16 @@ function install(): void {
       window.addEventListener("popstate", scheduleScan);
       window.addEventListener("hashchange", scheduleScan);
       window.addEventListener("resize", closePopover);
+      window.addEventListener(
+        "mouseover",
+        (event) => {
+          const target = event.target;
+          if (!(target instanceof Element)) return;
+          const row = target.closest(`[${ROW_ATTR}]`);
+          if (row !== null) hoveredRow = row;
+        },
+        true,
+      );
       window.addEventListener(
         "scroll",
         (event) => {

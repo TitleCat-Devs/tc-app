@@ -17,7 +17,7 @@ const GOOGLE_REDIRECT_HOSTS = new Set(["www.google.com", "google.com"]);
 /** A meeting's own address, as opposed to Meet's landing page or `/new`. */
 const MEETING_PATH = /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 /** Meetings get their own browser profile, so its extensions and screen sharing stay out of previews. */
-const MEETING_BROWSER_SCOPE = "panther-meetings";
+export const MEETING_BROWSER_SCOPE = "panther-meetings";
 
 const POPUP_WINDOW_OPTIONS = {
   webPreferences: {

@@ -40,6 +40,10 @@ export const FORK_HIDDEN_THREAD_TAGS: ReadonlyArray<string> = [FORK_BRIEF_THREAD
  */
 export const TITLECAT_ADMIN_HOSTNAME = "app.titlecat.com";
 
+/** TitleCat's Slack workspace, used so embedded Slack opens straight on TitleCat's sign-in page. */
+export const TITLECAT_SLACK_HOSTNAME = "titlecat.slack.com";
+export const TITLECAT_SLACK_WORKSPACE_URL = `https://${TITLECAT_SLACK_HOSTNAME}/`;
+
 /** Where TitleCat's OAuth sign-in returns to: a web route, and `panther://app/titlecat-callback` on desktop. */
 export const TITLECAT_CALLBACK_PATH = "/titlecat-callback";
 

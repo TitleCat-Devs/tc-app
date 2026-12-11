@@ -507,7 +507,7 @@ function SlackWebviewSurface({
         partition={config.partition}
         webpreferences={config.webPreferences}
         {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
-        className="flex min-h-0 flex-1 bg-background"
+        className="flex min-h-0 flex-1 bg-white"
       />
     </>
   );

@@ -1,6 +1,10 @@
+import { TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/shared/forkBrand";
+
 import { tsFromParam, tsToParam } from "./slackLogic";
 
-export const SLACK_WEB_HOME_URL = "https://app.slack.com/client";
+/** TitleCat's Slack workspace URL: jumps straight to TitleCat sign-in when signed out, or the workspace when signed in. */
+export const SLACK_WEB_HOME_URL = TITLECAT_SLACK_WORKSPACE_URL;
+const SLACK_CLIENT_URL = "https://app.slack.com/client";
 
 export interface SlackSearch {
   /** Conversation ID (channel, group, or DM) to jump to inside Slack. */
@@ -35,8 +39,7 @@ export function slackWebUrl(
   channelId?: string,
   messageTs?: string | null,
 ): string {
-  if (!teamId) return SLACK_WEB_HOME_URL;
-  if (!channelId) return `${SLACK_WEB_HOME_URL}/${teamId}`;
-  if (messageTs) return `${SLACK_WEB_HOME_URL}/${teamId}/${channelId}/${messageTs}`;
-  return `${SLACK_WEB_HOME_URL}/${teamId}/${channelId}`;
+  if (!teamId || !channelId) return SLACK_WEB_HOME_URL;
+  if (messageTs) return `${SLACK_CLIENT_URL}/${teamId}/${channelId}/${messageTs}`;
+  return `${SLACK_CLIENT_URL}/${teamId}/${channelId}`;
 }

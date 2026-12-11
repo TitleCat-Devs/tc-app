@@ -1,5 +1,6 @@
 import * as NodeURL from "node:url";
 import { DesktopPreviewWebviewConfigSchema } from "@t3tools/contracts";
+import { TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,7 +15,7 @@ import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
 
 /** Dedicated persistent partition so Slack sign-in stays separate from agent previews and Meet. */
-const SLACK_BROWSER_SCOPE = "panther-slack";
+export const SLACK_BROWSER_SCOPE = "panther-slack";
 const SLACK_OVERLAY_PRELOAD_ID = "panther-slack-overlay";
 const SLACK_OVERLAY_PRELOAD_FILE = "slack-overlay-preload.cjs";
 
@@ -25,7 +26,7 @@ const isSlackHost = (hostname: string): boolean =>
 
 const shouldKeepInSlackWebview = (url: URL): boolean => {
   if (url.protocol !== "https:") return false;
-  if (url.hostname === "app.slack.com") return true;
+  if (url.hostname === "app.slack.com" || url.hostname === TITLECAT_SLACK_HOSTNAME) return true;
   return isSlackHost(url.hostname) && SLACK_AUTH_OR_APP_PATH.test(url.pathname);
 };
 

@@ -1150,6 +1150,12 @@ export interface DesktopBridge {
    * and the ID-only overlay preload) and returns its partition, webPreferences, and preload URL.
    */
   getSlackWebviewConfig?: () => Promise<DesktopPreviewWebviewConfig>;
+  /** Panther: checks whether Panther's desktop Slack and Google Calendar/Meet sessions are signed in. */
+  getWebAppSignInStatus?: () => Promise<{ readonly slack: boolean; readonly google: boolean }>;
+  /** Panther: opens a sign-in window on the shared Slack or Google Calendar/Meet desktop session. */
+  signInWebApp?: (
+    app: "slack" | "google",
+  ) => Promise<{ readonly slack: boolean; readonly google: boolean }>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

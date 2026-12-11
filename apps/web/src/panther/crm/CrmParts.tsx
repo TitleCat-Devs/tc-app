@@ -17,6 +17,8 @@ import type { BriefItem } from "../ai/briefStore";
 import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
 import type { ItemRef } from "../links/itemRef";
+import { crmIssueItem, crmPersonItem } from "../selection/items";
+import { SelectableListItem } from "../selection/useSelectable";
 import type { CrmActivity, CrmAddress, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
 import { PRIORITY_NAMES } from "./crmModel";
 
@@ -139,7 +141,10 @@ function IssueRow({
 }) {
   const due = formatDay(issue.dueDate);
   return (
-    <li>
+    <SelectableListItem
+      itemKey={`crm-issue:${issue.id}`}
+      build={() => crmIssueItem(issue, detail ? [{ name: detail }] : [])}
+    >
       <Link to="/crm/issues/$issueId" params={{ issueId: issue.id }} className={CRM_ROW_CLASS}>
         <PriorityIcon priority={issue.priority} className="text-muted-foreground" />
         <span className="w-16 shrink-0 truncate text-muted-foreground text-xs tabular-nums">
@@ -159,7 +164,7 @@ function IssueRow({
           {issue.assignee?.name ?? issue.assignee?.email ?? "Unassigned"}
         </span>
       </Link>
-    </li>
+    </SelectableListItem>
   );
 }
 
@@ -189,7 +194,7 @@ export function IssueList({
 export function PersonRow({ person }: { readonly person: CrmPerson }) {
   const detail = [person.title, person.email].filter(Boolean).join(" · ");
   return (
-    <li>
+    <SelectableListItem itemKey={`crm-person:${person.id}`} build={() => crmPersonItem(person)}>
       <Link to="/crm/people/$personId" params={{ personId: person.id }} className={CRM_ROW_CLASS}>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{person.name || person.email}</span>
@@ -198,7 +203,7 @@ export function PersonRow({ person }: { readonly person: CrmPerson }) {
           ) : null}
         </span>
       </Link>
-    </li>
+    </SelectableListItem>
   );
 }
 

@@ -297,6 +297,7 @@ export function MailReader({
                   onToggle={() => toggle(message.id)}
                   onReply={(mode) => onReply(mode, message)}
                   onBlockedImages={reportBlockedImages}
+                  threadItem={links[0] ?? null}
                 />
               ),
             )}

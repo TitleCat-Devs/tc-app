@@ -19,7 +19,7 @@ export function promptConversationLabel(
   return conversation.is_im || conversation.is_mpim ? `a direct message with ${name}` : `#${name}`;
 }
 
-function messageLine(
+export function messageLine(
   message: SlackMessage,
   author: (message: SlackMessage) => MessageAuthor,
   names: MentionNames,

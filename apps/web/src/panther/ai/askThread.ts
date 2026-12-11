@@ -70,7 +70,7 @@ function buildAskPrompt(
 }
 
 // The model and mode a new thread in `project` starts with, as the composer would pick them.
-function resolveLaunch(project: EnvironmentProject) {
+export function resolveLaunch(project: EnvironmentProject) {
   const projectRef = scopeProjectRef(project.environmentId, project.id);
   const settings = readEnvironment(project.environmentId)?.serverConfig?.settings;
   if (!settings) return null;

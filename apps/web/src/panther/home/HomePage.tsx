@@ -1,4 +1,4 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ArrowUpIcon,
@@ -13,9 +13,11 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { Spinner } from "../../components/ui/spinner";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useVisibleThreadShells } from "../../state/entities";
 import { openSessionInPanel } from "../sessions/sessionPanelStore";
+import { useStartPantherSession } from "../sessions/startSession";
 import { KitProposalList } from "../crm/KitProposals";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useUnreadConversations } from "../slack/slackStore";
@@ -39,7 +41,6 @@ import {
   GROUP_TITLES,
   greetingFor,
   homeSuggestions,
-  newThreadHref,
   nextMeeting,
   type AttentionGroup,
   type SuggestionId,
@@ -145,10 +146,18 @@ function HomeComposer({
   readonly next: TodayEvent | null;
   readonly now: Date;
 }) {
-  const navigate = useNavigate();
+  const startSession = useStartPantherSession();
   const slackUnread = useUnreadConversations().size;
   const [prompt, setPrompt] = useState("");
-  const start = (text: string) => void navigate({ href: newThreadHref(text) });
+  const [starting, setStarting] = useState(false);
+  const start = async (text: string, clearInput: boolean) => {
+    const trimmed = text.trim();
+    if (trimmed.length === 0 || starting) return;
+    setStarting(true);
+    const ref = await startSession({ prompt: trimmed });
+    setStarting(false);
+    if (ref !== null && clearInput) setPrompt("");
+  };
   const suggestions = homeSuggestions({ groups, next, now, slackUnread });
   return (
     <div className="flex flex-col gap-3">
@@ -156,7 +165,7 @@ function HomeComposer({
         className="flex items-center gap-2 rounded-full border bg-card py-1.5 ps-4 pe-1.5 text-base shadow-md/5 focus-within:border-ring sm:text-sm"
         onSubmit={(event) => {
           event.preventDefault();
-          if (prompt.trim().length > 0) start(prompt.trim());
+          void start(prompt, true);
         }}
       >
         <Input
@@ -166,22 +175,29 @@ function HomeComposer({
           aria-label="Ask an agent"
           placeholder="Ask anything, or start from a skill"
           value={prompt}
+          disabled={starting}
           onChange={(event) => setPrompt(event.target.value)}
         />
         <Button
           type="submit"
           size="icon-sm-pill"
-          aria-label="Start a thread"
-          disabled={prompt.trim().length === 0}
+          aria-label="Start a session"
+          disabled={starting || prompt.trim().length === 0}
         >
-          <ArrowUpIcon />
+          {starting ? <Spinner size="sm" /> : <ArrowUpIcon />}
         </Button>
       </form>
       <div className="flex flex-wrap gap-1.5">
         {suggestions.map(({ id, label, prompt: suggestion }) => {
           const Icon = SUGGESTION_ICONS[id];
           return (
-            <Button key={id} size="sm-pill" variant="outline" onClick={() => start(suggestion)}>
+            <Button
+              key={id}
+              size="sm-pill"
+              variant="outline"
+              disabled={starting}
+              onClick={() => void start(suggestion, false)}
+            >
               <Icon />
               <span className="max-w-56 truncate">{label}</span>
             </Button>

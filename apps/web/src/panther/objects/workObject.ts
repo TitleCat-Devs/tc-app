@@ -218,8 +218,8 @@ function entryLine(entry: { author?: string | undefined; at?: string | undefined
   return who === "" ? entry.body : `${who}:\n${entry.body}`;
 }
 
-/** An object as plain text, for a draft prompt or a file chip in a composer. */
-export function workObjectText(object: WorkObject, max = RECORD_MAX_CHARS): string {
+/** An object as plain text, for a draft prompt when no model is ready. */
+function workObjectText(object: WorkObject, max = RECORD_MAX_CHARS): string {
   const thread = object.thread ?? [];
   return clip(
     [

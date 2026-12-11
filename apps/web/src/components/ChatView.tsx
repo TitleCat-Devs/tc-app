@@ -206,6 +206,8 @@ import {
 } from "../rightPanelStore";
 import {
   defaultPantherSurfaceTarget,
+  PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY,
+  pantherRightPanelDefaultWidth,
   type PantherSectionId,
   type PantherSurface,
 } from "../panther/panel/pantherSurface";
@@ -4511,7 +4513,14 @@ export default function ChatView(props: ChatViewProps) {
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
-          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+          widthStorageKey={
+            pantherRightPanelSurfaces.length > 0
+              ? PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY
+              : `t3code:preview-panel-width:${activeThreadKey}`
+          }
+          {...(pantherRightPanelSurfaces.length > 0
+            ? { defaultWidth: pantherRightPanelDefaultWidth(workspaceLayoutElement) }
+            : {})}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
           open={rightPanelOpen}

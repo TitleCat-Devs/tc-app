@@ -5,12 +5,13 @@ import {
   PANTHER_SLACK_CONTEXT_CHANNEL,
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
+  PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
   PANTHER_SLACK_VISIBLE_CHANNEL,
 } from "./channels.ts";
 
 // ID-only overlay bridge for Slack web (`https://app.slack.com/*`). Never reads message text:
 // only extracts channel and message timestamp IDs from URLs and container attributes so Panther
-// can render teammate presence badges and hover "Ask agent".
+// can render teammate presence badges, unlink sessions, and hover "Add to thread".
 
 interface PresenceBadge {
   readonly owner: string;
@@ -151,14 +152,11 @@ function ensureStyles(): void {
   line-height: 1;
   text-transform: uppercase;
   overflow: visible;
-  cursor: default;
+  cursor: pointer;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 [${OVERLAY_ATTR}="avatar"]:first-child {
   margin-left: 0;
-}
-[${OVERLAY_ATTR}="avatar"][data-clickable="true"] {
-  cursor: pointer;
 }
 [${OVERLAY_ATTR}="avatar"] img {
   width: 100%;
@@ -191,6 +189,8 @@ function ensureStyles(): void {
   border-radius: 9999px;
   padding: 0 4px;
   line-height: 16px;
+  cursor: pointer;
+  border: 0;
 }
 [${OVERLAY_ATTR}="ask"] {
   display: inline-flex;
@@ -220,8 +220,124 @@ function ensureStyles(): void {
   opacity: 1;
   pointer-events: auto;
 }
+[${OVERLAY_ATTR}="popover"] {
+  position: fixed;
+  z-index: 99999;
+  width: 272px;
+  max-width: calc(100vw - 24px);
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: #18181b;
+  color: #f4f4f5;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  line-height: 1.35;
+}
+[${OVERLAY_ATTR}="popover-heading"] {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #a1a1aa;
+}
+[${OVERLAY_ATTR}="popover-list"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+[${OVERLAY_ATTR}="popover-row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+}
+[${OVERLAY_ATTR}="popover-info"] {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+[${OVERLAY_ATTR}="popover-title"] {
+  font-size: 12px;
+  font-weight: 500;
+  color: #fafafa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[${OVERLAY_ATTR}="popover-meta"] {
+  font-size: 11px;
+  color: #a1a1aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[${OVERLAY_ATTR}="popover-actions"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+[${OVERLAY_ATTR}="popover-btn"] {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+[${OVERLAY_ATTR}="popover-btn"]:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+[${OVERLAY_ATTR}="popover-btn"][data-tone="danger"] {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.25);
+  background: rgba(239, 68, 68, 0.1);
+}
+[${OVERLAY_ATTR}="popover-btn"][data-tone="danger"]:hover {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
 `;
   target.appendChild(style);
+}
+
+function buildAvatarElement(badge: PresenceBadge, tag: "button" | "span"): HTMLElement {
+  const chip = document.createElement(tag);
+  if (chip instanceof HTMLButtonElement) chip.type = "button";
+  chip.setAttribute(OVERLAY_ATTR, "avatar");
+  chip.title = `${badge.name} (${badge.statusLabel}): ${badge.title}`;
+  if (badge.photo) {
+    const img = document.createElement("img");
+    img.src = badge.photo;
+    img.alt = "";
+    img.addEventListener("error", () => {
+      img.remove();
+      chip.insertBefore(document.createTextNode(badge.name.slice(0, 1) || "?"), chip.firstChild);
+    });
+    chip.appendChild(img);
+  } else {
+    chip.appendChild(document.createTextNode(badge.name.slice(0, 1) || "?"));
+  }
+  if (badge.status !== "idle") {
+    const dot = document.createElement("span");
+    dot.setAttribute(OVERLAY_ATTR, "dot");
+    dot.setAttribute("data-status", badge.status);
+    chip.appendChild(dot);
+  }
+  return chip;
 }
 
 function createOverlayTray(
@@ -239,8 +355,8 @@ function createOverlayTray(
   const ask = document.createElement("button");
   ask.type = "button";
   ask.setAttribute(OVERLAY_ATTR, "ask");
-  ask.setAttribute("aria-label", "Ask agent about this message");
-  ask.textContent = "Ask agent";
+  ask.setAttribute("aria-label", "Add message to thread");
+  ask.textContent = "Add to thread";
   ask.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -255,63 +371,6 @@ function createOverlayTray(
   return tray;
 }
 
-function renderPresenceInto(container: Element, badges: ReadonlyArray<PresenceBadge>): void {
-  const signature = badges
-    .map((b) => `${b.owner}:${b.status}:${b.title}:${b.photo ?? ""}:${b.threadId ?? ""}`)
-    .join("|");
-  if (container.getAttribute("data-panther-sig") === signature) return;
-  container.setAttribute("data-panther-sig", signature);
-  container.replaceChildren();
-  if (badges.length === 0) return;
-
-  const shown = badges.slice(0, 4);
-  for (const badge of shown) {
-    const clickable =
-      badge.mine && typeof badge.environmentId === "string" && typeof badge.threadId === "string";
-    const chip = document.createElement(clickable ? "button" : "span");
-    if (chip instanceof HTMLButtonElement) chip.type = "button";
-    chip.setAttribute(OVERLAY_ATTR, "avatar");
-    chip.title = `${badge.name} (${badge.statusLabel}): ${badge.title}`;
-    if (clickable) {
-      chip.setAttribute("data-clickable", "true");
-      chip.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        sendToHost(PANTHER_SLACK_OPEN_SESSION_CHANNEL, {
-          type: PANTHER_SLACK_OPEN_SESSION_CHANNEL,
-          environmentId: badge.environmentId,
-          threadId: badge.threadId,
-        });
-      });
-    }
-    if (badge.photo) {
-      const img = document.createElement("img");
-      img.src = badge.photo;
-      img.alt = "";
-      img.addEventListener("error", () => {
-        img.remove();
-        chip.insertBefore(document.createTextNode(badge.name.slice(0, 1) || "?"), chip.firstChild);
-      });
-      chip.appendChild(img);
-    } else {
-      chip.appendChild(document.createTextNode(badge.name.slice(0, 1) || "?"));
-    }
-    if (badge.status !== "idle") {
-      const dot = document.createElement("span");
-      dot.setAttribute(OVERLAY_ATTR, "dot");
-      dot.setAttribute("data-status", badge.status);
-      chip.appendChild(dot);
-    }
-    container.appendChild(chip);
-  }
-  if (badges.length > shown.length) {
-    const more = document.createElement("span");
-    more.setAttribute(OVERLAY_ATTR, "more");
-    more.textContent = `+${badges.length - shown.length}`;
-    container.appendChild(more);
-  }
-}
-
 function install(): void {
   if (window !== window.top) return;
   const globalObj = globalThis as Record<string, unknown>;
@@ -323,6 +382,187 @@ function install(): void {
   let presenceByKey: Readonly<Record<string, ReadonlyArray<PresenceBadge>>> = {};
   const rowsByKey = new Map<string, Set<Element>>();
   let scanScheduled = false;
+  let openPopover: {
+    readonly key: string;
+    readonly anchor: Element;
+    readonly element: HTMLDivElement;
+  } | null = null;
+
+  const closePopover = () => {
+    if (openPopover === null) return;
+    openPopover.element.remove();
+    openPopover = null;
+  };
+
+  const positionPopover = (popover: HTMLDivElement, anchor: Element) => {
+    const rect = anchor.getBoundingClientRect();
+    const popRect = popover.getBoundingClientRect();
+    const margin = 12;
+    const left = Math.max(
+      margin,
+      Math.min(window.innerWidth - popRect.width - margin, rect.right - popRect.width),
+    );
+    const fitsAbove = rect.top - popRect.height - 8 >= margin;
+    const top = fitsAbove
+      ? rect.top - popRect.height - 6
+      : Math.min(window.innerHeight - popRect.height - margin, rect.bottom + 6);
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  };
+
+  const populatePopover = (
+    popover: HTMLDivElement,
+    key: string,
+    badges: ReadonlyArray<PresenceBadge>,
+  ) => {
+    popover.replaceChildren();
+    const heading = document.createElement("p");
+    heading.setAttribute(OVERLAY_ATTR, "popover-heading");
+    heading.textContent = badges.length === 1 ? "Linked thread" : "Linked threads";
+    popover.appendChild(heading);
+
+    const list = document.createElement("div");
+    list.setAttribute(OVERLAY_ATTR, "popover-list");
+
+    for (const badge of badges) {
+      const row = document.createElement("div");
+      row.setAttribute(OVERLAY_ATTR, "popover-row");
+
+      row.appendChild(buildAvatarElement(badge, "span"));
+
+      const info = document.createElement("div");
+      info.setAttribute(OVERLAY_ATTR, "popover-info");
+      const title = document.createElement("span");
+      title.setAttribute(OVERLAY_ATTR, "popover-title");
+      title.textContent = badge.title || "Untitled thread";
+      const meta = document.createElement("span");
+      meta.setAttribute(OVERLAY_ATTR, "popover-meta");
+      meta.textContent = `${badge.name} · ${badge.statusLabel}`;
+      info.appendChild(title);
+      info.appendChild(meta);
+      row.appendChild(info);
+
+      if (
+        badge.mine &&
+        typeof badge.environmentId === "string" &&
+        typeof badge.threadId === "string"
+      ) {
+        const environmentId = badge.environmentId;
+        const threadId = badge.threadId;
+        const actions = document.createElement("div");
+        actions.setAttribute(OVERLAY_ATTR, "popover-actions");
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.setAttribute(OVERLAY_ATTR, "popover-btn");
+        openBtn.textContent = "Open";
+        openBtn.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          closePopover();
+          sendToHost(PANTHER_SLACK_OPEN_SESSION_CHANNEL, {
+            type: PANTHER_SLACK_OPEN_SESSION_CHANNEL,
+            environmentId,
+            threadId,
+          });
+        });
+        actions.appendChild(openBtn);
+
+        const unlinkBtn = document.createElement("button");
+        unlinkBtn.type = "button";
+        unlinkBtn.setAttribute(OVERLAY_ATTR, "popover-btn");
+        unlinkBtn.setAttribute("data-tone", "danger");
+        unlinkBtn.textContent = "Unlink";
+        unlinkBtn.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          sendToHost(PANTHER_SLACK_UNLINK_SESSION_CHANNEL, {
+            type: PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
+            itemId: key,
+            environmentId,
+            threadId,
+          });
+        });
+        actions.appendChild(unlinkBtn);
+        row.appendChild(actions);
+      }
+
+      list.appendChild(row);
+    }
+
+    popover.appendChild(list);
+  };
+
+  const togglePopoverFor = (key: string, anchor: Element) => {
+    if (openPopover !== null && openPopover.key === key && openPopover.anchor === anchor) {
+      closePopover();
+      return;
+    }
+    closePopover();
+    const badges = presenceByKey[key] ?? [];
+    if (badges.length === 0 || !document.body) return;
+    const popover = document.createElement("div");
+    popover.setAttribute(OVERLAY_ATTR, "popover");
+    popover.setAttribute("role", "dialog");
+    popover.setAttribute("aria-label", "Linked threads");
+    popover.addEventListener("click", (event) => event.stopPropagation());
+    populatePopover(popover, key, badges);
+    document.body.appendChild(popover);
+    positionPopover(popover, anchor);
+    openPopover = { key, anchor, element: popover };
+  };
+
+  const refreshOpenPopover = () => {
+    if (openPopover === null) return;
+    if (!openPopover.anchor.isConnected) {
+      closePopover();
+      return;
+    }
+    const badges = presenceByKey[openPopover.key] ?? [];
+    if (badges.length === 0) {
+      closePopover();
+      return;
+    }
+    populatePopover(openPopover.element, openPopover.key, badges);
+    positionPopover(openPopover.element, openPopover.anchor);
+  };
+
+  const renderPresenceInto = (
+    container: Element,
+    key: string,
+    badges: ReadonlyArray<PresenceBadge>,
+  ): void => {
+    const signature = badges
+      .map((b) => `${b.owner}:${b.status}:${b.title}:${b.photo ?? ""}:${b.threadId ?? ""}`)
+      .join("|");
+    if (container.getAttribute("data-panther-sig") === signature) return;
+    container.setAttribute("data-panther-sig", signature);
+    container.replaceChildren();
+    if (badges.length === 0) return;
+
+    const shown = badges.slice(0, 4);
+    for (const badge of shown) {
+      const chip = buildAvatarElement(badge, "button");
+      chip.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePopoverFor(key, container);
+      });
+      container.appendChild(chip);
+    }
+    if (badges.length > shown.length) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.setAttribute(OVERLAY_ATTR, "more");
+      more.textContent = `+${badges.length - shown.length}`;
+      more.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePopoverFor(key, container);
+      });
+      container.appendChild(more);
+    }
+  };
 
   const emitContext = () => {
     const { teamId, channelId } = parseUrlContext();
@@ -342,7 +582,7 @@ function install(): void {
     );
     if (presenceEl !== null) {
       const badges = presenceByKey[key] ?? [];
-      renderPresenceInto(presenceEl, badges);
+      renderPresenceInto(presenceEl, key, badges);
     }
   };
 
@@ -357,6 +597,7 @@ function install(): void {
       }
       if (rows.size === 0) rowsByKey.delete(key);
     }
+    refreshOpenPopover();
   };
 
   const scan = () => {
@@ -445,6 +686,26 @@ function install(): void {
     try {
       window.addEventListener("popstate", scheduleScan);
       window.addEventListener("hashchange", scheduleScan);
+      window.addEventListener("resize", closePopover);
+      window.addEventListener(
+        "scroll",
+        (event) => {
+          if (openPopover === null) return;
+          const target = event.target;
+          if (target instanceof Node && openPopover.element.contains(target)) return;
+          closePopover();
+        },
+        true,
+      );
+      window.addEventListener("click", (event) => {
+        if (openPopover === null) return;
+        const target = event.target;
+        if (target instanceof Node && openPopover.element.contains(target)) return;
+        closePopover();
+      });
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closePopover();
+      });
       const nav = (window as unknown as { navigation?: EventTarget }).navigation;
       nav?.addEventListener("navigatesuccess", scheduleScan);
 

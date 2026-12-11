@@ -89,6 +89,20 @@ export function parsePantherHref(href: string): PantherSurfaceTarget | null {
   return null;
 }
 
+export const PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY = "panther:workspace-panel-width";
+
+/** Default width for a right panel hosting Panther workspace tabs (~55% of the workspace row). */
+export function pantherRightPanelDefaultWidth(container: HTMLElement | null): number {
+  const containerWidth = container?.clientWidth ?? 0;
+  const rowWidth =
+    containerWidth > 0
+      ? containerWidth
+      : typeof window === "undefined"
+        ? 1440
+        : Math.max(0, window.innerWidth - 52);
+  return Math.max(540, Math.round(rowWidth * 0.55));
+}
+
 export function decodePantherSurface(surface: object): PantherSurface | null {
   const record = surface as Record<string, unknown>;
   if (record.kind !== "panther" || !isPantherSectionId(record.section)) return null;

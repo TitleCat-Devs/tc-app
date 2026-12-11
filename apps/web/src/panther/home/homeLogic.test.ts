@@ -9,7 +9,6 @@ import {
   firstNameFrom,
   greetingFor,
   groupAttention,
-  newThreadHref,
   nextMeeting,
   startsIn,
   type CalendarEvent,
@@ -99,9 +98,6 @@ describe("prompts", () => {
     expect(prompt).toContain("TIT-1 Kitsap delay");
     expect(prompt).toContain("Companies: Cascade Title");
     expect(prompt).toContain("Sources: https://linear.app/x");
-    const href = newThreadHref(prompt);
-    expect(href.startsWith("/new?prompt=")).toBe(true);
-    expect(new URLSearchParams(href.slice("/new".length)).get("prompt")).toBe(prompt);
   });
 });
 

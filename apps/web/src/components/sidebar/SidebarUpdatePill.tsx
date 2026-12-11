@@ -197,11 +197,22 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill() {
-  return <SidebarUpdateControl />;
+export function SidebarUpdatePill({
+  orientation = "horizontal",
+}: {
+  readonly orientation?: "horizontal" | "vertical";
+} = {}) {
+  return <SidebarUpdateControl orientation={orientation} />;
 }
 
-function SidebarUpdateControl() {
+function SidebarUpdateControl({
+  orientation,
+}: {
+  readonly orientation: "horizontal" | "vertical";
+}) {
+  const vertical = orientation === "vertical";
+  const popupSide = vertical ? "right" : "top";
+  const popupAlign = vertical ? "end" : "center";
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
@@ -458,12 +469,19 @@ function SidebarUpdateControl() {
             ? { status: "downloading", percent: state.downloadPercent }
             : { status: "waiting" };
       control = (
-        <SidebarMenuItem className="@container/sidebar-update ml-auto flex min-w-8 flex-1">
+        <SidebarMenuItem
+          className={
+            vertical
+              ? "@container/sidebar-update flex w-8 shrink-0 justify-center"
+              : "@container/sidebar-update ml-auto flex min-w-8 flex-1"
+          }
+        >
           <SidebarUpdateCapsule
             run={run}
             current={everything.machines}
             local={local}
             icon={statusIcon}
+            side={popupSide}
             {...(run.localVersion === null && action === "install" && window.desktopBridge
               ? {
                   onRestart: async () => {
@@ -535,7 +553,7 @@ function SidebarUpdateControl() {
       );
 
       control = (
-        <SidebarMenuItem className="ml-auto shrink-0">
+        <SidebarMenuItem className={cn("shrink-0", !vertical && "ml-auto")}>
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}
@@ -571,8 +589,8 @@ function SidebarUpdateControl() {
               />
               {!showReleaseNotesPopover ? (
                 <TooltipPopup
-                  align="center"
-                  side="top"
+                  align={popupAlign}
+                  side={popupSide}
                   variant={showUpdateDetails ? "glass" : "default"}
                 >
                   {idleTooltip?.detail ? (
@@ -588,7 +606,7 @@ function SidebarUpdateControl() {
             </Tooltip>
             {showReleaseNotesPopover && state ? (
               <PopoverPopup
-                align="center"
+                align={popupAlign}
                 aria-label={gt`Update release notes`}
                 initialFocus={false}
                 onKeyDownCapture={(event) => {
@@ -600,7 +618,7 @@ function SidebarUpdateControl() {
                   }
                 }}
                 ref={releaseNotesPopupRef}
-                side="top"
+                side={popupSide}
                 tooltipStyle
               >
                 <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />

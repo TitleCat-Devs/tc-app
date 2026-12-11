@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -8,8 +9,10 @@ import {
   ExternalLinkIcon,
   FileTextIcon,
   HashIcon,
+  Link2Icon,
   MailIcon,
   TicketIcon,
+  Unlink2Icon,
   UserIcon,
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
@@ -17,8 +20,14 @@ import { Fragment, type ReactNode } from "react";
 import { ContextChipPopover, UnresolvedChip } from "~/components/contextChipParts";
 import { Button } from "~/components/ui/button";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { readThreadShell } from "~/state/entities";
 
 import { externalItemUrl, itemHref, itemKindNoun, type ItemKind } from "../links/itemRef";
+import {
+  linkItemsToSession,
+  unlinkItemsFromSession,
+  useMySessions,
+} from "../links/itemSessionsStore";
 import { usePantherDraftContextRecord } from "../panel/pantherComposerContextStore";
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
@@ -99,10 +108,15 @@ function WorkObjectChip({ object }: { object: WorkObject }) {
 function WorkObjectCard({ object }: { object: WorkObject }) {
   const navigate = useNavigate();
   const activeThreadRef = useActiveThreadRef();
+  const mySessions = useMySessions();
   const ref = workObjectRef(object);
   const href = ref === null ? null : itemHref(ref);
   const external = (ref === null ? null : externalItemUrl(ref)) ?? object.link ?? null;
   const thread = object.thread ?? [];
+  const activeSession =
+    activeThreadRef !== null ? mySessions.get(scopedThreadKey(activeThreadRef)) : undefined;
+  const isLinked =
+    ref !== null && (activeSession?.items.some((item) => item.id === ref.id) ?? false);
   const openHref = () => {
     if (href === null) return;
     const pantherTarget = parsePantherHref(href);
@@ -112,12 +126,27 @@ function WorkObjectCard({ object }: { object: WorkObject }) {
     }
     void navigate({ href });
   };
+  const toggleLink = () => {
+    if (ref === null || activeThreadRef === null) return;
+    if (isLinked) {
+      unlinkItemsFromSession(activeThreadRef, [ref.id]);
+    } else {
+      const title = readThreadShell(activeThreadRef)?.title || object.title || "Thread";
+      linkItemsToSession(activeThreadRef, [ref], { title, status: "idle" });
+    }
+  };
   return (
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
         <WorkObjectIcon kind={object.kind} className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">{object.source}</span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {ref !== null && activeThreadRef !== null ? (
+            <Button size="xs" variant="ghost" onClick={toggleLink}>
+              {isLinked ? <Unlink2Icon /> : <Link2Icon />}
+              {isLinked ? "Unlink" : "Link"}
+            </Button>
+          ) : null}
           {href !== null ? (
             <Button size="xs" variant="ghost" onClick={openHref}>
               Open

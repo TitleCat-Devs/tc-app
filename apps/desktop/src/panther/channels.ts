@@ -10,6 +10,7 @@ export const PANTHER_SLACK_CONTEXT_CHANNEL = "panther:slack-context";
 export const PANTHER_SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
 export const PANTHER_SLACK_ASK_CHANNEL = "panther:slack-ask";
 export const PANTHER_SLACK_OPEN_SESSION_CHANNEL = "panther:slack-open-session";
+export const PANTHER_SLACK_UNLINK_SESSION_CHANNEL = "panther:slack-unlink-session";
 export const PANTHER_SLACK_PRESENCE_CHANNEL = "panther:slack-presence";
 
 /** Native messaging between the Granola companion's service worker and the main process. */

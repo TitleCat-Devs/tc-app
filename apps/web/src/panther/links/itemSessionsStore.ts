@@ -236,20 +236,61 @@ function markSent(key: string, sent: MySession) {
   }
 }
 
+function patchResultsForSession(
+  target: { readonly environmentId: string; readonly threadId: string },
+  next: MySession | undefined,
+  affectedIds: Iterable<string>,
+) {
+  const nextIds = new Set(next?.items.map((item) => item.id) ?? []);
+  for (const id of affectedIds) {
+    const current = results.get(id);
+    if (current === undefined) continue;
+    const without = current.filter(
+      (session) =>
+        !(
+          session.mine &&
+          session.environmentId === target.environmentId &&
+          session.threadId === target.threadId
+        ),
+    );
+    if (!nextIds.has(id) || next === undefined) {
+      if (without.length !== current.length) {
+        results.set(id, without.length === 0 ? EMPTY : without);
+      }
+      continue;
+    }
+    const existingEntry = current.find(
+      (session) =>
+        session.mine &&
+        session.environmentId === target.environmentId &&
+        session.threadId === target.threadId,
+    );
+    if (existingEntry !== undefined) {
+      results.set(id, [
+        {
+          ...existingEntry,
+          title: next.title,
+          status: next.status,
+          items: next.items,
+        },
+        ...without,
+      ]);
+    }
+  }
+}
+
 function update(key: string, next: MySession | undefined) {
   const before = mine.get(key);
   const target = next ?? before;
   if (target === undefined) return;
+  const affectedIds = [...(before?.items ?? []), ...(next?.items ?? [])].map((item) => item.id);
+  patchResultsForSession(target, next, affectedIds);
   const map = new Map(mine);
   if (next === undefined) map.delete(key);
   else map.set(key, next);
   setMine(map);
   if (next !== undefined && next.items !== before?.items) itemsChanged.add(key);
-  push(
-    key,
-    target,
-    [...(before?.items ?? []), ...(next?.items ?? [])].map((item) => item.id),
-  );
+  push(key, target, affectedIds);
 }
 
 function mergeItems(existing: ReadonlyArray<ItemRef>, added: ReadonlyArray<ItemRef>) {
@@ -281,12 +322,52 @@ export function linkItemsToSession(
 export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyArray<string>) {
   if (itemIds.length === 0 || unavailable) return;
   const key = scopedThreadKey(ref);
-  const existing = mine.get(key);
+  let existing = mine.get(key);
+  if (existing === undefined) {
+    // Fallback to presence query cache in case `loadMySessions()` hasn't synced a server-linked session yet.
+    for (const id of itemIds) {
+      const cached = results
+        .get(id)
+        ?.find(
+          (session) =>
+            session.mine &&
+            session.environmentId === ref.environmentId &&
+            session.threadId === ref.threadId,
+        );
+      if (cached !== undefined) {
+        existing = {
+          environmentId: ref.environmentId,
+          threadId: ref.threadId,
+          title: cached.title ?? "",
+          private: cached.private,
+          status: asStatus(cached.status),
+          items: cached.items,
+        };
+        break;
+      }
+    }
+  }
   if (existing === undefined) return;
   const drop = new Set(itemIds);
   const remaining = existing.items.filter((item) => !drop.has(item.id));
   if (remaining.length === existing.items.length) return;
-  update(key, remaining.length === 0 ? undefined : { ...existing, items: remaining });
+  if (remaining.length === 0) {
+    patchResultsForSession(
+      existing,
+      undefined,
+      existing.items.map((item) => item.id),
+    );
+    const map = new Map(mine);
+    map.delete(key);
+    setMine(map);
+    push(
+      key,
+      existing,
+      existing.items.map((item) => item.id),
+    );
+    return;
+  }
+  update(key, { ...existing, items: remaining });
 }
 
 /** Sends a session's new title or status; a no-op when the server already has them. */

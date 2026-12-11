@@ -15,6 +15,7 @@ import {
   usePantherNavigate,
   usePantherPanelHost,
 } from "../panel/pantherRouter";
+import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -113,6 +114,7 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
   };
   const navigate = usePantherNavigate();
   const panelHost = usePantherPanelHost();
+  const addToThread = useAddItemsToThread();
   const router = useRouter();
   const view: MailView = search.q
     ? { kind: "search", q: search.q }
@@ -343,36 +345,35 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
     void navigate({ href: `/new?${new URLSearchParams({ prompt }).toString()}` });
   };
 
-  const addMailRowToThread = panelHost
-    ? (summary: { readonly id: string; readonly subject: string }) => {
-        void getThread(summary.id)
-          .then((fetched) => {
-            const parsed = (fetched.messages ?? []).map(parseMessage);
-            const sent = parsed.filter((message) => !message.labelIds.includes("DRAFT"));
-            const sender =
-              sent.find((message) => message.from?.email.toLowerCase() !== myEmail.toLowerCase())
-                ?.from ?? sent[0]?.from;
-            const subject = parsed[0]?.subject || summary.subject || "(no subject)";
-            const ref = emailItemRef(sent, fetched.id, subject, {
-              group: domainGroup(sender?.email),
-              snippet: sent.at(-1)?.snippet,
-            });
-            const object = mailThreadObject({ messages: parsed, ref, myEmail });
-            if (object !== null) {
-              panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
-            }
-          })
-          .catch((error: unknown) => {
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: "Couldn't load email for thread",
-                description: errorMessage(error),
-              }),
-            );
-          });
-      }
-    : undefined;
+  const addMailRowToThread = (summary: { readonly id: string; readonly subject: string }) => {
+    void getThread(summary.id)
+      .then((fetched) => {
+        const parsed = (fetched.messages ?? []).map(parseMessage);
+        const sent = parsed.filter((message) => !message.labelIds.includes("DRAFT"));
+        const sender =
+          sent.find((message) => message.from?.email.toLowerCase() !== myEmail.toLowerCase())
+            ?.from ?? sent[0]?.from;
+        const subject = parsed[0]?.subject || summary.subject || "(no subject)";
+        const ref = emailItemRef(sent, fetched.id, subject, {
+          group: domainGroup(sender?.email),
+          snippet: sent.at(-1)?.snippet,
+        });
+        const object = mailThreadObject({ messages: parsed, ref, myEmail });
+        if (object !== null) {
+          return addToThread({ objects: [object], links: presentRefs([ref]) });
+        }
+        return null;
+      })
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Couldn't load email for thread",
+            description: errorMessage(error),
+          }),
+        );
+      });
+  };
 
   const refresh = async () => {
     setRefreshing(true);

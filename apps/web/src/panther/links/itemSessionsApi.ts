@@ -97,21 +97,3 @@ export async function postHandoff(handoff: {
     read: true,
   });
 }
-
-const Suggestions = Schema.Struct({
-  suggestions: Schema.Array(Schema.Struct({ prompt: Schema.String })),
-});
-
-/** This employee's past prompts for items like these, best first. */
-export async function fetchHandoffSuggestions(
-  items: ReadonlyArray<ItemRef>,
-): Promise<ReadonlyArray<string>> {
-  const response = await requestTitlecat<unknown>("/api/handoffs/suggestions", {
-    method: "POST",
-    body: { items: items.slice(0, MAX_SESSION_ITEMS) },
-    read: true,
-  });
-  return decodeTitlecatResponse(Suggestions, response, "Suggested prompts").suggestions.map(
-    (suggestion) => suggestion.prompt,
-  );
-}

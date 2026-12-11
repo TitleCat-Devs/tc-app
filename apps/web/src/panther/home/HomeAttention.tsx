@@ -1,5 +1,4 @@
 import {
-  BotIcon,
   Building2Icon,
   CircleDotIcon,
   EllipsisIcon,
@@ -15,14 +14,14 @@ import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { crmIssueRef, presentRefs } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
-import { PantherLink, usePantherNavigate, usePantherPanelHost } from "../panel/pantherRouter";
+import { PantherLink } from "../panel/pantherRouter";
+import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import type { AttentionItem } from "../titlecat/workspaceApi";
 import {
   attentionChip,
   attentionPrompt,
   attentionSource,
   attentionTarget,
-  newThreadHref,
   type AttentionGroup,
   type AttentionSource,
   type AttentionTarget,
@@ -151,8 +150,7 @@ function TargetLink({
 }
 
 function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly now: Date }) {
-  const navigate = usePantherNavigate();
-  const panelHost = usePantherPanelHost();
+  const addToThread = useAddItemsToThread();
   const Icon = SOURCE_ICONS[attentionSource(item)];
   const chip = attentionChip(item, now);
   const source = item.sources?.[0]?.url;
@@ -183,41 +181,30 @@ function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly no
         </div>
       </TargetLink>
       <div className="flex shrink-0 items-center gap-1">
-        {panelHost !== null ? (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            onClick={() => {
-              const title = item.identifier ? `${item.identifier} ${item.title}` : item.title;
-              const ref = crmIssueRef(item.id, title, {
-                snippet: detail ?? undefined,
-              });
-              const object = workObject({
-                kind: "crm-issue",
-                title,
-                ref,
-                body: attentionPrompt(item),
-                details: {
-                  source: "Attention",
-                  link: source,
-                },
-              });
-              panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
-            }}
-          >
-            <MessageSquarePlusIcon />
-            Add to thread
-          </Button>
-        ) : (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            onClick={() => void navigate({ href: newThreadHref(attentionPrompt(item)) })}
-          >
-            <BotIcon />
-            Hand to agent
-          </Button>
-        )}
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          onClick={() => {
+            const title = item.identifier ? `${item.identifier} ${item.title}` : item.title;
+            const ref = crmIssueRef(item.id, title, {
+              snippet: detail ?? undefined,
+            });
+            const object = workObject({
+              kind: "crm-issue",
+              title,
+              ref,
+              body: attentionPrompt(item),
+              details: {
+                source: "Attention",
+                link: source,
+              },
+            });
+            void addToThread({ objects: [object], links: presentRefs([ref]) });
+          }}
+        >
+          <MessageSquarePlusIcon />
+          Add to thread
+        </Button>
         {source || issueId ? (
           <Menu>
             <MenuTrigger

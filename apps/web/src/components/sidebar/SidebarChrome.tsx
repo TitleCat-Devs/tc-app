@@ -196,37 +196,47 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarUtilityItem({
   icon,
   label,
+  active = false,
+  tooltipSide = "top",
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  active?: boolean;
+  tooltipSide?: "top" | "right";
   onClick: () => void;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton aria-label={label} isActive={active} onClick={onClick} size="icon">
             {icon}
           </SidebarMenuButton>
         }
         label={label}
+        side={tooltipSide}
       />
     </SidebarMenuItem>
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  orientation = "horizontal",
+}: {
+  readonly orientation?: "horizontal" | "vertical";
+}) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
-  });
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const isOnUtilityPage = isSidebarUtilityPage(pathname);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const vertical = orientation === "vertical";
+  const tooltipSide = vertical ? "right" : "top";
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -261,27 +271,39 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="flex-row items-center">
+    <SidebarMenu className={vertical ? "items-center" : "flex-row items-center"}>
       {isOnUtilityPage ? (
-        <SidebarMenuItem className="min-w-0 flex-1">
-          <SidebarMenuButton onClick={handleBackClick}>
-            <ArrowLeftIcon />
-            <span>
-              <T>Back</T>
-            </span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
+        vertical ? (
+          <SidebarUtilityItem
+            icon={<ArrowLeftIcon />}
+            label={gt`Back`}
+            tooltipSide="right"
+            onClick={handleBackClick}
+          />
+        ) : (
+          <SidebarMenuItem className="min-w-0 flex-1">
+            <SidebarMenuButton onClick={handleBackClick}>
+              <ArrowLeftIcon />
+              <span>
+                <T>Back</T>
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )
       ) : (
         <>
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label={gt`Settings`}
+            active={pathname === "/settings" || pathname.startsWith("/settings/")}
+            tooltipSide={tooltipSide}
             onClick={handleSettingsClick}
           />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={gt`Pull requests`}
+              tooltipSide={tooltipSide}
               onClick={handlePullRequestsClick}
             />
           ) : null}
@@ -289,6 +311,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
+              tooltipSide={tooltipSide}
               onClick={handleIssuesClick}
             />
           ) : null}
@@ -296,28 +319,37 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}
+              active={pathname === "/usage"}
+              tooltipSide={tooltipSide}
               onClick={handleUsageClick}
             />
           ) : null}
         </>
       )}
-      <PantherAccountMenu />
-      <SidebarThreadUndoNotice />
-      <SidebarUpdatePill />
+      <PantherAccountMenu side={tooltipSide} />
+      {vertical ? null : <SidebarThreadUndoNotice />}
+      <SidebarUpdatePill orientation={orientation} />
     </SidebarMenu>
   );
 });
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+  const { isMobile } = useSidebarMobile();
   return (
-    <SidebarFooter>
+    <SidebarFooter className={isMobile ? undefined : "md:hidden md:has-[>*:not(:empty)]:flex"}>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarHostPressureWarning />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <SidebarUtilityMenu />
+      {isMobile ? (
+        <SidebarUtilityMenu orientation="horizontal" />
+      ) : (
+        <SidebarMenu className="flex-row items-center empty:hidden">
+          <SidebarThreadUndoNotice />
+        </SidebarMenu>
+      )}
     </SidebarFooter>
   );
 });

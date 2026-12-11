@@ -14,12 +14,12 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { errorMessage } from "../errorMessage";
 import { presentRefs, slackMessageRef } from "../links/itemRef";
-import { sessionRef, useItemSessions } from "../links/itemSessionsStore";
+import { sessionRef, unlinkItemsFromSession, useItemSessions } from "../links/itemSessionsStore";
 import { sessionDisplay } from "../links/presenceDisplay";
-import { usePantherLocation, usePantherPanelHost } from "../panel/pantherRouter";
+import { usePantherLocation } from "../panel/pantherRouter";
+import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { usePeople } from "../people/peopleDirectory";
 import { PantherPage } from "../PantherPage";
-import { useStartPantherSession } from "../sessions/startSession";
 import { promptConversationLabel, slackMessageObject } from "./agentPrompt";
 import { fetchMessage, fetchPermalink, type SlackMessage } from "./slackApi";
 import {
@@ -45,7 +45,6 @@ import {
   useSlackState,
 } from "./slackStore";
 
-const DEFAULT_ASK_QUESTION = "Help me with this message.";
 const MAX_WATCHED_VISIBLE_MESSAGES = 120;
 
 // Mirrors PANTHER_SLACK_* channels in apps/desktop/src/panther/channels.ts.
@@ -53,6 +52,7 @@ const SLACK_CONTEXT_CHANNEL = "panther:slack-context";
 const SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
 const SLACK_ASK_CHANNEL = "panther:slack-ask";
 const SLACK_OPEN_SESSION_CHANNEL = "panther:slack-open-session";
+const SLACK_UNLINK_SESSION_CHANNEL = "panther:slack-unlink-session";
 const SLACK_PRESENCE_CHANNEL = "panther:slack-presence";
 
 type SlackWebviewElement = HTMLElementTagNameMap["webview"] & {
@@ -187,7 +187,7 @@ function asString(value: unknown): string | null {
 /**
  * Slack inside Panther: on desktop, embeds the real Slack web client in a dedicated persistent
  * `<webview>` with huddle screen sharing and an ID-only overlay bridge (teammate presence and
- * hover "Ask agent"). On web, links out to Slack in a browser tab.
+ * hover "Add to thread"). On web, links out to Slack in a browser tab.
  */
 export function SlackPage() {
   const { searchParams } = usePantherLocation();
@@ -298,8 +298,7 @@ function SlackWebviewSurface({
 }) {
   const config = useSlackWebviewConfig();
   const navigate = useNavigate();
-  const panelHost = usePantherPanelHost();
-  const startSession = useStartPantherSession();
+  const addToThread = useAddItemsToThread();
   const webviewRef = useRef<SlackWebviewElement | null>(null);
   const domReadyRef = useRef(false);
   const [domReady, setDomReady] = useState(false);
@@ -335,21 +334,12 @@ function SlackWebviewSurface({
       if (askingKeysRef.current.has(key)) return;
       askingKeysRef.current.add(key);
       try {
-        const { ref, object, title } = await resolveSlackMessagePayload(channelId, ts, threadTs);
-        if (panelHost !== null) {
-          panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
-        } else {
-          await startSession({
-            prompt: DEFAULT_ASK_QUESTION,
-            links: presentRefs([ref]),
-            objects: [object],
-            title,
-          });
-        }
+        const { ref, object } = await resolveSlackMessagePayload(channelId, ts, threadTs);
+        await addToThread({ objects: [object], links: presentRefs([ref]) });
       } catch (error) {
         toastManager.add({
           type: "error",
-          title: "Couldn't open agent for Slack message",
+          title: "Couldn't add Slack message to thread",
           description: errorMessage(error),
         });
       }
@@ -393,6 +383,15 @@ function SlackWebviewSurface({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(sessionRef({ environmentId, threadId })),
           });
+        }
+        return;
+      }
+      case SLACK_UNLINK_SESSION_CHANNEL: {
+        const itemId = asString(data.itemId);
+        const environmentId = asString(data.environmentId);
+        const threadId = asString(data.threadId);
+        if (itemId && environmentId && threadId) {
+          unlinkItemsFromSession(sessionRef({ environmentId, threadId }), [itemId]);
         }
         return;
       }

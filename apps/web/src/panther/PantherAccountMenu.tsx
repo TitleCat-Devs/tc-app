@@ -18,7 +18,7 @@ import { signOutOfTitlecat, startTitlecatSignIn } from "./titlecat/titlecatAdmin
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 
 /** The app's one place to see and change the TitleCat account; sits with the sidebar's footer icons. */
-export function PantherAccountMenu() {
+export function PantherAccountMenu({ side = "top" }: { readonly side?: "top" | "right" }) {
   const signedIn = useTitlecatSignedIn();
   const returnTo = useLocation({ select: (location) => location.href });
   const navigate = useNavigate();
@@ -55,8 +55,9 @@ export function PantherAccountMenu() {
             </MenuTrigger>
           }
           label={label}
+          side={side}
         />
-        <MenuPopup side="top" align="start" className="min-w-56">
+        <MenuPopup side={side} align={side === "right" ? "end" : "start"} className="min-w-56">
           {signedIn ? (
             <>
               <MenuGroup>

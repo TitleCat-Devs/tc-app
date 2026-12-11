@@ -4,6 +4,7 @@ import {
   BugIcon,
   CalendarIcon,
   CircleDotIcon,
+  ExternalLinkIcon,
   HashIcon,
   LinkIcon,
   type LucideIcon,
@@ -18,8 +19,11 @@ import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { usePantherNavigate } from "../panel/pantherRouter";
+import { parsePantherHref } from "../panel/pantherSurface";
+import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import { usePerson } from "../people/peopleDirectory";
 import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession, SessionStatus } from "./itemSessionsApi";
@@ -111,19 +115,33 @@ function OwnerAvatar({
   );
 }
 
-function LinkedItemRow({
+export function LinkedItemRow({
   item,
   mine,
   onUnlink,
+  onOpen,
 }: {
   readonly item: ItemRef;
   readonly mine: boolean;
   readonly onUnlink?: (() => void) | undefined;
+  readonly onOpen?: (() => void) | undefined;
 }) {
   const navigate = usePantherNavigate();
+  const activeThreadRef = useActiveThreadRef();
   // An email's path names the linker's own Gmail thread, which another mailbox doesn't have.
   const href = mine || item.kind !== "email" ? itemHref(item) : null;
   const external = externalItemUrl(item);
+  const openHref = () => {
+    if (href === null) return;
+    const pantherTarget = parsePantherHref(href);
+    if (pantherTarget !== null && activeThreadRef !== null) {
+      useRightPanelStore.getState().openPanther(activeThreadRef, pantherTarget);
+      onOpen?.();
+      return;
+    }
+    onOpen?.();
+    void navigate({ href });
+  };
   const content = (
     <>
       <ItemKindIcon kind={item.kind} className="mt-0.5 text-muted-foreground" />
@@ -152,7 +170,7 @@ function LinkedItemRow({
         <button
           type="button"
           className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
-          onClick={() => void navigate({ href })}
+          onClick={openHref}
         >
           {content}
         </button>
@@ -172,7 +190,16 @@ function LinkedItemRow({
   );
 }
 
-function SessionDetails({ session }: { readonly session: ItemSession }) {
+function SessionDetails({
+  session,
+  currentItemId,
+  onClose,
+}: {
+  readonly session: ItemSession;
+  readonly currentItemId: string | null;
+  readonly onClose: () => void;
+}) {
+  const navigate = useNavigate();
   const display = sessionDisplay(session);
   const thread = display.thread;
   return (
@@ -188,6 +215,37 @@ function SessionDetails({ session }: { readonly session: ItemSession }) {
         </div>
       </div>
       <p className={cn("text-sm", display.hidden && "text-muted-foreground")}>{display.title}</p>
+      {session.mine && thread !== null ? (
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              onClose();
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(sessionRef(thread)),
+              });
+            }}
+          >
+            <ExternalLinkIcon />
+            Open thread
+          </Button>
+          {currentItemId !== null ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => {
+                unlinkItemsFromSession(sessionRef(thread), [currentItemId]);
+                onClose();
+              }}
+            >
+              <Unlink2Icon />
+              Unlink
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {session.items.length > 0 ? (
         <div className="flex flex-col gap-0.5">
           <p className="text-muted-foreground text-xs">Linked to</p>
@@ -197,6 +255,7 @@ function SessionDetails({ session }: { readonly session: ItemSession }) {
                 key={item.id}
                 item={item}
                 mine={session.mine}
+                onOpen={onClose}
                 onUnlink={
                   session.mine && thread !== null
                     ? () => unlinkItemsFromSession(sessionRef(thread), [item.id])
@@ -215,52 +274,37 @@ const AVATAR_BUTTON = "flex shrink-0 rounded-full outline-ring focus-visible:out
 
 function SessionAvatar({
   session,
+  currentItemId,
   size,
 }: {
   readonly session: ItemSession;
+  readonly currentItemId: string | null;
   readonly size: "sm" | "md";
 }) {
-  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const display = sessionDisplay(session);
-  if (display.thread !== null) {
-    const thread = display.thread;
-    return (
+  const label = session.mine
+    ? `Your session: ${display.title} (${display.statusLabel})`
+    : `${display.name}: ${display.title} (${display.statusLabel})`;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
       <SharedTooltipTrigger
-        label={`Your session: ${display.title} (${display.statusLabel})`}
+        label={label}
         side="bottom"
         render={
-          <button
-            type="button"
-            aria-label={`Open your session: ${display.title}`}
-            className={AVATAR_BUTTON}
-            onClick={() =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(sessionRef(thread)),
-              })
-            }
-          />
+          <PopoverTrigger
+            render={<button type="button" aria-label={label} className={AVATAR_BUTTON} />}
+          >
+            <OwnerAvatar session={session} size={size} />
+          </PopoverTrigger>
         }
-      >
-        <OwnerAvatar session={session} size={size} />
-      </SharedTooltipTrigger>
-    );
-  }
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label={`${display.name}: ${display.title} (${display.statusLabel})`}
-            className={AVATAR_BUTTON}
-          />
-        }
-      >
-        <OwnerAvatar session={session} size={size} />
-      </PopoverTrigger>
+      />
       <PopoverPopup align="start">
-        <SessionDetails session={session} />
+        <SessionDetails
+          session={session}
+          currentItemId={currentItemId}
+          onClose={() => setOpen(false)}
+        />
       </PopoverPopup>
     </Popover>
   );
@@ -294,6 +338,7 @@ export function ItemPresence({
             // Another employee's private session has no thread id to key it by.
             key={`${session.owner}:${session.threadId ?? index}`}
             session={session}
+            currentItemId={itemId}
             size={compact ? "sm" : "md"}
           />
         ))}

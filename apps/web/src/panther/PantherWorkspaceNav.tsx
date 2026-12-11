@@ -16,6 +16,7 @@ import {
   SidebarMenuItem,
   useSidebarMobile,
 } from "../components/ui/sidebar";
+import { SidebarUtilityMenu } from "../components/sidebar/SidebarChrome";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { cn } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -222,6 +223,11 @@ export function PantherWorkspaceRail() {
       />
       <div className="flex min-h-0 flex-1 flex-col items-center border-r border-sidebar-border bg-sidebar surface-grain py-2">
         <WorkspaceButtons orientation="vertical" />
+        {!isMobile ? (
+          <div className="mt-auto pt-2">
+            <SidebarUtilityMenu orientation="vertical" />
+          </div>
+        ) : null}
       </div>
     </nav>
   );

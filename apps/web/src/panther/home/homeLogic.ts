@@ -24,10 +24,6 @@ export function firstNameFrom(employee: string | null | undefined): string | nul
   return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
-export function newThreadHref(prompt: string): string {
-  return `/new?${new URLSearchParams({ prompt })}`;
-}
-
 export function attentionPrompt(item: AttentionItem): string {
   const companies = item.companies?.map((company) => company.name).join(", ");
   const sources = item.sources?.map((source) => source.url) ?? [];

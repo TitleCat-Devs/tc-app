@@ -1287,9 +1287,13 @@ export function resolveMacPasskeySigningConfiguration(
     throw new MissingMacPasskeyProvisioningProfileError();
   }
 
+  const browserOnly = env.T3CODE_MACOS_PASSKEYS?.trim() === "browser-only";
   const configuredRpDomains = env.T3CODE_CLERK_PASSKEY_RP_DOMAINS?.trim();
   let rpDomains: readonly string[];
-  if (configuredRpDomains) {
+  if (browserOnly && !configuredRpDomains) {
+    // Panther: sign with browser passkeys from the provisioning profile without Clerk associated domains.
+    rpDomains = [];
+  } else if (configuredRpDomains) {
     rpDomains = configuredRpDomains.split(",").map(normalizePasskeyRpDomain);
   } else {
     const publishableKey = env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim();
@@ -1306,7 +1310,7 @@ export function resolveMacPasskeySigningConfiguration(
   }
 
   const uniqueRpDomains = [...new Set(rpDomains)];
-  if (uniqueRpDomains.length === 0) {
+  if (!browserOnly && uniqueRpDomains.length === 0) {
     throw new MissingMacPasskeyRpDomainError();
   }
 
@@ -1393,9 +1397,14 @@ export function renderMacPasskeyEntitlements(
   configuration: MacPasskeySigningConfiguration,
   webAuthn: MacWebAuthnEntitlements,
 ): string {
-  const associatedDomains = configuration.rpDomains
-    .map((domain) => `      <string>webcredentials:${escapeXml(domain)}</string>`)
-    .join("\n");
+  const associatedDomains =
+    configuration.rpDomains.length > 0
+      ? `
+    <key>com.apple.developer.associated-domains</key>
+    <array>
+${configuration.rpDomains.map((domain) => `      <string>webcredentials:${escapeXml(domain)}</string>`).join("\n")}
+    </array>`
+      : "";
   const keychainAccessGroups = webAuthn.touchIdKeychainAccessGroup
     ? `
     <key>keychain-access-groups</key>
@@ -1416,11 +1425,7 @@ export function renderMacPasskeyEntitlements(
     <key>com.apple.application-identifier</key>
     <string>${escapeXml(`${configuration.teamId}.${configuration.appId}`)}</string>
     <key>com.apple.developer.team-identifier</key>
-    <string>${escapeXml(configuration.teamId)}</string>
-    <key>com.apple.developer.associated-domains</key>
-    <array>
-${associatedDomains}
-    </array>${keychainAccessGroups}${browserPasskeys}
+    <string>${escapeXml(configuration.teamId)}</string>${associatedDomains}${keychainAccessGroups}${browserPasskeys}
 ${MAC_RUNTIME_ENTITLEMENTS}
   </dict>
 </plist>

@@ -124,6 +124,15 @@ export class BrowserImport extends Context.Service<
       readonly persistent: boolean;
       readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
     }) => Effect.Effect<BrowserImportResult, BrowserImportFailedError | BrowserImportPolicyError>;
+    /** Panther: reads a browser profile once and routes matching cookies into dedicated sessions. */
+    readonly importCookiesToTargets: (input: {
+      readonly input: Pick<BrowserImportInput, "sourceId" | "sourceProfileDirectory">;
+      readonly targets: ReadonlyArray<{
+        readonly scope: string;
+        readonly persistent: boolean;
+        readonly matchesHost: (host: string) => boolean;
+      }>;
+    }) => Effect.Effect<BrowserImportResult, BrowserImportFailedError | BrowserImportPolicyError>;
   }
 >()("@t3tools/desktop/preview/BrowserImport/BrowserImport") {}
 
@@ -230,19 +239,14 @@ export const make = Effect.gen(function* BrowserImportMake() {
     }),
   ).pipe(Effect.provide(platformServices));
 
-  const importCookies = Effect.fn("BrowserImport.importCookies")(function* (input: {
-    readonly input: BrowserImportInput;
-    readonly scope: string;
-    readonly persistent: boolean;
-    readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
-  }) {
+  const readSourceCookies = Effect.fn("BrowserImport.readSourceCookies")(function* (
+    input: Pick<BrowserImportInput, "sourceId" | "sourceProfileDirectory">,
+  ) {
     yield* checkBrowserImportPolicy(managedPolicy.read);
-    const definition = BROWSER_IMPORT_SOURCES.find(
-      (candidate) => candidate.id === input.input.sourceId,
-    );
+    const definition = BROWSER_IMPORT_SOURCES.find((candidate) => candidate.id === input.sourceId);
     if (!definition) {
       return yield* new BrowserImportFailedError({
-        sourceId: input.input.sourceId,
+        sourceId: input.sourceId,
         reason: "unknownSource",
       });
     }
@@ -267,7 +271,7 @@ export const make = Effect.gen(function* BrowserImportMake() {
       Effect.provide(platformServices),
     );
     const requestedProfile = sourceProfiles.find(
-      (profile) => profile.directory === input.input.sourceProfileDirectory,
+      (profile) => profile.directory === input.sourceProfileDirectory,
     );
     if (requestedProfile === undefined) {
       return yield* new BrowserImportFailedError({
@@ -332,13 +336,23 @@ export const make = Effect.gen(function* BrowserImportMake() {
       }),
     );
 
+    return { sourceId: definition.id, result };
+  });
+
+  const importCookies = Effect.fn("BrowserImport.importCookies")(function* (input: {
+    readonly input: BrowserImportInput;
+    readonly scope: string;
+    readonly persistent: boolean;
+    readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
+  }) {
+    const { sourceId, result } = yield* readSourceCookies(input.input);
     const session = yield* browserSession
       .getSession(input.scope, input.persistent, input.namespace)
       .pipe(
         Effect.mapError(
           (cause) =>
             new BrowserImportFailedError({
-              sourceId: definition.id,
+              sourceId,
               reason: "sessionUnavailable",
               cause,
             }),
@@ -349,7 +363,52 @@ export const make = Effect.gen(function* BrowserImportMake() {
     return yield* writeCookies(session, result);
   });
 
-  return BrowserImport.of({ listSources, importCookies });
+  const importCookiesToTargets = Effect.fn("BrowserImport.importCookiesToTargets")(
+    function* (input: {
+      readonly input: Pick<BrowserImportInput, "sourceId" | "sourceProfileDirectory">;
+      readonly targets: ReadonlyArray<{
+        readonly scope: string;
+        readonly persistent: boolean;
+        readonly matchesHost: (host: string) => boolean;
+      }>;
+    }) {
+      const { sourceId, result } = yield* readSourceCookies(input.input);
+      const skippedDomains = new Set(
+        result.undecryptableHosts.filter((host) =>
+          input.targets.some((target) => target.matchesHost(host)),
+        ),
+      );
+      let imported = 0;
+      let skipped = skippedDomains.size;
+      for (const target of input.targets) {
+        const cookies = result.cookies.filter((cookie) =>
+          target.matchesHost(cookieHost(cookie.url)),
+        );
+        if (cookies.length === 0) continue;
+        const session = yield* browserSession.getSession(target.scope, target.persistent).pipe(
+          Effect.mapError(
+            (cause) =>
+              new BrowserImportFailedError({
+                sourceId,
+                reason: "sessionUnavailable",
+                cause,
+              }),
+          ),
+        );
+        const written = yield* writeCookies(session, {
+          cookies,
+          undecryptable: 0,
+          undecryptableHosts: [],
+        });
+        imported += written.imported;
+        skipped += written.skipped;
+        for (const domain of written.skippedDomains) skippedDomains.add(domain);
+      }
+      return { imported, skipped, skippedDomains: [...skippedDomains].slice(0, 20) };
+    },
+  );
+
+  return BrowserImport.of({ listSources, importCookies, importCookiesToTargets });
 });
 
 export const layer = Layer.effect(BrowserImport, make);

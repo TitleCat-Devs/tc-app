@@ -1156,6 +1156,15 @@ export interface DesktopBridge {
   signInWebApp?: (
     app: "slack" | "google",
   ) => Promise<{ readonly slack: boolean; readonly google: boolean }>;
+  /** Panther: copies Google and/or Slack cookies from an installed desktop browser into Panther's web-app sessions. */
+  importWebAppCookies?: (input: {
+    readonly sourceId: BrowserImportSourceId;
+    readonly sourceProfileDirectory: string;
+    readonly target: "both" | "google" | "slack";
+  }) => Promise<{
+    readonly result: BrowserImportResult;
+    readonly status: { readonly slack: boolean; readonly google: boolean };
+  }>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

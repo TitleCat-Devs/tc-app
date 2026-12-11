@@ -15,6 +15,7 @@ import { PREVIEW_WEBVIEW_PREFERENCES } from "../preview/WebviewPreferences.ts";
 import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
+import { isTrustedSlackMediaOrigin, prepareWebAppPermissions } from "./WebAppPermissions.ts";
 
 /** Dedicated persistent partition so Slack sign-in stays separate from agent previews and Meet. */
 export const SLACK_BROWSER_SCOPE = "panther-slack";
@@ -22,9 +23,20 @@ const SLACK_OVERLAY_PRELOAD_ID = "panther-slack-overlay";
 const SLACK_OVERLAY_PRELOAD_FILE = "slack-overlay-preload.cjs";
 
 const SLACK_AUTH_OR_APP_PATH = /^\/(?:client|ssb|signin|workspace-signin|oauth|openid)(?:\/|$)/i;
+const SLACK_WEB_CLIENT_URL = "https://app.slack.com/client";
 
 const isSlackHost = (hostname: string): boolean =>
   hostname === "slack.com" || hostname.endsWith(".slack.com");
+
+const isSlackDesktopHandoffUrl = (rawUrl: string): boolean => {
+  const parsed = URL.parse(rawUrl);
+  if (parsed === null || parsed.protocol !== "https:") return false;
+  if (!isSlackHost(parsed.hostname)) return false;
+  return (
+    /^\/ssb\/(?:redirect|signin_redirect)(?:\/|$)/i.test(parsed.pathname) ||
+    parsed.pathname === "/app_redirect"
+  );
+};
 
 const shouldKeepInSlackWebview = (url: URL): boolean => {
   if (url.protocol !== "https:") return false;
@@ -42,6 +54,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
   if (preparedSessions.has(session)) return;
   preparedSessions.add(session);
   yield* prepareWebAppPasskeys(session);
+  yield* prepareWebAppPermissions(session, isTrustedSlackMediaOrigin);
 
   // Huddle screen sharing uses the macOS 15+ picker; without it decline rather than failing silently.
   session.setDisplayMediaRequestHandler((_request, callback) => callback({}), {
@@ -105,6 +118,33 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
           if (!host.isDestroyed()) host.off("did-attach-webview", onAttach);
         });
       }
+      contents.once("dom-ready", enableHuddleAudio);
+      // Skip Slack's "Launching TitleCat / Open Slack desktop app" handoff page in the embedded webview.
+      contents.on("did-finish-load", () => {
+        if (contents.isDestroyed() || !isSlackDesktopHandoffUrl(contents.getURL())) return;
+        void contents
+          .executeJavaScript(
+            `(() => {
+              const link = document.querySelector('a[href*="app.slack.com/client"]');
+              return link instanceof HTMLAnchorElement ? link.href : null;
+            })()`,
+            false,
+          )
+          .then((href: unknown) => {
+            if (contents.isDestroyed() || !isSlackDesktopHandoffUrl(contents.getURL())) return;
+            const target =
+              typeof href === "string" && href.startsWith(SLACK_WEB_CLIENT_URL)
+                ? href
+                : SLACK_WEB_CLIENT_URL;
+            void contents.loadURL(target).catch(() => undefined);
+          })
+          .catch(() => {
+            if (!contents.isDestroyed() && isSlackDesktopHandoffUrl(contents.getURL())) {
+              void contents.loadURL(SLACK_WEB_CLIENT_URL).catch(() => undefined);
+            }
+          });
+      });
+    } else {
       contents.once("dom-ready", enableHuddleAudio);
     }
 

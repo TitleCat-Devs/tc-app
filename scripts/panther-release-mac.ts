@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
@@ -212,15 +213,65 @@ const publish = Effect.fn("release.publish")(function* (
   ]);
 });
 
+const BROWSER_PASSKEYS_ENTITLEMENT = "com.apple.developer.web-browser.public-key-credential";
+
+function extractTeamIdFromProvisioningProfile(rawProfile: string): string | undefined {
+  const match =
+    /<key>TeamIdentifier<\/key>\s*<array>\s*<string>([A-Z0-9]{10})<\/string>/u.exec(rawProfile) ??
+    /<key>com\.apple\.developer\.team-identifier<\/key>\s*<string>([A-Z0-9]{10})<\/string>/u.exec(
+      rawProfile,
+    );
+  return match?.[1];
+}
+
 const command = Command.make(
   "panther-release-mac",
-  { dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)) },
-  ({ dryRun }) =>
+  {
+    dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
+    provisioningProfile: Flag.String("provisioning-profile").pipe(Flag.optional),
+  },
+  ({ dryRun, provisioningProfile }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const hostEnv = yield* HostProcess.Environment;
       const repoRoot = path.resolve(import.meta.dirname, "..");
       const outputDir = path.join(repoRoot, "release", "panther-mac");
+
+      const rawProfilePath = Option.getOrElse(
+        provisioningProfile,
+        () => hostEnv.T3CODE_MACOS_PROVISIONING_PROFILE?.trim() ?? "",
+      );
+      let passkeyEnv: Record<string, string> = { T3CODE_MACOS_PASSKEYS: "off" };
+      if (rawProfilePath.length > 0) {
+        const resolvedProfilePath = path.resolve(repoRoot, rawProfilePath);
+        if (!(yield* fs.exists(resolvedProfilePath))) {
+          return yield* fail(`Provisioning profile not found: ${resolvedProfilePath}`);
+        }
+        const profileContent = yield* fs.readFileString(resolvedProfilePath);
+        const teamId =
+          hostEnv.T3CODE_APPLE_TEAM_ID?.trim().toUpperCase() ||
+          extractTeamIdFromProvisioningProfile(profileContent);
+        if (!teamId) {
+          return yield* fail(
+            "Could not read TeamIdentifier from provisioning profile; pass T3CODE_APPLE_TEAM_ID.",
+          );
+        }
+        if (!profileContent.includes(BROWSER_PASSKEYS_ENTITLEMENT)) {
+          yield* Effect.logWarning(
+            `Provisioning profile ${resolvedProfilePath} does not include ${BROWSER_PASSKEYS_ENTITLEMENT}; in-app browser passkeys will stay disabled.`,
+          );
+        }
+        passkeyEnv = {
+          T3CODE_MACOS_PASSKEYS: "browser-only",
+          T3CODE_MACOS_PROVISIONING_PROFILE: resolvedProfilePath,
+          T3CODE_APPLE_TEAM_ID: teamId,
+        };
+      } else {
+        yield* Effect.logWarning(
+          "No provisioning profile provided (pass --provisioning-profile or T3CODE_MACOS_PROVISIONING_PROFILE); building without native macOS browser passkeys.",
+        );
+      }
 
       yield* preflight();
       const checkout = yield* releaseCheckout(repoRoot);
@@ -248,8 +299,8 @@ const command = Command.make(
           cwd: checkout,
           env: {
             // rustup installs to ~/.cargo/bin without touching the shell profile.
-            PATH: `${path.join(yield* HostProcess.HomeDirectory, ".cargo/bin")}:${(yield* HostProcess.Environment).PATH ?? ""}`,
-            T3CODE_MACOS_PASSKEYS: "off",
+            PATH: `${path.join(yield* HostProcess.HomeDirectory, ".cargo/bin")}:${hostEnv.PATH ?? ""}`,
+            ...passkeyEnv,
             T3CODE_DESKTOP_UPDATE_URL: FEED_URL,
             APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,
           },

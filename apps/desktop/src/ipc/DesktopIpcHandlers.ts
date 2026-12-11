@@ -83,7 +83,7 @@ import {
 import * as PreviewIpc from "./methods/preview.ts";
 import { installMeetingWebviewLinks, openMeeting } from "../panther/MeetingWindow.ts";
 import { getSlackWebviewConfig } from "../panther/SlackWebview.ts";
-import { getWebAppSignInStatus, signInWebApp } from "../panther/WebAppAuth.ts";
+import { getWebAppSignInStatus, importWebAppCookies, signInWebApp } from "../panther/WebAppAuth.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
 import {
@@ -112,6 +112,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getSlackWebviewConfig);
   yield* ipc.handle(getWebAppSignInStatus);
   yield* ipc.handle(signInWebApp);
+  yield* ipc.handle(importWebAppCookies);
 
   yield* ipc.handleSync(takeLegacyLocalStorage);
   yield* ipc.handle(completeLegacyLocalStorage);

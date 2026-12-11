@@ -12,6 +12,7 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { PANTHER_OPEN_MEETING_CHANNEL } from "./channels.ts";
 import { installGranolaCompanion } from "./GranolaCompanion.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
+import { isTrustedMeetMediaOrigin, prepareWebAppPermissions } from "./WebAppPermissions.ts";
 
 const MEET_HOST = "meet.google.com";
 const GOOGLE_AUTH_HOST = "accounts.google.com";
@@ -138,6 +139,7 @@ export const openMeetingWindow = Effect.fn("panther.openMeetingWindow")(function
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const session = yield* manager.getBrowserSession(MEETING_BROWSER_SCOPE, true);
   yield* prepareWebAppPasskeys(session);
+  yield* prepareWebAppPermissions(session, isTrustedMeetMediaOrigin);
   yield* prepareMeetingSession(session);
 
   return yield* Effect.callback<string | null>((resume) => {
@@ -271,6 +273,7 @@ export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebvi
     );
     if (meetingSession === null) return;
     yield* prepareWebAppPasskeys(meetingSession);
+    yield* prepareWebAppPermissions(meetingSession, isTrustedMeetMediaOrigin);
 
     const openMeet = (target: string) => {
       runFork(

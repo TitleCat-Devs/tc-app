@@ -1,4 +1,5 @@
-import { TITLECAT_SLACK_HOSTNAME, TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/shared/forkBrand";
+import { BrowserImportResult, BrowserImportSourceId } from "@t3tools/contracts";
+import { TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/shared/forkBrand";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -6,17 +7,26 @@ import * as Schema from "effect/Schema";
 
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
+import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import {
+  PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL,
   PANTHER_WEB_APP_SIGN_IN_CHANNEL,
   PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL,
 } from "./channels.ts";
 import { MEETING_BROWSER_SCOPE } from "./MeetingWindow.ts";
 import { SLACK_BROWSER_SCOPE } from "./SlackWebview.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
+import {
+  isTrustedMeetMediaOrigin,
+  isTrustedSlackMediaOrigin,
+  prepareWebAppPermissions,
+} from "./WebAppPermissions.ts";
 
 const WebAppKindSchema = Schema.Literals(["slack", "google"]);
 type WebAppKind = typeof WebAppKindSchema.Type;
+
+const WebAppImportTargetSchema = Schema.Literals(["both", "google", "slack"]);
 
 const WebAppSignInStatusSchema = Schema.Struct({
   slack: Schema.Boolean,
@@ -24,23 +34,58 @@ const WebAppSignInStatusSchema = Schema.Struct({
 });
 type WebAppSignInStatus = typeof WebAppSignInStatusSchema.Type;
 
-const GOOGLE_CALENDAR_SIGN_IN_URL =
-  "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fcalendar.google.com%2Fcalendar%2Fu%2F0%2Fr";
+const WebAppImportCookiesInputSchema = Schema.Struct({
+  sourceId: BrowserImportSourceId,
+  sourceProfileDirectory: Schema.String,
+  target: WebAppImportTargetSchema,
+});
+
+const WebAppImportCookiesResultSchema = Schema.Struct({
+  result: BrowserImportResult,
+  status: WebAppSignInStatusSchema,
+});
+
+const GOOGLE_CALENDAR_CONTINUE = encodeURIComponent("https://calendar.google.com/calendar/u/0/r");
+const GOOGLE_CALENDAR_SIGN_IN_URL = `https://accounts.google.com/ServiceLogin?continue=${GOOGLE_CALENDAR_CONTINUE}`;
+const GOOGLE_CALENDAR_SWITCH_URL = `https://accounts.google.com/AccountChooser?continue=${GOOGLE_CALENDAR_CONTINUE}`;
 
 const GOOGLE_AUTH_COOKIE_NAMES = new Set(["SAPISID", "__Secure-3PAPISID", "SID"]);
+const GOOGLE_COOKIE_SUFFIXES = [
+  "google.com",
+  "gstatic.com",
+  "googleusercontent.com",
+  "googleapis.com",
+] as const;
+const SLACK_COOKIE_SUFFIXES = ["slack.com", "slack-edge.com"] as const;
 
 const signInWindows = new Map<WebAppKind, Electron.BrowserWindow>();
 
-async function isSlackSessionSignedIn(session: Electron.Session): Promise<boolean> {
+function hostMatchesSuffixes(host: string, suffixes: ReadonlyArray<string>): boolean {
+  const normalized = host.toLowerCase().replace(/^\.+/, "");
+  return suffixes.some((suffix) => normalized === suffix || normalized.endsWith(`.${suffix}`));
+}
+
+async function getSlackAuthCookie(session: Electron.Session): Promise<string | null> {
   const cookies = await session.cookies.get({ domain: "slack.com", name: "d" });
-  return cookies.some((cookie) => cookie.value.length > 0);
+  const match = cookies.find((cookie) => cookie.value.length > 0);
+  return match?.value ?? null;
+}
+
+async function isSlackSessionSignedIn(session: Electron.Session): Promise<boolean> {
+  return (await getSlackAuthCookie(session)) !== null;
+}
+
+async function getGoogleAuthFingerprint(session: Electron.Session): Promise<string | null> {
+  const cookies = await session.cookies.get({ domain: "google.com" });
+  const auth = cookies
+    .filter((cookie) => GOOGLE_AUTH_COOKIE_NAMES.has(cookie.name) && cookie.value.length > 0)
+    .map((cookie) => `${cookie.name}=${cookie.value}`)
+    .toSorted();
+  return auth.length > 0 ? auth.join(";") : null;
 }
 
 async function isGoogleSessionSignedIn(session: Electron.Session): Promise<boolean> {
-  const cookies = await session.cookies.get({ domain: "google.com" });
-  return cookies.some(
-    (cookie) => GOOGLE_AUTH_COOKIE_NAMES.has(cookie.name) && cookie.value.length > 0,
-  );
+  return (await getGoogleAuthFingerprint(session)) !== null;
 }
 
 const readWebAppSignInStatus = Effect.fn("panther.readWebAppSignInStatus")(function* () {
@@ -60,9 +105,16 @@ function hasReachedSignedInApp(app: WebAppKind, rawUrl: string): boolean {
   const parsed = URL.parse(rawUrl);
   if (parsed === null || parsed.protocol !== "https:") return false;
   if (app === "slack") {
+    const isSlackHost = parsed.hostname === "slack.com" || parsed.hostname.endsWith(".slack.com");
+    if (!isSlackHost) return false;
+    if (parsed.hostname === "app.slack.com" && /^\/client\/[TE][A-Z0-9]+/.test(parsed.pathname)) {
+      return true;
+    }
+    // Slack's post-auth desktop-app handoff ("Launching TitleCat — Click Open Slack...").
     return (
-      (parsed.hostname === "app.slack.com" && /^\/client\/[TE][A-Z0-9]+/.test(parsed.pathname)) ||
-      (parsed.hostname === TITLECAT_SLACK_HOSTNAME && parsed.pathname.startsWith("/ssb/redirect"))
+      /^\/ssb\/(?:redirect|signin_redirect)(?:\/|$)/i.test(parsed.pathname) ||
+      parsed.pathname === "/app_redirect" ||
+      parsed.pathname.startsWith("/checkcookie")
     );
   }
   return parsed.hostname === "calendar.google.com";
@@ -88,7 +140,22 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
   const scope = app === "slack" ? SLACK_BROWSER_SCOPE : MEETING_BROWSER_SCOPE;
   const session = yield* manager.getBrowserSession(scope, true);
   yield* prepareWebAppPasskeys(session);
-  const startUrl = app === "slack" ? TITLECAT_SLACK_WORKSPACE_URL : GOOGLE_CALENDAR_SIGN_IN_URL;
+  yield* prepareWebAppPermissions(
+    session,
+    app === "slack" ? isTrustedSlackMediaOrigin : isTrustedMeetMediaOrigin,
+  );
+
+  const initialAuth = yield* Effect.promise(() =>
+    (app === "slack" ? getSlackAuthCookie(session) : getGoogleAuthFingerprint(session)).catch(
+      () => null,
+    ),
+  );
+  const startUrl =
+    app === "slack"
+      ? TITLECAT_SLACK_WORKSPACE_URL
+      : initialAuth !== null
+        ? GOOGLE_CALENDAR_SWITCH_URL
+        : GOOGLE_CALENDAR_SIGN_IN_URL;
 
   yield* Effect.callback<void>((resume) => {
     const window = new Electron.BrowserWindow({
@@ -110,19 +177,21 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
 
     let settled = false;
     let checking = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      if (signInWindows.get(app) === window) signInWindows.delete(app);
-      resume(Effect.void);
-    };
+    let sawSignInFlow = initialAuth === null;
 
     const maybeCloseIfSignedIn = (url: string) => {
-      if (checking || settled || !hasReachedSignedInApp(app, url)) return;
+      if (checking || settled) return;
+      if (!hasReachedSignedInApp(app, url)) {
+        // Track that re-sign-in actually entered a login/account-chooser step before auto-closing.
+        if (url.startsWith("https://")) sawSignInFlow = true;
+        return;
+      }
       checking = true;
-      void (app === "slack" ? isSlackSessionSignedIn(session) : isGoogleSessionSignedIn(session))
-        .then((signedIn) => {
-          if (signedIn && !window.isDestroyed()) {
+      void (app === "slack" ? getSlackAuthCookie(session) : getGoogleAuthFingerprint(session))
+        .then((currentAuth) => {
+          if (currentAuth === null || window.isDestroyed()) return;
+          const authChanged = initialAuth === null || currentAuth !== initialAuth;
+          if (authChanged || sawSignInFlow) {
             window.close();
           }
         })
@@ -132,9 +201,41 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
         });
     };
 
+    const onCookieChanged = (
+      _event: Electron.Event,
+      cookie: Electron.Cookie,
+      _cause: string,
+      removed: boolean,
+    ) => {
+      if (removed || settled || window.isDestroyed()) return;
+      const isAuthCookie =
+        app === "slack"
+          ? cookie.name === "d" && hostMatchesSuffixes(cookie.domain ?? "", ["slack.com"])
+          : GOOGLE_AUTH_COOKIE_NAMES.has(cookie.name) &&
+            hostMatchesSuffixes(cookie.domain ?? "", ["google.com"]);
+      if (isAuthCookie) {
+        maybeCloseIfSignedIn(window.webContents.getURL());
+      }
+    };
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      session.cookies.off("changed", onCookieChanged);
+      if (signInWindows.get(app) === window) signInWindows.delete(app);
+      resume(Effect.void);
+    };
+
+    session.cookies.on("changed", onCookieChanged);
     window.webContents.on("did-navigate", (_event, url) => maybeCloseIfSignedIn(url));
     window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
       if (isMainFrame) maybeCloseIfSignedIn(url);
+    });
+    window.webContents.on("did-redirect-navigation", (event) => {
+      if (event.isMainFrame) maybeCloseIfSignedIn(event.url);
+    });
+    window.webContents.on("did-finish-load", () => {
+      if (!window.isDestroyed()) maybeCloseIfSignedIn(window.webContents.getURL());
     });
     window.webContents.on("will-navigate", (event) => {
       if (!event.url.startsWith("https://")) event.preventDefault();
@@ -176,6 +277,41 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
   return yield* readWebAppSignInStatus();
 });
 
+const runImportWebAppCookies = Effect.fn("panther.importWebAppCookies")(function* (
+  input: typeof WebAppImportCookiesInputSchema.Type,
+) {
+  const browserImport = yield* BrowserImport.BrowserImport;
+  const targets: Array<{
+    readonly scope: string;
+    readonly persistent: boolean;
+    readonly matchesHost: (host: string) => boolean;
+  }> = [];
+  if (input.target === "both" || input.target === "google") {
+    targets.push({
+      scope: MEETING_BROWSER_SCOPE,
+      persistent: true,
+      matchesHost: (host) => hostMatchesSuffixes(host, GOOGLE_COOKIE_SUFFIXES),
+    });
+  }
+  if (input.target === "both" || input.target === "slack") {
+    targets.push({
+      scope: SLACK_BROWSER_SCOPE,
+      persistent: true,
+      matchesHost: (host) => hostMatchesSuffixes(host, SLACK_COOKIE_SUFFIXES),
+    });
+  }
+
+  const result = yield* browserImport.importCookiesToTargets({
+    input: {
+      sourceId: input.sourceId,
+      sourceProfileDirectory: input.sourceProfileDirectory,
+    },
+    targets,
+  });
+  const status = yield* readWebAppSignInStatus();
+  return { result, status };
+});
+
 export const getWebAppSignInStatus = DesktopIpc.makeIpcMethod({
   channel: PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL,
   payload: Schema.Void,
@@ -188,4 +324,11 @@ export const signInWebApp = DesktopIpc.makeIpcMethod({
   payload: WebAppKindSchema,
   result: WebAppSignInStatusSchema,
   handler: openWebAppSignInWindow,
+});
+
+export const importWebAppCookies = DesktopIpc.makeIpcMethod({
+  channel: PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL,
+  payload: WebAppImportCookiesInputSchema,
+  result: WebAppImportCookiesResultSchema,
+  handler: runImportWebAppCookies,
 });

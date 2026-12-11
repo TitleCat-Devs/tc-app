@@ -16,6 +16,7 @@ import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 import {
   PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL,
   PANTHER_OPEN_MEETING_CHANNEL,
+  PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL,
   PANTHER_WEB_APP_SIGN_IN_CHANNEL,
   PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL,
 } from "./panther/channels.ts";
@@ -148,6 +149,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getSlackWebviewConfig: () => ipcRenderer.invoke(PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL),
   getWebAppSignInStatus: () => ipcRenderer.invoke(PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL),
   signInWebApp: (app) => ipcRenderer.invoke(PANTHER_WEB_APP_SIGN_IN_CHANNEL, app),
+  importWebAppCookies: (input) => ipcRenderer.invoke(PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL, input),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);

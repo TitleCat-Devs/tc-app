@@ -30,7 +30,6 @@ import {
   resolveThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
-import { ThreadSessionPanel } from "../panther/sessions/SessionPanel";
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
@@ -248,15 +247,13 @@ export function ThreadRouteView({
 
   return (
     <SidebarInset
-      className="h-svh min-h-0 flex-row overflow-hidden overscroll-y-none md:h-dvh"
+      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
       <BackgroundThreadContext value={background}>
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
       </BackgroundThreadContext>
       {background ? null : redirect}
-      {/* Panther: agent sessions beside the thread, as beside every Panther page. */}
-      <ThreadSessionPanel threadRef={serverThreadRef} />
     </SidebarInset>
   );
 }

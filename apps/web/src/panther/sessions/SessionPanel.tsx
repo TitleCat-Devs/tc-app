@@ -1,494 +1,761 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
-  Maximize2Icon,
-  Minimize2Icon,
-  PanelRightCloseIcon,
-  PlusIcon,
-  SquareArrowOutUpRightIcon,
-  XIcon,
-} from "lucide-react";
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
-  useEffect,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
-} from "react";
+  AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+  type EditorId,
+  type PreviewSessionSnapshot,
+  type ResolvedKeybindingsConfig,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../../components/chat/composerFocusRedirect";
+import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
+import { usePreviewAvailable } from "../../browser/previewRuntime";
+import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
+import { useClosedViewStore } from "../../closedViewStore";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
-import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
-import { primaryServerKeybindingsAtom } from "../../state/server";
-import { PreviewPanelShell } from "../../components/preview/PreviewPanelShell";
+import { agentControlledBrowserCloseConfirmation } from "../../components/ChatView.logic";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../../components/chat/composerFocusRedirect";
+import { LinkedThreadPane } from "../../components/chat/LinkedThreadPane";
+import {
+  PanelLayoutControls,
+  RightPanelMaximizeControl,
+} from "../../components/chat/PanelLayoutControls";
+import { closeThreadFindIn } from "../../components/chat/threadFindStore";
+import { addBrowserSurface } from "../../components/preview/addBrowserSurface";
+import { closePreviewSession } from "../../components/preview/closePreviewSession";
+import { getConfiguredPreviewUrls } from "../../components/preview/previewEmptyStateLogic";
+import { usePreviewSession } from "../../components/preview/usePreviewSession";
 import { RightPanelSheet } from "../../components/RightPanelSheet";
+import {
+  RightPanelTabs,
+  type RightPanelTabsHandle,
+  type RightPanelTabsProps,
+} from "../../components/RightPanelTabs";
+import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import WorkflowThreadPane from "../../components/workflows/WorkflowThreadPane";
-import { Button } from "../../components/ui/button";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { isElectron } from "../../env";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { cn } from "../../lib/utils";
+import { useOpenSurfaceInMainView } from "../../hooks/useOpenSurfaceInMainView";
+import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { m } from "../../i18n/messages";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
+import { isPreviewFocused } from "../../lib/previewFocus";
+import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { readLocalApi } from "../../localApi";
 import { usePanelAnimationSettings, usePanelPresence } from "../../panelAnimations";
+import { setActivePreviewTab, useThreadPreviewState } from "../../previewStateStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
-import { useQuietThreadShell, useVisibleThreadShells } from "../../state/entities";
-import { buildThreadRouteParams } from "../../threadRoutes";
-import { isBriefThread } from "../ai/briefPrompt";
-import { sessionActivity } from "../home/homeLogic";
-import { SessionLinkedItems } from "../links/SessionLinkedItems";
-import { NewSessionComposer } from "./NewSessionComposer";
 import {
-  closeSessionTab,
-  NEW_SESSION_TAB,
+  hostRightPanel,
+  rightPanelHostRef,
+  type RightPanelSurface,
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
+import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
+import {
+  readThreadShell,
+  useEnvironmentSupportsServerBrowser,
+  waitForThreadShellRemoval,
+} from "../../state/entities";
+import { previewEnvironment } from "../../state/preview";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { SessionLinkedItems } from "../links/SessionLinkedItems";
+import { useTitlecatProject } from "../project/titlecatProject";
+import {
   openNewSessionTab,
-  openSessionInPanel,
-  readSessionPanelActive,
   readSessionPanelOpen,
-  selectSessionTab,
   setSessionPanelOpen,
   toggleSessionPanelMaximized,
-  useSessionPanel,
+  usePantherPanelRef,
 } from "./sessionPanelStore";
+import { useSessionProject } from "./sessionProject";
 
-const RECENT_LIMIT = 12;
+const PreviewPanel = lazy(() =>
+  import("../../components/preview/PreviewPanel").then((module) => ({
+    default: module.PreviewPanel,
+  })),
+);
+const FilePreviewPanel = lazy(() => import("../../components/files/FilePreviewPanel"));
 
-/**
- * T3's right-panel shortcuts drive the session panel on Panther pages: toggle, maximize, a new
- * session tab and closing the shown tab. The embedded chat leaves them to the document, as a side
- * chat does.
- */
-export function useSessionPanelShortcuts() {
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for the panel shortcuts, as the pull-request page has
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isCommandPaletteOpen()) return;
-      const open = readSessionPanelOpen();
-      const command = resolveShortcutCommand(event, keybindings, {
-        context: { isWeb: !isElectron, isDesktop: isElectron, rightPanelOpen: open },
-      });
-      if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-      if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
-      const run = sessionPanelCommand(command, open);
-      if (run === null) return;
-      event.preventDefault();
-      if (!event.repeat) run();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [keybindings]);
+// DraftId makes FilePreviewPanel serve workspace media/files via cwd without a DB thread row.
+const PANTHER_PANEL_DRAFT_ID = DraftId.make("panther-panel");
+const PANEL_WIDTH_STORAGE_KEY = "panther:session-panel-width";
+const EMPTY_SURFACES: readonly RightPanelSurface[] = [];
+const EMPTY_PENDING_SURFACES: ReadonlySet<string> = new Set();
+const EMPTY_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
+const EMPTY_EDITORS: ReadonlyArray<EditorId> = [];
+const noop = () => undefined;
+
+type PantherRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
+  readonly sheet: boolean;
+  readonly maximized: boolean;
+  readonly workspaceLayoutElement: HTMLElement | null;
+  readonly widthStorageKey: string;
+  readonly sheetAnimationDurationMs: number;
+  readonly onCloseSheet: () => void;
+};
+
+function PantherRightPanel(props: PantherRightPanelProps) {
+  const {
+    sheet,
+    workspaceLayoutElement,
+    widthStorageKey,
+    sheetAnimationDurationMs,
+    onCloseSheet,
+    maximized,
+    ...tabs
+  } = props;
+  const inlineSize = usePreviewPanelInlineSize({
+    container: workspaceLayoutElement,
+    widthStorageKey,
+  });
+  if (!sheet) {
+    return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+  }
+  return (
+    <RightPanelSheet
+      animationDurationMs={sheetAnimationDurationMs}
+      open={tabs.open === true}
+      onClose={onCloseSheet}
+    >
+      <RightPanelTabs {...tabs} mode="sheet" inlineSize={inlineSize} />
+    </RightPanelSheet>
+  );
 }
 
-function sessionPanelCommand(command: string | null, open: boolean): (() => void) | null {
-  switch (command) {
-    case "rightPanel.toggle":
-      return () => setSessionPanelOpen(!open);
-    case "rightPanel.toggleMaximized":
-      return toggleSessionPanelMaximized;
-    case "rightPanel.new":
-      return openNewSessionTab;
-    case "rightPanel.close": {
-      const active = readSessionPanelActive();
-      return open && active !== null ? () => closeSessionTab(active) : null;
+function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {
+  usePreviewSession(props.threadRef);
+  return null;
+}
+
+function PantherThreadPane(props: {
+  readonly panelRef: ScopedThreadRef;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const { panelRef, threadRef } = props;
+  const { environmentId, threadId } = threadRef;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes embedded session panel actions to Panther's right panel and closes find on unmount
+  useEffect(() => {
+    const ref = scopeThreadRef(environmentId, threadId);
+    const unhost = hostRightPanel(ref, panelRef);
+    return () => {
+      unhost();
+      // Crossing the sheet breakpoint remounts the pane in the same commit, which re-hosts it.
+      queueMicrotask(() => {
+        if (rightPanelHostRef(ref) === ref) closeThreadFindIn(scopedThreadKey(ref));
+      });
+    };
+  }, [environmentId, panelRef, threadId]);
+
+  return (
+    <div data-panther-session-pane={threadId} className="flex min-h-0 flex-1 flex-col">
+      <SessionLinkedItems sessionKey={scopedThreadKey(threadRef)} />
+      <WorkflowThreadPane
+        key={scopedThreadKey(threadRef)}
+        viaEnvironmentId={environmentId}
+        threadRef={threadRef}
+      />
+    </div>
+  );
+}
+
+function PantherSurfaceContent(props: {
+  readonly surface: RightPanelSurface | null;
+  readonly activeSurfaceId: string | null;
+  readonly panelRef: ScopedThreadRef;
+  readonly visible: boolean;
+  readonly keybindings: ResolvedKeybindingsConfig;
+  readonly configuredPreviewUrls: ReadonlyArray<string> | undefined;
+  readonly filesProject: EnvironmentProject | null;
+  readonly availableEditors: ReadonlyArray<EditorId>;
+  readonly pendingSurfaceIds: ReadonlySet<string>;
+  readonly onOpenFile: (relativePath: string) => void;
+  readonly onPendingChange: (relativePath: string, pending: boolean) => void;
+}) {
+  const { surface, panelRef, visible, filesProject } = props;
+  if (surface === null) return null;
+  switch (surface.kind) {
+    case "thread":
+      return (
+        <PantherThreadPane
+          key={surface.id}
+          panelRef={panelRef}
+          threadRef={scopeThreadRef(panelRef.environmentId, surface.threadId)}
+        />
+      );
+    case "linked-thread":
+      return (
+        <LinkedThreadPane
+          key={surface.id}
+          panelRef={panelRef}
+          surface={surface}
+          visible={visible && props.activeSurfaceId === surface.id}
+        />
+      );
+    case "preview":
+      return (
+        <Suspense fallback={null}>
+          <PreviewPanel
+            mode="embedded"
+            threadRef={panelRef}
+            tabId={surface.resourceId}
+            configuredUrls={props.configuredPreviewUrls}
+            visible={visible}
+          />
+        </Suspense>
+      );
+    case "files":
+    case "file": {
+      const attachment = surface.kind === "file" ? surface.attachment : undefined;
+      if (!attachment && filesProject === null) return null;
+      return (
+        <Suspense fallback={null}>
+          <FilePreviewPanel
+            key={`${panelRef.environmentId}:${
+              attachment ? `attachment:${attachment.id}` : filesProject!.workspaceRoot
+            }`}
+            environmentId={panelRef.environmentId}
+            cwd={filesProject?.workspaceRoot ?? ""}
+            projectName={filesProject?.title ?? ""}
+            projectId={filesProject?.id}
+            threadRef={panelRef}
+            composerDraftTarget={PANTHER_PANEL_DRAFT_ID}
+            keybindings={props.keybindings}
+            availableEditors={props.availableEditors}
+            openInShortcutEnabled={visible}
+            relativePath={surface.kind === "file" ? surface.relativePath : null}
+            {...(attachment ? { attachment } : {})}
+            revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+            revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
+            onOpenFile={props.onOpenFile}
+            onNavigateFolder={(relativePath, folderTrail, keepSource) =>
+              useRightPanelStore
+                .getState()
+                .navigateFolder(panelRef, surface.id, relativePath, folderTrail, keepSource)
+            }
+            folderTrail={surface.folderTrail}
+            onPendingChange={props.onPendingChange}
+            selectedFilePending={surface.kind === "file" && props.pendingSurfaceIds.has(surface.id)}
+            workspaceMutationId={null}
+          />
+        </Suspense>
+      );
     }
     default:
       return null;
   }
 }
 
-/**
- * Agent sessions beside any Panther page, as T3's side chat sits beside a thread: the page stays
- * in the middle while you work the session on the right, and the tabs follow you between pages.
- */
-export function SessionPanel() {
-  return <SessionPanelFrame mainThread={null} besideThread={false} />;
-}
-
-/** The same panel beside a thread, whose own right panel stays T3's. */
-export function ThreadSessionPanel({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
-  return <SessionPanelFrame mainThread={threadRef} besideThread />;
-}
-
-function SessionPanelFrame({
-  mainThread,
-  besideThread,
-}: {
-  /** The thread the main view shows, which the panel doesn't show a second time. */
-  readonly mainThread: ScopedThreadRef | null;
-  /** Beside a thread the panel can't take the whole width, as the thread's layout is T3's. */
-  readonly besideThread: boolean;
-}) {
-  const open = useSessionPanel((state) => state.open);
-  const maximized = useSessionPanel((state) => state.maximized) && !besideThread;
-  const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
-  const { active: animated, durationMs } = usePanelAnimationSettings();
-  const { present } = usePanelPresence(open && sheet, null, animated, "sessions", durationMs);
-  const mainThreadKey = mainThread === null ? null : scopedThreadKey(mainThread);
-
-  if (sheet) {
-    return (
-      <RightPanelSheet
-        animationDurationMs={animated ? durationMs : 0}
-        open={open}
-        onClose={() => setSessionPanelOpen(false)}
-      >
-        {present ? (
-          <PreviewPanelShell mode="sheet" workspaceArea workspaceLabel="Sessions">
-            <SessionPanelBody
-              mainThreadKey={mainThreadKey}
-              canMaximize={false}
-              shortcuts={!besideThread}
-            />
-          </PreviewPanelShell>
-        ) : null}
-      </RightPanelSheet>
-    );
-  }
-  if (!open) return null;
-  return (
-    <PreviewPanelShell
-      mode="inline"
-      maximized={maximized}
-      workspaceArea
-      workspaceLabel="Sessions"
-      widthStorageKey="panther:session-panel-width"
-      defaultWidth={560}
-    >
-      <SessionPanelBody
-        mainThreadKey={mainThreadKey}
-        canMaximize={!besideThread}
-        shortcuts={!besideThread}
-      />
-    </PreviewPanelShell>
+function usePantherSurfaceClose(panelRef: ScopedThreadRef | null) {
+  const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
+  const deleteThread = useAtomCommand(threadEnvironment.delete, "session delete");
+  const canOperatePreview = useEnvironmentScope(
+    panelRef?.environmentId ?? null,
+    AuthPreviewOperateScope,
   );
+  const previewState = useThreadPreviewState(panelRef);
+  const surfaces = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, panelRef).surfaces,
+  );
+
+  const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {
+    if (canOperatePreview && surface.kind === "preview" && surface.resourceId) {
+      void closePreviewSession({
+        closePreview,
+        snapshot: previewState.sessions[surface.resourceId] ?? null,
+        tabId: surface.resourceId,
+        threadRef: ref,
+      });
+    }
+    if (surface.kind === "thread") {
+      const sessionRef = scopeThreadRef(ref.environmentId, surface.threadId);
+      const shell = readThreadShell(sessionRef);
+      if (
+        shell !== null &&
+        shell.latestUserMessageAt === null &&
+        readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        // Closing an untouched "New session" removes it on the server; one with messages stays.
+        void deleteThread({
+          environmentId: ref.environmentId,
+          input: { threadId: surface.threadId, onlyIfUnused: true },
+        }).then(async (result) => {
+          if (result._tag !== "Success" || !(await waitForThreadShellRemoval(sessionRef))) return;
+          releaseComposerDraftUploads(sessionRef);
+          useComposerDraftStore.getState().clearDraftThread(sessionRef);
+          useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: ref, surface });
+        });
+      }
+    }
+  };
+
+  const finishClose = (toClose: readonly RightPanelSurface[]) => {
+    if (!panelRef) return;
+    const store = useRightPanelStore.getState();
+    const { activeSurfaceId, surfaces: currentSurfaces } = selectThreadRightPanelState(
+      store.byThreadKey,
+      panelRef,
+    );
+    const openIds = new Set(currentSurfaces.map((surface) => surface.id));
+    const closingSurfaces = toClose.filter((surface) => openIds.has(surface.id));
+    if (closingSurfaces.length === 0) return;
+    store.closeSurfaces(
+      panelRef,
+      closingSurfaces.map((surface) => surface.id),
+    );
+    const nextState = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      panelRef,
+    );
+    if (!nextState.isOpen && nextState.maximized === true) {
+      store.setMaximized(panelRef, false);
+    }
+    const releaseOrder = closingSurfaces.toSorted(
+      (left, right) => Number(left.id === activeSurfaceId) - Number(right.id === activeSurfaceId),
+    );
+    for (const surface of releaseOrder) {
+      releaseSurfaceResources(panelRef, surface);
+    }
+    const nextActiveSurface = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      panelRef,
+    );
+    if (nextActiveSurface?.kind === "preview" && nextActiveSurface.resourceId) {
+      setActivePreviewTab(panelRef, nextActiveSurface.resourceId);
+    }
+  };
+
+  const closeSurfaces = (toClose: readonly RightPanelSurface[]) => {
+    if (!panelRef) return;
+    const message = agentControlledBrowserCloseConfirmation(toClose, previewState.desktopByTabId);
+    if (!message) {
+      finishClose(toClose);
+      return;
+    }
+    const localApi = readLocalApi();
+    if (!localApi) return;
+    void localApi.dialogs.confirm(message, { variant: "destructive" }).then(
+      (confirmed) => {
+        if (confirmed) finishClose(toClose);
+      },
+      () => undefined,
+    );
+  };
+
+  const closeSurface = useStableCallback((surface: RightPanelSurface) => closeSurfaces([surface]));
+  const closeSelectedSurfaces = useStableCallback(closeSurfaces);
+  const closeOtherSurfaces = useStableCallback((surface: RightPanelSurface) =>
+    closeSurfaces(surfaces.filter((entry) => entry.id !== surface.id)),
+  );
+  const closeSurfacesToRight = useStableCallback((surface: RightPanelSurface) => {
+    const surfaceIndex = surfaces.findIndex((entry) => entry.id === surface.id);
+    if (surfaceIndex < 0) return;
+    closeSurfaces(surfaces.slice(surfaceIndex + 1));
+  });
+  const closeAllSurfaces = useStableCallback(() => closeSurfaces(surfaces));
+
+  return {
+    closeSurface,
+    closeSelectedSurfaces,
+    closeOtherSurfaces,
+    closeSurfacesToRight,
+    closeAllSurfaces,
+  };
 }
 
-function SessionPanelBody({
-  mainThreadKey,
-  canMaximize,
-  shortcuts,
+/**
+ * Panther's shared right panel beside every Workspace page: built on T3's `RightPanelTabs`,
+ * hosting agent sessions, live Browser tabs, and TitleCat codebase files.
+ */
+export function SessionPanel({
+  workspaceLayoutElement = null,
 }: {
-  readonly mainThreadKey: string | null;
-  readonly canMaximize: boolean;
-  /** Whether the panel's shortcuts apply; beside a thread they drive T3's own panel. */
-  readonly shortcuts: boolean;
+  readonly workspaceLayoutElement?: HTMLElement | null;
 }) {
-  const maximized = useSessionPanel((state) => state.maximized);
-  const tabs = useSessionPanel((state) => state.tabs);
-  const newTab = useSessionPanel((state) => state.newTab);
-  const active = useSessionPanel((state) => state.active);
+  const panelRef = usePantherPanelRef();
+  const environmentId = panelRef?.environmentId ?? null;
+  const panelKey = panelRef === null ? null : scopedThreadKey(panelRef);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const newShortcut = shortcuts
-    ? shortcutLabelForCommand(keybindings, "rightPanel.new", { context: { rightPanelOpen: true } })
-    : null;
-  const activeRef = tabs.find((tab) => scopedThreadKey(tab) === active) ?? null;
-  const activeKey = activeRef === null ? null : scopedThreadKey(activeRef);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const availableEditors = serverConfig?.availableEditors ?? EMPTY_EDITORS;
+  const canOperateOrchestration = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  const browserAvailable = usePreviewAvailable(environmentId);
+  const serverBrowser = useEnvironmentSupportsServerBrowser(environmentId);
+  const bootstrapComplete = useEnvironmentShellHasSnapshot(environmentId);
+  const { project: titlecatProject } = useTitlecatProject();
+  const filesProject =
+    titlecatProject !== null && titlecatProject.environmentId === environmentId
+      ? titlecatProject
+      : null;
+  const filesProjectKey =
+    filesProject === null ? null : `${filesProject.environmentId}:${filesProject.workspaceRoot}`;
+  const projectScripts =
+    filesProject !== null && serverConfig !== null
+      ? resolveProjectScripts(serverConfig.settings, filesProject)
+      : undefined;
+  const configuredPreviewUrls = getConfiguredPreviewUrls(projectScripts);
 
-  let content: ReactNode;
-  if (active === NEW_SESSION_TAB && newTab) {
-    content = <NewSessionComposer />;
-  } else if (activeRef === null || activeKey === null) {
-    content = <RecentSessions />;
-  } else if (activeKey === mainThreadKey) {
-    content = <OpenInMainView sessionKey={activeKey} />;
-  } else {
-    content = (
-      <WorkflowThreadPane
-        key={activeKey}
-        viaEnvironmentId={activeRef.environmentId}
-        threadRef={activeRef}
-      />
+  const rightPanelState = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, panelRef),
+  );
+  const activeRightPanelSurface = useRightPanelStore((state) =>
+    selectActiveRightPanelSurface(state.byThreadKey, panelRef),
+  );
+  const rightPanelOpen = rightPanelState.isOpen;
+  const rightPanelMaximized = rightPanelOpen && rightPanelState.maximized === true;
+  const prefersSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const sheet = prefersSheet && !rightPanelMaximized;
+  const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
+    usePanelAnimationSettings();
+  const rightPanelPresence = usePanelPresence(
+    rightPanelOpen && panelRef !== null,
+    rightPanelState,
+    panelAnimationsActive,
+    panelKey,
+    panelAnimationDurationMs,
+  );
+  const renderedState = rightPanelPresence.value;
+  const renderedSurfaces = renderedState?.surfaces ?? EMPTY_SURFACES;
+  const renderedSurface =
+    renderedState === null
+      ? null
+      : (renderedState.surfaces.find((surface) => surface.id === renderedState.activeSurfaceId) ??
+        null);
+
+  const previewState = useThreadPreviewState(panelRef);
+  const previewServerEpoch = previewState.serverEpoch;
+  const resolvePreviewRuntimeTabId = panelRef
+    ? (tabId: string) => previewRuntimeTabId(panelRef, previewServerEpoch, tabId)
+    : undefined;
+
+  const [pendingFileSurfaceIdsByProject, setPendingFileSurfaceIdsByProject] = useState<
+    ReadonlyMap<string, ReadonlySet<string>>
+  >(() => new Map());
+  const pendingFileSurfaceIds = filesProjectKey
+    ? (pendingFileSurfaceIdsByProject.get(filesProjectKey) ?? EMPTY_PENDING_SURFACES)
+    : EMPTY_PENDING_SURFACES;
+  const handleFilePendingChange = useStableCallback((relativePath: string, pending: boolean) => {
+    if (!filesProjectKey) return;
+    setPendingFileSurfaceIdsByProject((currentByProject) => {
+      const current = currentByProject.get(filesProjectKey) ?? EMPTY_PENDING_SURFACES;
+      const surfaceId = `file:${relativePath}`;
+      if (current.has(surfaceId) === pending) return currentByProject;
+      const next = new Set(current);
+      if (pending) next.add(surfaceId);
+      else next.delete(surfaceId);
+      const nextByProject = new Map(currentByProject);
+      if (next.size === 0) nextByProject.delete(filesProjectKey);
+      else nextByProject.set(filesProjectKey, next);
+      return nextByProject;
+    });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops workspace file tabs if the TitleCat project is removed after bootstrap
+  useEffect(() => {
+    if (!panelRef || !bootstrapComplete) return;
+    useRightPanelStore.getState().reconcileFileSurfaces(panelRef, filesProject !== null);
+  }, [bootstrapComplete, filesProject, panelRef]);
+
+  const sessionProject = useSessionProject();
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const openSurfaceInMainView = useOpenSurfaceInMainView(panelRef);
+  const {
+    closeSurface,
+    closeSelectedSurfaces,
+    closeOtherSurfaces,
+    closeSurfacesToRight,
+    closeAllSurfaces,
+  } = usePantherSurfaceClose(panelRef);
+
+  const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
+
+  const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
+    if (!panelRef || !canOperatePreview) return;
+    void addBrowserSurface({
+      threadRef: panelRef,
+      openPreview,
+      ...(profileId === undefined ? {} : { profileId }),
+      ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
+    }).then((result) => {
+      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      if (isBrowserSettingsReadError(error)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Unable to open browser",
+            description: errorDisplayMessage(error, m) ?? error.message,
+          }),
+        );
+      }
+    });
+  };
+  const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
+  const addDefaultBrowserSurface = useStableCallback(() => createBrowserSurface());
+  const duplicateBrowserSurface = useStableCallback((surface: RightPanelSurface) => {
+    if (surface.kind !== "preview" || !surface.resourceId) return;
+    const snapshot = previewState.sessions[surface.resourceId];
+    if (snapshot) createBrowserSurface(undefined, snapshot);
+  });
+
+  const addFilesSurface = useStableCallback(() => {
+    if (!panelRef || !filesProject) return;
+    useRightPanelStore.getState().open(panelRef, "files");
+  });
+  const openFileSurface = useStableCallback((relativePath: string) => {
+    if (!panelRef || !filesProject) return;
+    useRightPanelStore.getState().openFile(panelRef, relativePath);
+  });
+  const copyFilePath = useStableCallback((relativePath: string) => {
+    if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Failed to copy path",
+          description: "Clipboard API unavailable.",
+        }),
+      );
+      return;
+    }
+    const clipboardPath = formatFilePathForClipboard(
+      relativePath,
+      resolvePathLinkTarget(relativePath, filesProject?.workspaceRoot ?? ""),
     );
-  }
+    void navigator.clipboard.writeText(clipboardPath).then(undefined, (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Failed to copy path",
+          description: thrownErrorMessage(error, m) ?? "An error occurred.",
+        }),
+      );
+    });
+  });
+
+  const addSessionSurface = useStableCallback(() => {
+    void openNewSessionTab(sessionProject);
+  });
+
+  const activateSurface = useStableCallback((surface: RightPanelSurface) => {
+    if (!panelRef) return;
+    useRightPanelStore.getState().activateSurface(panelRef, surface.id);
+    if (surface.kind === "preview" && surface.resourceId) {
+      setActivePreviewTab(panelRef, surface.resourceId);
+    }
+    if (surface.kind === "thread") {
+      requestWorkspaceFocus({
+        area: "panel",
+        selector: `[data-panther-session-pane="${CSS.escape(surface.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+      });
+    }
+  });
+
+  const moveSurfaces = useStableCallback((surfaceIds: readonly string[], targetId: string) => {
+    if (panelRef) useRightPanelStore.getState().moveSurfaces(panelRef, surfaceIds, targetId);
+  });
+
+  const closePanel = useStableCallback(() => setSessionPanelOpen(false));
+  const togglePanel = useStableCallback(() => setSessionPanelOpen(!readSessionPanelOpen()));
+  const closeActiveSurface = useStableCallback(() => {
+    if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
+    if (activeRightPanelSurface !== null) closeSurface(activeRightPanelSurface);
+  });
+
+  const getShortcutContext = useStableCallback(() => ({
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+    terminalFocus: false,
+    terminalOpen: false,
+    previewFocus: isPreviewFocused(),
+    previewOpen: rightPanelOpen && activeRightPanelSurface?.kind === "preview" && browserAvailable,
+    rightPanelOpen: readSessionPanelOpen(),
+  }));
+
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    const open = readSessionPanelOpen();
+    const command = resolveShortcutCommand(event, keybindings, {
+      context: getShortcutContext(),
+    });
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    const blockedByFloatingLayer =
+      (command === "rightPanel.close" ||
+        command === "rightPanel.toggle" ||
+        command === "rightPanel.new") &&
+      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null;
+    if (blockedByFloatingLayer) return;
+    switch (command) {
+      case "rightPanel.toggle":
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) togglePanel();
+        return;
+      case "rightPanel.toggleMaximized":
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) toggleSessionPanelMaximized();
+        return;
+      case "rightPanel.new":
+        // When open, RightPanelTabs's capture listener handles rightPanel.new to open its '+' menu.
+        if (open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) addSessionSurface();
+        return;
+      case "rightPanel.close":
+        if (!open || activeRightPanelSurface === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) closeActiveSurface();
+        return;
+      default:
+        return;
+    }
+  });
+
+  const handleDesktopMenuAction = useEffectEvent((action: string) => {
+    if (action === "rightPanel.toggle") togglePanel();
+    else if (action === "rightPanel.toggleMaximized") toggleSessionPanelMaximized();
+    else if (action === "rightPanel.close") closeActiveSurface();
+    else if (action === "rightPanel.new" && !readSessionPanelOpen()) addSessionSurface();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and Electron menu actions (forwarded from focused browser tabs) for right-panel shortcuts
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
+    document.addEventListener("keydown", onKeyDown);
+    const unsubscribe = window.desktopBridge?.onMenuAction(handleDesktopMenuAction);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      unsubscribe?.();
+    };
+  }, []);
+
+  const toggleShortcutLabel = shortcutLabelForCommand(keybindings, "rightPanel.toggle");
+  const maximizeShortcutLabel = shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized");
+  const layoutControls = rightPanelOpen ? (
+    <div className="mr-px flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      <RightPanelMaximizeControl
+        maximized={rightPanelMaximized}
+        onToggle={toggleSessionPanelMaximized}
+        shortcutLabel={maximizeShortcutLabel}
+      />
+      <PanelLayoutControls
+        showTerminalControl={false}
+        showThreadPanelControl={false}
+        terminalAvailable={false}
+        terminalOpen={false}
+        terminalShortcutLabel={null}
+        threadPanelOpen={false}
+        threadPanelPresentation="inline"
+        threadPanelShortcutLabel={null}
+        onToggleTerminal={noop}
+        onToggleThreadPanel={noop}
+        rightPanelAvailable
+        rightPanelOpen={rightPanelOpen}
+        rightPanelShortcutLabel={toggleShortcutLabel}
+        onToggleRightPanel={closePanel}
+      />
+    </div>
+  ) : (
+    // Keeps tabbar right padding stable during exit slide without duplicating the toggle button.
+    <span aria-hidden className="w-16 shrink-0" />
+  );
 
   return (
     <>
-      <div
-        className={cn(
-          "flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 border-b pr-2 pl-1",
-          isElectron && "drag-region",
-        )}
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 [-webkit-app-region:no-drag]">
-          <div
-            role="tablist"
-            aria-label="Open sessions"
-            className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
-            onKeyDown={moveTabFocus}
-          >
-            {tabs.map((tab) => {
-              const key = scopedThreadKey(tab);
-              return <SessionTab key={key} threadRef={tab} selected={key === active} />;
-            })}
-            {newTab ? (
-              <TabFrame
-                tabKey={NEW_SESSION_TAB}
-                title="New session"
-                selected={active === NEW_SESSION_TAB}
-              />
-            ) : null}
-          </div>
-          <SharedTooltipTrigger
-            label={newShortcut ? `New session (${newShortcut})` : "New session"}
-            side="bottom"
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                className="shrink-0"
-                aria-label="New session"
-                onClick={openNewSessionTab}
-              />
-            }
-          >
-            <PlusIcon />
-          </SharedTooltipTrigger>
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-          {activeRef && activeKey !== mainThreadKey ? (
-            <OpenFullButton threadRef={activeRef} />
-          ) : null}
-          {canMaximize ? (
-            <ToolbarButton
-              label={maximized ? "Restore panel size" : "Maximize panel"}
-              onClick={toggleSessionPanelMaximized}
-            >
-              {maximized ? <Minimize2Icon /> : <Maximize2Icon />}
-            </ToolbarButton>
-          ) : null}
-          <ToolbarButton label="Hide sessions" onClick={() => setSessionPanelOpen(false)}>
-            <PanelRightCloseIcon />
-          </ToolbarButton>
-        </div>
-      </div>
-      {activeKey !== null && activeKey !== mainThreadKey ? (
-        <SessionLinkedItems sessionKey={activeKey} />
+      {canOperatePreview && panelRef !== null && serverBrowser ? (
+        <PreviewSessionSync threadRef={panelRef} />
       ) : null}
-      <div className="relative flex min-h-0 flex-1 flex-col">{content}</div>
-    </>
-  );
-}
-
-/** Arrow keys move focus along the tabs; Enter or Space shows the focused one. */
-function moveTabFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
-  const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-  if (step === 0) return;
-  const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
-  const index = tabs.findIndex((tab) => tab === document.activeElement);
-  if (index === -1) return;
-  event.preventDefault();
-  tabs[(index + step + tabs.length) % tabs.length]?.focus();
-}
-
-function ToolbarButton({
-  label,
-  onClick,
-  children,
-}: {
-  readonly label: string;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <SharedTooltipTrigger
-      label={label}
-      side="bottom"
-      render={<Button size="icon-xs" variant="ghost" aria-label={label} onClick={onClick} />}
-    >
-      {children}
-    </SharedTooltipTrigger>
-  );
-}
-
-function SessionTab({
-  threadRef,
-  selected,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly selected: boolean;
-}) {
-  const shell = useQuietThreadShell(threadRef);
-  const activity = shell ? sessionActivity(shell) : undefined;
-  const unread =
-    !selected && activity === undefined && shell !== null && hasUnseenCompletion(shell);
-  return (
-    <TabFrame
-      tabKey={scopedThreadKey(threadRef)}
-      title={shell?.title || "Session"}
-      selected={selected}
-      status={
-        activity
-          ? {
-              label: activity.label,
-              className: activity.state === "needs-you" ? "bg-warning" : "bg-info",
-            }
-          : unread
-            ? { label: "Unread", className: "bg-foreground" }
-            : null
-      }
-    />
-  );
-}
-
-function TabFrame({
-  tabKey,
-  title,
-  selected,
-  status = null,
-}: {
-  readonly tabKey: string;
-  readonly title: string;
-  readonly selected: boolean;
-  readonly status?: { readonly label: string; readonly className: string } | null;
-}) {
-  const closeOnMiddleClick = (event: ReactMouseEvent) => {
-    if (event.button !== 1) return;
-    event.preventDefault();
-    closeSessionTab(tabKey);
-  };
-  return (
-    <div
-      className={cn(
-        "group/tab flex h-7 max-w-52 min-w-0 shrink-0 items-center rounded-md text-sm",
-        selected
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-      )}
-      // Without this a middle press starts the browser's autoscroll.
-      onMouseDown={(event) => {
-        if (event.button === 1) event.preventDefault();
-      }}
-      onAuxClick={closeOnMiddleClick}
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={selected}
-        tabIndex={selected ? 0 : -1}
-        className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md pl-2 outline-ring focus-visible:outline-2"
-        onClick={() => selectSessionTab(tabKey)}
-      >
-        {status ? (
-          <span
-            aria-label={status.label}
-            className={cn("size-1.5 shrink-0 rounded-full", status.className)}
-          />
-        ) : null}
-        <span className="truncate">{title}</span>
-      </button>
-      <span
-        className={cn(
-          "mx-0.5 flex",
-          !selected && "opacity-0 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100",
-        )}
-      >
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          tabIndex={-1}
-          aria-label={`Close ${title}`}
-          onClick={() => closeSessionTab(tabKey)}
+      {rightPanelPresence.present && panelRef !== null ? (
+        <PantherRightPanel
+          ref={rightPanelTabsRef}
+          sheet={sheet}
+          workspaceLayoutElement={workspaceLayoutElement}
+          widthStorageKey={PANEL_WIDTH_STORAGE_KEY}
+          sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
+          onCloseSheet={closePanel}
+          open={rightPanelOpen}
+          maximized={rightPanelMaximized}
+          keybindings={keybindings}
+          getShortcutContext={getShortcutContext}
+          layoutControls={layoutControls}
+          surfaces={renderedSurfaces}
+          selectionScope={panelKey}
+          environmentId={panelRef.environmentId}
+          activeSurfaceId={renderedSurface?.id ?? null}
+          pendingSurfaceIds={pendingFileSurfaceIds}
+          previewSessions={previewState.sessions}
+          desktopByTabId={previewState.desktopByTabId}
+          previewRuntimeTabId={resolvePreviewRuntimeTabId}
+          terminalLabelsById={EMPTY_TERMINAL_LABELS}
+          onActivate={activateSurface}
+          onCloseSurface={closeSurface}
+          onCloseSelectedSurfaces={closeSelectedSurfaces}
+          onOpenInMainView={openSurfaceInMainView}
+          onCloseOtherSurfaces={closeOtherSurfaces}
+          onCloseSurfacesToRight={closeSurfacesToRight}
+          onCloseAllSurfaces={closeAllSurfaces}
+          onMoveSurfaces={moveSurfaces}
+          onCopyFilePath={copyFilePath}
+          onAddBrowser={addDefaultBrowserSurface}
+          onAddBrowserInProfile={createBrowserSurfaceStable}
+          onDuplicateBrowser={duplicateBrowserSurface}
+          onAddTerminal={noop}
+          onAddDiff={noop}
+          onAddFiles={addFilesSurface}
+          onAddPullRequest={noop}
+          onAddPullRequests={noop}
+          onAddDevice={noop}
+          onAddSideChat={addSessionSurface}
+          browserAvailable={canOperatePreview && browserAvailable}
+          terminalAvailable={false}
+          diffAvailable={false}
+          filesAvailable={filesProject !== null}
+          pullRequestAvailable={false}
+          pullRequestsAvailable={false}
+          deviceAvailable={false}
+          sideChatAvailable={canOperateOrchestration}
+          sideChatDisabledReason={
+            canOperateOrchestration ? null : "Orchestration access is required to start a session."
+          }
         >
-          <XIcon />
-        </Button>
-      </span>
-    </div>
-  );
-}
-
-/** Opens the session as the main view; the tab moves there, as T3's side-chat tabs do. */
-function OpenFullButton({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const navigate = useNavigate();
-  return (
-    <ToolbarButton
-      label="Open as a full page"
-      onClick={() => {
-        closeSessionTab(scopedThreadKey(threadRef));
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(threadRef),
-        });
-      }}
-    >
-      <SquareArrowOutUpRightIcon />
-    </ToolbarButton>
-  );
-}
-
-function OpenInMainView({ sessionKey }: { readonly sessionKey: string }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <p className="text-muted-foreground text-sm">This session is open in the main view.</p>
-      <Button size="sm" variant="outline" onClick={() => closeSessionTab(sessionKey)}>
-        Close tab
-      </Button>
-    </div>
-  );
-}
-
-function recentSessions(threads: ReadonlyArray<EnvironmentThreadShell>) {
-  return threads
-    .filter(
-      (thread) =>
-        thread.archivedAt === null && thread.deletedAt === null && !isBriefThread(thread.source),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-    .slice(0, RECENT_LIMIT);
-}
-
-/** With no session open: start one, or pick one of the latest. */
-function RecentSessions() {
-  const threads = recentSessions(useVisibleThreadShells());
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
-      <div className="flex items-center gap-2 px-2 pb-2">
-        <p className="min-w-0 flex-1 text-muted-foreground text-xs">
-          Start a session, ask about any email, conversation or issue, or open a recent one.
-        </p>
-        <Button size="xs" variant="outline" onClick={openNewSessionTab}>
-          <PlusIcon />
-          New session
-        </Button>
-      </div>
-      {threads.length === 0 ? (
-        <p className="px-2 py-6 text-center text-muted-foreground text-sm">No sessions yet.</p>
-      ) : (
-        <ul className="flex flex-col">
-          {threads.map((thread) => {
-            const activity = sessionActivity(thread);
-            return (
-              <li key={`${thread.environmentId}:${thread.id}`}>
-                <button
-                  type="button"
-                  className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
-                  onClick={() =>
-                    openSessionInPanel(scopeThreadRef(thread.environmentId, thread.id))
-                  }
-                >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "size-1.5 shrink-0 rounded-full",
-                      activity?.state === "needs-you"
-                        ? "bg-warning"
-                        : activity?.state === "working"
-                          ? "bg-info"
-                          : "bg-transparent",
-                    )}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                  {activity ? (
-                    <span className="shrink-0 text-muted-foreground text-xs">{activity.label}</span>
-                  ) : null}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
+          <PantherSurfaceContent
+            surface={renderedSurface}
+            activeSurfaceId={activeRightPanelSurface?.id ?? null}
+            panelRef={panelRef}
+            visible={rightPanelOpen}
+            keybindings={keybindings}
+            configuredPreviewUrls={configuredPreviewUrls}
+            filesProject={filesProject}
+            availableEditors={availableEditors}
+            pendingSurfaceIds={pendingFileSurfaceIds}
+            onOpenFile={openFileSurface}
+            onPendingChange={handleFilePendingChange}
+          />
+        </PantherRightPanel>
+      ) : null}
+    </>
   );
 }

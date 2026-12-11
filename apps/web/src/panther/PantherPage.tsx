@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useLocation } from "@tanstack/react-router";
 import { PanelRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -13,18 +14,25 @@ import { Toggle } from "../components/ui/toggle";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { FloatingChat, FloatingChatToggle } from "./floating/FloatingChat";
-import { SessionPanel, useSessionPanelShortcuts } from "./sessions/SessionPanel";
-import { setSessionPanelOpen, useSessionPanel } from "./sessions/sessionPanelStore";
+import { SessionPanel } from "./sessions/SessionPanel";
+import {
+  setSessionPanelOpen,
+  usePantherPanelRef,
+  useSessionPanelMaximized,
+  useSessionPanelOpen,
+} from "./sessions/sessionPanelStore";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
 /**
  * Shell for every Panther page: T3's page header and inset, with the page's own body and the
- * session panel on the right.
+ * shared right panel beside it.
  */
 export function PantherPage({
   title,
@@ -35,17 +43,29 @@ export function PantherPage({
   readonly actions?: ReactNode;
   readonly children: ReactNode;
 }) {
-  useSessionPanelShortcuts();
-  const sheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
-  const pageHidden = useSessionPanel((state) => state.open && state.maximized) && !sheet;
+  const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLElement | null>(null);
+  const prefersSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const panelOpen = useSessionPanelOpen();
+  const panelMaximized = useSessionPanelMaximized();
+  const sheet = prefersSheet && !panelMaximized;
+  const inlinePanelOpen = panelOpen && !sheet;
+  const pageHidden = panelOpen && panelMaximized;
   return (
     <SidebarInset
+      ref={setWorkspaceLayoutElement}
       {...workspaceAreaProps("conversation", 1, "Workspace page")}
       className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none"
     >
       {/* Hidden, not unmounted, under a maximized panel, so the page keeps its place. */}
-      <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", pageHidden && "hidden")}>
-        <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
+      <div
+        className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", pageHidden && "hidden")}
+        inert={pageHidden}
+      >
+        <WorkspacePageHeader
+          electron={isElectron}
+          reserveNativeControls={isElectron && !inlinePanelOpen}
+          className="border-b bg-background"
+        >
           <WorkspaceBreadcrumb ariaLabel="Page">
             <WorkspaceBreadcrumbItem current>
               <h1 className="truncate">{title}</h1>
@@ -55,22 +75,26 @@ export function PantherPage({
           <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
             {actions}
             <FloatingChatToggle />
-            <SessionPanelToggle />
+            {inlinePanelOpen ? null : <SessionPanelToggle />}
           </div>
         </WorkspacePageHeader>
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         <FloatingChat />
       </div>
-      <SessionPanel />
+      <SessionPanel workspaceLayoutElement={workspaceLayoutElement} />
     </SidebarInset>
   );
 }
 
 function SessionPanelToggle() {
-  const open = useSessionPanel((state) => state.open);
+  const panelRef = usePantherPanelRef();
+  const open = useSessionPanelOpen();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const shortcut = shortcutLabelForCommand(keybindings, "rightPanel.toggle");
+  const baseLabel = open ? "Hide right panel" : "Show right panel";
   return (
     <SharedTooltipTrigger
-      label={open ? "Hide sessions" : "Show sessions"}
+      label={shortcut ? `${baseLabel} (${shortcut})` : baseLabel}
       side="bottom"
       render={<span className="flex shrink-0" />}
     >
@@ -78,7 +102,8 @@ function SessionPanelToggle() {
         variant="ghost"
         size="sm"
         pressed={open}
-        aria-label="Toggle sessions"
+        disabled={panelRef === null}
+        aria-label="Toggle right panel"
         data-right-panel-toggle
         onPressedChange={setSessionPanelOpen}
       >

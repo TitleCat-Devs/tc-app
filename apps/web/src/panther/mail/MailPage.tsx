@@ -16,7 +16,7 @@ import {
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PageSidebarToggleButton, PantherPage, TitlecatQueryView } from "../PantherPage";
 import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { buildAgentDraftPrompt, mailThreadObject } from "./agentPrompt";
@@ -464,24 +464,14 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
       sidebarLabel="Mail folders"
       sidebarScrollKey="mail"
       actions={
-        <>
-          <span className="hidden truncate text-muted-foreground text-xs sm:inline">{myEmail}</span>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Refresh"
-            disabled={refreshing}
-            onClick={() => void refresh()}
-          >
-            <RotateCwIcon />
-          </Button>
-        </>
+        <span className="hidden truncate text-muted-foreground text-xs sm:inline">{myEmail}</span>
       }
     >
-      <div className="flex shrink-0 items-center gap-3 border-b px-4 py-2">
+      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2 sm:px-4">
+        <PageSidebarToggleButton label="Mail folders" />
         <form
           role="search"
-          className="w-full max-w-xl"
+          className="min-w-0 flex-1 max-w-xl"
           onSubmit={(event) => {
             event.preventDefault();
             const q = new FormData(event.currentTarget).get("q")?.toString().trim();
@@ -518,17 +508,28 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
             ) : null}
           </InputGroup>
         </form>
-        {threadId === undefined && standalone === null ? (
-          <div className="ms-auto hidden items-center gap-2 text-muted-foreground text-xs sm:flex">
-            <span className="font-medium text-foreground">{folderName}</span>
-            {mailbox.list.status === "ready" && threads.length > 0 ? (
-              <span className="tabular-nums">
-                1–{threads.length}
-                {hasMore ? "+" : ""}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="ms-auto flex shrink-0 items-center gap-2 text-muted-foreground text-xs">
+          {threadId === undefined && standalone === null ? (
+            <div className="hidden items-center gap-2 sm:flex">
+              <span className="font-medium text-foreground">{folderName}</span>
+              {mailbox.list.status === "ready" && threads.length > 0 ? (
+                <span className="tabular-nums">
+                  1–{threads.length}
+                  {hasMore ? "+" : ""}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Refresh"
+            disabled={refreshing}
+            onClick={() => void refresh()}
+          >
+            <RotateCwIcon />
+          </Button>
+        </div>
       </div>
 
       {standalone ? (

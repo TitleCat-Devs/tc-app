@@ -19,6 +19,7 @@ import {
 import { SidebarUtilityMenu } from "../components/sidebar/SidebarChrome";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { cn } from "../lib/utils";
+import { useThreadPreviewState } from "../previewStateStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
@@ -28,6 +29,10 @@ import { useMailUnseen } from "./mail/mailStore";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useActiveThreadRef } from "./panel/useActiveThreadRef";
 import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
+import {
+  isTitlecatPreviewSession,
+  openTitlecatBrowserTab,
+} from "./titlecat-site/openTitlecatBrowser";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
 /** Width of Panther's desktop vertical workspace rail, matching `--workspace-topbar-height`. */
@@ -110,6 +115,7 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
       ? null
       : selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
+  const activePreviewState = useThreadPreviewState(activeThreadRef);
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const unseen = useUnseenSections(pathname);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -118,6 +124,10 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
   const go = (to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
     if (activeThreadRef !== null) {
+      if (to === "/titlecat") {
+        openTitlecatBrowserTab(activeThreadRef, { reuseExisting: true });
+        return;
+      }
       const target = parsePantherHref(to);
       if (target !== null) {
         useRightPanelStore
@@ -138,8 +148,14 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
         const panelTarget = parsePantherHref(to);
         const active =
           activeThreadRef !== null
-            ? activeRightPanelSurface?.kind === "panther" &&
-              activeRightPanelSurface.section === panelTarget?.section
+            ? to === "/titlecat"
+              ? activeRightPanelSurface?.kind === "preview" &&
+                activeRightPanelSurface.resourceId !== null &&
+                isTitlecatPreviewSession(
+                  activePreviewState.sessions[activeRightPanelSurface.resourceId],
+                )
+              : activeRightPanelSurface?.kind === "panther" &&
+                activeRightPanelSurface.section === panelTarget?.section
             : isAt(pathname, to);
         const shortcut = workspaceShortcutLabel(keybindings, command);
         const dot = !active && unseen[to] === true;
@@ -191,6 +207,10 @@ export function PantherWorkspaceRail() {
   const goFromShortcut = useEffectEvent((to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
     if (activeThreadRef !== null) {
+      if (to === "/titlecat") {
+        openTitlecatBrowserTab(activeThreadRef, { reuseExisting: true });
+        return;
+      }
       const target = parsePantherHref(to);
       if (target !== null) {
         useRightPanelStore

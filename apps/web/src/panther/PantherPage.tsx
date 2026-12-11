@@ -18,10 +18,28 @@ import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
 const ClosePageSidebarContext = createContext<() => void>(() => {});
+const OpenPageSidebarContext = createContext<(() => void) | null>(null);
 
 /** Closes the mobile section-navigation sheet when a link inside `PantherPage`'s sidebar is picked. */
 export function useClosePageSidebar() {
   return use(ClosePageSidebarContext);
+}
+
+/** Inline sidebar drawer button shown only when an embedded right-panel pane is too narrow for its inner nav. */
+export function PageSidebarToggleButton({ label }: { readonly label: string }) {
+  const openSidebar = use(OpenPageSidebarContext);
+  if (openSidebar === null) return null;
+  return (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      aria-label={`Open ${label}`}
+      className="@2xl:hidden shrink-0"
+      onClick={openSidebar}
+    >
+      <PanelLeftIcon />
+    </Button>
+  );
 }
 
 const sidebarScrollPositions = new Map<string, number>();
@@ -128,30 +146,11 @@ export function PantherPage({
   );
 
   if (embedded) {
-    const showToolbar = Boolean(sidebar || actions || tabTitle);
     return (
       <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        {showToolbar ? (
-          <div className="flex h-9 shrink-0 items-center gap-1.5 border-b bg-background px-2.5">
-            {sidebar ? (
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={`Open ${sidebarLabel}`}
-                className="@2xl:hidden"
-                onClick={() => setMobileNavOpen(true)}
-              >
-                <PanelLeftIcon />
-              </Button>
-            ) : null}
-            {tabTitle ? (
-              <span className="min-w-0 truncate font-medium text-foreground text-xs">{title}</span>
-            ) : null}
-            <div className="min-w-0 flex-1" />
-            {actions ? <div className="flex items-center gap-1">{actions}</div> : null}
-          </div>
-        ) : null}
-        {body}
+        <OpenPageSidebarContext value={sidebar ? () => setMobileNavOpen(true) : null}>
+          {body}
+        </OpenPageSidebarContext>
       </div>
     );
   }

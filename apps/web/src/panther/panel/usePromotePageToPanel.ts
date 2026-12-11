@@ -6,6 +6,10 @@ import { useEffect } from "react";
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { readEnvironment } from "../../state/environments";
+import {
+  activeTitlecatPageUrl,
+  openTitlecatBrowserTab,
+} from "../titlecat-site/openTitlecatBrowser";
 import { parsePantherHref } from "./pantherSurface";
 
 const NON_THREAD_PREFIXES = new Set([
@@ -59,6 +63,14 @@ export function usePromotePageToPanel() {
       if (fromLocation.href === toLocation.href) return;
       const toThreadRef = resolveThreadRefFromPathname(toLocation.pathname);
       if (toThreadRef === null) return;
+
+      if (fromLocation.pathname === "/titlecat" || fromLocation.pathname.startsWith("/titlecat/")) {
+        openTitlecatBrowserTab(toThreadRef, {
+          reuseExisting: true,
+          url: activeTitlecatPageUrl(toThreadRef.environmentId),
+        });
+        return;
+      }
 
       const pantherSource = parsePantherHref(fromLocation.href);
       if (pantherSource !== null) {

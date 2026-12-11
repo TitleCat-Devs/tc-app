@@ -40,6 +40,7 @@ import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
+  RETIRED_PANTHER_KEYBINDING_COMMANDS,
   mergeWithDefaultKeybindings,
   compileResolvedKeybindingRule,
   compileResolvedKeybindingsConfig,
@@ -490,6 +491,23 @@ const make = Effect.gen(function* () {
         }
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
+      }
+
+      const rawEntries = yield* readRawConfig.pipe(Effect.map(decodeRawKeybindingsEntriesExit));
+      if (rawEntries._tag === "Success") {
+        const activeEntries = rawEntries.value.filter(
+          (entry) =>
+            !(
+              typeof entry === "object" &&
+              entry !== null &&
+              "command" in entry &&
+              typeof entry.command === "string" &&
+              RETIRED_PANTHER_KEYBINDING_COMMANDS.has(entry.command)
+            ),
+        );
+        if (activeEntries.length !== rawEntries.value.length) {
+          yield* writeConfigAtomically(activeEntries);
+        }
       }
 
       const runtimeConfig = yield* loadRuntimeCustomKeybindingsConfig();

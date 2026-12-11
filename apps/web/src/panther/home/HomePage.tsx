@@ -78,12 +78,15 @@ export function HomePage() {
   const reason = "Your tasks, drafts and follow-ups come from TitleCat.";
 
   return (
-    <PantherPage title="Home" actions={<RefreshButton onClick={refresh} />}>
+    <PantherPage title="Home">
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 pt-8 pb-12 sm:px-8">
-          <h2 className="text-muted-foreground text-sm">
-            {dateFormat.format(now)} · {greeting}
-          </h2>
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 pt-6 pb-12 sm:px-8">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-muted-foreground text-sm">
+              {dateFormat.format(now)} · {greeting}
+            </h2>
+            <RefreshButton onClick={refresh} />
+          </div>
 
           {next !== null ? <NextUpCard event={next} now={now} /> : null}
 

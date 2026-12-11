@@ -14,6 +14,7 @@ import { useActiveThreadRef } from "./panel/useActiveThreadRef";
 import type { SlackConversation } from "./slack/slackApi";
 import { conversationTitle, userDisplayName } from "./slack/slackLogic";
 import { useSlackState, type SlackDirectory } from "./slack/slackStore";
+import { openTitlecatBrowserTab } from "./titlecat-site/openTitlecatBrowser";
 
 function slackConversationIcon(conversation: SlackConversation) {
   if (conversation.is_im || conversation.is_mpim) {
@@ -79,6 +80,10 @@ export function useWorkspacePaletteItems(
       icon: <Icon className={ITEM_ICON_CLASS} />,
       run: async () => {
         if (activeThreadRef !== null) {
+          if (to === "/titlecat") {
+            openTitlecatBrowserTab(activeThreadRef, { reuseExisting: true });
+            return;
+          }
           const target = parsePantherHref(to);
           if (target !== null) {
             useRightPanelStore

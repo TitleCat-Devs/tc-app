@@ -3,9 +3,12 @@
  * Each section keeps one reusable tab per thread (`panther:<section>`) whose `href` tracks
  * in-panel navigation (e.g. a specific Mail thread, CRM issue, or Slack channel).
  */
-export const PANTHER_SECTIONS = ["home", "crm", "mail", "calendar", "slack", "titlecat"] as const;
+export const PANTHER_SECTIONS = ["home", "crm", "mail", "calendar", "slack"] as const;
 
 export type PantherSectionId = (typeof PANTHER_SECTIONS)[number];
+
+/** Workspace launchers in the right-panel `+` menu; `"titlecat"` opens a native T3 Browser tab. */
+export type PantherLauncherSectionId = PantherSectionId | "titlecat";
 
 export interface PantherSurfaceTarget {
   readonly section: PantherSectionId;
@@ -27,7 +30,6 @@ const SECTION_LABELS: Readonly<Record<PantherSectionId, string>> = {
   mail: "Mail",
   calendar: "Calendar",
   slack: "Slack",
-  titlecat: "TitleCat",
 };
 
 const SECTION_DEFAULT_HREFS: Readonly<Record<PantherSectionId, string>> = {
@@ -36,7 +38,6 @@ const SECTION_DEFAULT_HREFS: Readonly<Record<PantherSectionId, string>> = {
   mail: "/mail",
   calendar: "/calendar",
   slack: "/slack",
-  titlecat: "/titlecat",
 };
 
 function isPantherSectionId(value: unknown): value is PantherSectionId {

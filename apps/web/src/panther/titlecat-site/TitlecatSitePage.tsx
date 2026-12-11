@@ -1,114 +1,191 @@
 import { useAtomValue } from "@effect/atom-react";
-import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
-import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
-import { use, useEffect } from "react";
+import {
+  AuthPreviewOperateScope,
+  type EnvironmentId,
+  type PreviewSessionSnapshot,
+} from "@t3tools/contracts";
+import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import { ExternalLinkIcon, Globe2Icon, PlusIcon, XIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
 
-import { BrowserSurfaceSlot } from "../../browser/BrowserSurfaceSlot";
-import { HiddenThreadContext } from "../../components/chat/backgroundThread";
+import { usePreviewAvailable } from "../../browser/previewRuntime";
+import { closePreviewSession } from "../../components/preview/closePreviewSession";
+import { FaviconImage } from "../../components/preview/PreviewFaviconIcon";
+import { PreviewPanel } from "../../components/preview/PreviewPanel";
+import { usePreviewSession } from "../../components/preview/usePreviewSession";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
-import { RefreshIcon } from "../../components/ui/refresh-icon";
-import { Spinner } from "../../components/ui/spinner";
+import { SidebarInset } from "../../components/ui/sidebar";
+import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
+import { cn } from "../../lib/utils";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { setActivePreviewTab, useThreadPreviewState } from "../../previewStateStore";
+import { previewEnvironment } from "../../state/preview";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
-import { usePantherPanelHost } from "../panel/pantherRouter";
+import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { PantherPage } from "../PantherPage";
 import {
-  activatePantherWebview,
-  pantherWebviewGoBack,
-  pantherWebviewReload,
-  pantherWebviewTabId,
-  usePantherWebviewStore,
-} from "../webview/pantherWebviewStore";
+  openTitlecatBrowserTab,
+  TITLECAT_SITE_URL,
+  titlecatPageThreadRef,
+} from "./openTitlecatBrowser";
 
-const TITLECAT_URL = `https://${TITLECAT_ADMIN_HOSTNAME}/`;
+function tabLabel(snapshot: PreviewSessionSnapshot): string {
+  const title = snapshot.navStatus._tag !== "Idle" ? snapshot.navStatus.title?.trim() : "";
+  if (title) return title;
+  if (snapshot.navStatus._tag !== "Idle") {
+    const parsed = URL.parse(snapshot.navStatus.url);
+    if (parsed?.hostname) return parsed.hostname;
+  }
+  return "TitleCat";
+}
+
+function tabFaviconSources(
+  snapshot: PreviewSessionSnapshot,
+  desktopFavicon?: string | null,
+): ReadonlyArray<string | null | undefined> {
+  const originFavicon =
+    snapshot.navStatus._tag !== "Idle"
+      ? (() => {
+          const parsed = URL.parse(snapshot.navStatus.url);
+          return parsed ? faviconUrlForOrigin(parsed.origin) : null;
+        })()
+      : null;
+  return [desktopFavicon, originFavicon];
+}
 
 /**
- * The TitleCat web app inside Panther. Desktop displays the persistent app-root TitleCat webview on
- * its own hardened browser partition; the web build links out instead.
+ * Full-page TitleCat browser route (`/titlecat`). Reuses T3's integrated multi-tab browser so links
+ * open new tabs with a full address bar and controls.
  */
 export function TitlecatSitePage() {
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const canEmbed = isElectron && environmentId !== null;
+  if (environmentId === null) {
+    return <TitlecatExternalFallback />;
+  }
+  return <TitlecatBrowserPage environmentId={environmentId} />;
+}
+
+function TitlecatBrowserPage({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const browserAvailable = usePreviewAvailable(environmentId);
+  const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  if (!browserAvailable || !canOperatePreview) {
+    return <TitlecatExternalFallback />;
+  }
+  return <TitlecatBrowserWorkspace environmentId={environmentId} />;
+}
+
+function TitlecatBrowserWorkspace({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const threadRef = titlecatPageThreadRef(environmentId);
+  usePreviewSession(threadRef);
+  const preview = useThreadPreviewState(threadRef);
+  const closePreview = useAtomCommand(previewEnvironment.close, { reportFailure: false });
+  const sessions = Object.values(preview.sessions);
+  const activeTabId =
+    preview.activeTabId && preview.sessions[preview.activeTabId]
+      ? preview.activeTabId
+      : (sessions[0]?.tabId ?? null);
+  const autoOpenedRef = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens an initial TitleCat browser tab once on first visit to /titlecat
+  useEffect(() => {
+    if (autoOpenedRef.current || !preview.listLoaded || sessions.length > 0) return;
+    autoOpenedRef.current = true;
+    openTitlecatBrowserTab(threadRef);
+  }, [preview.listLoaded, sessions.length, threadRef]);
+
   return (
-    <PantherPage
-      title="TitleCat"
-      actions={
-        <>
-          {canEmbed ? (
-            <>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Back"
-                onClick={() => pantherWebviewGoBack("titlecat")}
-              >
-                <ArrowLeftIcon />
-              </Button>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Reload"
-                onClick={() => pantherWebviewReload("titlecat")}
-              >
-                <RefreshIcon size="md" />
-              </Button>
-            </>
-          ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Open in browser"
-            render={<a href={TITLECAT_URL} target="_blank" rel="noreferrer" />}
-          >
-            <ExternalLinkIcon />
-          </Button>
-        </>
-      }
+    <SidebarInset
+      {...workspaceAreaProps("conversation", 1, "TitleCat browser")}
+      className="h-dvh min-h-0 flex-col overflow-hidden overscroll-y-none"
     >
-      {canEmbed ? (
-        <TitlecatWebviewBody />
-      ) : (
-        <Empty className="flex-1">
-          <EmptyHeader>
-            <EmptyTitle>TitleCat opens in the desktop app</EmptyTitle>
-            <EmptyDescription>
-              TitleCat can’t be embedded in a browser tab, so it opens in a new one here.
-            </EmptyDescription>
-          </EmptyHeader>
-          <Button size="sm" render={<a href={TITLECAT_URL} target="_blank" rel="noreferrer" />}>
-            Open TitleCat
-            <ExternalLinkIcon />
+      <WorkspacePageHeader electron={isElectron} className="gap-1.5 border-b bg-background">
+        <div
+          role="tablist"
+          aria-label="TitleCat tabs"
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [-webkit-app-region:no-drag]"
+        >
+          {sessions.map((snapshot) => {
+            const active = snapshot.tabId === activeTabId;
+            const desktop = preview.desktopByTabId[snapshot.tabId];
+            const label = tabLabel(snapshot);
+            const faviconSources = tabFaviconSources(snapshot, desktop?.favicon?.url);
+            return (
+              <div
+                key={snapshot.tabId}
+                className={cn(
+                  "group flex h-7 max-w-52 shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors",
+                  active
+                    ? "border-border bg-accent text-foreground"
+                    : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                )}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  onClick={() => setActivePreviewTab(threadRef, snapshot.tabId)}
+                >
+                  <FaviconImage
+                    sources={faviconSources}
+                    fallback={<Globe2Icon className="size-3.5 shrink-0 opacity-70" />}
+                    className="size-3.5 shrink-0 rounded-xs object-contain"
+                  />
+                  <span className="truncate">{label}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Close ${label}`}
+                  className="inline-flex size-4 shrink-0 items-center justify-center rounded opacity-60 hover:bg-background/60 hover:opacity-100"
+                  onClick={() =>
+                    void closePreviewSession({
+                      threadRef,
+                      tabId: snapshot.tabId,
+                      snapshot,
+                      closePreview,
+                    })
+                  }
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </div>
+            );
+          })}
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="New TitleCat tab"
+            onClick={() => openTitlecatBrowserTab(threadRef)}
+          >
+            <PlusIcon />
           </Button>
-        </Empty>
-      )}
-    </PantherPage>
+        </div>
+      </WorkspacePageHeader>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PreviewPanel mode="embedded" threadRef={threadRef} tabId={activeTabId} visible />
+      </div>
+    </SidebarInset>
   );
 }
 
-function TitlecatWebviewBody() {
-  const panelHost = usePantherPanelHost();
-  const hiddenThread = use(HiddenThreadContext);
-  const visible = !hiddenThread && (panelHost === null || panelHost.active);
-  const domReady = usePantherWebviewStore((state) => Boolean(state.domReady.titlecat));
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates the persistent app-root TitleCat webview on first open
-  useEffect(() => {
-    activatePantherWebview("titlecat");
-  }, []);
-
+function TitlecatExternalFallback() {
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <BrowserSurfaceSlot
-        tabId={pantherWebviewTabId("titlecat")}
-        visible={visible}
-        className="flex min-h-0 flex-1 bg-background"
-      />
-      {!domReady ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/80">
-          <Spinner />
-        </div>
-      ) : null}
-    </div>
+    <PantherPage title="TitleCat">
+      <Empty className="flex-1">
+        <EmptyHeader>
+          <EmptyTitle>TitleCat opens in the desktop app</EmptyTitle>
+          <EmptyDescription>
+            TitleCat can’t be embedded in a browser tab, so it opens in a new one here.
+          </EmptyDescription>
+        </EmptyHeader>
+        <Button size="sm" render={<a href={TITLECAT_SITE_URL} target="_blank" rel="noreferrer" />}>
+          Open TitleCat
+          <ExternalLinkIcon />
+        </Button>
+      </Empty>
+    </PantherPage>
   );
 }

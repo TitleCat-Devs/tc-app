@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import { sessionRef, unlinkItemsFromSession } from "../links/itemSessionsStore";
 
-export const PANTHER_WEBVIEW_IDS = ["calendar", "slack", "titlecat"] as const;
+export const PANTHER_WEBVIEW_IDS = ["calendar", "slack"] as const;
 export type PantherWebviewId = (typeof PANTHER_WEBVIEW_IDS)[number];
 
 export type PantherWebviewElement = HTMLElementTagNameMap["webview"] & {

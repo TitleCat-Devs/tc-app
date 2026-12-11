@@ -12,8 +12,8 @@ import {
 import type { ReactNode } from "react";
 
 import { cn, isMacPlatform } from "../../lib/utils";
-import { PantherLink } from "../panel/pantherRouter";
-import { PantherPage } from "../PantherPage";
+import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
+import { PageSidebarToggleButton, PantherPage } from "../PantherPage";
 import type { CrmActivity, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
 import { addressText, PRIORITY_NAMES } from "./crmModel";
 import { CrmSectionNav } from "./CrmSectionNav";
@@ -48,6 +48,7 @@ export function CrmPage({
   readonly actions?: ReactNode;
   readonly children: ReactNode;
 }) {
+  const embedded = usePantherPanelHost() !== null;
   return (
     <PantherPage
       title={title}
@@ -57,7 +58,16 @@ export function CrmPage({
       sidebarScrollKey="crm"
     >
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pt-6 pb-12 sm:px-8">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 pt-5 pb-12 sm:px-8">
+          {embedded ? (
+            <div className="flex items-center gap-2">
+              <PageSidebarToggleButton label="CRM navigation" />
+              <h1 className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
+                {title}
+              </h1>
+              {actions ? <div className="flex items-center gap-1">{actions}</div> : null}
+            </div>
+          ) : null}
           {children}
         </div>
       </div>

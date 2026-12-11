@@ -24,3 +24,21 @@ export const PANTHER_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "/", command: "panther.mail.search", when: "mailPageOpen && !editableFocus" },
   { key: "mod+enter", command: "panther.crm.markDone", when: "crmIssuePageOpen && !editableFocus" },
 ];
+
+/** Commands removed from earlier Panther builds; pruned on startup so keybindings.json stays valid. */
+export const RETIRED_PANTHER_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set([
+  "panther.chat.open",
+  "panther.calendar.day",
+  "panther.calendar.week",
+  "panther.calendar.month",
+  "panther.calendar.agenda",
+  "panther.calendar.today",
+  "panther.calendar.next",
+  "panther.calendar.previous",
+  "panther.calendar.newEvent",
+  "panther.calendar.refresh",
+  "panther.slack.nextConversation",
+  "panther.slack.previousConversation",
+  "panther.slack.nextUnread",
+  "panther.slack.previousUnread",
+]);

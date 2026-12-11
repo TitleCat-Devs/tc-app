@@ -208,9 +208,10 @@ import {
   defaultPantherSurfaceTarget,
   PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY,
   pantherRightPanelDefaultWidth,
-  type PantherSectionId,
+  type PantherLauncherSectionId,
   type PantherSurface,
 } from "../panther/panel/pantherSurface";
+import { openTitlecatBrowserTab } from "../panther/titlecat-site/openTitlecatBrowser";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import {
@@ -3666,8 +3667,12 @@ export default function ChatView(props: ChatViewProps) {
     (folders: Parameters<ChatComposerHandle["addDroppedFolders"]>[0]) =>
       composerRef.current?.addDroppedFolders(folders),
   );
-  const addPantherSurfaceStable = useStableCallback((section: PantherSectionId) => {
+  const addPantherSurfaceStable = useStableCallback((section: PantherLauncherSectionId) => {
     if (!activeThreadRef) return;
+    if (section === "titlecat") {
+      openTitlecatBrowserTab(activeThreadRef);
+      return;
+    }
     useRightPanelStore
       .getState()
       .openPanther(activeThreadRef, defaultPantherSurfaceTarget(section));

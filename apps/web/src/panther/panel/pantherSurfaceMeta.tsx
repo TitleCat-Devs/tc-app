@@ -10,9 +10,19 @@ import {
 
 import { Button } from "../../components/ui/button";
 import { MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../../components/ui/menu";
-import { PANTHER_SECTIONS, pantherSectionLabel, type PantherSectionId } from "./pantherSurface";
+import {
+  PANTHER_SECTIONS,
+  pantherSectionLabel,
+  type PantherLauncherSectionId,
+  type PantherSectionId,
+} from "./pantherSurface";
 
-const SECTION_ICONS: Readonly<Record<PantherSectionId, LucideIcon>> = {
+const LAUNCHER_SECTIONS: ReadonlyArray<PantherLauncherSectionId> = [
+  ...PANTHER_SECTIONS,
+  "titlecat",
+];
+
+const SECTION_ICONS: Readonly<Record<PantherLauncherSectionId, LucideIcon>> = {
   home: HouseIcon,
   crm: BriefcaseBusinessIcon,
   mail: MailIcon,
@@ -20,6 +30,10 @@ const SECTION_ICONS: Readonly<Record<PantherSectionId, LucideIcon>> = {
   slack: HashIcon,
   titlecat: CatIcon,
 };
+
+function launcherLabel(section: PantherLauncherSectionId): string {
+  return section === "titlecat" ? "TitleCat" : pantherSectionLabel(section);
+}
 
 export function PantherSurfaceIcon({ section }: { readonly section: PantherSectionId }) {
   const Icon = SECTION_ICONS[section];
@@ -31,7 +45,7 @@ export function PantherAddSurfaceMenuItems({
   onAddPanther,
   onSelect,
 }: {
-  readonly onAddPanther: (section: PantherSectionId) => void;
+  readonly onAddPanther: (section: PantherLauncherSectionId) => void;
   readonly onSelect?: () => void;
 }) {
   return (
@@ -39,7 +53,7 @@ export function PantherAddSurfaceMenuItems({
       <MenuSeparator />
       <MenuGroup>
         <MenuGroupLabel>Workspace</MenuGroupLabel>
-        {PANTHER_SECTIONS.map((section) => {
+        {LAUNCHER_SECTIONS.map((section) => {
           const Icon = SECTION_ICONS[section];
           return (
             <MenuItem
@@ -50,7 +64,7 @@ export function PantherAddSurfaceMenuItems({
               }}
             >
               <Icon />
-              {pantherSectionLabel(section)}
+              {launcherLabel(section)}
             </MenuItem>
           );
         })}
@@ -63,18 +77,18 @@ export function PantherAddSurfaceMenuItems({
 export function PantherEmptyStateSection({
   onAddPanther,
 }: {
-  readonly onAddPanther: (section: PantherSectionId) => void;
+  readonly onAddPanther: (section: PantherLauncherSectionId) => void;
 }) {
   return (
     <div className="mt-3 flex flex-col gap-1.5 border-t border-border/60 pt-3">
       <div className="px-2 font-medium text-2xs text-muted-foreground">Workspace</div>
       <div className="flex flex-wrap gap-1.5 px-1">
-        {PANTHER_SECTIONS.map((section) => {
+        {LAUNCHER_SECTIONS.map((section) => {
           const Icon = SECTION_ICONS[section];
           return (
             <Button key={section} size="xs" variant="outline" onClick={() => onAddPanther(section)}>
               <Icon className="size-3.5" />
-              {pantherSectionLabel(section)}
+              {launcherLabel(section)}
             </Button>
           );
         })}

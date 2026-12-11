@@ -10,7 +10,12 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 
-import { PANTHER_DEFAULT_KEYBINDINGS } from "./pantherKeybindings.ts";
+import {
+  PANTHER_DEFAULT_KEYBINDINGS,
+  RETIRED_PANTHER_KEYBINDING_COMMANDS,
+} from "./pantherKeybindings.ts";
+
+export { RETIRED_PANTHER_KEYBINDING_COMMANDS };
 
 export {
   duplicateSymbolLetterKey,

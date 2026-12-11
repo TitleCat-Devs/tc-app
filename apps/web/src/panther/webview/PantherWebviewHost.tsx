@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type DesktopPreviewWebviewConfig, EnvironmentId } from "@t3tools/contracts";
-import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
@@ -12,15 +11,11 @@ import {
   useBrowserSurfaceStore,
 } from "../../browser/browserSurfaceStore";
 import { resolveHostedBrowserWebviewWrapperStyle } from "../../browser/hostedBrowserWebviewStyle";
-import {
-  PreviewWebviewConfigLoadError,
-  usePreviewWebviewConfig,
-} from "../../browser/previewWebviewConfigState";
+import { PreviewWebviewConfigLoadError } from "../../browser/previewWebviewConfigState";
 import { previewBridge } from "../../components/preview/previewBridge";
 import { isElectron } from "../../env";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
-import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useItemSessions } from "../links/itemSessionsStore";
 import { sessionDisplay } from "../links/presenceDisplay";
 import { usePeople } from "../people/peopleDirectory";
@@ -39,9 +34,7 @@ import {
 } from "./pantherWebviewStore";
 
 const CALENDAR_URL = "https://calendar.google.com/calendar/u/0/r";
-const TITLECAT_URL = `https://${TITLECAT_ADMIN_HOSTNAME}/`;
 const MEETING_BROWSER_SCOPE = EnvironmentId.make("panther-meetings");
-const TITLECAT_BROWSER_PROFILE = "panther-titlecat";
 const CONFIG_STALE_TIME_MS = 5 * 60_000;
 const CONFIG_IDLE_TTL_MS = 10 * 60_000;
 const HIDDEN_WEBVIEW_SIZE = { width: 960, height: 720 } as const;
@@ -301,32 +294,9 @@ function HostedCalendarWebview() {
   );
 }
 
-function HostedTitlecatWebview() {
-  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
-  if (environmentId === null) return null;
-  return <HostedTitlecatWebviewWithEnv environmentId={environmentId} />;
-}
-
-function HostedTitlecatWebviewWithEnv({
-  environmentId,
-}: {
-  readonly environmentId: EnvironmentId;
-}) {
-  const config = usePreviewWebviewConfig(environmentId, TITLECAT_BROWSER_PROFILE);
-  return (
-    <HostedPantherWebviewFrame
-      id="titlecat"
-      initialSrc={TITLECAT_URL}
-      config={config}
-      allowPopups={false}
-      backgroundClass="bg-background"
-    />
-  );
-}
-
 /**
- * Keeps Panther's embedded desktop webviews (Slack, Calendar, TitleCat) mounted outside the router
- * so switching threads, creating new drafts, or moving between full-page and right-panel tabs never
+ * Keeps Panther's embedded desktop webviews (Slack, Calendar) mounted outside the router so
+ * switching threads, creating new drafts, or moving between full-page and right-panel tabs never
  * destroys or reloads them.
  */
 export function PantherWebviewHost() {
@@ -343,8 +313,6 @@ export function PantherWebviewHost() {
             return <HostedCalendarWebview key={id} />;
           case "slack":
             return <HostedSlackWebview key={id} initialUrl={entry.initialUrl} />;
-          case "titlecat":
-            return <HostedTitlecatWebview key={id} />;
         }
       })}
     </div>

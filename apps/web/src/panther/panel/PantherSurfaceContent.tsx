@@ -18,7 +18,6 @@ import { HomePage } from "../home/HomePage";
 import { MailPage } from "../mail/MailPage";
 import { SlackPage } from "../slack/SlackPage";
 import { TeamFeedPage } from "../team/TeamFeedPage";
-import { TitlecatSitePage } from "../titlecat-site/TitlecatSitePage";
 import { attachWorkObjectsToComposer } from "./pantherComposerContextStore";
 import { PantherPanelHostContext, parseHrefParts, type PantherPanelHost } from "./pantherRouter";
 import { parsePantherHref, type PantherSurface } from "./pantherSurface";
@@ -29,7 +28,6 @@ function renderPantherRoute(href: string) {
   if (pathname === "/mail") return <MailPage />;
   if (pathname === "/calendar") return <CalendarPage />;
   if (pathname === "/slack") return <SlackPage />;
-  if (pathname === "/titlecat") return <TitlecatSitePage />;
   if (pathname === "/crm") return <CrmIssuesPage />;
   if (pathname.startsWith("/crm/issues/")) return <CrmIssuePage />;
   if (pathname.startsWith("/crm/drafts/")) return <CrmDraftPage />;

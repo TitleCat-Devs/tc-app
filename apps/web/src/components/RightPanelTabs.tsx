@@ -126,7 +126,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { pantherSurfaceTitle, type PantherSectionId } from "~/panther/panel/pantherSurface";
+import { pantherSurfaceTitle, type PantherLauncherSectionId } from "~/panther/panel/pantherSurface";
 import {
   PantherAddSurfaceMenuItems,
   PantherEmptyStateSection,
@@ -185,7 +185,7 @@ export interface RightPanelTabsProps {
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   /** Panther: opens a workspace section tab (Home, CRM, Mail, Calendar, Slack, TitleCat). */
-  onAddPanther?: ((section: PantherSectionId) => void) | undefined;
+  onAddPanther?: ((section: PantherLauncherSectionId) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -371,7 +371,7 @@ function RightPanelEmptyState(props: {
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   /** Panther: opens a workspace section tab (Home, CRM, Mail, Calendar, Slack, TitleCat). */
-  onAddPanther?: ((section: PantherSectionId) => void) | undefined;
+  onAddPanther?: ((section: PantherLauncherSectionId) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;

@@ -269,6 +269,7 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { PantherSidebarTop, usePantherSessionsHidden } from "../panther/PantherSectionNav";
+import { openBesideWorkspacePage } from "../panther/sessions/openBesidePage";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1735,6 +1736,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
     if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
+      return;
+    }
+    // Panther: beside a Panther page, a plain click opens the session in its panel.
+    if (openBesideWorkspacePage(event, router.state.location.pathname, threadRef)) {
+      if (isMobile) setOpenMobile(false);
       return;
     }
     navigateToThread(threadRef);

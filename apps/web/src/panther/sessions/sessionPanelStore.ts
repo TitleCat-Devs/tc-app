@@ -4,22 +4,33 @@ import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "panther:session-panel";
 
+/** The `active` key of the tab that starts a new session. */
+export const NEW_SESSION_TAB = "new";
+
 /** The sessions open beside every Panther page, so a session stays put while you move between them. */
 export interface SessionPanelState {
   readonly open: boolean;
   readonly maximized: boolean;
   readonly tabs: ReadonlyArray<ScopedThreadRef>;
-  /** Key of the shown tab, by `scopedThreadKey`; null when none is open. */
+  /** Whether the new-session tab is open; it sits after the session tabs. */
+  readonly newTab: boolean;
+  /** Key of the shown tab, by `scopedThreadKey` or `NEW_SESSION_TAB`; null when none is open. */
   readonly active: string | null;
 }
 
-const EMPTY: SessionPanelState = { open: false, maximized: false, tabs: [], active: null };
+const EMPTY: SessionPanelState = {
+  open: false,
+  maximized: false,
+  tabs: [],
+  newTab: false,
+  active: null,
+};
 
 function readState(): SessionPanelState {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
     if (typeof parsed !== "object" || parsed === null) return EMPTY;
-    const { open, tabs, active } = parsed as Record<string, unknown>;
+    const { open, tabs, newTab, active } = parsed as Record<string, unknown>;
     const refs = Array.isArray(tabs)
       ? tabs.flatMap((tab: unknown) => {
           const { environmentId, threadId } = (tab ?? {}) as Record<string, unknown>;
@@ -28,11 +39,12 @@ function readState(): SessionPanelState {
             : [];
         })
       : [];
-    const keys = refs.map(scopedThreadKey);
+    const keys = tabKeys({ tabs: refs, newTab: newTab === true });
     return {
       open: open === true,
       maximized: false,
       tabs: refs,
+      newTab: newTab === true,
       active: typeof active === "string" && keys.includes(active) ? active : (keys[0] ?? null),
     };
   } catch {
@@ -42,12 +54,13 @@ function readState(): SessionPanelState {
 
 let state = readState();
 const listeners = new Set<() => void>();
+let newSessionDraft = "";
 
 function update(next: SessionPanelState) {
   state = next;
   try {
-    const { open, tabs, active } = next;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ open, tabs, active }));
+    const { open, tabs, newTab, active } = next;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ open, tabs, newTab, active }));
   } catch {
     // Storage can be unavailable (private windows); the panel still works for this session.
   }
@@ -67,6 +80,16 @@ export function readSessionPanelOpen(): boolean {
   return state.open;
 }
 
+export function readSessionPanelActive(): string | null {
+  return state.active;
+}
+
+/** Tab keys in strip order. */
+function tabKeys(panel: Pick<SessionPanelState, "tabs" | "newTab">): ReadonlyArray<string> {
+  const keys = panel.tabs.map(scopedThreadKey);
+  return panel.newTab ? [...keys, NEW_SESSION_TAB] : keys;
+}
+
 /** Shows `ref` in the panel, opening it, and adds a tab when it isn't open yet. */
 export function openSessionInPanel(ref: ScopedThreadRef) {
   const key = scopedThreadKey(ref);
@@ -76,19 +99,45 @@ export function openSessionInPanel(ref: ScopedThreadRef) {
   update({ ...state, open: true, tabs, active: key });
 }
 
+/** Opens the panel on the new-session tab, adding it when it isn't open yet. */
+export function openNewSessionTab() {
+  update({ ...state, open: true, newTab: true, active: NEW_SESSION_TAB });
+}
+
+/** The new-session tab became `ref`: the session takes its place. */
+export function replaceNewSessionTab(ref: ScopedThreadRef) {
+  const key = scopedThreadKey(ref);
+  const tabs = state.tabs.some((tab) => scopedThreadKey(tab) === key)
+    ? state.tabs
+    : [...state.tabs, ref];
+  newSessionDraft = "";
+  update({ ...state, open: true, tabs, newTab: false, active: key });
+}
+
 export function selectSessionTab(key: string) {
   update({ ...state, active: key });
 }
 
 /** Closes a tab and shows its neighbour; closing the last one closes the panel. */
 export function closeSessionTab(key: string) {
-  const index = state.tabs.findIndex((tab) => scopedThreadKey(tab) === key);
+  const keys = tabKeys(state);
+  const index = keys.indexOf(key);
   if (index === -1) return;
-  const tabs = state.tabs.toSpliced(index, 1);
-  const neighbour = tabs[Math.min(index, tabs.length - 1)];
+  const remaining = keys.toSpliced(index, 1);
+  const tabs =
+    key === NEW_SESSION_TAB ? state.tabs : state.tabs.filter((tab) => scopedThreadKey(tab) !== key);
+  if (key === NEW_SESSION_TAB) newSessionDraft = "";
   const active =
-    state.active === key ? (neighbour ? scopedThreadKey(neighbour) : null) : state.active;
-  update({ ...state, tabs, active, open: state.open && tabs.length > 0 });
+    state.active === key
+      ? (remaining[Math.min(index, remaining.length - 1)] ?? null)
+      : state.active;
+  update({
+    ...state,
+    tabs,
+    newTab: state.newTab && key !== NEW_SESSION_TAB,
+    active,
+    open: state.open && remaining.length > 0,
+  });
 }
 
 export function setSessionPanelOpen(open: boolean) {
@@ -98,4 +147,13 @@ export function setSessionPanelOpen(open: boolean) {
 export function toggleSessionPanelMaximized() {
   if (!state.open) return;
   update({ ...state, maximized: !state.maximized });
+}
+
+/** What was typed in the new-session tab, kept while another tab is shown. */
+export function readNewSessionDraft(): string {
+  return newSessionDraft;
+}
+
+export function writeNewSessionDraft(text: string) {
+  newSessionDraft = text;
 }

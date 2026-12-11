@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { HashIcon } from "lucide-react";
+import { HashIcon, PanelRightIcon, SquarePenIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
@@ -13,6 +13,31 @@ import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
 import { conversationTitle, userDisplayName } from "./slack/slackLogic";
 import { useSlackState, useUnreadConversations, type SlackDirectory } from "./slack/slackStore";
 import { ConversationIcon } from "./slack/SlackAvatar";
+import {
+  openNewSessionTab,
+  readSessionPanelOpen,
+  setSessionPanelOpen,
+} from "./sessions/sessionPanelStore";
+
+/** The session panel beside every page and thread. */
+const SESSION_PANEL_ITEMS: CommandPaletteActionItem[] = [
+  {
+    kind: "action",
+    value: "action:panther-session-new",
+    searchTerms: ["new session", "agent", "ask", "chat", "side", "panel"],
+    title: "New session in panel",
+    icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+    run: async () => openNewSessionTab(),
+  },
+  {
+    kind: "action",
+    value: "action:panther-session-panel",
+    searchTerms: ["sessions", "panel", "show", "hide", "right", "agents"],
+    title: "Toggle sessions panel",
+    icon: <PanelRightIcon className={ITEM_ICON_CLASS} />,
+    run: async () => setSessionPanelOpen(!readSessionPanelOpen()),
+  },
+];
 
 /** Slack's Cmd+K quick switcher: every conversation, unread then most recent first. */
 function slackConversationItems(
@@ -75,14 +100,17 @@ export function useWorkspacePaletteItems(
   const navigateTo = useNavigate();
   const directory = useSlackState((state) => state.directory);
   const unread = useUnreadConversations();
-  const pages: CommandPaletteActionItem[] = WORKSPACE_PAGES.map(({ to, label, Icon, terms }) => ({
-    kind: "action",
-    value: `action:workspace${to}`,
-    searchTerms: ["workspace", label, ...terms],
-    title: `Open ${label}`,
-    icon: <Icon className={ITEM_ICON_CLASS} />,
-    run: () => navigate(to),
-  }));
+  const pages: CommandPaletteActionItem[] = [
+    ...WORKSPACE_PAGES.map(({ to, label, Icon, terms }): CommandPaletteActionItem => ({
+      kind: "action",
+      value: `action:workspace${to}`,
+      searchTerms: ["workspace", label, ...terms],
+      title: `Open ${label}`,
+      icon: <Icon className={ITEM_ICON_CLASS} />,
+      run: () => navigate(to),
+    })),
+    ...SESSION_PANEL_ITEMS,
+  ];
   if (directory.status !== "ready") return pages;
   const conversations = slackConversationItems(directory.directory, unread, async (channel) => {
     await navigateTo({ to: "/slack", search: { c: channel } });

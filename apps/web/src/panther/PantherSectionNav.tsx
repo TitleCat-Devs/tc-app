@@ -1,5 +1,6 @@
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
@@ -16,6 +17,7 @@ import { useItemSessionReporter } from "./links/useItemSessionReporter";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
 import { MailSectionNav } from "./mail/MailSectionNav";
 import { PantherWorkspaceNav } from "./PantherWorkspaceNav";
+import { openBesideWorkspacePage } from "./sessions/openBesidePage";
 import { updatePantherSidebarLayout, usePantherSidebarLayout } from "./pantherSidebarStore";
 import { SlackSectionNav } from "./slack/SlackSectionNav";
 
@@ -149,10 +151,15 @@ export function PantherSidebarTop() {
   );
 }
 
+const threadRefOf = (thread: EnvironmentThreadShell) =>
+  scopeThreadRef(thread.environmentId, thread.id);
+
 /** Live counts beside the Sessions toggle, so running and waiting agents show even when collapsed. */
 function SessionsPresence() {
   const sessions = activeSessions(useVisibleThreadShells(), Infinity);
   const { isMobile, setOpenMobile } = useSidebarMobile();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = useNavigate();
   const running = sessions.filter((session) => session.state === "working").length;
   const needsYou = sessions.filter((session) => session.state === "needs-you");
   const first = needsYou[0];
@@ -171,12 +178,21 @@ function SessionsPresence() {
           render={
             <Link
               to="/$environmentId/$threadId"
-              params={buildThreadRouteParams(
-                scopeThreadRef(first.thread.environmentId, first.thread.id),
-              )}
+              params={buildThreadRouteParams(threadRefOf(first.thread))}
               className="flex shrink-0 items-center gap-1.5 rounded-md font-medium text-warning-foreground outline-ring hover:underline focus-visible:outline-2"
-              onClick={() => {
+              onClick={(event) => {
                 if (isMobile) setOpenMobile(false);
+                const ref = threadRefOf(first.thread);
+                if (openBesideWorkspacePage(event, pathname, ref)) {
+                  event.preventDefault();
+                } else if (event.altKey) {
+                  // The browser would download an Alt-clicked link.
+                  event.preventDefault();
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(ref),
+                  });
+                }
               }}
             />
           }

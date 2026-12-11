@@ -78,6 +78,9 @@ export type WorkspacePagePath = (typeof WORKSPACE_PAGES)[number]["to"];
 const isAt = (pathname: string, to: WorkspacePagePath) =>
   pathname === to || pathname.startsWith(`${to}/`);
 
+export const isWorkspacePagePath = (pathname: string) =>
+  WORKSPACE_PAGES.some(({ to }) => isAt(pathname, to));
+
 /** What each section's dot says to screen readers. CRM has no cheap "new" signal, so no dot. */
 const UNSEEN_LABELS: Partial<Record<WorkspacePagePath, string>> = {
   "/home": "new attention items",

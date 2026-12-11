@@ -1,4 +1,3 @@
-import { PANTHER_BRIEF_CONTEXT_MAX_LENGTH } from "../ai/briefPrompt";
 import type { BriefItem } from "../ai/briefStore";
 import type { ItemRef } from "../links/itemRef";
 import { workObject, type WorkObject, type WorkObjectEntry } from "../objects/workObject";
@@ -45,12 +44,12 @@ function messageLine(
   return `${author(message).name} (${when}): ${messageText(message, names)}`;
 }
 
-/** The "Ask my agent" item: just the message; the session reads it as an object with its thread. */
+/** The "Ask agent" item: just the message; the session reads it as an object with its thread. */
 export function messageBriefItem(input: {
   readonly channel: string;
   readonly conversation: string;
   readonly message: SlackMessage;
-  readonly permalink: string;
+  readonly permalink: string | null;
   readonly author: (message: SlackMessage) => MessageAuthor;
   readonly names: MentionNames;
 }): BriefItem {
@@ -62,7 +61,7 @@ export function messageBriefItem(input: {
     context: [
       `Slack message from ${input.conversation}:`,
       messageLine(input.message, input.author, input.names),
-      `Link: ${input.permalink}`,
+      ...(input.permalink ? [`Link: ${input.permalink}`] : []),
     ].join("\n"),
   };
 }
@@ -111,35 +110,4 @@ export async function slackMessageObject(input: {
       ...(thread.length > 0 ? { thread } : {}),
     },
   });
-}
-
-/**
- * The "Summarize" item: every message in the chosen range, oldest first. When the range is too
- * long to send whole, the oldest lines go first.
- */
-export function summaryBriefItem(input: {
-  readonly conversationId: string;
-  readonly conversation: string;
-  readonly me: string;
-  /** Such as "the last 7 days"; part of the item's title. */
-  readonly range: string;
-  readonly messages: ReadonlyArray<SlackMessage>;
-  readonly author: (message: SlackMessage) => MessageAuthor;
-  readonly names: MentionNames;
-}): BriefItem {
-  const line = (message: SlackMessage) => messageLine(message, input.author, input.names);
-  const head = `Conversation: ${input.conversation}. I am ${input.me}. Messages from ${input.range}, oldest first:`;
-  const lines = input.messages.map(line);
-  let context = [head, ...lines].join("\n");
-  while (context.length > PANTHER_BRIEF_CONTEXT_MAX_LENGTH && lines.length > 1) {
-    lines.shift();
-    context = [head, ...lines].join("\n");
-  }
-  return {
-    id: `slack-summary:${input.conversationId}`,
-    version: `${input.messages[0]?.ts ?? ""}-${input.messages.at(-1)?.ts ?? ""}`,
-    kind: "slack-catch-up",
-    title: `${input.conversation}, ${input.range}`,
-    context,
-  };
 }

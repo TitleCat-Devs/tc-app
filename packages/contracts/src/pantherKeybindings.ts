@@ -20,9 +20,5 @@ export const PANTHER_KEYBINDING_COMMANDS = [
   "panther.mail.forward",
   "panther.mail.compose",
   "panther.mail.search",
-  "panther.slack.nextConversation",
-  "panther.slack.previousConversation",
-  "panther.slack.nextUnread",
-  "panther.slack.previousUnread",
   "panther.crm.markDone",
 ] as const;

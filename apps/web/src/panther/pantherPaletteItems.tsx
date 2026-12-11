@@ -1,7 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { HashIcon, PanelRightIcon, SquarePenIcon } from "lucide-react";
-
-import { cn } from "~/lib/utils";
+import { HashIcon, LockIcon, MessageSquareIcon, PanelRightIcon, SquarePenIcon } from "lucide-react";
 
 import {
   ADDON_ICON_CLASS,
@@ -10,14 +8,24 @@ import {
   type CommandPaletteSubmenuItem,
 } from "../components/CommandPalette.logic";
 import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
+import type { SlackConversation } from "./slack/slackApi";
 import { conversationTitle, userDisplayName } from "./slack/slackLogic";
 import { useSlackState, useUnreadConversations, type SlackDirectory } from "./slack/slackStore";
-import { ConversationIcon } from "./slack/SlackAvatar";
 import {
   openNewSessionTab,
   readSessionPanelOpen,
   setSessionPanelOpen,
 } from "./sessions/sessionPanelStore";
+
+function slackConversationIcon(conversation: SlackConversation) {
+  if (conversation.is_im || conversation.is_mpim) {
+    return <MessageSquareIcon className={ITEM_ICON_CLASS} />;
+  }
+  if (conversation.is_private) {
+    return <LockIcon className={ITEM_ICON_CLASS} />;
+  }
+  return <HashIcon className={ITEM_ICON_CLASS} />;
+}
 
 /** The session panel beside every page and thread. */
 const SESSION_PANEL_ITEMS: CommandPaletteActionItem[] = [
@@ -80,11 +88,7 @@ function slackConversationItems(
               ),
             }
           : {}),
-        icon: (
-          <span className={cn("inline-flex", ITEM_ICON_CLASS)}>
-            <ConversationIcon conversation={conversation} users={directory.users} />
-          </span>
-        ),
+        icon: slackConversationIcon(conversation),
         run: () => open(conversation.id),
       };
     });

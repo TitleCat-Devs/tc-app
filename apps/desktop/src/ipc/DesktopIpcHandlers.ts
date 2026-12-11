@@ -82,6 +82,7 @@ import {
 } from "./methods/snapShot.ts";
 import * as PreviewIpc from "./methods/preview.ts";
 import { installMeetingWebviewLinks, openMeeting } from "../panther/MeetingWindow.ts";
+import { getSlackWebviewConfig } from "../panther/SlackWebview.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
 import {
@@ -107,6 +108,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(openMeeting);
   // Panther: route Google Meet links from embedded calendar webviews into MeetingWindow.
   yield* installMeetingWebviewLinks();
+  yield* ipc.handle(getSlackWebviewConfig);
 
   yield* ipc.handleSync(takeLegacyLocalStorage);
   yield* ipc.handle(completeLegacyLocalStorage);

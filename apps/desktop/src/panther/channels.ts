@@ -1,5 +1,15 @@
 /** IPC channels Panther adds; kept out of ipc/channels.ts so upstream merges don't touch it. */
 export const PANTHER_OPEN_MEETING_CHANNEL = "panther:open-meeting";
+export const PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL = "panther:get-slack-webview-config";
+
+/** Overlay bridge channels between Slack's guest preload and the host renderer's `<webview>`. */
+export const PANTHER_SLACK_CONTEXT_CHANNEL = "panther:slack-context";
+export const PANTHER_SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
+export const PANTHER_SLACK_ASK_CHANNEL = "panther:slack-ask";
+export const PANTHER_SLACK_SELECT_CHANNEL = "panther:slack-select";
+export const PANTHER_SLACK_OPEN_SESSION_CHANNEL = "panther:slack-open-session";
+export const PANTHER_SLACK_PRESENCE_CHANNEL = "panther:slack-presence";
+export const PANTHER_SLACK_SELECTED_CHANNEL = "panther:slack-selected";
 
 /** Native messaging between the Granola companion's service worker and the main process. */
 export const GRANOLA_NATIVE_OPEN = "panther:granola-native-open";

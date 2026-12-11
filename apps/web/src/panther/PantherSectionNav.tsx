@@ -18,13 +18,11 @@ import { MailSectionNav } from "./mail/MailSectionNav";
 import { PantherWorkspaceNav } from "./PantherWorkspaceNav";
 import { openBesideWorkspacePage } from "./sessions/openBesidePage";
 import { updatePantherSidebarLayout, usePantherSidebarLayout } from "./pantherSidebarStore";
-import { SlackSectionNav } from "./slack/SlackSectionNav";
 
 const SECTIONS = [
   { path: "/home", Nav: HomeSectionNav },
   { path: "/crm", Nav: CrmSectionNav },
   { path: "/mail", Nav: MailSectionNav },
-  { path: "/slack", Nav: SlackSectionNav },
 ] as const;
 
 const MIN_SECTION_HEIGHT = 96;

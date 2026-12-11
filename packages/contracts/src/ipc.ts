@@ -1146,6 +1146,11 @@ export interface DesktopBridge {
    */
   openMeeting?: (url: string) => Promise<string | null>;
   /**
+   * Panther: prepares the dedicated Slack webview session (huddle screen sharing, link routing,
+   * and the ID-only overlay preload) and returns its partition, webPreferences, and preload URL.
+   */
+  getSlackWebviewConfig?: () => Promise<DesktopPreviewWebviewConfig>;
+  /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so
    * `navigator.language` and the default `Intl` locale are pinned to `en-US`

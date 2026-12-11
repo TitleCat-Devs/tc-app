@@ -6,12 +6,7 @@ import { refreshPresence, routePresenceEvent } from "./links/itemSessionsStore";
 import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvents";
 import { createLiveRouter } from "./liveRouting";
 import { syncMailInBackground } from "./mail/mailSync";
-import {
-  applySlackChanges,
-  loadMentions,
-  refreshSlackInBackground,
-  reloadOpenSlackLists,
-} from "./slack/slackStore";
+import { applySlackChanges, refreshSlackInBackground } from "./slack/slackStore";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 
 const MAIL_MS = 60_000;
@@ -32,8 +27,8 @@ const routeLiveEvent = createLiveRouter({
   syncMail: (historyId) => syncMailInBackground(historyId ?? undefined),
   syncCalendar,
   syncSlackConversation: applySlackChanges,
-  syncSlackMentions: loadMentions,
-  syncSlack: () => Promise.all([refreshSlackInBackground(true), reloadOpenSlackLists()]),
+  syncSlackMentions: () => Promise.resolve(),
+  syncSlack: () => refreshSlackInBackground(true),
 });
 
 function routeEvent(event: LiveEvent) {
@@ -42,7 +37,6 @@ function routeEvent(event: LiveEvent) {
 }
 
 function onFeedConnected() {
-  void reloadOpenSlackLists();
   refreshPresence();
 }
 

@@ -23,9 +23,5 @@ export const PANTHER_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "f", command: "panther.mail.forward", when: "mailPageOpen && !editableFocus" },
   { key: "c", command: "panther.mail.compose", when: "mailPageOpen && !editableFocus" },
   { key: "/", command: "panther.mail.search", when: "mailPageOpen && !editableFocus" },
-  { key: "alt+arrowdown", command: "panther.slack.nextConversation", when: "slackPageOpen" },
-  { key: "alt+arrowup", command: "panther.slack.previousConversation", when: "slackPageOpen" },
-  { key: "alt+shift+arrowdown", command: "panther.slack.nextUnread", when: "slackPageOpen" },
-  { key: "alt+shift+arrowup", command: "panther.slack.previousUnread", when: "slackPageOpen" },
   { key: "mod+enter", command: "panther.crm.markDone", when: "crmIssuePageOpen && !editableFocus" },
 ];

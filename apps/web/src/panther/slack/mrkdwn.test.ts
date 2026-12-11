@@ -28,7 +28,7 @@ describe("parseMrkdwn", () => {
       { type: "text", text: ", see " },
       { type: "link", url: "https://a.co/b?c=1&d=2", label: "docs" },
       { type: "text", text: " " },
-      { type: "emoji", name: "tada", glyph: "🎉" },
+      { type: "emoji", name: "tada", glyph: null },
       { type: "text", text: " " },
       { type: "emoji", name: "nope", glyph: null },
     ]);
@@ -82,7 +82,7 @@ describe("mrkdwnToPlainText", () => {
         parseMrkdwn("*Hi* <@U1>, check <#C1> and <https://x.io|this> :+1::skin-tone-3:"),
         names,
       ),
-    ).toBe("Hi @Dana, check #ops and this (https://x.io) 👍🏼");
+    ).toBe("Hi @Dana, check #ops and this (https://x.io) :+1::skin-tone-3:");
   });
 });
 

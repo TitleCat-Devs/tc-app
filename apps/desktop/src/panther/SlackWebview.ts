@@ -1,0 +1,178 @@
+import * as NodeURL from "node:url";
+import { DesktopPreviewWebviewConfigSchema } from "@t3tools/contracts";
+import * as Electron from "electron";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopIpc from "../ipc/DesktopIpc.ts";
+import * as PreviewManager from "../preview/Manager.ts";
+import { PREVIEW_WEBVIEW_PREFERENCES } from "../preview/WebviewPreferences.ts";
+import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
+import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
+
+/** Dedicated persistent partition so Slack sign-in stays separate from agent previews and Meet. */
+const SLACK_BROWSER_SCOPE = "panther-slack";
+const SLACK_OVERLAY_PRELOAD_ID = "panther-slack-overlay";
+const SLACK_OVERLAY_PRELOAD_FILE = "slack-overlay-preload.cjs";
+
+const SLACK_AUTH_OR_APP_PATH = /^\/(?:client|ssb|signin|workspace-signin|oauth|openid)(?:\/|$)/i;
+
+const isSlackHost = (hostname: string): boolean =>
+  hostname === "slack.com" || hostname.endsWith(".slack.com");
+
+const shouldKeepInSlackWebview = (url: URL): boolean => {
+  if (url.protocol !== "https:") return false;
+  if (url.hostname === "app.slack.com") return true;
+  return isSlackHost(url.hostname) && SLACK_AUTH_OR_APP_PATH.test(url.pathname);
+};
+
+const preparedSessions = new WeakSet<Electron.Session>();
+const attachedWebContents = new WeakSet<Electron.WebContents>();
+
+const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
+  session: Electron.Session,
+  preloadPath: string,
+) {
+  if (preparedSessions.has(session)) return;
+  preparedSessions.add(session);
+
+  // Huddle screen sharing uses the macOS 15+ picker; without it decline rather than failing silently.
+  session.setDisplayMediaRequestHandler((_request, callback) => callback({}), {
+    useSystemPicker: true,
+  });
+
+  // DesktopWindow overwrites webPreferences.preload with previewPickPreloadPath on will-attach-webview,
+  // so register the Slack overlay preload on the session itself, scoped strictly to app.slack.com.
+  session.registerPreloadScript({
+    id: SLACK_OVERLAY_PRELOAD_ID,
+    type: "frame",
+    filePath: preloadPath,
+    matches: ["https://app.slack.com/*"],
+  });
+
+  const shell = yield* ElectronShell.ElectronShell;
+  const runFork = Effect.runForkWith(
+    yield* Effect.context<
+      | DesktopEnvironment.DesktopEnvironment
+      | ElectronShell.ElectronShell
+      | PreviewManager.PreviewManager
+    >(),
+  );
+
+  const openMeet = (targetUrl: string) => {
+    runFork(
+      openMeetingWindow(targetUrl).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Couldn't open the meeting", { cause })),
+      ),
+    );
+  };
+
+  const openExternal = (targetUrl: string) => {
+    if (Option.isSome(ElectronShell.parseWebExternalUrl(targetUrl))) {
+      runFork(shell.openExternal(targetUrl));
+    }
+  };
+
+  Electron.app.on("web-contents-created", (_event, contents) => {
+    if (contents.session !== session || attachedWebContents.has(contents)) return;
+    attachedWebContents.add(contents);
+
+    const enableHuddleAudio = () => {
+      if (contents.isDestroyed()) return;
+      contents.setAudioMuted(false);
+      contents.setBackgroundThrottling(false);
+    };
+
+    if (contents.getType() === "webview") {
+      // PreviewManager.prepareWebview mutes newly attached webviews; undo it for Slack huddles.
+      const host = contents.hostWebContents;
+      if (host && !host.isDestroyed()) {
+        const onAttach = (_attachEvent: Electron.Event, attached: Electron.WebContents) => {
+          if (attached !== contents) return;
+          host.off("did-attach-webview", onAttach);
+          queueMicrotask(enableHuddleAudio);
+        };
+        host.on("did-attach-webview", onAttach);
+        contents.once("destroyed", () => {
+          if (!host.isDestroyed()) host.off("did-attach-webview", onAttach);
+        });
+      }
+      contents.once("dom-ready", enableHuddleAudio);
+    }
+
+    contents.on("will-navigate", (navEvent, targetUrl) => {
+      if (isMeetUrl(targetUrl)) {
+        navEvent.preventDefault();
+        openMeet(targetUrl);
+        return;
+      }
+      // Keep sign-in and Slack web on HTTPS; block slack:// native-app handoff prompts.
+      if (!targetUrl.startsWith("https://")) {
+        navEvent.preventDefault();
+      }
+    });
+
+    contents.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
+      if (isMeetUrl(targetUrl)) {
+        openMeet(targetUrl);
+        return { action: "deny" };
+      }
+      const parsed = URL.parse(targetUrl);
+      if (parsed === null) return { action: "deny" };
+
+      // Allow OAuth/SSO popups and Slack huddle pop-outs in a hardened child window sharing this session.
+      if (
+        disposition === "new-window" &&
+        (parsed.protocol === "https:" || targetUrl === "about:blank")
+      ) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            width: 960,
+            height: 720,
+            autoHideMenuBar: true,
+            webPreferences: {
+              session,
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+              backgroundThrottling: false,
+            },
+          },
+        };
+      }
+
+      if (shouldKeepInSlackWebview(parsed)) {
+        void contents.loadURL(parsed.href).catch(() => undefined);
+        return { action: "deny" };
+      }
+
+      openExternal(parsed.href);
+      return { action: "deny" };
+    });
+  });
+});
+
+export const getSlackWebviewConfig = DesktopIpc.makeIpcMethod({
+  channel: PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL,
+  payload: Schema.Void,
+  result: DesktopPreviewWebviewConfigSchema,
+  handler: Effect.fn("panther.getSlackWebviewConfig")(function* () {
+    const manager = yield* PreviewManager.PreviewManager;
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const preloadPath = environment.path.join(
+      environment.path.dirname(environment.preloadPath),
+      SLACK_OVERLAY_PRELOAD_FILE,
+    );
+    const session = yield* manager.getBrowserSession(SLACK_BROWSER_SCOPE, true);
+    yield* prepareSlackSession(session, preloadPath);
+    return {
+      partition: yield* manager.getBrowserPartition(SLACK_BROWSER_SCOPE, true),
+      webPreferences: PREVIEW_WEBVIEW_PREFERENCES,
+      preloadUrl: NodeURL.pathToFileURL(preloadPath).href,
+    };
+  }),
+});

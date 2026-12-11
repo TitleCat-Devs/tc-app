@@ -28,9 +28,5 @@ export const PANTHER_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> 
   "panther.mail.forward": "Mail: Forward",
   "panther.mail.compose": "Mail: Compose",
   "panther.mail.search": "Mail: Search",
-  "panther.slack.nextConversation": "Slack: Next Conversation",
-  "panther.slack.previousConversation": "Slack: Previous Conversation",
-  "panther.slack.nextUnread": "Slack: Next Unread Conversation",
-  "panther.slack.previousUnread": "Slack: Previous Unread Conversation",
   "panther.crm.markDone": "CRM: Mark Issue Done",
 };

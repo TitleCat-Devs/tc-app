@@ -18,6 +18,7 @@ export interface PantherPanelHost {
   readonly surfaceId: string;
   readonly section: PantherSectionId;
   readonly href: string;
+  readonly active: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly composerDraftTarget: ComposerThreadTarget;
   /** Navigates within the right panel (updates this tab in place or opens/focuses another Panther tab). */

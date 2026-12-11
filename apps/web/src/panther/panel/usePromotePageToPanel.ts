@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -68,12 +68,7 @@ export function usePromotePageToPanel() {
 
       const fromThreadRef = resolveThreadRefFromPathname(fromLocation.pathname);
       if (fromThreadRef === null) return;
-      const store = useRightPanelStore.getState();
-      const isNewDraft = toLocation.pathname.startsWith("/draft/");
-      const hasSavedPanel = scopedThreadKey(toThreadRef) in store.byThreadKey;
-      if (isNewDraft || !hasSavedPanel) {
-        store.carryPantherSurfaces(fromThreadRef, toThreadRef);
-      }
+      useRightPanelStore.getState().carryPantherSurfaces(fromThreadRef, toThreadRef);
     });
   }, [router]);
 }

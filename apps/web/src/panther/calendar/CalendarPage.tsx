@@ -1,57 +1,32 @@
-import { useAtomValue } from "@effect/atom-react";
-import { type DesktopPreviewWebviewConfig, EnvironmentId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
 import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon } from "lucide-react";
-import { useRef } from "react";
+import { use, useEffect } from "react";
 
-import { PreviewWebviewConfigLoadError } from "../../browser/previewWebviewConfigState";
+import { BrowserSurfaceSlot } from "../../browser/BrowserSurfaceSlot";
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { previewBridge } from "../../components/preview/previewBridge";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
 import { RefreshIcon } from "../../components/ui/refresh-icon";
 import { Spinner } from "../../components/ui/spinner";
 import { isElectron } from "../../env";
+import { usePantherPanelHost } from "../panel/pantherRouter";
 import { PantherPage } from "../PantherPage";
+import {
+  activatePantherWebview,
+  pantherWebviewGoBack,
+  pantherWebviewGoForward,
+  pantherWebviewReload,
+  pantherWebviewTabId,
+  usePantherWebviewStore,
+} from "../webview/pantherWebviewStore";
 
-const CALENDAR_URL = "https://calendar.google.com/calendar/u/0/r";
 const CALENDAR_EXTERNAL_URL = "https://calendar.google.com";
-/** Matches `MEETING_BROWSER_SCOPE` in `apps/desktop/src/panther/MeetingWindow.ts`. */
-const MEETING_BROWSER_SCOPE = EnvironmentId.make("panther-meetings");
-
-const CONFIG_STALE_TIME_MS = 5 * 60_000;
-const CONFIG_IDLE_TTL_MS = 10 * 60_000;
-
-// Same partition as MeetingWindow (`getBrowserSession("panther-meetings", true)`, namespace=undefined).
-// `tunnelLoopback = false` keeps this non-environment scope off the loopback proxy.
-const calendarWebviewConfigAtom = Atom.make(() => {
-  const bridge = previewBridge;
-  if (bridge === null) return Effect.succeed<DesktopPreviewWebviewConfig | null>(null);
-  return Effect.tryPromise({
-    try: () => bridge.getPreviewConfig(MEETING_BROWSER_SCOPE, undefined, false),
-    catch: (cause) =>
-      new PreviewWebviewConfigLoadError({ environmentId: MEETING_BROWSER_SCOPE, cause }),
-  });
-}).pipe(
-  Atom.swr({ staleTime: CONFIG_STALE_TIME_MS, revalidateOnMount: true }),
-  Atom.setIdleTTL(CONFIG_IDLE_TTL_MS),
-  Atom.withLabel("panther:calendar-webview-config"),
-);
-
-type CalendarWebview = HTMLElementTagNameMap["webview"] & {
-  readonly canGoBack: () => boolean;
-  readonly canGoForward: () => boolean;
-  readonly goBack: () => void;
-  readonly goForward: () => void;
-  readonly reload: () => void;
-};
 
 /**
- * Google Calendar inside Panther. Desktop embeds it in a guest webview sharing the `panther-meetings`
- * browser profile with Google Meet so signing in once covers both; the web build links out instead.
+ * Google Calendar inside Panther. Desktop displays the persistent app-root calendar webview sharing
+ * the `panther-meetings` browser profile with Google Meet; the web build links out instead.
  */
 export function CalendarPage() {
-  const webviewRef = useRef<CalendarWebview | null>(null);
   const canEmbed = isElectron && previewBridge !== null;
   return (
     <PantherPage
@@ -64,9 +39,7 @@ export function CalendarPage() {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Back"
-                onClick={() => {
-                  if (webviewRef.current?.canGoBack()) webviewRef.current.goBack();
-                }}
+                onClick={() => pantherWebviewGoBack("calendar")}
               >
                 <ArrowLeftIcon />
               </Button>
@@ -74,9 +47,7 @@ export function CalendarPage() {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Forward"
-                onClick={() => {
-                  if (webviewRef.current?.canGoForward()) webviewRef.current.goForward();
-                }}
+                onClick={() => pantherWebviewGoForward("calendar")}
               >
                 <ArrowRightIcon />
               </Button>
@@ -84,7 +55,7 @@ export function CalendarPage() {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Reload"
-                onClick={() => webviewRef.current?.reload()}
+                onClick={() => pantherWebviewReload("calendar")}
               >
                 <RefreshIcon size="md" />
               </Button>
@@ -102,11 +73,7 @@ export function CalendarPage() {
       }
     >
       {canEmbed ? (
-        <CalendarWebviewBody
-          onWebview={(webview) => {
-            webviewRef.current = webview;
-          }}
-        />
+        <CalendarWebviewBody />
       ) : (
         <Empty className="flex-1">
           <EmptyHeader>
@@ -128,29 +95,29 @@ export function CalendarPage() {
   );
 }
 
-function CalendarWebviewBody({
-  onWebview,
-}: {
-  readonly onWebview: (webview: CalendarWebview | null) => void;
-}) {
-  const config = AsyncResult.getOrElse(useAtomValue(calendarWebviewConfigAtom), () => null);
-  if (config === null) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Spinner />
-      </div>
-    );
-  }
+function CalendarWebviewBody() {
+  const panelHost = usePantherPanelHost();
+  const hiddenThread = use(HiddenThreadContext);
+  const visible = !hiddenThread && (panelHost === null || panelHost.active);
+  const domReady = usePantherWebviewStore((state) => Boolean(state.domReady.calendar));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates the persistent app-root calendar webview on first open
+  useEffect(() => {
+    activatePantherWebview("calendar");
+  }, []);
+
   return (
-    <webview
-      ref={(element) => onWebview(element as CalendarWebview | null)}
-      // Electron needs allowpopups at attachment so Meet links and auth popups reach main.
-      {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
-      src={CALENDAR_URL}
-      partition={config.partition}
-      webpreferences={config.webPreferences}
-      {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
-      className="flex min-h-0 flex-1 bg-white"
-    />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <BrowserSurfaceSlot
+        tabId={pantherWebviewTabId("calendar")}
+        visible={visible}
+        className="flex min-h-0 flex-1 bg-white"
+      />
+      {!domReady ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/80">
+          <Spinner />
+        </div>
+      ) : null}
+    </div>
   );
 }

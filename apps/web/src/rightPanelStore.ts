@@ -1302,34 +1302,52 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const toKey = scopedThreadKey(toRef);
           if (fromKey === toKey) return state;
           const fromState = state.byThreadKey[fromKey];
-          if (!fromState) return state;
-          const carried = fromState.surfaces.filter(
+          const fromPanther = (fromState?.surfaces ?? []).filter(
             (surface): surface is PantherSurface => surface.kind === "panther",
           );
-          if (carried.length === 0) return state;
+          const currentTo = state.byThreadKey[toKey];
+          const toPanther = (currentTo?.surfaces ?? []).filter(
+            (surface): surface is PantherSurface => surface.kind === "panther",
+          );
+          if (fromPanther.length === 0 && toPanther.length === 0) return state;
+
           return automaticUpdate(state, toKey, (current) => {
-            const carriedById = new Map<string, PantherSurface>(
-              carried.map((surface) => [surface.id, surface]),
-            );
-            const updated = current.surfaces.map(
-              (surface) => carriedById.get(surface.id) ?? surface,
-            );
-            const existingIds = new Set(updated.map((surface) => surface.id));
-            const merged = [
-              ...updated,
-              ...carried.filter((surface) => !existingIds.has(surface.id)),
-            ];
-            const activeFrom =
-              fromState.activeSurfaceId !== null && carriedById.has(fromState.activeSurfaceId)
-                ? fromState.activeSurfaceId
-                : carried[0]!.id;
+            const nonPanther = current.surfaces.filter((surface) => surface.kind !== "panther");
+            // Keep Panther workspace tabs pinned in their exact live order ahead of thread-local tabs.
+            const merged = [...fromPanther, ...nonPanther];
+            const fromPantherIds = new Set<string>(fromPanther.map((surface) => surface.id));
+            const fromActiveIsPanther =
+              fromState?.isOpen === true &&
+              fromState.activeSurfaceId !== null &&
+              fromPantherIds.has(fromState.activeSurfaceId);
+
+            let nextIsOpen: boolean;
+            let nextActiveSurfaceId: string | null;
+            if (fromActiveIsPanther) {
+              nextIsOpen = true;
+              nextActiveSurfaceId = fromState.activeSurfaceId;
+            } else if (fromState?.isOpen === false && nonPanther.length === 0) {
+              nextIsOpen = false;
+              nextActiveSurfaceId = fromPanther[0]?.id ?? null;
+            } else if (
+              current.activeSurfaceId !== null &&
+              merged.some((surface) => surface.id === current.activeSurfaceId)
+            ) {
+              nextIsOpen = current.isOpen;
+              nextActiveSurfaceId = current.activeSurfaceId;
+            } else if (fromState?.isOpen && fromPanther.length > 0) {
+              nextIsOpen = true;
+              nextActiveSurfaceId = fromPanther[0]!.id;
+            } else {
+              nextIsOpen = nonPanther.length > 0 ? current.isOpen : false;
+              nextActiveSurfaceId = merged[0]?.id ?? null;
+            }
+
             return {
               ...current,
-              isOpen: fromState.isOpen || current.isOpen,
+              isOpen: nextIsOpen,
               surfaces: merged,
-              activeSurfaceId: fromState.isOpen
-                ? activeFrom
-                : (current.activeSurfaceId ?? activeFrom),
+              activeSurfaceId: nextActiveSurfaceId,
             };
           });
         }),

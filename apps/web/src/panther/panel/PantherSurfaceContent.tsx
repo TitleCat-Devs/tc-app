@@ -59,6 +59,7 @@ function PantherTabPane({
     surfaceId: surface.id,
     section: surface.section,
     href: surface.href,
+    active,
     threadRef,
     composerDraftTarget,
     navigateHref: (nextHref) => {

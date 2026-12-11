@@ -1,35 +1,34 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
-import { useRef } from "react";
+import { use, useEffect } from "react";
 
-import { usePreviewWebviewConfig } from "../../browser/previewWebviewConfigState";
+import { BrowserSurfaceSlot } from "../../browser/BrowserSurfaceSlot";
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
 import { RefreshIcon } from "../../components/ui/refresh-icon";
 import { Spinner } from "../../components/ui/spinner";
 import { isElectron } from "../../env";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { usePantherPanelHost } from "../panel/pantherRouter";
 import { PantherPage } from "../PantherPage";
+import {
+  activatePantherWebview,
+  pantherWebviewGoBack,
+  pantherWebviewReload,
+  pantherWebviewTabId,
+  usePantherWebviewStore,
+} from "../webview/pantherWebviewStore";
 
 const TITLECAT_URL = `https://${TITLECAT_ADMIN_HOSTNAME}/`;
-/** Its own browser profile, so TitleCat's sign-in stays out of the one agents drive in previews. */
-const TITLECAT_BROWSER_PROFILE = "panther-titlecat";
-
-type TitlecatWebview = HTMLElementTagNameMap["webview"] & {
-  readonly canGoBack: () => boolean;
-  readonly goBack: () => void;
-  readonly reload: () => void;
-};
 
 /**
- * The TitleCat web app inside Panther. It refuses to be framed, so desktop shows it in a guest
- * webview on a hardened browser partition of its own and the web build links out instead.
+ * The TitleCat web app inside Panther. Desktop displays the persistent app-root TitleCat webview on
+ * its own hardened browser partition; the web build links out instead.
  */
 export function TitlecatSitePage() {
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const webviewRef = useRef<TitlecatWebview | null>(null);
   const canEmbed = isElectron && environmentId !== null;
   return (
     <PantherPage
@@ -42,9 +41,7 @@ export function TitlecatSitePage() {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Back"
-                onClick={() => {
-                  if (webviewRef.current?.canGoBack()) webviewRef.current.goBack();
-                }}
+                onClick={() => pantherWebviewGoBack("titlecat")}
               >
                 <ArrowLeftIcon />
               </Button>
@@ -52,7 +49,7 @@ export function TitlecatSitePage() {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Reload"
-                onClick={() => webviewRef.current?.reload()}
+                onClick={() => pantherWebviewReload("titlecat")}
               >
                 <RefreshIcon size="md" />
               </Button>
@@ -70,12 +67,7 @@ export function TitlecatSitePage() {
       }
     >
       {canEmbed ? (
-        <TitlecatWebviewBody
-          environmentId={environmentId}
-          onWebview={(webview) => {
-            webviewRef.current = webview;
-          }}
-        />
+        <TitlecatWebviewBody />
       ) : (
         <Empty className="flex-1">
           <EmptyHeader>
@@ -94,29 +86,29 @@ export function TitlecatSitePage() {
   );
 }
 
-function TitlecatWebviewBody({
-  environmentId,
-  onWebview,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly onWebview: (webview: TitlecatWebview | null) => void;
-}) {
-  const config = usePreviewWebviewConfig(environmentId, TITLECAT_BROWSER_PROFILE);
-  if (config === null) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Spinner />
-      </div>
-    );
-  }
+function TitlecatWebviewBody() {
+  const panelHost = usePantherPanelHost();
+  const hiddenThread = use(HiddenThreadContext);
+  const visible = !hiddenThread && (panelHost === null || panelHost.active);
+  const domReady = usePantherWebviewStore((state) => Boolean(state.domReady.titlecat));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates the persistent app-root TitleCat webview on first open
+  useEffect(() => {
+    activatePantherWebview("titlecat");
+  }, []);
+
   return (
-    <webview
-      ref={(element) => onWebview(element as TitlecatWebview | null)}
-      src={TITLECAT_URL}
-      partition={config.partition}
-      webpreferences={config.webPreferences}
-      {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
-      className="flex min-h-0 flex-1 bg-background"
-    />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <BrowserSurfaceSlot
+        tabId={pantherWebviewTabId("titlecat")}
+        visible={visible}
+        className="flex min-h-0 flex-1 bg-background"
+      />
+      {!domReady ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/80">
+          <Spinner />
+        </div>
+      ) : null}
+    </div>
   );
 }

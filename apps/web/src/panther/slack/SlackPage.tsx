@@ -1,25 +1,32 @@
 import { useNavigate } from "@tanstack/react-router";
-import type { DesktopPreviewWebviewConfig } from "@t3tools/contracts";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useRef } from "react";
 
+import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
+import { HiddenThreadContext } from "~/components/chat/backgroundThread";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { errorMessage } from "../errorMessage";
 import { presentRefs, slackMessageRef } from "../links/itemRef";
-import { sessionRef, unlinkItemsFromSession, useItemSessions } from "../links/itemSessionsStore";
-import { sessionDisplay } from "../links/presenceDisplay";
-import { usePantherLocation } from "../panel/pantherRouter";
+import { sessionRef } from "../links/itemSessionsStore";
+import { usePantherLocation, usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
-import { usePeople } from "../people/peopleDirectory";
 import { PantherPage } from "../PantherPage";
+import {
+  activatePantherWebview,
+  pantherWebviewGoBack,
+  pantherWebviewLoadUrl,
+  pantherWebviewReload,
+  pantherWebviewTabId,
+  registerSlackActionHandlers,
+  usePantherWebviewStore,
+} from "../webview/pantherWebviewStore";
 import { promptConversationLabel, slackMessageObject } from "./agentPrompt";
 import { fetchMessage, fetchPermalink, type SlackMessage } from "./slackApi";
 import {
@@ -44,76 +51,6 @@ import {
   readSlackDirectory,
   useSlackState,
 } from "./slackStore";
-
-const MAX_WATCHED_VISIBLE_MESSAGES = 120;
-
-// Mirrors PANTHER_SLACK_* channels in apps/desktop/src/panther/channels.ts.
-const SLACK_CONTEXT_CHANNEL = "panther:slack-context";
-const SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
-const SLACK_ASK_CHANNEL = "panther:slack-ask";
-const SLACK_OPEN_SESSION_CHANNEL = "panther:slack-open-session";
-const SLACK_UNLINK_SESSION_CHANNEL = "panther:slack-unlink-session";
-const SLACK_PRESENCE_CHANNEL = "panther:slack-presence";
-
-type SlackWebviewElement = HTMLElementTagNameMap["webview"] & {
-  readonly canGoBack: () => boolean;
-  readonly goBack: () => void;
-  readonly reload: () => void;
-  readonly loadURL: (url: string) => Promise<void>;
-  readonly send: (channel: string, ...args: ReadonlyArray<unknown>) => void;
-};
-
-interface PresenceBadge {
-  readonly owner: string;
-  readonly name: string;
-  readonly photo?: string;
-  readonly status: "working" | "needs-you" | "idle";
-  readonly statusLabel: string;
-  readonly title: string;
-  readonly mine: boolean;
-  readonly environmentId?: string | null;
-  readonly threadId?: string | null;
-}
-
-interface IpcMessageEvent extends Event {
-  readonly channel?: string;
-  readonly args?: ReadonlyArray<unknown>;
-}
-
-let cachedWebviewConfig: DesktopPreviewWebviewConfig | null = null;
-let pendingWebviewConfig: Promise<DesktopPreviewWebviewConfig | null> | null = null;
-
-function loadSlackWebviewConfig(): Promise<DesktopPreviewWebviewConfig | null> {
-  if (cachedWebviewConfig !== null) return Promise.resolve(cachedWebviewConfig);
-  const getter = window.desktopBridge?.getSlackWebviewConfig;
-  if (getter === undefined) return Promise.resolve(null);
-  pendingWebviewConfig ??= getter()
-    .then((config) => {
-      cachedWebviewConfig = config;
-      return config;
-    })
-    .catch(() => null)
-    .finally(() => {
-      pendingWebviewConfig = null;
-    });
-  return pendingWebviewConfig;
-}
-
-function useSlackWebviewConfig(): DesktopPreviewWebviewConfig | null {
-  const [config, setConfig] = useState<DesktopPreviewWebviewConfig | null>(cachedWebviewConfig);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches Electron's Slack webview session config once per desktop run
-  useEffect(() => {
-    if (!isElectron || config !== null) return;
-    let cancelled = false;
-    void loadSlackWebviewConfig().then((loaded) => {
-      if (!cancelled && loaded !== null) setConfig(loaded);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [config]);
-  return config;
-}
 
 function buildSlackHelpers() {
   const directory = readSlackDirectory();
@@ -180,24 +117,16 @@ async function resolveSlackMessagePayload(channelId: string, ts: string, threadT
   return { ref, object, title };
 }
 
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 /**
- * Slack inside Panther: on desktop, embeds the real Slack web client in a dedicated persistent
- * `<webview>` with huddle screen sharing and an ID-only overlay bridge (teammate presence and
- * hover "Add to thread"). On web, links out to Slack in a browser tab.
+ * Slack inside Panther: on desktop, displays the persistent app-root Slack `<webview>` through
+ * `BrowserSurfaceSlot` so switching threads or moving between full-page and right-panel tabs never
+ * reloads Slack or drops active huddles. On web, links out to Slack in a browser tab.
  */
 export function SlackPage() {
   const { searchParams } = usePantherLocation();
   const search = parseSlackSearch(Object.fromEntries(searchParams.entries()));
   const directory = useSlackState((state) => state.directory);
-  const webviewRef = useRef<SlackWebviewElement | null>(null);
-  const [activeContext, setActiveContext] = useState<{
-    readonly teamId: string | null;
-    readonly channelId: string | null;
-  }>({ teamId: null, channelId: null });
+  const activeContext = usePantherWebviewStore((state) => state.slackContext);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the Slack directory for channel deep-linking and WorkObject names
   useEffect(ensureSlackDirectory, []);
@@ -225,9 +154,7 @@ export function SlackPage() {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Back"
-                onClick={() => {
-                  if (webviewRef.current?.canGoBack()) webviewRef.current.goBack();
-                }}
+                onClick={() => pantherWebviewGoBack("slack")}
               >
                 <ArrowLeftIcon />
               </Button>
@@ -235,7 +162,7 @@ export function SlackPage() {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Reload"
-                onClick={() => webviewRef.current?.reload()}
+                onClick={() => pantherWebviewReload("slack")}
               >
                 <RefreshIcon size="md" />
               </Button>
@@ -257,10 +184,6 @@ export function SlackPage() {
           teamId={teamId}
           targetChannelId={targetChannelId}
           targetMessageTs={targetMessageTs}
-          onWebview={(webview) => {
-            webviewRef.current = webview;
-          }}
-          onContextChange={setActiveContext}
         />
       ) : (
         <Empty className="flex-1">
@@ -284,49 +207,29 @@ function SlackWebviewSurface({
   teamId,
   targetChannelId,
   targetMessageTs,
-  onWebview,
-  onContextChange,
 }: {
   readonly teamId: string | null;
   readonly targetChannelId: string | undefined;
   readonly targetMessageTs: string | null;
-  readonly onWebview: (webview: SlackWebviewElement | null) => void;
-  readonly onContextChange: (context: {
-    readonly teamId: string | null;
-    readonly channelId: string | null;
-  }) => void;
 }) {
-  const config = useSlackWebviewConfig();
   const navigate = useNavigate();
   const addToThread = useAddItemsToThread();
-  const webviewRef = useRef<SlackWebviewElement | null>(null);
-  const domReadyRef = useRef(false);
-  const [domReady, setDomReady] = useState(false);
-  const [visibleKeys, setVisibleKeys] = useState<ReadonlyArray<string>>([]);
-  const [initialUrl] = useState(() =>
+  const panelHost = usePantherPanelHost();
+  const hiddenThread = use(HiddenThreadContext);
+  const visible = !hiddenThread && (panelHost === null || panelHost.active);
+  const domReady = usePantherWebviewStore((state) => Boolean(state.domReady.slack));
+  const askingKeysRef = useRef(new Set<string>());
+  const lastNavigatedTargetRef = useRef<string | null>(null);
+
+  const initialUrl =
     targetChannelId && teamId
       ? slackWebUrl(teamId, targetChannelId, targetMessageTs)
-      : SLACK_WEB_HOME_URL,
-  );
-  const lastNavigatedTargetRef = useRef<string | null>(
-    targetChannelId && teamId ? `${teamId}:${targetChannelId}:${targetMessageTs ?? ""}` : null,
-  );
-  const askingKeysRef = useRef(new Set<string>());
-  const latestPresenceRef = useRef<Record<string, ReadonlyArray<PresenceBadge>>>({});
+      : SLACK_WEB_HOME_URL;
 
-  const pushPresence = useStableCallback((items: Record<string, ReadonlyArray<PresenceBadge>>) => {
-    latestPresenceRef.current = items;
-    const webview = webviewRef.current;
-    if (!webview || !domReadyRef.current) return;
-    try {
-      webview.send(SLACK_PRESENCE_CHANNEL, {
-        type: SLACK_PRESENCE_CHANNEL,
-        items,
-      });
-    } catch {
-      // Guest may be navigating or destroyed.
-    }
-  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates the persistent app-root Slack webview on first open
+  useEffect(() => {
+    activatePantherWebview("slack", initialUrl);
+  }, [initialUrl]);
 
   const handleAsk = useEffectEvent(
     async (channelId: string, ts: string, threadTs: string | null) => {
@@ -347,207 +250,47 @@ function SlackWebviewSurface({
     },
   );
 
-  const handleIpcMessage = useEffectEvent((rawEvent: Event) => {
-    const event = rawEvent as IpcMessageEvent;
-    const channel = event.channel;
-    const payload = event.args?.[0];
-    if (typeof payload !== "object" || payload === null) return;
-    const data = payload as Record<string, unknown>;
-
-    switch (channel) {
-      case SLACK_CONTEXT_CHANNEL: {
-        const nextTeamId = asString(data.teamId);
-        const nextChannelId = asString(data.channelId);
-        onContextChange({ teamId: nextTeamId, channelId: nextChannelId });
-        return;
-      }
-      case SLACK_VISIBLE_CHANNEL: {
-        if (!Array.isArray(data.keys)) return;
-        const next = data.keys
-          .filter((key): key is string => typeof key === "string" && key.startsWith("slack:"))
-          .slice(0, MAX_WATCHED_VISIBLE_MESSAGES);
-        setVisibleKeys(next);
-        return;
-      }
-      case SLACK_ASK_CHANNEL: {
-        const channelId = asString(data.channelId);
-        const ts = asString(data.ts);
-        if (channelId && ts) void handleAsk(channelId, ts, asString(data.threadTs));
-        return;
-      }
-      case SLACK_OPEN_SESSION_CHANNEL: {
-        const environmentId = asString(data.environmentId);
-        const threadId = asString(data.threadId);
-        if (environmentId && threadId) {
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(sessionRef({ environmentId, threadId })),
-          });
-        }
-        return;
-      }
-      case SLACK_UNLINK_SESSION_CHANNEL: {
-        const itemId = asString(data.itemId);
-        const environmentId = asString(data.environmentId);
-        const threadId = asString(data.threadId);
-        if (itemId && environmentId && threadId) {
-          unlinkItemsFromSession(sessionRef({ environmentId, threadId }), [itemId]);
-        }
-        return;
-      }
-      default:
-        return;
-    }
+  const handleOpenSession = useEffectEvent((environmentId: string, threadId: string) => {
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(sessionRef({ environmentId, threadId })),
+    });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Electron <webview> DOM lifecycle and overlay IPC events
-  useEffect(() => {
-    const webview = webviewRef.current;
-    if (!webview || config === null) return;
-    const onDomReady = () => {
-      domReadyRef.current = true;
-      setDomReady(true);
-      pushPresence(latestPresenceRef.current);
-    };
-    webview.addEventListener("dom-ready", onDomReady);
-    webview.addEventListener("ipc-message", handleIpcMessage);
-    return () => {
-      domReadyRef.current = false;
-      webview.removeEventListener("dom-ready", onDomReady);
-      webview.removeEventListener("ipc-message", handleIpcMessage);
-    };
-  }, [config, pushPresence]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the persistent Slack webview's overlay actions to this active Slack view
+  useEffect(
+    () =>
+      registerSlackActionHandlers(
+        {
+          onAsk: (channelId, ts, threadTs) => void handleAsk(channelId, ts, threadTs),
+          onOpenSession: (environmentId, threadId) => handleOpenSession(environmentId, threadId),
+        },
+        visible,
+      ),
+    [visible],
+  );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates the embedded Slack webview when a deep-link channel/message changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates the persistent Slack webview only when an explicit deep-link target changes
   useEffect(() => {
-    const webview = webviewRef.current;
-    if (!webview || !domReady || !targetChannelId || !teamId) return;
+    if (!targetChannelId || !teamId) return;
     const targetKey = `${teamId}:${targetChannelId}:${targetMessageTs ?? ""}`;
     if (lastNavigatedTargetRef.current === targetKey) return;
     lastNavigatedTargetRef.current = targetKey;
-    const url = slackWebUrl(teamId, targetChannelId, targetMessageTs);
-    void webview.loadURL(url).catch(() => undefined);
-  }, [domReady, teamId, targetChannelId, targetMessageTs]);
-
-  if (config === null) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Spinner />
-      </div>
-    );
-  }
+    pantherWebviewLoadUrl("slack", slackWebUrl(teamId, targetChannelId, targetMessageTs));
+  }, [teamId, targetChannelId, targetMessageTs]);
 
   return (
-    <>
-      <SlackPresenceRelay visibleKeys={visibleKeys} onPresence={pushPresence} />
-      <webview
-        ref={(element) => {
-          const webview = element as SlackWebviewElement | null;
-          webviewRef.current = webview;
-          onWebview(webview);
-        }}
-        // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
-        {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
-        src={initialUrl}
-        partition={config.partition}
-        webpreferences={config.webPreferences}
-        {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <BrowserSurfaceSlot
+        tabId={pantherWebviewTabId("slack")}
+        visible={visible}
         className="flex min-h-0 flex-1 bg-white"
       />
-    </>
+      {!domReady ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/80">
+          <Spinner />
+        </div>
+      ) : null}
+    </div>
   );
-}
-
-/**
- * Watches `useItemSessions` for only the Slack message IDs currently visible in the webview, and
- * batches live presence badge updates into a single IPC push per animation frame.
- */
-function SlackPresenceRelay({
-  visibleKeys,
-  onPresence,
-}: {
-  readonly visibleKeys: ReadonlyArray<string>;
-  readonly onPresence: (items: Record<string, ReadonlyArray<PresenceBadge>>) => void;
-}) {
-  const people = usePeople();
-  const visibleKeysRef = useRef<ReadonlyArray<string>>(visibleKeys);
-  const badgesRef = useRef(new Map<string, ReadonlyArray<PresenceBadge>>());
-  const scheduledRef = useRef(false);
-  const lastSignatureRef = useRef("");
-
-  const scheduleFlush = useStableCallback(() => {
-    if (scheduledRef.current) return;
-    scheduledRef.current = true;
-    window.requestAnimationFrame(() => {
-      scheduledRef.current = false;
-      const active = new Set(visibleKeysRef.current);
-      const items: Record<string, ReadonlyArray<PresenceBadge>> = {};
-      for (const [key, badges] of badgesRef.current) {
-        if (!active.has(key)) {
-          badgesRef.current.delete(key);
-          continue;
-        }
-        if (badges.length > 0) items[key] = badges;
-      }
-      const signature = JSON.stringify(items);
-      if (signature === lastSignatureRef.current) return;
-      lastSignatureRef.current = signature;
-      onPresence(items);
-    });
-  });
-
-  const report = useStableCallback((id: string, badges: ReadonlyArray<PresenceBadge>) => {
-    if (badges.length === 0) badgesRef.current.delete(id);
-    else badgesRef.current.set(id, badges);
-    scheduleFlush();
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes presence entries for messages that scrolled out of view
-  useEffect(() => {
-    visibleKeysRef.current = visibleKeys;
-    scheduleFlush();
-  }, [visibleKeys, scheduleFlush]);
-
-  return (
-    <>
-      {visibleKeys.map((id) => (
-        <SlackPresenceWatcher key={id} id={id} people={people} onBadges={report} />
-      ))}
-    </>
-  );
-}
-
-function SlackPresenceWatcher({
-  id,
-  people,
-  onBadges,
-}: {
-  readonly id: string;
-  readonly people: ReturnType<typeof usePeople>;
-  readonly onBadges: (id: string, badges: ReadonlyArray<PresenceBadge>) => void;
-}) {
-  const sessions = useItemSessions(id);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relays live itemSessionsStore updates into the webview presence map
-  useEffect(() => {
-    const badges: ReadonlyArray<PresenceBadge> = sessions.map((session) => {
-      const display = sessionDisplay(session);
-      const person = people?.get(session.owner.toLowerCase());
-      return {
-        owner: session.owner,
-        name: person?.name ?? display.name,
-        ...(person?.photo ? { photo: person.photo } : {}),
-        status: display.status,
-        statusLabel: display.statusLabel,
-        title: display.title,
-        mine: session.mine,
-        environmentId: display.thread?.environmentId ?? null,
-        threadId: display.thread?.threadId ?? null,
-      };
-    });
-    onBadges(id, badges);
-    return () => onBadges(id, []);
-  }, [id, sessions, people, onBadges]);
-
-  return null;
 }

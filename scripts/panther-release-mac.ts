@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Builds, signs (Developer ID in this keychain), notarizes (notarytool profile panther-notarize)
 // and publishes Panther for Apple silicon to the panther-updates feed. --dry-run skips the upload.
+import { extractFile, listPackage } from "@electron/asar";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -36,14 +37,15 @@ const fail = (message: string) => Effect.fail(new ReleaseError({ message }));
 const run = Effect.fn("release.run")(function* (
   command: string,
   args: ReadonlyArray<string>,
-  env?: Record<string, string>,
+  options: { readonly env?: Record<string, string>; readonly cwd?: string } = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(
     ChildProcess.make(command, args, {
       stdout: "inherit",
       stderr: "inherit",
-      ...(env === undefined ? {} : { env, extendEnv: true }),
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      ...(options.env === undefined ? {} : { env: options.env, extendEnv: true }),
     }),
   );
   if (Number(yield* child.exitCode) !== 0) return yield* fail(`${command} ${args[0]} failed.`);
@@ -107,7 +109,53 @@ const preflight = Effect.fn("release.preflight")(function* () {
     ),
   );
   if ((yield* read("git", ["status", "--porcelain"])) !== "") {
-    yield* Effect.logWarning("Building with uncommitted changes.");
+    yield* Effect.logWarning(
+      "Uncommitted changes are left out: the release builds the last commit.",
+    );
+  }
+});
+
+/**
+ * A separate checkout of HEAD to build in. The dev app rebuilds apps/desktop/dist-electron in the
+ * main checkout while it runs, and a release staged mid-rebuild shipped without its main.cjs.
+ */
+const releaseCheckout = (repoRoot: string) =>
+  Effect.acquireRelease(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const checkout = path.join(path.dirname(repoRoot), "tc-app-release");
+      if (yield* fs.exists(checkout)) {
+        yield* run("git", ["worktree", "remove", "--force", checkout], { cwd: repoRoot });
+      }
+      yield* run("git", ["worktree", "add", "--detach", checkout, "HEAD"], { cwd: repoRoot });
+      yield* run(path.join(repoRoot, "node_modules/.bin/vp"), ["i"], { cwd: checkout });
+      return checkout;
+    }),
+    (checkout) =>
+      run("git", ["worktree", "remove", "--force", checkout], { cwd: repoRoot }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`Could not remove ${checkout}: ${error.message}`),
+        ),
+      ),
+  );
+
+/** Every file the packaged app's boot entry requires is inside its app.asar. */
+const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPath: string) {
+  const path = yield* Path.Path;
+  const asar = path.join(appPath, "Contents/Resources/app.asar");
+  const files = new Set(
+    listPackage(asar, { isPack: false }).map((file) => file.replaceAll("\\", "/")),
+  );
+  const entry = "/apps/desktop/dist-electron/boot.cjs";
+  if (!files.has(entry)) return yield* fail(`The app has no ${entry}.`);
+  const boot = extractFile(asar, entry.slice(1)).toString("utf8");
+  const required = [...boot.matchAll(/require\("\.\/([^"]+)"\)/g)].map((match) => match[1]);
+  const missing = required.filter((name) => !files.has(`/apps/desktop/dist-electron/${name}`));
+  if (required.length === 0 || missing.length > 0) {
+    return yield* fail(
+      `The app can't start: its boot entry needs ${missing.join(", ") || "nothing it names"}.`,
+    );
   }
 });
 
@@ -120,6 +168,7 @@ const verifyZip = Effect.fn("release.verifyZip")(function* (zipPath: string) {
   const app = (yield* fs.readDirectory(unpacked)).find((name) => name.endsWith(".app"));
   if (app === undefined) return yield* fail("The update zip has no .app inside.");
   const appPath = path.join(unpacked, app);
+  yield* verifyEntryFiles(appPath);
   yield* run("codesign", ["--verify", "--deep", "--strict", appPath]);
   yield* run("spctl", ["--assess", "--type", "execute", "--verbose", appPath]);
   yield* run("xcrun", ["stapler", "validate", appPath]);
@@ -172,6 +221,7 @@ const command = Command.make(
       const outputDir = path.join(repoRoot, "release", "panther-mac");
 
       yield* preflight();
+      const checkout = yield* releaseCheckout(repoRoot);
       const version = yield* nextVersion();
       yield* Effect.log(
         `Building Panther ${version} for Apple silicon${dryRun ? " (dry run)" : ""}.`,
@@ -179,7 +229,7 @@ const command = Command.make(
       yield* run(
         "node",
         [
-          path.join(repoRoot, "scripts/build-desktop-artifact.ts"),
+          path.join(checkout, "scripts/build-desktop-artifact.ts"),
           "--platform",
           "mac",
           "--target",
@@ -193,11 +243,14 @@ const command = Command.make(
           "--signed",
         ],
         {
-          // rustup installs to ~/.cargo/bin without touching the shell profile.
-          PATH: `${path.join(yield* HostProcess.HomeDirectory, ".cargo/bin")}:${(yield* HostProcess.Environment).PATH ?? ""}`,
-          T3CODE_MACOS_PASSKEYS: "off",
-          T3CODE_DESKTOP_UPDATE_URL: FEED_URL,
-          APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,
+          cwd: checkout,
+          env: {
+            // rustup installs to ~/.cargo/bin without touching the shell profile.
+            PATH: `${path.join(yield* HostProcess.HomeDirectory, ".cargo/bin")}:${(yield* HostProcess.Environment).PATH ?? ""}`,
+            T3CODE_MACOS_PASSKEYS: "off",
+            T3CODE_DESKTOP_UPDATE_URL: FEED_URL,
+            APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,
+          },
         },
       );
 

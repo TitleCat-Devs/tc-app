@@ -35,8 +35,8 @@ import {
 } from "../../state/environments";
 import { projectEnvironment } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
-import { resolveLaunch } from "../ai/askThread";
 import { readTitlecatProject } from "../project/titlecatProject";
+import { resolveLaunch } from "./startSession";
 
 /** Synthetic thread id keying Panther's shared right panel inside T3's `useRightPanelStore`. */
 const PANTHER_PANEL_THREAD_ID = ThreadId.make("panther-panel");

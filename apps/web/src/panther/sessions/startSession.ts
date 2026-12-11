@@ -58,7 +58,7 @@ export interface StartPantherSessionOptions {
 }
 
 /** The model, runtime mode, and workspace defaults a new thread in `project` starts with. */
-function resolveLaunch(project: EnvironmentProject): PantherLaunchConfig | null {
+export function resolveLaunch(project: EnvironmentProject): PantherLaunchConfig | null {
   const projectRef = scopeProjectRef(project.environmentId, project.id);
   const settings = readEnvironment(project.environmentId)?.serverConfig?.settings;
   if (!settings) return null;

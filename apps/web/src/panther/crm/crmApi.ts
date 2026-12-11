@@ -414,6 +414,8 @@ const CrmActivity = Schema.Struct({
   threadId: NullableString,
   source: NullableString,
   visibility: Schema.String,
+  /** An email's thread root Message-ID, which agent sessions link emails by. */
+  rootMessageId: optionalNullableString,
   data: Schema.Struct({
     from: Schema.optionalKey(Schema.NullOr(Schema.Union([CrmAddress, Schema.String]))),
     to: AddressList,

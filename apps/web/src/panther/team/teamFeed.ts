@@ -129,8 +129,7 @@ export function activityRow(activity: CrmActivity): FeedRow {
     issue: null,
     labels: [],
     assignee: null,
-    // Activities carry no RFC Message-ID, which email session links are keyed by.
-    presenceId: null,
+    presenceId: activity.rootMessageId ? `email:${activity.rootMessageId}` : null,
     target:
       activity.kind === "email" && activity.threadId
         ? { kind: "thread", id: activity.threadId }

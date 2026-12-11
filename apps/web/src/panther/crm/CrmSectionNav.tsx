@@ -16,6 +16,7 @@ import {
   useSidebarMobile,
 } from "../../components/ui/sidebar";
 import { SectionNavCount, SectionNavLabel } from "../PantherNavParts";
+import { TeamSectionNav } from "../team/TeamSectionNav";
 import { MY_ISSUES, useCrmMyIssues, useCrmProjects, useCrmViews } from "./crmData";
 
 type CrmListPath = "/crm/projects" | "/crm/companies" | "/crm/people";
@@ -106,6 +107,7 @@ export function CrmSectionNav() {
           {listRow("/crm/people", "People", UsersIcon)}
         </SidebarMenu>
       </SidebarGroup>
+      <TeamSectionNav />
     </>
   );
 }

@@ -15,6 +15,8 @@ const RETENTION_RULES: ReadonlyArray<RetentionRule> = [
   { prefix: "mail:thread:", maxAgeDays: 14, maxEntries: 30, owner: "mail:account" },
   { prefix: "mail:list:", maxAgeDays: 30, maxEntries: 100, owner: "mail:account" },
   { prefix: "brief:", maxAgeDays: 60, maxEntries: 100 },
+  // One per team viewed; each holds a few hundred feed rows.
+  { prefix: "query:team-feed:", maxAgeDays: 14, maxEntries: 20 },
   // Tiny, and rewritten only when they change.
   { prefix: "seen:", maxAgeDays: 365 },
   { prefix: "mail:account", maxAgeDays: 365 },

@@ -124,6 +124,7 @@ export interface CrmIssueFilters {
   readonly excludePriorities?: ReadonlyArray<number>;
   readonly labelIds?: ReadonlyArray<string>;
   readonly excludeLabelIds?: ReadonlyArray<string>;
+  readonly excludeLabelNames?: ReadonlyArray<string>;
   readonly projectIds?: ReadonlyArray<string>;
   readonly excludeProjectIds?: ReadonlyArray<string>;
   readonly hasDueDate?: boolean;
@@ -230,18 +231,22 @@ const TasksResponse = Schema.Struct({
   items: Schema.Array(CrmTaskItem),
   viewer: Schema.String,
   counts: Schema.Record(Schema.String, Schema.Number),
+  nextOffset: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
 
 /**
- * The CRM's task queue: issues ordered by assessed impact and priority. Without `owner` it lists
- * the signed-in employee's own, and `viewer` names them.
+ * The CRM's task queue: issues ordered by assessed impact and priority (`settled` lists closed
+ * ones, most recently updated first). Without `owner` it lists the signed-in employee's own, and
+ * `viewer` names them.
  */
 export function listTasks(
   filter: {
     readonly owner?: "all";
     readonly company?: string;
     readonly person?: string;
+    readonly view?: "open" | "settled";
     readonly limit?: number;
+    readonly offset?: number;
   },
   signal?: AbortSignal,
 ) {
@@ -386,6 +391,8 @@ const CrmCompany = Schema.Struct({
   ownerId: optionalNullableString,
   summary: optionalNullableString,
   lastActivityAt: optionalNullableString,
+  /** The product account a customer company is synced from; `teamId` names its app team. */
+  account: Schema.optionalKey(Schema.Unknown),
 });
 export type CrmCompany = typeof CrmCompany.Type;
 
@@ -438,20 +445,32 @@ export function getCompany(companyId: string, signal?: AbortSignal) {
   return crmRequest("GET", `/companies/${id(companyId)}`, CompanyResponse, { signal });
 }
 
+const Pagination = Schema.Struct({ page: Schema.Number, hasMore: Schema.Boolean });
+
 const CompanyTimelineResponse = Schema.Struct({
   company: CrmCompany,
   people: Schema.Array(CrmPerson),
   activities: Schema.Array(CrmActivity),
+  pagination: Schema.optionalKey(Pagination),
 });
 
-/** The company with its people and its timeline of email, meetings and notes. */
-export function getCompanyTimeline(companyId: string, signal?: AbortSignal) {
+/** The company with its people and its timeline of email, meetings and notes, 30 per page. */
+export function getCompanyTimeline(companyId: string, signal?: AbortSignal, page = 1) {
   return crmRequest("GET", `/companies/${id(companyId)}/timeline`, CompanyTimelineResponse, {
+    query: { page: page === 1 ? undefined : page },
     signal,
   });
 }
 
-const Pagination = Schema.Struct({ page: Schema.Number, hasMore: Schema.Boolean });
+const ActivitiesPage = Schema.Struct({
+  activities: Schema.Array(CrmActivity),
+  pagination: Pagination,
+});
+
+/** Every activity the employee can see, newest first, 30 per page. */
+export function listActivities(page: number, signal?: AbortSignal) {
+  return crmRequest("GET", "/activities", ActivitiesPage, { query: { page }, signal });
+}
 
 const PeoplePage = Schema.Struct({ people: Schema.Array(CrmPerson), peoplePagination: Pagination });
 

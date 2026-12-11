@@ -64,10 +64,12 @@ import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatCrmTeamsIndexRouteImport } from './routes/_chat.crm.teams.index'
 import { Route as ChatCrmProjectsIndexRouteImport } from './routes/_chat.crm.projects.index'
 import { Route as ChatCrmPeopleIndexRouteImport } from './routes/_chat.crm.people.index'
 import { Route as ChatCrmCompaniesIndexRouteImport } from './routes/_chat.crm.companies.index'
 import { Route as ChatCrmThreadsThreadIdRouteImport } from './routes/_chat.crm.threads.$threadId'
+import { Route as ChatCrmTeamsCompanyIdRouteImport } from './routes/_chat.crm.teams.$companyId'
 import { Route as ChatCrmProjectsProjectIdRouteImport } from './routes/_chat.crm.projects.$projectId'
 import { Route as ChatCrmPeoplePersonIdRouteImport } from './routes/_chat.crm.people.$personId'
 import { Route as ChatCrmIssuesIssueIdRouteImport } from './routes/_chat.crm.issues.$issueId'
@@ -355,6 +357,11 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatCrmTeamsIndexRoute = ChatCrmTeamsIndexRouteImport.update({
+  id: '/crm/teams/',
+  path: '/crm/teams/',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatCrmProjectsIndexRoute = ChatCrmProjectsIndexRouteImport.update({
   id: '/crm/projects/',
   path: '/crm/projects/',
@@ -373,6 +380,11 @@ const ChatCrmCompaniesIndexRoute = ChatCrmCompaniesIndexRouteImport.update({
 const ChatCrmThreadsThreadIdRoute = ChatCrmThreadsThreadIdRouteImport.update({
   id: '/crm/threads/$threadId',
   path: '/crm/threads/$threadId',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCrmTeamsCompanyIdRoute = ChatCrmTeamsCompanyIdRouteImport.update({
+  id: '/crm/teams/$companyId',
+  path: '/crm/teams/$companyId',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatCrmProjectsProjectIdRoute =
@@ -471,10 +483,12 @@ export interface FileRoutesByFullPath {
   '/crm/issues/$issueId': typeof ChatCrmIssuesIssueIdRoute
   '/crm/people/$personId': typeof ChatCrmPeoplePersonIdRoute
   '/crm/projects/$projectId': typeof ChatCrmProjectsProjectIdRoute
+  '/crm/teams/$companyId': typeof ChatCrmTeamsCompanyIdRoute
   '/crm/threads/$threadId': typeof ChatCrmThreadsThreadIdRoute
   '/crm/companies/': typeof ChatCrmCompaniesIndexRoute
   '/crm/people/': typeof ChatCrmPeopleIndexRoute
   '/crm/projects/': typeof ChatCrmProjectsIndexRoute
+  '/crm/teams/': typeof ChatCrmTeamsIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -537,10 +551,12 @@ export interface FileRoutesByTo {
   '/crm/issues/$issueId': typeof ChatCrmIssuesIssueIdRoute
   '/crm/people/$personId': typeof ChatCrmPeoplePersonIdRoute
   '/crm/projects/$projectId': typeof ChatCrmProjectsProjectIdRoute
+  '/crm/teams/$companyId': typeof ChatCrmTeamsCompanyIdRoute
   '/crm/threads/$threadId': typeof ChatCrmThreadsThreadIdRoute
   '/crm/companies': typeof ChatCrmCompaniesIndexRoute
   '/crm/people': typeof ChatCrmPeopleIndexRoute
   '/crm/projects': typeof ChatCrmProjectsIndexRoute
+  '/crm/teams': typeof ChatCrmTeamsIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -605,10 +621,12 @@ export interface FileRoutesById {
   '/_chat/crm/issues/$issueId': typeof ChatCrmIssuesIssueIdRoute
   '/_chat/crm/people/$personId': typeof ChatCrmPeoplePersonIdRoute
   '/_chat/crm/projects/$projectId': typeof ChatCrmProjectsProjectIdRoute
+  '/_chat/crm/teams/$companyId': typeof ChatCrmTeamsCompanyIdRoute
   '/_chat/crm/threads/$threadId': typeof ChatCrmThreadsThreadIdRoute
   '/_chat/crm/companies/': typeof ChatCrmCompaniesIndexRoute
   '/_chat/crm/people/': typeof ChatCrmPeopleIndexRoute
   '/_chat/crm/projects/': typeof ChatCrmProjectsIndexRoute
+  '/_chat/crm/teams/': typeof ChatCrmTeamsIndexRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -673,10 +691,12 @@ export interface FileRouteTypes {
     | '/crm/issues/$issueId'
     | '/crm/people/$personId'
     | '/crm/projects/$projectId'
+    | '/crm/teams/$companyId'
     | '/crm/threads/$threadId'
     | '/crm/companies/'
     | '/crm/people/'
     | '/crm/projects/'
+    | '/crm/teams/'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -739,10 +759,12 @@ export interface FileRouteTypes {
     | '/crm/issues/$issueId'
     | '/crm/people/$personId'
     | '/crm/projects/$projectId'
+    | '/crm/teams/$companyId'
     | '/crm/threads/$threadId'
     | '/crm/companies'
     | '/crm/people'
     | '/crm/projects'
+    | '/crm/teams'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -806,10 +828,12 @@ export interface FileRouteTypes {
     | '/_chat/crm/issues/$issueId'
     | '/_chat/crm/people/$personId'
     | '/_chat/crm/projects/$projectId'
+    | '/_chat/crm/teams/$companyId'
     | '/_chat/crm/threads/$threadId'
     | '/_chat/crm/companies/'
     | '/_chat/crm/people/'
     | '/_chat/crm/projects/'
+    | '/_chat/crm/teams/'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -1212,6 +1236,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/crm/teams/': {
+      id: '/_chat/crm/teams/'
+      path: '/crm/teams'
+      fullPath: '/crm/teams/'
+      preLoaderRoute: typeof ChatCrmTeamsIndexRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/crm/projects/': {
       id: '/_chat/crm/projects/'
       path: '/crm/projects'
@@ -1238,6 +1269,13 @@ declare module '@tanstack/react-router' {
       path: '/crm/threads/$threadId'
       fullPath: '/crm/threads/$threadId'
       preLoaderRoute: typeof ChatCrmThreadsThreadIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/crm/teams/$companyId': {
+      id: '/_chat/crm/teams/$companyId'
+      path: '/crm/teams/$companyId'
+      fullPath: '/crm/teams/$companyId'
+      preLoaderRoute: typeof ChatCrmTeamsCompanyIdRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/crm/projects/$projectId': {
@@ -1376,10 +1414,12 @@ interface ChatRouteChildren {
   ChatCrmIssuesIssueIdRoute: typeof ChatCrmIssuesIssueIdRoute
   ChatCrmPeoplePersonIdRoute: typeof ChatCrmPeoplePersonIdRoute
   ChatCrmProjectsProjectIdRoute: typeof ChatCrmProjectsProjectIdRoute
+  ChatCrmTeamsCompanyIdRoute: typeof ChatCrmTeamsCompanyIdRoute
   ChatCrmThreadsThreadIdRoute: typeof ChatCrmThreadsThreadIdRoute
   ChatCrmCompaniesIndexRoute: typeof ChatCrmCompaniesIndexRoute
   ChatCrmPeopleIndexRoute: typeof ChatCrmPeopleIndexRoute
   ChatCrmProjectsIndexRoute: typeof ChatCrmProjectsIndexRoute
+  ChatCrmTeamsIndexRoute: typeof ChatCrmTeamsIndexRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 
@@ -1406,10 +1446,12 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatCrmIssuesIssueIdRoute: ChatCrmIssuesIssueIdRoute,
   ChatCrmPeoplePersonIdRoute: ChatCrmPeoplePersonIdRoute,
   ChatCrmProjectsProjectIdRoute: ChatCrmProjectsProjectIdRoute,
+  ChatCrmTeamsCompanyIdRoute: ChatCrmTeamsCompanyIdRoute,
   ChatCrmThreadsThreadIdRoute: ChatCrmThreadsThreadIdRoute,
   ChatCrmCompaniesIndexRoute: ChatCrmCompaniesIndexRoute,
   ChatCrmPeopleIndexRoute: ChatCrmPeopleIndexRoute,
   ChatCrmProjectsIndexRoute: ChatCrmProjectsIndexRoute,
+  ChatCrmTeamsIndexRoute: ChatCrmTeamsIndexRoute,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
 }

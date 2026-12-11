@@ -1,4 +1,4 @@
-import { TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/shared/forkBrand";
+import { TITLECAT_SLACK_HOSTNAME, TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/shared/forkBrand";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -7,13 +7,13 @@ import * as Schema from "effect/Schema";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
-import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import {
   PANTHER_WEB_APP_SIGN_IN_CHANNEL,
   PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL,
 } from "./channels.ts";
 import { MEETING_BROWSER_SCOPE } from "./MeetingWindow.ts";
 import { SLACK_BROWSER_SCOPE } from "./SlackWebview.ts";
+import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 
 const WebAppKindSchema = Schema.Literals(["slack", "google"]);
 type WebAppKind = typeof WebAppKindSchema.Type;
@@ -60,7 +60,10 @@ function hasReachedSignedInApp(app: WebAppKind, rawUrl: string): boolean {
   const parsed = URL.parse(rawUrl);
   if (parsed === null || parsed.protocol !== "https:") return false;
   if (app === "slack") {
-    return parsed.hostname === "app.slack.com" && /^\/client\/[TE][A-Z0-9]+/.test(parsed.pathname);
+    return (
+      (parsed.hostname === "app.slack.com" && /^\/client\/[TE][A-Z0-9]+/.test(parsed.pathname)) ||
+      (parsed.hostname === TITLECAT_SLACK_HOSTNAME && parsed.pathname.startsWith("/ssb/redirect"))
+    );
   }
   return parsed.hostname === "calendar.google.com";
 }
@@ -80,11 +83,11 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
   }
 
   const manager = yield* PreviewManager.PreviewManager;
-  const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
   const shell = yield* ElectronShell.ElectronShell;
   const runFork = Effect.runForkWith(yield* Effect.context<ElectronShell.ElectronShell>());
   const scope = app === "slack" ? SLACK_BROWSER_SCOPE : MEETING_BROWSER_SCOPE;
   const session = yield* manager.getBrowserSession(scope, true);
+  yield* prepareWebAppPasskeys(session);
   const startUrl = app === "slack" ? TITLECAT_SLACK_WORKSPACE_URL : GOOGLE_CALENDAR_SIGN_IN_URL;
 
   yield* Effect.callback<void>((resume) => {
@@ -104,14 +107,12 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
       },
     });
     signInWindows.set(app, window);
-    const detachPasskeys = passkeys.attachGuest(window.webContents);
 
     let settled = false;
     let checking = false;
     const finish = () => {
       if (settled) return;
       settled = true;
-      detachPasskeys();
       if (signInWindows.get(app) === window) signInWindows.delete(app);
       resume(Effect.void);
     };

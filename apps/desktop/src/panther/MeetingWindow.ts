@@ -8,8 +8,10 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { PANTHER_OPEN_MEETING_CHANNEL } from "./channels.ts";
 import { installGranolaCompanion } from "./GranolaCompanion.ts";
+import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 
 const MEET_HOST = "meet.google.com";
 const GOOGLE_AUTH_HOST = "accounts.google.com";
@@ -135,6 +137,7 @@ export const openMeetingWindow = Effect.fn("panther.openMeetingWindow")(function
   const shell = yield* ElectronShell.ElectronShell;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const session = yield* manager.getBrowserSession(MEETING_BROWSER_SCOPE, true);
+  yield* prepareWebAppPasskeys(session);
   yield* prepareMeetingSession(session);
 
   return yield* Effect.callback<string | null>((resume) => {
@@ -256,6 +259,7 @@ export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebvi
       | DesktopEnvironment.DesktopEnvironment
       | ElectronShell.ElectronShell
       | PreviewManager.PreviewManager
+      | PreviewPasskeys.PreviewPasskeys
     >();
     const runFork = Effect.runForkWith(context);
     const meetingSession = yield* manager.getBrowserSession(MEETING_BROWSER_SCOPE, true).pipe(
@@ -266,6 +270,7 @@ export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebvi
       ),
     );
     if (meetingSession === null) return;
+    yield* prepareWebAppPasskeys(meetingSession);
 
     const openMeet = (target: string) => {
       runFork(

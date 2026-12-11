@@ -10,9 +10,11 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../preview/WebviewPreferences.ts";
 import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
+import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 
 /** Dedicated persistent partition so Slack sign-in stays separate from agent previews and Meet. */
 export const SLACK_BROWSER_SCOPE = "panther-slack";
@@ -39,6 +41,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
 ) {
   if (preparedSessions.has(session)) return;
   preparedSessions.add(session);
+  yield* prepareWebAppPasskeys(session);
 
   // Huddle screen sharing uses the macOS 15+ picker; without it decline rather than failing silently.
   session.setDisplayMediaRequestHandler((_request, callback) => callback({}), {
@@ -60,6 +63,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       | DesktopEnvironment.DesktopEnvironment
       | ElectronShell.ElectronShell
       | PreviewManager.PreviewManager
+      | PreviewPasskeys.PreviewPasskeys
     >(),
   );
 

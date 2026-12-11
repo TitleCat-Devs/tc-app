@@ -97,6 +97,8 @@
         "src/preview-pip-preload.ts!",
         "src/panther/granola-sw-preload.ts!",
         "src/panther/slack-overlay-preload.ts!",
+        "src/panther/web-app-passkey-bridge-preload.ts!",
+        "src/panther/web-app-webauthn-disable-preload.ts!",
         "src/mac-permission-preload.ts!",
         "src/preview/Annotation.css!",
       ],

@@ -173,9 +173,8 @@ const make = Effect.gen(function* () {
         if (typeof publicKey !== "object" || publicKey === null) {
           return { success: false, error: "TypeError" };
         }
-        const host = guest.hostWebContents
-          ? BrowserWindow.fromWebContents(guest.hostWebContents)
-          : null;
+        // Panther: standalone sign-in and Meet windows have no hostWebContents; anchor to themselves.
+        const host = BrowserWindow.fromWebContents(guest.hostWebContents ?? guest);
         if (!host || host.isDestroyed()) return notAllowed;
 
         ceremonyPending = true;

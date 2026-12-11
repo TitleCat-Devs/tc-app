@@ -800,6 +800,7 @@ export const make = Effect.gen(function* () {
       if (isMeetUrl(url)) {
         runFork(
           openMeetingWindow(url).pipe(
+            Effect.provideService(PreviewPasskeys.PreviewPasskeys, previewPasskeys),
             Effect.catchCause((cause) => Effect.logWarning("Couldn't open the meeting", { cause })),
           ),
         );

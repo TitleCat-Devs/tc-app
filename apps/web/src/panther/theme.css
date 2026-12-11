@@ -114,12 +114,3 @@
   --sidebar-border: rgb(255 255 255 / 8%);
   --sidebar-stage-fade: #0d0e11;
 }
-
-/* Sidebar.tsx hides the sessions list (`hidden` on SidebarContent) while a section nav fills the
-   sidebar; the list's scroll area and the fixed header before it fold away with it. */
-[data-app-sidebar]
-  :has(> [data-slot="scroll-area-viewport"] > [data-slot="sidebar-content"][hidden]),
-[data-app-sidebar]
-  :has(+ * > [data-slot="scroll-area-viewport"] > [data-slot="sidebar-content"][hidden]) {
-  display: none;
-}

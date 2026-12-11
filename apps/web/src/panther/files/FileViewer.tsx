@@ -1,13 +1,6 @@
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { DownloadIcon, XIcon } from "lucide-react";
-import {
-  lazy,
-  Suspense,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import { AttachmentFilePreview } from "~/components/files/AttachmentFilePreview";
 import { Button } from "~/components/ui/button";
@@ -17,8 +10,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 import { formatFileSize } from "../slack/slackLogic";
-
-const PdfPagesViewer = lazy(() => import("./PdfPagesViewer"));
 
 export type FileViewerSource =
   | { readonly status: "loading" }
@@ -192,10 +183,9 @@ function fileType(name: string, mimeType: string) {
 }
 
 /**
- * A Slack file or mail attachment in the viewer frame. Videos play on the black stage, PDFs get
- * Slack's page rail beside upstream's PDF viewer, and other files go through upstream's attachment
- * preview (Office, tables, Markdown, text), whose actions land in the header. The host supplies
- * who sent the file and its own actions.
+ * A Slack file in the viewer frame. Videos play on the black stage, and other files (PDF, Office,
+ * tables, Markdown, text) go through upstream's attachment preview, whose actions land in the
+ * header. The host supplies who sent the file and its own actions.
  */
 export function FileViewer({
   name,
@@ -232,7 +222,7 @@ export function FileViewer({
   const shown: FileViewerSource = videoFailed
     ? { status: "error", message: "This video can't be played here. Download it to watch it." }
     : source;
-  const previewing = shown.status === "ready" && !video && kind !== "pdf";
+  const previewing = shown.status === "ready" && !video;
   return (
     <FileViewerFrame
       title={name}
@@ -283,16 +273,6 @@ export function FileViewer({
           onError={() => setVideoFailed(true)}
           onClose={onClose}
         />
-      ) : kind === "pdf" ? (
-        <Suspense
-          fallback={
-            <div className="grid min-h-0 flex-1 place-items-center text-white/70">
-              <Spinner size="lg" />
-            </div>
-          }
-        >
-          <PdfPagesViewer url={shown.url} blob={shown.blob} title={name} />
-        </Suspense>
       ) : (
         <AttachmentFilePreview
           name={name}

@@ -3259,6 +3259,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   const pantherSessionsHidden = usePantherSessionsHidden();
+  // Panther: omit SidebarContent while a section nav fills the sidebar, keeping child slots aligned.
+  if (pantherSessionsHidden) {
+    return (
+      <SidebarFolderDrop>
+        <SidebarChromeHeader isElectron={isElectron} />
+        <PantherSidebarTop />
+        {null}
+        <SidebarChromeFooter />
+      </SidebarFolderDrop>
+    );
+  }
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3266,7 +3277,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
-        hidden={pantherSessionsHidden}
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader

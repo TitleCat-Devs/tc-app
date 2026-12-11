@@ -11,7 +11,7 @@ import {
 
 // ID-only overlay bridge for Slack web (`https://app.slack.com/*`). Never reads message text:
 // only extracts channel and message timestamp IDs from URLs and container attributes so Panther
-// can render inline linked-thread pills and a native-feeling "Add to thread" toolbar action.
+// can render inline linked-thread pills and a bottom-left icon button to add messages to a thread.
 
 interface PresenceBadge {
   readonly owner: string;
@@ -39,7 +39,6 @@ const CHANNEL_ATTR = "data-panther-slack-channel";
 const TS_ATTR = "data-panther-slack-ts";
 const THREAD_TS_ATTR = "data-panther-slack-thread-ts";
 const OVERLAY_ATTR = "data-panther-slack-overlay";
-const ACTIONS_SELECTOR = '[data-qa="message_actions"], .c-message_actions__container';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CLIENT_URL_RE = /^\/client\/([TE][A-Z0-9]+)(?:\/([CDG][A-Z0-9]+))?/;
@@ -180,121 +179,68 @@ function ensureStyles(): void {
   position: relative;
 }
 
-/* Align Panther's sibling action pill cleanly to the left of Slack's native hover action bar. */
-[data-qa="message_actions"]:has(> [${OVERLAY_ATTR}="toolbar-wrap"]),
-.c-message_actions__container:has(> [${OVERLAY_ATTR}="toolbar-wrap"]) {
-  display: inline-flex !important;
-  align-items: center;
-  gap: 6px;
+/* Keep the sender avatar / timestamp at top-left while anchoring Add to thread at bottom-left. */
+.c-message_kit__gutter__left:has(> [${OVERLAY_ATTR}="add-btn"]) {
+  position: relative;
+  align-self: stretch;
+  align-items: flex-start;
 }
-[${OVERLAY_ATTR}="toolbar-wrap"] {
-  order: -1;
-  display: inline-flex;
-  align-items: center;
-  height: 36px;
-  padding: 3px;
-  border-radius: 10px;
-  border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
-  background: rgb(var(--sk_primary_background, 26, 29, 33));
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.18);
-  pointer-events: auto;
-  flex-shrink: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
-[${OVERLAY_ATTR}="toolbar-wrap"][data-inline="true"] {
-  height: auto;
-  padding: 0 5px 0 0;
-  margin-right: 2px;
-  border: 0;
-  border-right: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-[${OVERLAY_ATTR}="toolbar-btn"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: rgb(var(--sk_primary_foreground, 209, 210, 211));
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease;
-}
-[${OVERLAY_ATTR}="toolbar-btn"][data-compact="icon"] {
-  width: 28px;
-  padding: 0;
-  justify-content: center;
-}
-[${OVERLAY_ATTR}="toolbar-btn"] svg {
-  color: #38bdf8;
-  flex-shrink: 0;
-}
-[${OVERLAY_ATTR}="toolbar-btn"]:hover {
-  background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
-}
-[${OVERLAY_ATTR}="toolbar-btn"][data-added="true"] {
-  background: rgba(34, 197, 94, 0.14);
-  color: #4ade80;
-}
-[${OVERLAY_ATTR}="toolbar-btn"][data-added="true"] svg {
-  color: #4ade80;
-}
-[${OVERLAY_ATTR}="toolbar-btn"]:focus-visible {
-  outline: 2px solid #38bdf8;
-  outline-offset: 1px;
-}
-
-/* Fallback hover button only if Slack's native action bar isn't mounted inside the row. */
-[${OVERLAY_ATTR}="fallback-ask"] {
+[${OVERLAY_ATTR}="add-btn"] {
   position: absolute;
-  top: 4px;
-  right: 16px;
-  z-index: 15;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  z-index: 6;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
-  border-radius: 8px;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.18);
+  border-radius: 7px;
   background: rgb(var(--sk_primary_background, 26, 29, 33));
-  color: rgb(var(--sk_primary_foreground, 209, 210, 211));
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
+  color: #38bdf8;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
-  transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease;
+  transition:
+    opacity 110ms ease,
+    background-color 110ms ease,
+    border-color 110ms ease,
+    color 110ms ease;
 }
-[${OVERLAY_ATTR}="fallback-ask"] svg {
-  color: #38bdf8;
+[${ROW_ATTR}] > [${OVERLAY_ATTR}="add-btn"] {
+  left: 26px;
+  bottom: 8px;
+  transform: none;
+}
+[${OVERLAY_ATTR}="add-btn"] svg {
   flex-shrink: 0;
 }
-[${OVERLAY_ATTR}="fallback-ask"]:hover {
-  background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
+[${ROW_ATTR}]:hover .c-message_kit__gutter__left[data-panther-compact-short="true"] .c-timestamp {
+  opacity: 0 !important;
 }
-[${ROW_ATTR}]:hover:not(:has([${OVERLAY_ATTR}="toolbar-wrap"])) > [${OVERLAY_ATTR}="fallback-ask"],
-[${OVERLAY_ATTR}="fallback-ask"]:focus-visible {
+[${ROW_ATTR}]:hover [${OVERLAY_ATTR}="add-btn"],
+[${OVERLAY_ATTR}="add-btn"]:focus-visible,
+[${OVERLAY_ATTR}="add-btn"][data-added="true"] {
   opacity: 1;
   pointer-events: auto;
 }
-[${ROW_ATTR}]:has([${OVERLAY_ATTR}="toolbar-wrap"]) > [${OVERLAY_ATTR}="fallback-ask"] {
-  display: none;
+[${OVERLAY_ATTR}="add-btn"]:hover {
+  background: color-mix(in srgb, #38bdf8 16%, rgb(var(--sk_primary_background, 26, 29, 33)));
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+[${OVERLAY_ATTR}="add-btn"][data-added="true"] {
+  background: color-mix(in srgb, #22c55e 16%, rgb(var(--sk_primary_background, 26, 29, 33)));
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #4ade80;
+}
+[${OVERLAY_ATTR}="add-btn"]:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
 }
 
 /* Inline linked-thread footer aligned with the message body and reactions. */
@@ -560,37 +506,27 @@ function buildAvatarElement(badge: PresenceBadge, size: "sm" | "md" = "sm"): HTM
 }
 
 function createAddButton(
-  overlayKind: "toolbar-btn" | "fallback-ask",
   getMessage: () => ParsedMessageId | null,
-  labelMode: "full" | "short" | "icon" = "full",
+  onSyncPosition?: () => void,
 ): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.setAttribute(OVERLAY_ATTR, overlayKind);
-  button.setAttribute("aria-label", "Add message to thread");
-  if (labelMode === "icon") {
-    button.setAttribute("data-compact", "icon");
-    button.title = "Add to thread";
-  }
+  button.setAttribute(OVERLAY_ATTR, "add-btn");
+  button.setAttribute("aria-label", "Add to thread");
+  button.title = "Add to thread";
 
-  const idleText = labelMode === "full" ? "Add to thread" : labelMode === "short" ? "Add" : "";
   const renderIdle = () => {
     button.removeAttribute("data-added");
-    if (idleText) {
-      button.replaceChildren(
-        createSvgIcon(ICON_ADD_TO_THREAD, 14),
-        document.createTextNode(idleText),
-      );
-    } else {
-      button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 15));
-    }
+    button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 14));
   };
   renderIdle();
 
   let resetTimer: number | null = null;
+  button.addEventListener("focus", () => onSyncPosition?.());
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    onSyncPosition?.();
     const message = getMessage();
     if (message === null) return;
     sendToHost(PANTHER_SLACK_ASK_CHANNEL, {
@@ -600,11 +536,7 @@ function createAddButton(
       ...(message.threadTs ? { threadTs: message.threadTs } : {}),
     });
     button.setAttribute("data-added", "true");
-    if (labelMode === "icon") {
-      button.replaceChildren(createSvgIcon(ICON_CHECK, 15));
-    } else {
-      button.replaceChildren(createSvgIcon(ICON_CHECK, 14), document.createTextNode("Added"));
-    }
+    button.replaceChildren(createSvgIcon(ICON_CHECK, 14));
     if (resetTimer !== null) window.clearTimeout(resetTimer);
     resetTimer = window.setTimeout(() => {
       resetTimer = null;
@@ -630,7 +562,6 @@ function install(): void {
   let lastVisibleSignature = "";
   let presenceByKey: Readonly<Record<string, ReadonlyArray<PresenceBadge>>> = {};
   const rowsByKey = new Map<string, Set<Element>>();
-  let hoveredRow: Element | null = null;
   let scanScheduled = false;
   let openPopover: {
     readonly key: string;
@@ -785,14 +716,14 @@ function install(): void {
     container: Element,
     key: string,
     badges: ReadonlyArray<PresenceBadge>,
-  ): void => {
+  ): boolean => {
     const signature = badges
       .map((b) => `${b.owner}:${b.status}:${b.title}:${b.photo ?? ""}:${b.threadId ?? ""}`)
       .join("|");
-    if (container.getAttribute("data-panther-sig") === signature) return;
+    if (container.getAttribute("data-panther-sig") === signature) return false;
     container.setAttribute("data-panther-sig", signature);
     container.replaceChildren();
-    if (badges.length === 0) return;
+    if (badges.length === 0) return true;
 
     const status = aggregateStatus(badges);
     const pill = document.createElement("button");
@@ -859,61 +790,7 @@ function install(): void {
     });
 
     container.appendChild(pill);
-  };
-
-  const ensureToolbarButton = (
-    actionsContainer: Element,
-    owningRow: Element | null,
-    resolveMessage: () => ParsedMessageId | null,
-  ) => {
-    if (actionsContainer.querySelector(`:scope > [${OVERLAY_ATTR}="toolbar-wrap"]`) !== null) {
-      return;
-    }
-    const containerStyle = window.getComputedStyle(actionsContainer);
-    const hasOwnSurface =
-      (containerStyle.backgroundColor !== "rgba(0, 0, 0, 0)" &&
-        containerStyle.backgroundColor !== "transparent") ||
-      Number.parseFloat(containerStyle.borderTopWidth) > 0;
-    const group = actionsContainer.querySelector<HTMLElement>(
-      '.c-message_actions__group, [role="group"]',
-    );
-    const groupStyle = group ? window.getComputedStyle(group) : null;
-    const rowWidth =
-      (owningRow instanceof HTMLElement ? owningRow.clientWidth : 0) ||
-      actionsContainer.parentElement?.clientWidth ||
-      window.innerWidth;
-    const labelMode: "full" | "short" | "icon" =
-      rowWidth >= 500 ? "full" : rowWidth >= 420 ? "short" : "icon";
-
-    const wrap = document.createElement("div");
-    wrap.setAttribute(OVERLAY_ATTR, "toolbar-wrap");
-    if (hasOwnSurface) {
-      wrap.setAttribute("data-inline", "true");
-    } else if (group && groupStyle) {
-      if (group.offsetHeight >= 28 && group.offsetHeight <= 44) {
-        wrap.style.height = `${group.offsetHeight}px`;
-      }
-      if (groupStyle.borderRadius && groupStyle.borderRadius !== "0px") {
-        wrap.style.borderRadius = groupStyle.borderRadius;
-      }
-    }
-    wrap.appendChild(createAddButton("toolbar-btn", resolveMessage, labelMode));
-    actionsContainer.appendChild(wrap);
-  };
-
-  const attachToolbarButtons = () => {
-    const containers = document.querySelectorAll(ACTIONS_SELECTOR);
-    for (const container of containers) {
-      const owningRow =
-        container.closest(`[${ROW_ATTR}]`) ??
-        container.closest('[data-qa="virtual-list-item"]')?.querySelector(`[${ROW_ATTR}]`) ??
-        null;
-      ensureToolbarButton(
-        container,
-        owningRow,
-        () => readRowMessageId(owningRow) ?? readRowMessageId(hoveredRow),
-      );
-    }
+    return true;
   };
 
   const emitContext = () => {
@@ -926,6 +803,70 @@ function install(): void {
       teamId,
       channelId,
     });
+  };
+
+  const syncAddButtonLayout = (row: Element): void => {
+    const gutterLeft = row.querySelector(".c-message_kit__gutter__left");
+    if (gutterLeft === null) return;
+    const button = gutterLeft.querySelector<HTMLButtonElement>(
+      `:scope > [${OVERLAY_ATTR}="add-btn"]`,
+    );
+    if (button === null) return;
+    const leftRect = gutterLeft.getBoundingClientRect();
+    if (leftRect.height === 0) return;
+
+    const presence = row.querySelector(`[${OVERLAY_ATTR}="presence"]`);
+    const presenceRect =
+      presence !== null && presence.childElementCount > 0 ? presence.getBoundingClientRect() : null;
+
+    let targetBottom: number | null =
+      presenceRect !== null && presenceRect.height > 0 ? presenceRect.bottom : null;
+    if (targetBottom === null) {
+      const gutterRight = row.querySelector(".c-message_kit__gutter__right");
+      if (gutterRight !== null) {
+        const rightRect = gutterRight.getBoundingClientRect();
+        if (rightRect.height > 0) {
+          const rightStyle = window.getComputedStyle(gutterRight);
+          const rightInset =
+            (Number.parseFloat(rightStyle.paddingBottom) || 0) +
+            (Number.parseFloat(rightStyle.borderBottomWidth) || 0);
+          targetBottom = rightRect.bottom - rightInset;
+        }
+      }
+    }
+
+    if (targetBottom !== null) {
+      // Align Add-to-thread flush with the linked-session pill (or message bottom) despite
+      // Slack's negative bottom margin on .c-message_kit__gutter__right.
+      const delta = Math.round(leftRect.bottom - targetBottom);
+      const clamped = Math.max(-24, Math.min(24, delta));
+      button.style.bottom = `${clamped}px`;
+    }
+
+    const hasAvatar =
+      gutterLeft.querySelector('img, .c-avatar, [data-qa="message_avatar"]') !== null;
+    const contentHeight = targetBottom !== null ? targetBottom - leftRect.top : leftRect.height;
+    if (!hasAvatar && contentHeight < 44) {
+      gutterLeft.setAttribute("data-panther-compact-short", "true");
+    } else {
+      gutterLeft.removeAttribute("data-panther-compact-short");
+    }
+  };
+
+  const ensureAddButton = (row: Element): void => {
+    const host = row.querySelector(".c-message_kit__gutter__left") ?? row;
+    const existing = host.querySelector(`:scope > [${OVERLAY_ATTR}="add-btn"]`);
+    if (existing !== null) return;
+    // Remove any previously mounted fallback button if Slack later rendered the left gutter.
+    for (const stale of row.querySelectorAll(`[${OVERLAY_ATTR}="add-btn"]`)) {
+      stale.remove();
+    }
+    host.appendChild(
+      createAddButton(
+        () => readRowMessageId(row),
+        () => syncAddButtonLayout(row),
+      ),
+    );
   };
 
   const ensurePresenceContainer = (row: Element): Element => {
@@ -942,7 +883,9 @@ function install(): void {
   const applyRowDecorations = (row: Element, key: string) => {
     const presenceEl = ensurePresenceContainer(row);
     const badges = presenceByKey[key] ?? [];
-    renderPresenceInto(presenceEl, key, badges);
+    if (renderPresenceInto(presenceEl, key, badges)) {
+      syncAddButtonLayout(row);
+    }
   };
 
   const applyAllDecorations = () => {
@@ -990,11 +933,8 @@ function install(): void {
           target.setAttribute(CHANNEL_ATTR, parsed.channelId);
           target.setAttribute(TS_ATTR, parsed.ts);
           target.setAttribute(THREAD_TS_ATTR, parsed.threadTs ?? "");
-          target.querySelector(`:scope > [${OVERLAY_ATTR}="fallback-ask"]`)?.remove();
-          target.appendChild(createAddButton("fallback-ask", () => readRowMessageId(target)));
-        } else if (target.querySelector(`:scope > [${OVERLAY_ATTR}="fallback-ask"]`) === null) {
-          target.appendChild(createAddButton("fallback-ask", () => readRowMessageId(target)));
         }
+        ensureAddButton(target);
 
         let set = nextRowsByKey.get(parsed.key);
         if (set === undefined) {
@@ -1007,8 +947,6 @@ function install(): void {
 
       rowsByKey.clear();
       for (const [key, set] of nextRowsByKey) rowsByKey.set(key, set);
-
-      attachToolbarButtons();
 
       const visibleKeys = [...rowsByKey.keys()].sort();
       const signature = visibleKeys.join(",");
@@ -1047,13 +985,17 @@ function install(): void {
       window.addEventListener("popstate", scheduleScan);
       window.addEventListener("hashchange", scheduleScan);
       window.addEventListener("resize", closePopover);
+      let lastHoveredRow: Element | null = null;
       window.addEventListener(
-        "mouseover",
+        "pointerover",
         (event) => {
           const target = event.target;
           if (!(target instanceof Element)) return;
           const row = target.closest(`[${ROW_ATTR}]`);
-          if (row !== null) hoveredRow = row;
+          if (row !== lastHoveredRow) {
+            lastHoveredRow = row;
+            if (row !== null) syncAddButtonLayout(row);
+          }
         },
         true,
       );

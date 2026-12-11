@@ -184,6 +184,9 @@ const asStatus = (status: string): SessionStatus =>
 
 // One push at a time per session, always sending the newest state, so pushes never land out of order.
 const sending = new Map<string, { again: boolean; changed: Set<string> }>();
+// Sessions whose item set changed here since it was last sent. Other pushes leave items out, so
+// items an agent linked through the TitleCat tools in the meantime are kept.
+const itemsChanged = new Set<string>();
 
 /**
  * Sends the session's current state, or removes it when it is gone. `changed` names items whose
@@ -210,7 +213,13 @@ function push(
         if (session === undefined) {
           await deleteItemSession(target.environmentId, target.threadId);
         } else {
-          await putItemSession(reportOf(session));
+          const withItems = itemsChanged.delete(key);
+          try {
+            await putItemSession(reportOf(session), withItems);
+          } catch (error) {
+            if (withItems) itemsChanged.add(key);
+            throw error;
+          }
           markSent(key, session);
         }
       } catch (error) {
@@ -245,6 +254,7 @@ function update(key: string, next: MySession | undefined) {
   if (next === undefined) map.delete(key);
   else map.set(key, next);
   setMine(map);
+  if (next !== undefined && next.items !== before?.items) itemsChanged.add(key);
   push(
     key,
     target,

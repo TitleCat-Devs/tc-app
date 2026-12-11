@@ -44,10 +44,12 @@ export interface SessionReport {
 export const MAX_QUERY_IDS = 200;
 export const MAX_SESSION_ITEMS = 50;
 
-export async function putItemSession(report: SessionReport): Promise<void> {
+/** Without `withItems` only title, privacy and status change; the server keeps the links it has. */
+export async function putItemSession(report: SessionReport, withItems: boolean): Promise<void> {
+  const { items, ...state } = report;
   await requestTitlecat("/api/item-sessions", {
     method: "PUT",
-    body: { ...report, items: report.items.slice(0, MAX_SESSION_ITEMS) },
+    body: withItems ? { ...state, items: items.slice(0, MAX_SESSION_ITEMS) } : state,
     read: true,
   });
 }

@@ -20,23 +20,61 @@ export interface ItemRef {
   readonly id: string;
   readonly kind: ItemKind;
   readonly title: string;
-  /** An in-app path to the item, for kinds whose page can't be derived from the id. */
+  /** An http(s) link, or an in-app path for kinds whose page can't be derived from the id. */
   readonly url?: string;
+  /** What similar items share, such as `domain:acme.com`; the server learns prompts by it. */
+  readonly group?: string;
+  /** A short plain-text excerpt teammates see beside the title. */
+  readonly snippet?: string;
+}
+
+/** The optional parts of a ref; an empty or missing value is left out. */
+export interface ItemDetails {
+  readonly group?: string | null | undefined;
+  readonly snippet?: string | null | undefined;
 }
 
 const MAX_ID = 300;
 const MAX_TITLE = 200;
+const MAX_GROUP = 200;
+const MAX_SNIPPET = 280;
 
-function itemRef(kind: KnownItemKind, id: string, title: string, url?: string): ItemRef | null {
+const clip = (text: string, max: number) =>
+  text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+
+/** Collapses whitespace and shortens to a snippet; null when nothing is left. */
+function itemSnippet(text: string | null | undefined): string | null {
+  const flat = text?.replace(/\s+/g, " ").trim() ?? "";
+  return flat === "" ? null : clip(flat, MAX_SNIPPET);
+}
+
+function itemRef(
+  kind: KnownItemKind,
+  id: string,
+  title: string,
+  url?: string,
+  details: ItemDetails = {},
+): ItemRef | null {
   if (id.length > MAX_ID) return null;
-  const trimmed = title.trim();
+  const group = details.group?.trim();
+  const snippet = itemSnippet(details.snippet);
   return {
     id,
     kind,
-    title: trimmed.length > MAX_TITLE ? `${trimmed.slice(0, MAX_TITLE - 1)}…` : trimmed,
+    title: clip(title.trim(), MAX_TITLE),
     ...(url === undefined ? {} : { url }),
+    ...(group && group.length <= MAX_GROUP ? { group } : {}),
+    ...(snippet === null ? {} : { snippet }),
   };
 }
+
+export const domainGroup = (email: string | null | undefined) => {
+  const domain = email?.split("@")[1]?.trim().toLowerCase();
+  return domain ? `domain:${domain}` : null;
+};
+export const companyGroup = (companyId: string | null | undefined) =>
+  companyId ? `company:${companyId}` : null;
+const channelGroup = (channel: string) => `channel:${channel}`;
 
 const bare = (messageId: string) => messageId.trim().replace(/^<|>$/g, "");
 
@@ -56,10 +94,12 @@ export function rootMessageId(
   return root ? bare(root) || null : null;
 }
 
+/** `details.group` is usually `domainGroup` of the sender outside the company. */
 export function emailItemRef(
   messages: Parameters<typeof rootMessageId>[0],
   gmailThreadId: string,
   subject: string,
+  details?: ItemDetails,
 ): ItemRef | null {
   const root = rootMessageId(messages);
   if (root === null) return null;
@@ -68,40 +108,94 @@ export function emailItemRef(
     `email:${root}`,
     subject || "(no subject)",
     `/mail?${new URLSearchParams({ thread: gmailThreadId })}`,
+    details,
   );
 }
 
-export const slackConversationRef = (channel: string, title: string) =>
-  itemRef("slack-conversation", `slack:${channel}`, title);
+export const slackConversationRef = (channel: string, title: string, snippet?: string | null) =>
+  itemRef("slack-conversation", `slack:${channel}`, title, undefined, {
+    group: channelGroup(channel),
+    snippet,
+  });
 
-export const slackMessageRef = (channel: string, ts: string, title: string) =>
-  itemRef("slack-message", `slack:${channel}:${ts}`, title);
+export const slackMessageRef = (
+  channel: string,
+  ts: string,
+  title: string,
+  snippet?: string | null,
+) =>
+  itemRef("slack-message", `slack:${channel}:${ts}`, title, undefined, {
+    group: channelGroup(channel),
+    snippet,
+  });
 
 export const slackMessageId = (channel: string, ts: string) => `slack:${channel}:${ts}`;
 
-export const crmIssueRef = (id: string, title: string) =>
-  itemRef("crm-issue", `crm-issue:${id}`, title);
-export const crmCompanyRef = (id: string, title: string) =>
-  itemRef("crm-company", `crm-company:${id}`, title);
-export const crmPersonRef = (id: string, title: string) =>
-  itemRef("crm-person", `crm-person:${id}`, title);
+/** `details.group` is `companyGroup` of the record's company, when known. */
+export const crmIssueRef = (id: string, title: string, details?: ItemDetails) =>
+  itemRef("crm-issue", `crm-issue:${id}`, title, undefined, details);
+export const crmCompanyRef = (id: string, title: string, snippet?: string | null) =>
+  itemRef("crm-company", `crm-company:${id}`, title, undefined, {
+    group: companyGroup(id),
+    snippet,
+  });
+export const crmPersonRef = (id: string, title: string, details?: ItemDetails) =>
+  itemRef("crm-person", `crm-person:${id}`, title, undefined, details);
 
-export function calendarEventRef(event: {
-  readonly id: string;
-  readonly iCalUID?: string;
-  readonly summary?: string;
-}): ItemRef | null {
+export function calendarEventRef(
+  event: {
+    readonly id: string;
+    readonly iCalUID?: string;
+    readonly summary?: string;
+    readonly organizer?: { readonly email?: string };
+  },
+  snippet?: string | null,
+): ItemRef | null {
   if (!event.iCalUID) return null;
+  const organizer = event.organizer?.email?.trim().toLowerCase();
   return itemRef(
     "calendar-event",
     `calendar:${event.iCalUID}`,
     event.summary || "(No title)",
     `/calendar?${new URLSearchParams({ event: event.id })}`,
+    { group: organizer ? `organizer:${organizer}` : null, snippet },
   );
 }
 
+/** A Sentry issue, named by the numeric group id in its links; `url` is the issue's page. */
+export const sentryIssueRef = (
+  groupId: string,
+  title: string,
+  url: string,
+  project: string | null,
+  snippet?: string | null,
+) =>
+  itemRef("sentry-issue", `sentry:${groupId}`, title, url, {
+    group: project ? `project:${project}` : null,
+    snippet,
+  });
+
+const KIND_NOUNS: Partial<Record<ItemKind, string>> = {
+  email: "email",
+  "slack-message": "message",
+  "slack-conversation": "conversation",
+  "crm-issue": "issue",
+  "crm-company": "company",
+  "crm-person": "person",
+  "calendar-event": "meeting",
+  "sentry-issue": "Sentry issue",
+};
+
+/** How copy names an item of this kind, such as "Sentry issue". */
+export const itemKindNoun = (kind: ItemKind) => KIND_NOUNS[kind] ?? "item";
+
 export const presentRefs = (refs: ReadonlyArray<ItemRef | null | undefined>): ItemRef[] =>
   refs.filter((ref): ref is ItemRef => ref != null);
+
+/** The item's page outside Panther, such as a Sentry issue; null for in-app items. */
+export function externalItemUrl(ref: ItemRef): string | null {
+  return ref.url && /^https?:\/\//i.test(ref.url) ? ref.url : null;
+}
 
 /** Where clicking an item goes: its stored path, or one built from the id. Null when neither. */
 export function itemHref(ref: ItemRef): string | null {

@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import {
   Building2Icon,
+  BugIcon,
   CalendarIcon,
   CircleDotIcon,
   HashIcon,
@@ -17,7 +18,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { usePerson } from "../people/peopleDirectory";
 import { openSessionInPanel } from "../sessions/sessionPanelStore";
-import { itemHref, type ItemKind, type ItemRef } from "./itemRef";
+import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession, SessionStatus } from "./itemSessionsApi";
 import { sessionRef, useItemSessions } from "./itemSessionsStore";
 import { presenceSummary, sessionDisplay } from "./presenceDisplay";
@@ -30,6 +31,7 @@ const KIND_ICONS: Partial<Record<ItemKind, LucideIcon>> = {
   "crm-company": Building2Icon,
   "crm-person": UserIcon,
   "calendar-event": CalendarIcon,
+  "sentry-issue": BugIcon,
 };
 
 export function ItemKindIcon({
@@ -110,20 +112,35 @@ function LinkedItemRow({ item, mine }: { readonly item: ItemRef; readonly mine: 
   const navigate = useNavigate();
   // An email's path names the linker's own Gmail thread, which another mailbox doesn't have.
   const href = mine || item.kind !== "email" ? itemHref(item) : null;
+  const external = externalItemUrl(item);
   const content = (
     <>
-      <ItemKindIcon kind={item.kind} className="text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate">{item.title || "Untitled"}</span>
+      <ItemKindIcon kind={item.kind} className="mt-0.5 text-muted-foreground" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{item.title || "Untitled"}</span>
+        {item.snippet ? (
+          <span className="line-clamp-2 text-muted-foreground text-xs">{item.snippet}</span>
+        ) : null}
+      </span>
     </>
   );
   return (
     <li>
-      {href === null ? (
-        <span className="flex items-center gap-2 px-2 py-1 text-sm">{content}</span>
+      {external !== null ? (
+        <a
+          href={external}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex w-full items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
+        >
+          {content}
+        </a>
+      ) : href === null ? (
+        <span className="flex items-start gap-2 px-2 py-1 text-sm">{content}</span>
       ) : (
         <button
           type="button"
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
+          className="flex w-full items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
           onClick={() => void navigate({ href })}
         >
           {content}

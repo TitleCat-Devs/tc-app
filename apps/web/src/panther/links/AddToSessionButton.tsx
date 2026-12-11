@@ -56,11 +56,14 @@ export function useSessionLinkToggle(items: ReadonlyArray<ItemRef>, noun: string
 export function AddToSessionButton({
   items,
   noun,
+  named = false,
   iconOnly = false,
 }: {
   readonly items: ReadonlyArray<ItemRef>;
   /** "email", "conversation"… for the tooltip. */
   readonly noun: string;
+  /** Names the item in the button, for a second item beside the page's own. */
+  readonly named?: boolean;
   readonly iconOnly?: boolean;
 }) {
   const link = useSessionLinkToggle(items, noun);
@@ -80,7 +83,11 @@ export function AddToSessionButton({
       }
     >
       {link.isLinked ? <UnlinkIcon /> : <LinkIcon />}
-      {iconOnly ? null : link.isLinked ? "Unlink from session" : "Add to session"}
+      {iconOnly
+        ? null
+        : link.isLinked
+          ? `Unlink ${named ? `${noun} ` : ""}from session`
+          : `Add ${named ? `${noun} ` : ""}to session`}
     </SharedTooltipTrigger>
   );
 }
@@ -89,17 +96,19 @@ export function AddToSessionButton({
 export function ItemSessionsRow({
   items,
   noun,
+  named = false,
   className,
 }: {
   readonly items: ReadonlyArray<ItemRef>;
   readonly noun: string;
+  readonly named?: boolean;
   readonly className?: string;
 }) {
   if (items.length === 0) return null;
   return (
     <div className={cn("flex items-center justify-end gap-2 empty:hidden", className)}>
       <ItemPresence itemId={items[0]?.id ?? null} className="mr-auto" />
-      <AddToSessionButton items={items} noun={noun} />
+      <AddToSessionButton items={items} noun={noun} named={named} />
     </div>
   );
 }

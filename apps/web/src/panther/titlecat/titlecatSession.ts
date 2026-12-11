@@ -17,7 +17,10 @@ function storedEmployee() {
   }
 }
 
-let signedIn = isTitlecatSignedIn();
+// Node unit tests import stores built on this, and Node has no window or localStorage.
+const inBrowser = typeof window !== "undefined";
+
+let signedIn = inBrowser && isTitlecatSignedIn();
 let employee = signedIn ? storedEmployee() : null;
 // Builds before per-employee keys kept one copy for whoever was signed in. Only the session that
 // was already signed in when this page loaded can own it; anyone else's reads discard it.
@@ -111,8 +114,7 @@ function onAuthChange() {
   identify();
 }
 
-// Node unit tests import stores built on this, and Node has no window.
-if (typeof window !== "undefined") {
+if (inBrowser) {
   subscribeTitlecatAuth(onAuthChange);
   window.addEventListener("storage", (event) => {
     if (event.key === EMPLOYEE_KEY && signedIn && event.newValue !== null) {

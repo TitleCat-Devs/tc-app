@@ -1,6 +1,5 @@
 import { createContext, use } from "react";
 
-import type { SlackMessage } from "./slackApi";
 import type { SlackView } from "./slackRoute";
 import type { SlackDirectory } from "./slackStore";
 
@@ -19,11 +18,6 @@ export interface SlackActions {
   /** Shows a list view or a search, as the sidebar does. */
   readonly selectView: (view: SlackView) => void;
   readonly openCard: (channel: string, ts: string, attachment: number) => void;
-  readonly askAgent: (
-    channel: string,
-    message: SlackMessage,
-    context: ReadonlyArray<SlackMessage>,
-  ) => void;
 }
 
 export const SlackContext = createContext<SlackActions | null>(null);

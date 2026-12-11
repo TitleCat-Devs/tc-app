@@ -133,7 +133,9 @@ const releaseCheckout = (repoRoot: string) =>
       return checkout;
     }),
     (checkout) =>
+      // Its own scope: the release's scope is already closing and would stop the child at once.
       run("git", ["worktree", "remove", "--force", checkout], { cwd: repoRoot }).pipe(
+        Effect.scoped,
         Effect.catch((error) =>
           Effect.logWarning(`Could not remove ${checkout}: ${error.message}`),
         ),

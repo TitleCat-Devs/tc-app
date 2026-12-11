@@ -1,22 +1,14 @@
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
-import { MailIcon, RotateCwIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, RotateCwIcon, SearchIcon, XIcon } from "lucide-react";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "../../components/ui/empty";
-import { Kbd } from "../../components/ui/kbd";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
-import { useSidebar } from "../../components/ui/sidebar";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { cn, randomUUID } from "../../lib/utils";
-import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
+import { randomUUID } from "../../lib/utils";
+import { errorMessage } from "../errorMessage";
+import { registerPageCommands } from "../pageShortcuts";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -26,19 +18,19 @@ import { modifyThread, trashThread, untrashThread } from "./gmailApi";
 import { type ComposeAttachment, type ComposeRequest, MailComposer } from "./MailComposer";
 import {
   invertChange,
+  isUnread,
   type LabelChange,
   type MailView,
   SYSTEM_FOLDERS,
-  isUnread,
 } from "./mailModel";
 import { MailReader, type ThreadActions } from "./MailReader";
-import { onComposeRequest, useMailAccount } from "./mailStore";
-import { currentMailbox } from "./mailSync";
+import { MailSectionNav } from "./MailSectionNav";
 import { MailErrorState, MailPaneSkeleton } from "./MailStates";
+import { useMailAccount } from "./mailStore";
+import { currentMailbox } from "./mailSync";
 import { MailThreadList, MailThreadListSkeleton } from "./MailThreadList";
 import { displayName, type ParsedMessage, parseMessage } from "./mime";
 import { useMailbox } from "./useMailbox";
-import { errorMessage } from "../errorMessage";
 
 export function MailPage() {
   const account = useMailAccount();
@@ -110,7 +102,6 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
   const search = useSearch({ from: "/_chat/mail" });
   const navigate = useNavigate();
   const router = useRouter();
-  const sidebar = useSidebar();
   const view: MailView = search.q
     ? { kind: "search", q: search.q }
     : { kind: "label", labelId: search.label ?? "INBOX" };
@@ -125,12 +116,12 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
   const threads = mailbox.list.status === "ready" ? mailbox.list.data.threads : [];
   const detail = mailbox.detail?.status === "ready" ? mailbox.detail.data : undefined;
   const messages = (detail?.messages ?? []).map(parseMessage);
-  const labels = mailbox.labels;
+  const labels = mailbox.labels ?? new Map();
   const folderName =
     view.kind === "search"
-      ? "Search results"
+      ? `Search: ${view.q}`
       : (SYSTEM_FOLDERS.find((folder) => folder.id === view.labelId)?.name ??
-        labels?.get(view.labelId)?.name ??
+        labels.get(view.labelId)?.name ??
         "Mail");
 
   const lastDraft = messages.findLast((message) => message.labelIds.includes("DRAFT"));
@@ -177,9 +168,6 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
     setDismissedDraftThread(null);
     setSearch({ label: search.label, q: search.q, thread: id });
     if (id === undefined) return;
-    document
-      .querySelector(`[data-thread-id="${CSS.escape(id)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
     if (isUnread(labelsOf(id))) {
       mailbox.changeLabels({
         threadId: id,
@@ -345,12 +333,8 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
     void mailbox.refresh();
   };
 
-  const composeFromSidebar = useEffectEvent(newMessage);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sidebar's Compose button lives outside this page
-  useEffect(() => onComposeRequest(() => composeFromSidebar()), []);
-
   const closeComposerOnNavigate = useEffectEvent(() => setCompose(null));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sidebar navigates without going through this page, so any route change closes the composer (it autosaves)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folder/route changes close the standalone composer (it autosaves)
   useEffect(
     () =>
       router.subscribe("onBeforeNavigate", (event) => {
@@ -407,11 +391,18 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
   }
 
   const standalone = activeCompose?.placement === "standalone" ? activeCompose : null;
-  const readerOpen = threadId !== undefined || standalone !== null;
+  const threadIndex = threadId ? threads.findIndex((thread) => thread.id === threadId) : -1;
+  const hasMore = mailbox.list.status === "ready" && mailbox.list.data.nextPageToken !== undefined;
+  const previousThread = threadIndex > 0 ? threads[threadIndex - 1] : undefined;
+  const nextThread =
+    threadIndex >= 0 && threadIndex < threads.length - 1 ? threads[threadIndex + 1] : undefined;
 
   return (
     <PantherPage
       title="Mail"
+      sidebar={<MailSectionNav onCompose={newMessage} />}
+      sidebarLabel="Mail folders"
+      sidebarScrollKey="mail"
       actions={
         <>
           <span className="hidden truncate text-muted-foreground text-xs sm:inline">{myEmail}</span>
@@ -424,90 +415,77 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
           >
             <RotateCwIcon />
           </Button>
-          {sidebar.isMobile || !sidebar.open ? (
-            <Button size="sm" variant="outline" onClick={newMessage}>
-              <SquarePenIcon />
-              Compose
-            </Button>
-          ) : null}
         </>
       }
     >
-      <div className="flex min-h-0 flex-1">
-        <section
-          aria-label={folderName}
-          className={cn(
-            "flex min-h-0 w-full shrink-0 flex-col border-r md:w-80 lg:w-96",
-            readerOpen && "max-md:hidden",
-          )}
+      <div className="flex shrink-0 items-center gap-3 border-b px-4 py-2">
+        <form
+          role="search"
+          className="w-full max-w-xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const q = new FormData(event.currentTarget).get("q")?.toString().trim();
+            setSearch(q ? { q } : { label: search.label });
+          }}
         >
-          <div className="flex shrink-0 flex-col gap-2 border-b p-3">
-            <form
-              role="search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const q = new FormData(event.currentTarget).get("q")?.toString().trim();
-                setSearch(q ? { q } : { label: search.label });
+          <InputGroup>
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            <InputGroupInput
+              key={search.q ?? ""}
+              ref={searchInput}
+              name="q"
+              type="search"
+              defaultValue={search.q ?? ""}
+              placeholder="Search mail"
+              aria-label="Search mail"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") event.currentTarget.blur();
               }}
+            />
+            {search.q ? (
+              <InputGroupAddon align="inline-end">
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="Clear search"
+                  onClick={() => setSearch({ label: search.label })}
+                >
+                  <XIcon />
+                </Button>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+        </form>
+        {threadId === undefined && standalone === null ? (
+          <div className="ms-auto hidden items-center gap-2 text-muted-foreground text-xs sm:flex">
+            <span className="font-medium text-foreground">{folderName}</span>
+            {mailbox.list.status === "ready" && threads.length > 0 ? (
+              <span className="tabular-nums">
+                1–{threads.length}
+                {hasMore ? "+" : ""}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {standalone ? (
+        <section aria-label="Compose" className="flex min-h-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Back to list"
+              onClick={closeComposer}
             >
-              <InputGroup>
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-                <InputGroupInput
-                  key={search.q ?? ""}
-                  ref={searchInput}
-                  name="q"
-                  type="search"
-                  defaultValue={search.q ?? ""}
-                  placeholder="Search mail"
-                  aria-label="Search mail"
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") event.currentTarget.blur();
-                  }}
-                />
-                {search.q ? (
-                  <InputGroupAddon align="inline-end">
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label="Clear search"
-                      onClick={() => setSearch({ label: search.label })}
-                    >
-                      <XIcon />
-                    </Button>
-                  </InputGroupAddon>
-                ) : null}
-              </InputGroup>
-            </form>
-            <h2 className="truncate px-0.5 font-medium text-sm">{folderName}</h2>
+              <ArrowLeftIcon />
+            </Button>
+            <h2 className="truncate font-medium text-sm">{standalone.title}</h2>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {mailbox.list.status === "loading" ? (
-              <MailThreadListSkeleton />
-            ) : mailbox.list.status === "error" ? (
-              <MailErrorState error={mailbox.list.error} onRetry={mailbox.reloadList} />
-            ) : (
-              <MailThreadList
-                view={view}
-                threads={threads}
-                selectedId={threadId}
-                hasMore={mailbox.list.data.nextPageToken !== undefined}
-                loadingMore={mailbox.loadingMore}
-                fetchedAt={mailbox.list.data.fetchedAt}
-                onLoadMore={() => void mailbox.loadMore()}
-                onOpen={(thread) => openThread(thread.id)}
-                onToggleStar={(thread) => actionsFor(thread.id).toggleStar()}
-              />
-            )}
-          </div>
-        </section>
-        <section
-          aria-label="Reading pane"
-          className={cn("min-w-0 flex-1 flex-col", readerOpen ? "flex" : "hidden md:flex")}
-        >
-          {standalone ? (
-            <div className="flex min-h-0 flex-1 flex-col p-4">
+          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="mx-auto max-w-4xl">
               <MailComposer
                 key={standalone.key}
                 request={standalone}
@@ -516,9 +494,11 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
                 onSent={onSent}
               />
             </div>
-          ) : threadId === undefined ? (
-            <ReaderPlaceholder />
-          ) : mailbox.detail?.status === "error" ? (
+          </div>
+        </section>
+      ) : threadId !== undefined ? (
+        <section aria-label="Reading pane" className="flex min-h-0 flex-1 flex-col">
+          {mailbox.detail?.status === "error" ? (
             <MailErrorState error={mailbox.detail.error} onRetry={mailbox.reloadDetail} />
           ) : detail === undefined ? (
             <MailPaneSkeleton />
@@ -527,7 +507,7 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
               key={detail.id}
               thread={detail}
               messages={messages}
-              labels={labels ?? new Map()}
+              labels={labels}
               myEmail={myEmail}
               composer={activeCompose}
               hiddenDraftIds={
@@ -536,7 +516,18 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
                   : hiddenDraftIds
               }
               actions={actionsFor(detail.id)}
+              {...(threadIndex >= 0
+                ? {
+                    position: {
+                      index: threadIndex,
+                      total: threads.length,
+                      hasMore,
+                    },
+                  }
+                : {})}
               onBack={() => openThread(undefined)}
+              {...(previousThread ? { onPrevious: () => openThread(previousThread.id) } : {})}
+              {...(nextThread ? { onNext: () => openThread(nextThread.id) } : {})}
               onReply={reply}
               onEditDraft={(draft) => {
                 setDismissedDraftThread(null);
@@ -549,42 +540,30 @@ function MailClient({ myEmail }: { readonly myEmail: string }) {
             />
           )}
         </section>
-      </div>
+      ) : (
+        <section aria-label={folderName} className="min-h-0 flex-1 overflow-y-auto">
+          {mailbox.list.status === "loading" ? (
+            <MailThreadListSkeleton />
+          ) : mailbox.list.status === "error" ? (
+            <MailErrorState error={mailbox.list.error} onRetry={mailbox.reloadList} />
+          ) : (
+            <MailThreadList
+              view={view}
+              threads={threads}
+              labels={labels}
+              hasMore={hasMore}
+              loadingMore={mailbox.loadingMore}
+              fetchedAt={mailbox.list.data.fetchedAt}
+              onLoadMore={() => void mailbox.loadMore()}
+              onOpen={(thread) => openThread(thread.id)}
+              onToggleStar={(thread) => actionsFor(thread.id).toggleStar()}
+              onArchive={(thread) => actionsFor(thread.id).archive()}
+              onTrash={(thread) => actionsFor(thread.id).trash()}
+              onToggleRead={(thread) => actionsFor(thread.id).toggleRead()}
+            />
+          )}
+        </section>
+      )}
     </PantherPage>
-  );
-}
-
-function ReaderPlaceholder() {
-  const next = usePageShortcutLabel("mail", "panther.mail.next");
-  const previous = usePageShortcutLabel("mail", "panther.mail.previous");
-  const compose = usePageShortcutLabel("mail", "panther.mail.compose");
-  const search = usePageShortcutLabel("mail", "panther.mail.search");
-  return (
-    <Empty className="flex-1">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <MailIcon />
-        </EmptyMedia>
-        <EmptyTitle>No conversation open</EmptyTitle>
-        <EmptyDescription>Choose one from the list to read it here.</EmptyDescription>
-      </EmptyHeader>
-      <p className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
-        {next && previous ? (
-          <span>
-            <Kbd>{next}</Kbd> <Kbd>{previous}</Kbd> move
-          </span>
-        ) : null}
-        {compose ? (
-          <span>
-            <Kbd>{compose}</Kbd> compose
-          </span>
-        ) : null}
-        {search ? (
-          <span>
-            <Kbd>{search}</Kbd> search
-          </span>
-        ) : null}
-      </p>
-    </Empty>
   );
 }

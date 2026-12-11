@@ -17,11 +17,11 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebarMobile,
 } from "../../components/ui/sidebar";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { unreadBadge } from "../mail/mailModel";
 import { SectionNavCount, SectionNavLabel } from "../PantherNavParts";
+import { useClosePageSidebar } from "../PantherPage";
 import { useHomeAttention, useHomeCalendarEvents, useHomeUnreadInbox } from "./homeData";
 import {
   ATTENTION_GROUP_IDS,
@@ -39,11 +39,11 @@ const GROUP_ICONS: Record<AttentionGroupId, LucideIcon> = {
 
 const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 
-/** Home's views, today's agenda and inbox in the app sidebar, beside the overview page. */
+/** Home's views, today's agenda and inbox inside the Home page. */
 export function HomeSectionNav() {
   const navigate = useNavigate();
   const view = useSearch({ strict: false, select: (search) => search.view });
-  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const closePageSidebar = useClosePageSidebar();
   const attention = useHomeAttention();
   const counts = new Map(
     attention.status === "ready"
@@ -55,7 +55,7 @@ export function HomeSectionNav() {
     (id) => attention.status !== "ready" || counts.has(id) || view === id,
   );
   const go = (to: "/home" | "/mail" | "/calendar", search?: { view: AttentionGroupId }) => {
-    if (isMobile) setOpenMobile(false);
+    closePageSidebar();
     void navigate(search ? { to, search } : { to });
   };
 

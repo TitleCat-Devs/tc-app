@@ -25,12 +25,12 @@ import { readEnvironment, readEnvironmentProviders } from "../../state/environme
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { vcsEnvironment } from "../../state/vcs";
 import type { ItemRef } from "../links/itemRef";
 import { linkItemsToSession } from "../links/itemSessionsStore";
 import { recordHandoff } from "../links/sessionStart";
 import { draftPrompt, sessionMessage, type WorkObject } from "../objects/workObject";
-import { openSessionInPanel } from "./sessionPanelStore";
 import { useSessionProject } from "./sessionProject";
 
 const PROJECT_FILE_TIMEOUT_MS = 3_000;
@@ -53,12 +53,12 @@ export interface StartPantherSessionOptions {
   readonly rules?: ReadonlyArray<string>;
   /** Thread title; defaults to `prompt`. */
   readonly title?: string;
-  /** Opens the new session in the right panel once started; defaults to true. */
-  readonly openInPanel?: boolean;
+  /** Navigates to the new thread once started; defaults to true. */
+  readonly openThread?: boolean;
 }
 
 /** The model, runtime mode, and workspace defaults a new thread in `project` starts with. */
-export function resolveLaunch(project: EnvironmentProject): PantherLaunchConfig | null {
+function resolveLaunch(project: EnvironmentProject): PantherLaunchConfig | null {
   const projectRef = scopeProjectRef(project.environmentId, project.id);
   const settings = readEnvironment(project.environmentId)?.serverConfig?.settings;
   if (!settings) return null;
@@ -90,7 +90,7 @@ export function resolveLaunch(project: EnvironmentProject): PantherLaunchConfig 
 
 /**
  * Starts a Panther session in the session project, honoring its model, runtime mode, and worktree
- * settings, with optional `panther-item` context chips, presence links, and right-panel reveal.
+ * settings, with optional `panther-item` context chips and presence links.
  * Without a ready model it navigates to `/new?prompt=...` and resolves to null.
  */
 export function useStartPantherSession() {
@@ -222,8 +222,11 @@ export function useStartPantherSession() {
       linkItemsToSession(ref, links, { title, status: "working" });
       recordHandoff(ref, options.prompt, links);
     }
-    if (options.openInPanel !== false) {
-      openSessionInPanel(ref);
+    if (options.openThread !== false) {
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(ref),
+      });
     }
     return ref;
   };

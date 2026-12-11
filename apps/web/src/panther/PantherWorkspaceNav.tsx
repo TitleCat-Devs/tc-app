@@ -17,10 +17,11 @@ import {
   useSidebarMobile,
 } from "../components/ui/sidebar";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { isElectron } from "../env";
 import { cn } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { useWorkspaceBackgroundSync } from "./backgroundSync";
 import { useHomeUnseen } from "./home/homeData";
+import { useItemSessionReporter } from "./links/useItemSessionReporter";
 import { useMailUnseen } from "./mail/mailStore";
 import { useSlackUnread } from "./slack/slackStore";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
@@ -81,9 +82,6 @@ export type WorkspacePagePath = (typeof WORKSPACE_PAGES)[number]["to"];
 
 const isAt = (pathname: string, to: WorkspacePagePath) =>
   pathname === to || pathname.startsWith(`${to}/`);
-
-export const isWorkspacePagePath = (pathname: string) =>
-  WORKSPACE_PAGES.some(({ to }) => isAt(pathname, to));
 
 /** What each section's dot says to screen readers. CRM has no cheap "new" signal, so no dot. */
 const UNSEEN_LABELS: Partial<Record<WorkspacePagePath, string>> = {
@@ -161,6 +159,9 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
  * Mail, Calendar, Slack, and TitleCat stay one click away even when the threads sidebar collapses.
  */
 export function PantherWorkspaceRail() {
+  // Always mounted inside the workspace shell so background sync and presence stay live.
+  useWorkspaceBackgroundSync();
+  useItemSessionReporter();
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const goFromShortcut = useEffectEvent((to: WorkspacePagePath) => {
@@ -178,11 +179,11 @@ export function PantherWorkspaceRail() {
       className="relative z-20 hidden h-dvh w-(--panther-rail-width) shrink-0 flex-col text-sidebar-foreground select-none md:flex"
     >
       {/* Top cap matches the expanded sidebar header or collapsed page header with no right border,
-          so macOS traffic lights spanning x=16..68px never cross a vertical divider. */}
+          so macOS traffic lights spanning x=16..68px never cross a vertical divider. Intentionally
+          not a drag-region so the fixed sidebar toggle sitting over it in fullscreen stays clickable. */}
       <div
         className={cn(
           "h-[var(--workspace-topbar-height)] shrink-0 bg-sidebar surface-grain",
-          isElectron && "drag-region",
           "[[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:border-b [[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:border-border [[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:bg-background [[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:bg-none",
           "[[data-sidebar-drag-state=collapsed]_&]:border-b [[data-sidebar-drag-state=collapsed]_&]:border-border [[data-sidebar-drag-state=collapsed]_&]:bg-background [[data-sidebar-drag-state=collapsed]_&]:bg-none",
         )}

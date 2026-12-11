@@ -16,8 +16,8 @@ import { useState } from "react";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { usePerson } from "../people/peopleDirectory";
-import { openSessionInPanel } from "../sessions/sessionPanelStore";
 import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession, SessionStatus } from "./itemSessionsApi";
 import { sessionRef, useItemSessions } from "./itemSessionsStore";
@@ -34,7 +34,7 @@ const KIND_ICONS: Partial<Record<ItemKind, LucideIcon>> = {
   "sentry-issue": BugIcon,
 };
 
-export function ItemKindIcon({
+function ItemKindIcon({
   kind,
   className,
 }: {
@@ -188,6 +188,7 @@ function SessionAvatar({
   readonly session: ItemSession;
   readonly size: "sm" | "md";
 }) {
+  const navigate = useNavigate();
   const display = sessionDisplay(session);
   if (display.thread !== null) {
     const thread = display.thread;
@@ -200,7 +201,12 @@ function SessionAvatar({
             type="button"
             aria-label={`Open your session: ${display.title}`}
             className={AVATAR_BUTTON}
-            onClick={() => openSessionInPanel(sessionRef(thread))}
+            onClick={() =>
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(sessionRef(thread)),
+              })
+            }
           />
         }
       >
@@ -231,7 +237,7 @@ function SessionAvatar({
 const MAX_AVATARS = 4;
 
 /**
- * Who has an agent session on the item: a face per session, your own opening beside the page and
+ * Who has an agent session on the item: a face per session, your own opening its thread and
  * a teammate's showing what they're on. Renders nothing while nobody is.
  */
 export function ItemPresence({

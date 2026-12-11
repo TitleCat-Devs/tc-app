@@ -1,4 +1,4 @@
-import { useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { DesktopPreviewWebviewConfig } from "@t3tools/contracts";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { useAskThread } from "../ai/askThread";
 import { errorMessage } from "../errorMessage";
@@ -18,9 +19,6 @@ import { sessionRef, useItemSessions } from "../links/itemSessionsStore";
 import { sessionDisplay } from "../links/presenceDisplay";
 import { usePeople } from "../people/peopleDirectory";
 import { PantherPage } from "../PantherPage";
-import { slackMessageKey } from "../selection/items";
-import { type SelectableItem, toggleSelected, useSelection } from "../selection/selectionStore";
-import { openSessionInPanel } from "../sessions/sessionPanelStore";
 import { messageBriefItem, promptConversationLabel, slackMessageObject } from "./agentPrompt";
 import { mrkdwnToPlainText, parseMrkdwn, type MentionNames } from "./mrkdwn";
 import { fetchMessage, fetchPermalink, type SlackMessage } from "./slackApi";
@@ -43,10 +41,8 @@ const MAX_WATCHED_VISIBLE_MESSAGES = 120;
 const SLACK_CONTEXT_CHANNEL = "panther:slack-context";
 const SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
 const SLACK_ASK_CHANNEL = "panther:slack-ask";
-const SLACK_SELECT_CHANNEL = "panther:slack-select";
 const SLACK_OPEN_SESSION_CHANNEL = "panther:slack-open-session";
 const SLACK_PRESENCE_CHANNEL = "panther:slack-presence";
-const SLACK_SELECTED_CHANNEL = "panther:slack-selected";
 
 type SlackWebviewElement = HTMLElementTagNameMap["webview"] & {
   readonly canGoBack: () => boolean;
@@ -181,35 +177,14 @@ async function resolveSlackMessagePayload(channelId: string, ts: string, threadT
   return { item, ref, object, title };
 }
 
-function buildSlackSelectableItem(
-  channelId: string,
-  ts: string,
-  threadTs?: string | null,
-): SelectableItem {
-  const { conversationsById, users, myUserId } = buildSlackHelpers();
-  const conversation = conversationsById.get(channelId);
-  const title = conversation
-    ? `Message in ${conversationTitle(conversation, users, myUserId)}`
-    : "Slack message";
-  return {
-    key: slackMessageKey(channelId, ts),
-    kind: "slack-message",
-    title,
-    load: async () => {
-      const { ref, object } = await resolveSlackMessagePayload(channelId, ts, threadTs);
-      return { ref, content: object.body, object };
-    },
-  };
-}
-
 function asString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 /**
  * Slack inside Panther: on desktop, embeds the real Slack web client in a dedicated persistent
- * `<webview>` with huddle screen sharing and an ID-only overlay bridge (teammate presence, hover
- * "Ask agent", and Cmd/Ctrl-click selection). On web, links out to Slack in a browser tab.
+ * `<webview>` with huddle screen sharing and an ID-only overlay bridge (teammate presence and
+ * hover "Ask agent"). On web, links out to Slack in a browser tab.
  */
 export function SlackPage() {
   const search = useSearch({ from: "/_chat/slack" });
@@ -318,8 +293,8 @@ function SlackWebviewSurface({
   }) => void;
 }) {
   const config = useSlackWebviewConfig();
+  const navigate = useNavigate();
   const ask = useAskThread();
-  const selection = useSelection();
   const webviewRef = useRef<SlackWebviewElement | null>(null);
   const domReadyRef = useRef(false);
   const [domReady, setDomReady] = useState(false);
@@ -334,28 +309,6 @@ function SlackWebviewSurface({
   );
   const askingKeysRef = useRef(new Set<string>());
   const latestPresenceRef = useRef<Record<string, ReadonlyArray<PresenceBadge>>>({});
-
-  const selectedSlackKeys = selection
-    .filter((item) => item.kind === "slack-message")
-    .map((item) => item.key);
-  const selectedKeysSignature = selectedSlackKeys.join(",");
-
-  const sendSelectedKeys = useStableCallback((keys: ReadonlyArray<string>) => {
-    const webview = webviewRef.current;
-    if (!webview || !domReadyRef.current) return;
-    try {
-      webview.send(SLACK_SELECTED_CHANNEL, {
-        type: SLACK_SELECTED_CHANNEL,
-        keys,
-      });
-    } catch {
-      // Guest may be navigating or destroyed.
-    }
-  });
-
-  const pushSelection = useEffectEvent(() => {
-    sendSelectedKeys(selectedSlackKeys);
-  });
 
   const pushPresence = useStableCallback((items: Record<string, ReadonlyArray<PresenceBadge>>) => {
     latestPresenceRef.current = items;
@@ -373,7 +326,7 @@ function SlackWebviewSurface({
 
   const handleAsk = useEffectEvent(
     async (channelId: string, ts: string, threadTs: string | null) => {
-      const key = slackMessageKey(channelId, ts);
+      const key = `slack:${channelId}:${ts}`;
       if (askingKeysRef.current.has(key)) return;
       askingKeysRef.current.add(key);
       try {
@@ -427,19 +380,14 @@ function SlackWebviewSurface({
         if (channelId && ts) void handleAsk(channelId, ts, asString(data.threadTs));
         return;
       }
-      case SLACK_SELECT_CHANNEL: {
-        const channelId = asString(data.channelId);
-        const ts = asString(data.ts);
-        if (channelId && ts) {
-          toggleSelected(buildSlackSelectableItem(channelId, ts, asString(data.threadTs)));
-        }
-        return;
-      }
       case SLACK_OPEN_SESSION_CHANNEL: {
         const environmentId = asString(data.environmentId);
         const threadId = asString(data.threadId);
         if (environmentId && threadId) {
-          openSessionInPanel(sessionRef({ environmentId, threadId }));
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(sessionRef({ environmentId, threadId })),
+          });
         }
         return;
       }
@@ -455,7 +403,6 @@ function SlackWebviewSurface({
     const onDomReady = () => {
       domReadyRef.current = true;
       setDomReady(true);
-      pushSelection();
       pushPresence(latestPresenceRef.current);
     };
     webview.addEventListener("dom-ready", onDomReady);
@@ -466,12 +413,6 @@ function SlackWebviewSurface({
       webview.removeEventListener("ipc-message", handleIpcMessage);
     };
   }, [config, pushPresence]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs Panther's selection store into the Slack webview overlay
-  useEffect(() => {
-    if (!domReady) return;
-    sendSelectedKeys(selectedKeysSignature === "" ? [] : selectedKeysSignature.split(","));
-  }, [domReady, selectedKeysSignature, sendSelectedKeys]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates the embedded Slack webview when a deep-link channel/message changes
   useEffect(() => {

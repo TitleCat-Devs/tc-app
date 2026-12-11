@@ -13,31 +13,28 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebarMobile,
 } from "../../components/ui/sidebar";
 import { SectionNavCount, SectionNavLabel } from "../PantherNavParts";
+import { useClosePageSidebar } from "../PantherPage";
 import { TeamSectionNav } from "../team/TeamSectionNav";
 import { MY_ISSUES, useCrmMyIssues, useCrmProjects, useCrmViews } from "./crmData";
 
 type CrmListPath = "/crm/projects" | "/crm/companies" | "/crm/people";
 
-/** The CRM's issue views and record lists in the app sidebar, beside the CRM pages. */
+/** The CRM's issue views and record lists inside CRM pages. */
 export function CrmSectionNav() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const view = useSearch({ strict: false, select: (search) => search.view });
-  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const closePageSidebar = useClosePageSidebar();
   const myIssues = useCrmMyIssues();
   const views = useCrmViews();
   const projects = useCrmProjects();
   const onIssues = pathname === "/crm" || pathname === "/crm/";
   const selectedView = onIssues ? (typeof view === "string" ? view : MY_ISSUES) : null;
 
-  const close = () => {
-    if (isMobile) setOpenMobile(false);
-  };
   const openView = (id: string) => {
-    close();
+    closePageSidebar();
     void navigate({ to: "/crm", search: id === MY_ISSUES ? {} : { view: id } });
   };
   const listRow = (to: CrmListPath, label: string, Icon: LucideIcon, count?: number) => {
@@ -48,7 +45,7 @@ export function CrmSectionNav() {
           isActive={active}
           aria-current={active ? "page" : undefined}
           onClick={() => {
-            close();
+            closePageSidebar();
             void navigate({ to });
           }}
         >

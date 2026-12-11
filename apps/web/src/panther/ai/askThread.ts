@@ -46,8 +46,8 @@ function briefObject(item: BriefItem, ref: ItemRef | null): WorkObject {
 }
 
 /**
- * Starts a real agent thread about `item` and opens it beside the page. Without a ready model it
- * opens a draft with the same prompt, so the user can pick one there.
+ * Starts a real agent thread about `item` and opens it in T3's thread view. Without a ready model
+ * it opens a draft with the same prompt, so the user can pick one there.
  */
 export function useAskThread() {
   const startSession = useStartPantherSession();

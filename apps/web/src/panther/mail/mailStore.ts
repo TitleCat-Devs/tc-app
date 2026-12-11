@@ -185,17 +185,3 @@ export function useMailUnseen(active: boolean) {
   }, [active, unseen, first, newest]);
   return unseen;
 }
-
-/** The sidebar's Compose button opens the page's composer, which owns compose state. */
-const composeListeners = new Set<() => void>();
-
-export function requestCompose() {
-  for (const listener of composeListeners) listener();
-}
-
-export function onComposeRequest(listener: () => void) {
-  composeListeners.add(listener);
-  return () => {
-    composeListeners.delete(listener);
-  };
-}

@@ -4,9 +4,7 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
-import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { crmCompanyItem } from "../selection/items";
-import { SelectableListItem } from "../selection/useSelectable";
+import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listCompanies, listPeople } from "./crmApi";
 import { reloadCrmLists, useCrmProjects } from "./crmData";
@@ -15,7 +13,7 @@ import {
   CRM_ROW_CLASS,
   CrmEmpty,
   CrmList,
-  CrmPageBody,
+  CrmPage,
   formatDay,
   PersonRow,
 } from "./CrmParts";
@@ -23,47 +21,45 @@ import {
 export function CrmProjectsPage() {
   const projects = useCrmProjects();
   return (
-    <PantherPage title="Projects" actions={<RefreshButton onClick={reloadCrmLists} />}>
-      <CrmPageBody>
-        <TitlecatQueryView state={projects} reason={CRM_REASON}>
-          {(data) =>
-            data.length === 0 ? (
-              <CrmEmpty>No projects yet.</CrmEmpty>
-            ) : (
-              <CrmList>
-                {data.map((project) => {
-                  const target = formatDay(project.targetDate);
-                  return (
-                    <li key={project.id}>
-                      <Link
-                        to="/crm/projects/$projectId"
-                        params={{ projectId: project.id }}
-                        className={CRM_ROW_CLASS}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm">{project.name}</span>
-                          <span className="block truncate text-muted-foreground text-xs">
-                            {[project.status?.name, project.lead?.name].filter(Boolean).join(" · ")}
-                          </span>
+    <CrmPage title="Projects" actions={<RefreshButton onClick={reloadCrmLists} />}>
+      <TitlecatQueryView state={projects} reason={CRM_REASON}>
+        {(data) =>
+          data.length === 0 ? (
+            <CrmEmpty>No projects yet.</CrmEmpty>
+          ) : (
+            <CrmList>
+              {data.map((project) => {
+                const target = formatDay(project.targetDate);
+                return (
+                  <li key={project.id}>
+                    <Link
+                      to="/crm/projects/$projectId"
+                      params={{ projectId: project.id }}
+                      className={CRM_ROW_CLASS}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm">{project.name}</span>
+                        <span className="block truncate text-muted-foreground text-xs">
+                          {[project.status?.name, project.lead?.name].filter(Boolean).join(" · ")}
                         </span>
-                        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                          {project.progress.completed}/{project.progress.total}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                        {project.progress.completed}/{project.progress.total}
+                      </span>
+                      {target ? (
+                        <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
+                          {target}
                         </span>
-                        {target ? (
-                          <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
-                            {target}
-                          </span>
-                        ) : null}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </CrmList>
-            )
-          }
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+                      ) : null}
+                    </Link>
+                  </li>
+                );
+              })}
+            </CrmList>
+          )
+        }
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 
@@ -109,50 +105,44 @@ export function CrmCompaniesPage() {
     listCompanies(q, signal).then((response) => response.companies),
   );
   return (
-    <PantherPage title="Companies" actions={<RefreshButton onClick={companies.reload} />}>
-      <CrmPageBody>
-        <SearchForm
-          initial={q}
-          label="Search companies"
-          onSearch={(next) =>
-            void navigate({ to: "/crm/companies", search: next ? { q: next } : {} })
-          }
-        />
-        <TitlecatQueryView state={companies} reason={CRM_REASON}>
-          {(data) =>
-            data.length === 0 ? (
-              <CrmEmpty>{q ? `No companies match “${q}”.` : "No companies yet."}</CrmEmpty>
-            ) : (
-              <CrmList>
-                {data.map((company) => (
-                  <SelectableListItem
-                    key={company.id}
-                    itemKey={`crm-company:${company.id}`}
-                    build={() => crmCompanyItem(company)}
+    <CrmPage title="Companies" actions={<RefreshButton onClick={companies.reload} />}>
+      <SearchForm
+        initial={q}
+        label="Search companies"
+        onSearch={(next) =>
+          void navigate({ to: "/crm/companies", search: next ? { q: next } : {} })
+        }
+      />
+      <TitlecatQueryView state={companies} reason={CRM_REASON}>
+        {(data) =>
+          data.length === 0 ? (
+            <CrmEmpty>{q ? `No companies match “${q}”.` : "No companies yet."}</CrmEmpty>
+          ) : (
+            <CrmList>
+              {data.map((company) => (
+                <li key={company.id}>
+                  <Link
+                    to="/crm/companies/$companyId"
+                    params={{ companyId: company.id }}
+                    className={CRM_ROW_CLASS}
                   >
-                    <Link
-                      to="/crm/companies/$companyId"
-                      params={{ companyId: company.id }}
-                      className={CRM_ROW_CLASS}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm">{company.name}</span>
-                        <span className="block truncate text-muted-foreground text-xs">
-                          {[company.stage, company.domains?.[0]].filter(Boolean).join(" · ")}
-                        </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm">{company.name}</span>
+                      <span className="block truncate text-muted-foreground text-xs">
+                        {[company.stage, company.domains?.[0]].filter(Boolean).join(" · ")}
                       </span>
-                      <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                        {formatDay(company.lastActivityAt)}
-                      </span>
-                    </Link>
-                  </SelectableListItem>
-                ))}
-              </CrmList>
-            )
-          }
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+                    </span>
+                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                      {formatDay(company.lastActivityAt)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </CrmList>
+          )
+        }
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 
@@ -165,50 +155,48 @@ export function CrmPeoplePage() {
     listPeople(q, current, signal),
   );
   return (
-    <PantherPage title="People" actions={<RefreshButton onClick={people.reload} />}>
-      <CrmPageBody>
-        <SearchForm
-          initial={q}
-          label="Search people"
-          onSearch={(next) => void navigate({ to: "/crm/people", search: next ? { q: next } : {} })}
-        />
-        <TitlecatQueryView state={people} reason={CRM_REASON}>
-          {(data) => (
-            <>
-              {data.people.length === 0 ? (
-                <CrmEmpty>{q ? `No one matches “${q}”.` : "No people yet."}</CrmEmpty>
-              ) : (
-                <CrmList>
-                  {data.people.map((person) => (
-                    <PersonRow key={person.id} person={person} />
-                  ))}
-                </CrmList>
-              )}
-              {current > 1 || data.peoplePagination.hasMore ? (
-                <div className="flex items-center justify-center gap-2">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={current <= 1}
-                    onClick={() => setPage({ q, page: current - 1 })}
-                  >
-                    Previous
-                  </Button>
-                  <span className="text-muted-foreground text-xs tabular-nums">Page {current}</span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!data.peoplePagination.hasMore}
-                    onClick={() => setPage({ q, page: current + 1 })}
-                  >
-                    Next
-                  </Button>
-                </div>
-              ) : null}
-            </>
-          )}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+    <CrmPage title="People" actions={<RefreshButton onClick={people.reload} />}>
+      <SearchForm
+        initial={q}
+        label="Search people"
+        onSearch={(next) => void navigate({ to: "/crm/people", search: next ? { q: next } : {} })}
+      />
+      <TitlecatQueryView state={people} reason={CRM_REASON}>
+        {(data) => (
+          <>
+            {data.people.length === 0 ? (
+              <CrmEmpty>{q ? `No one matches “${q}”.` : "No people yet."}</CrmEmpty>
+            ) : (
+              <CrmList>
+                {data.people.map((person) => (
+                  <PersonRow key={person.id} person={person} />
+                ))}
+              </CrmList>
+            )}
+            {current > 1 || data.peoplePagination.hasMore ? (
+              <div className="flex items-center justify-center gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={current <= 1}
+                  onClick={() => setPage({ q, page: current - 1 })}
+                >
+                  Previous
+                </Button>
+                <span className="text-muted-foreground text-xs tabular-nums">Page {current}</span>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!data.peoplePagination.hasMore}
+                  onClick={() => setPage({ q, page: current + 1 })}
+                >
+                  Next
+                </Button>
+              </div>
+            ) : null}
+          </>
+        )}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }

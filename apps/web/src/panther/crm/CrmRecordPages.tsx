@@ -4,7 +4,7 @@ import { Building2Icon, PaperclipIcon } from "lucide-react";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { Badge } from "../../components/ui/badge";
 import { HomeSection } from "../home/HomeSection";
-import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   getCompanyTimeline,
@@ -20,7 +20,7 @@ import {
 import { fetchLinkedCompanies } from "./crmData";
 import { addressText, CLOSED_STATE_TYPES } from "./crmModel";
 import { crmCompanyObject } from "./crmObject";
-import { ItemSessionsRow } from "../links/AddToSessionButton";
+import { ItemPresence } from "../links/ItemPresence";
 import { companyGroup, crmCompanyRef, crmPersonRef, presentRefs } from "../links/itemRef";
 import { KitProposalList } from "./KitProposals";
 import {
@@ -29,7 +29,7 @@ import {
   CRM_REASON,
   CrmEmpty,
   CrmList,
-  CrmPageBody,
+  CrmPage,
   Fact,
   formatDay,
   IssueList,
@@ -75,90 +75,84 @@ export function CrmCompanyPage() {
     getCompanyTimeline(companyId, signal),
   );
   return (
-    <PantherPage
+    <CrmPage
       title={detail.status === "ready" ? detail.data.company.name : "Company"}
       actions={<RefreshButton onClick={detail.reload} />}
     >
-      <CrmPageBody>
-        <TitlecatQueryView state={detail} reason={CRM_REASON}>
-          {({ company, people, activities }) => {
-            const { threads, notes, other } = splitActivity(activities);
-            return (
-              <>
-                <div className="flex flex-col gap-3">
-                  <h2 className="font-semibold text-xl tracking-tight">{company.name}</h2>
-                  <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <Fact label="Stage">{company.stage || "Not set"}</Fact>
-                    <Fact label="Status">{company.status || "Not set"}</Fact>
-                    <Fact label="Owner">{company.ownerId || "Not set"}</Fact>
-                    <Fact label="Website">{company.domains?.[0] || "Not set"}</Fact>
-                  </dl>
-                  {company.summary ? (
-                    <p className="text-pretty text-sm">{company.summary}</p>
-                  ) : null}
-                </div>
-                <AssistantSlot
-                  links={presentRefs([crmCompanyRef(company.id, company.name, company.summary)])}
-                  loadObjects={() =>
-                    Promise.resolve([crmCompanyObject(company, { people, activities })])
-                  }
-                  item={{
-                    id: `crm-company:${company.id}`,
-                    kind: "company",
-                    title: company.name,
-                    context: [
-                      `Company: ${company.name}`,
-                      company.stage ? `Stage: ${company.stage}` : null,
-                      company.status ? `Status: ${company.status}` : null,
-                      company.summary ? `Summary: ${company.summary}` : null,
-                      people.length > 0
-                        ? `People: ${people
-                            .map((person) =>
-                              [person.name ?? person.email, person.title]
-                                .filter(Boolean)
-                                .join(", "),
-                            )
-                            .join("; ")}`
-                        : null,
-                      ...activities
-                        .slice(0, 25)
-                        .map(
-                          (activity) =>
-                            `${activity.occurredAt.slice(0, 10)} ${activity.kind}: ${activity.subject ?? ""} ${activity.data.summary ?? activity.data.text?.slice(0, 400) ?? ""}`,
-                        ),
-                    ]
-                      .filter((line) => line !== null)
-                      .join("\n"),
-                  }}
-                />
-                <KitProposals companyId={company.id} />
-                <OpenIssues filter={{ company: company.id }} />
-                <HomeSection title="People">
-                  {people.length === 0 ? (
-                    <CrmEmpty>No people at this company yet.</CrmEmpty>
-                  ) : (
-                    <CrmList>
-                      {people.map((person) => (
-                        <PersonRow key={person.id} person={person} />
-                      ))}
-                    </CrmList>
-                  )}
-                </HomeSection>
-                <HomeSection title="Email threads">
-                  <ActivityList activities={threads} empty="No email with this company yet." />
-                </HomeSection>
-                <HomeSection title="Meetings and activity">
-                  <ActivityList activities={other} empty="No recent activity." />
-                </HomeSection>
-                <HomeSection title="Notes">
-                  <ActivityList activities={notes} empty="No notes yet." />
-                </HomeSection>
-              </>
-            );
-          }}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+        {({ company, people, activities }) => {
+          const { threads, notes, other } = splitActivity(activities);
+          return (
+            <>
+              <div className="flex flex-col gap-3">
+                <h2 className="font-semibold text-xl tracking-tight">{company.name}</h2>
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <Fact label="Stage">{company.stage || "Not set"}</Fact>
+                  <Fact label="Status">{company.status || "Not set"}</Fact>
+                  <Fact label="Owner">{company.ownerId || "Not set"}</Fact>
+                  <Fact label="Website">{company.domains?.[0] || "Not set"}</Fact>
+                </dl>
+                {company.summary ? <p className="text-pretty text-sm">{company.summary}</p> : null}
+              </div>
+              <AssistantSlot
+                links={presentRefs([crmCompanyRef(company.id, company.name, company.summary)])}
+                loadObjects={() =>
+                  Promise.resolve([crmCompanyObject(company, { people, activities })])
+                }
+                item={{
+                  id: `crm-company:${company.id}`,
+                  kind: "company",
+                  title: company.name,
+                  context: [
+                    `Company: ${company.name}`,
+                    company.stage ? `Stage: ${company.stage}` : null,
+                    company.status ? `Status: ${company.status}` : null,
+                    company.summary ? `Summary: ${company.summary}` : null,
+                    people.length > 0
+                      ? `People: ${people
+                          .map((person) =>
+                            [person.name ?? person.email, person.title].filter(Boolean).join(", "),
+                          )
+                          .join("; ")}`
+                      : null,
+                    ...activities
+                      .slice(0, 25)
+                      .map(
+                        (activity) =>
+                          `${activity.occurredAt.slice(0, 10)} ${activity.kind}: ${activity.subject ?? ""} ${activity.data.summary ?? activity.data.text?.slice(0, 400) ?? ""}`,
+                      ),
+                  ]
+                    .filter((line) => line !== null)
+                    .join("\n"),
+                }}
+              />
+              <KitProposals companyId={company.id} />
+              <OpenIssues filter={{ company: company.id }} />
+              <HomeSection title="People">
+                {people.length === 0 ? (
+                  <CrmEmpty>No people at this company yet.</CrmEmpty>
+                ) : (
+                  <CrmList>
+                    {people.map((person) => (
+                      <PersonRow key={person.id} person={person} />
+                    ))}
+                  </CrmList>
+                )}
+              </HomeSection>
+              <HomeSection title="Email threads">
+                <ActivityList activities={threads} empty="No email with this company yet." />
+              </HomeSection>
+              <HomeSection title="Meetings and activity">
+                <ActivityList activities={other} empty="No recent activity." />
+              </HomeSection>
+              <HomeSection title="Notes">
+                <ActivityList activities={notes} empty="No notes yet." />
+              </HomeSection>
+            </>
+          );
+        }}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 
@@ -179,76 +173,73 @@ export function CrmPersonPage() {
     getPerson(personId, signal),
   );
   return (
-    <PantherPage
+    <CrmPage
       title={detail.status === "ready" ? detail.data.person.name || "Person" : "Person"}
       actions={<RefreshButton onClick={detail.reload} />}
     >
-      <CrmPageBody>
-        <TitlecatQueryView state={detail} reason={CRM_REASON}>
-          {({ person, company, activities }) => {
-            const { threads, notes, other } = splitActivity(activities);
-            const emails = [...new Set([person.email, ...(person.emails ?? [])])].filter(Boolean);
-            return (
-              <>
-                <div className="flex flex-col gap-3">
-                  <h2 className="font-semibold text-xl tracking-tight">
-                    {person.name || person.email}
-                  </h2>
-                  <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <Fact label="Title">{person.title || "Not set"}</Fact>
-                    <Fact label="Company">
-                      {company ? (
-                        <Link
-                          to="/crm/companies/$companyId"
-                          params={{ companyId: company.id }}
-                          className="underline-offset-2 hover:underline"
-                        >
-                          {company.name}
-                        </Link>
-                      ) : (
-                        "Not set"
-                      )}
-                    </Fact>
-                    <Fact label="Email">
-                      {emails.length > 0
-                        ? emails.map((email, index) => (
-                            <span key={email}>
-                              {index > 0 ? ", " : null}
-                              <a
-                                href={`mailto:${email}`}
-                                className="underline-offset-2 hover:underline"
-                              >
-                                {email}
-                              </a>
-                            </span>
-                          ))
-                        : "Not set"}
-                    </Fact>
-                  </dl>
-                  {person.summary ? <p className="text-pretty text-sm">{person.summary}</p> : null}
-                </div>
-                <ItemSessionsRow
-                  items={presentRefs([
-                    crmPersonRef(person.id, person.name || person.email || "", {
-                      group: companyGroup(person.companyId),
-                      snippet: person.title,
-                    }),
-                  ])}
-                  noun="person"
-                />
-                <OpenIssues filter={{ person: person.id }} />
-                <HomeSection title="Email threads">
-                  <ActivityList activities={threads} empty="No email with this person yet." />
-                </HomeSection>
-                <HomeSection title="Meetings and notes">
-                  <ActivityList activities={[...other, ...notes]} empty="No recent activity." />
-                </HomeSection>
-              </>
-            );
-          }}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+        {({ person, company, activities }) => {
+          const { threads, notes, other } = splitActivity(activities);
+          const emails = [...new Set([person.email, ...(person.emails ?? [])])].filter(Boolean);
+          return (
+            <>
+              <div className="flex flex-col gap-3">
+                <h2 className="font-semibold text-xl tracking-tight">
+                  {person.name || person.email}
+                </h2>
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <Fact label="Title">{person.title || "Not set"}</Fact>
+                  <Fact label="Company">
+                    {company ? (
+                      <Link
+                        to="/crm/companies/$companyId"
+                        params={{ companyId: company.id }}
+                        className="underline-offset-2 hover:underline"
+                      >
+                        {company.name}
+                      </Link>
+                    ) : (
+                      "Not set"
+                    )}
+                  </Fact>
+                  <Fact label="Email">
+                    {emails.length > 0
+                      ? emails.map((email, index) => (
+                          <span key={email}>
+                            {index > 0 ? ", " : null}
+                            <a
+                              href={`mailto:${email}`}
+                              className="underline-offset-2 hover:underline"
+                            >
+                              {email}
+                            </a>
+                          </span>
+                        ))
+                      : "Not set"}
+                  </Fact>
+                </dl>
+                {person.summary ? <p className="text-pretty text-sm">{person.summary}</p> : null}
+              </div>
+              <ItemPresence
+                itemId={
+                  crmPersonRef(person.id, person.name || person.email || "", {
+                    group: companyGroup(person.companyId),
+                    snippet: person.title,
+                  })?.id ?? null
+                }
+              />
+              <OpenIssues filter={{ person: person.id }} />
+              <HomeSection title="Email threads">
+                <ActivityList activities={threads} empty="No email with this person yet." />
+              </HomeSection>
+              <HomeSection title="Meetings and notes">
+                <ActivityList activities={[...other, ...notes]} empty="No recent activity." />
+              </HomeSection>
+            </>
+          );
+        }}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 
@@ -272,36 +263,34 @@ export function CrmProjectPage() {
     ]).then(([{ project }, issues]) => ({ project, issues: issues.nodes })),
   );
   return (
-    <PantherPage
+    <CrmPage
       title={detail.status === "ready" ? detail.data.project.name : "Project"}
       actions={<RefreshButton onClick={detail.reload} />}
     >
-      <CrmPageBody>
-        <TitlecatQueryView state={detail} reason={CRM_REASON}>
-          {({ project, issues }) => (
-            <>
-              <div className="flex flex-col gap-3">
-                <h2 className="font-semibold text-xl tracking-tight">{project.name}</h2>
-                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Fact label="Status">{project.status?.name ?? "Not set"}</Fact>
-                  <Fact label="Lead">{project.lead?.name ?? "Not set"}</Fact>
-                  <Fact label="Target">{formatDay(project.targetDate) ?? "Not set"}</Fact>
-                  <Fact label="Progress">
-                    {project.progress.completed} of {project.progress.total} done
-                  </Fact>
-                </dl>
-              </div>
-              {project.description?.trim() ? (
-                <ChatMarkdown text={project.description} cwd={undefined} parseRawHtml={false} />
-              ) : null}
-              <HomeSection title="Open issues">
-                <IssueList issues={issues} empty="No open issues in this project." />
-              </HomeSection>
-            </>
-          )}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+        {({ project, issues }) => (
+          <>
+            <div className="flex flex-col gap-3">
+              <h2 className="font-semibold text-xl tracking-tight">{project.name}</h2>
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Fact label="Status">{project.status?.name ?? "Not set"}</Fact>
+                <Fact label="Lead">{project.lead?.name ?? "Not set"}</Fact>
+                <Fact label="Target">{formatDay(project.targetDate) ?? "Not set"}</Fact>
+                <Fact label="Progress">
+                  {project.progress.completed} of {project.progress.total} done
+                </Fact>
+              </dl>
+            </div>
+            {project.description?.trim() ? (
+              <ChatMarkdown text={project.description} cwd={undefined} parseRawHtml={false} />
+            ) : null}
+            <HomeSection title="Open issues">
+              <IssueList issues={issues} empty="No open issues in this project." />
+            </HomeSection>
+          </>
+        )}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 
@@ -329,52 +318,50 @@ export function CrmThreadPage() {
     return { ...result, companies: await fetchLinkedCompanies(result.companyIds, signal) };
   });
   return (
-    <PantherPage
+    <CrmPage
       title={thread.status === "ready" ? thread.data.subject || "Email thread" : "Email thread"}
       actions={<RefreshButton onClick={thread.reload} />}
     >
-      <CrmPageBody>
-        <TitlecatQueryView state={thread} reason={CRM_REASON}>
-          {(data) => (
-            <>
-              <div className="flex flex-col gap-2">
-                <h2 className="text-balance font-semibold text-xl tracking-tight">
-                  {data.subject || "(no subject)"}
-                </h2>
-                {data.companies.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {data.companies.map((company) => (
-                      <Badge
-                        key={company.id}
-                        variant="outline"
-                        size="lg"
-                        render={
-                          <Link to="/crm/companies/$companyId" params={{ companyId: company.id }} />
-                        }
-                      >
-                        <Building2Icon />
-                        {company.name}
-                      </Badge>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <ol className="flex flex-col gap-3">
-                {/* The CRM returns the newest message first; read top to bottom. */}
-                {data.messages.toReversed().map((message) => (
-                  <ThreadMessage key={message.id} message={message} />
-                ))}
-              </ol>
-              {data.pagination.hasMore ? (
-                <p className="text-center text-muted-foreground text-xs">
-                  Showing the latest {data.messages.length} messages.
-                </p>
+      <TitlecatQueryView state={thread} reason={CRM_REASON}>
+        {(data) => (
+          <>
+            <div className="flex flex-col gap-2">
+              <h2 className="text-balance font-semibold text-xl tracking-tight">
+                {data.subject || "(no subject)"}
+              </h2>
+              {data.companies.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {data.companies.map((company) => (
+                    <Badge
+                      key={company.id}
+                      variant="outline"
+                      size="lg"
+                      render={
+                        <Link to="/crm/companies/$companyId" params={{ companyId: company.id }} />
+                      }
+                    >
+                      <Building2Icon />
+                      {company.name}
+                    </Badge>
+                  ))}
+                </div>
               ) : null}
-            </>
-          )}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+            </div>
+            <ol className="flex flex-col gap-3">
+              {/* The CRM returns the newest message first; read top to bottom. */}
+              {data.messages.toReversed().map((message) => (
+                <ThreadMessage key={message.id} message={message} />
+              ))}
+            </ol>
+            {data.pagination.hasMore ? (
+              <p className="text-center text-muted-foreground text-xs">
+                Showing the latest {data.messages.length} messages.
+              </p>
+            ) : null}
+          </>
+        )}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 

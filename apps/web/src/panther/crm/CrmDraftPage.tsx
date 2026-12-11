@@ -29,7 +29,7 @@ import { reloadHome } from "../home/homeData";
 import { HomeSection } from "../home/HomeSection";
 import { MailHtmlFrame } from "../mail/MailHtmlFrame";
 import { prepareMailHtml } from "../mail/mailHtml";
-import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -48,7 +48,7 @@ import {
   splitPlaceholders,
   type DraftPlaceholder,
 } from "./crmModel";
-import { CRM_REASON, CrmPageBody, Fact } from "./CrmParts";
+import { CRM_REASON, CrmPage, Fact } from "./CrmParts";
 import { errorMessage } from "../errorMessage";
 
 /** `/crm/drafts/$draftId`: review, fill and send an email Kit or a teammate drafted. */
@@ -59,21 +59,19 @@ export function CrmDraftPage() {
   });
   const detail = useTitlecatQuery(`crm-draft:${draftId}`, (signal) => getDraft(draftId, signal));
   return (
-    <PantherPage title="Review draft" actions={<RefreshButton onClick={detail.reload} />}>
-      <CrmPageBody>
-        <TitlecatQueryView state={detail} reason={CRM_REASON}>
-          {(data) => (
-            <DraftReview
-              key={data.draft.id}
-              draft={data.draft}
-              issue={data.issue}
-              company={data.company}
-              reload={detail.reload}
-            />
-          )}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+    <CrmPage title="Review draft" actions={<RefreshButton onClick={detail.reload} />}>
+      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+        {(data) => (
+          <DraftReview
+            key={data.draft.id}
+            draft={data.draft}
+            issue={data.issue}
+            company={data.company}
+            reload={detail.reload}
+          />
+        )}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 

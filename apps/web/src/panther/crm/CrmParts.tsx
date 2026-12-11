@@ -17,11 +17,11 @@ import type { BriefItem } from "../ai/briefStore";
 import { ItemAsk } from "../ai/ItemAsk";
 import { ItemBrief } from "../ai/ItemBrief";
 import type { ItemRef } from "../links/itemRef";
-import { crmIssueItem, crmPersonItem } from "../selection/items";
-import { SelectableListItem } from "../selection/useSelectable";
 import type { WorkObject } from "../objects/workObject";
+import { PantherPage } from "../PantherPage";
 import type { CrmActivity, CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
 import { addressText, PRIORITY_NAMES } from "./crmModel";
+import { CrmSectionNav } from "./CrmSectionNav";
 
 export const CRM_REASON = "Issues and CRM records come from TitleCat.";
 
@@ -43,14 +43,30 @@ export function formatDay(value: string | null | undefined) {
   return (date.getFullYear() === new Date().getFullYear() ? dayFormat : dayYearFormat).format(date);
 }
 
-/** The scrolling body of a CRM page: one column across the page, no in-page sidebar. */
-export function CrmPageBody({ children }: { readonly children: ReactNode }) {
+/** Shared CRM page shell: page header, in-page CRM navigation sidebar, and scrolling body. */
+export function CrmPage({
+  title,
+  actions,
+  children,
+}: {
+  readonly title: ReactNode;
+  readonly actions?: ReactNode;
+  readonly children: ReactNode;
+}) {
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pt-6 pb-12 sm:px-8">
-        {children}
+    <PantherPage
+      title={title}
+      actions={actions}
+      sidebar={<CrmSectionNav />}
+      sidebarLabel="CRM navigation"
+      sidebarScrollKey="crm"
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pt-6 pb-12 sm:px-8">
+          {children}
+        </div>
       </div>
-    </div>
+    </PantherPage>
   );
 }
 
@@ -145,10 +161,7 @@ function IssueRow({
 }) {
   const due = formatDay(issue.dueDate);
   return (
-    <SelectableListItem
-      itemKey={`crm-issue:${issue.id}`}
-      build={() => crmIssueItem(issue, detail ? [{ name: detail }] : [])}
-    >
+    <li>
       <Link to="/crm/issues/$issueId" params={{ issueId: issue.id }} className={CRM_ROW_CLASS}>
         <PriorityIcon priority={issue.priority} className="text-muted-foreground" />
         <span className="w-16 shrink-0 truncate text-muted-foreground text-xs tabular-nums">
@@ -168,7 +181,7 @@ function IssueRow({
           {issue.assignee?.name ?? issue.assignee?.email ?? "Unassigned"}
         </span>
       </Link>
-    </SelectableListItem>
+    </li>
   );
 }
 
@@ -198,7 +211,7 @@ export function IssueList({
 export function PersonRow({ person }: { readonly person: CrmPerson }) {
   const detail = [person.title, person.email].filter(Boolean).join(" · ");
   return (
-    <SelectableListItem itemKey={`crm-person:${person.id}`} build={() => crmPersonItem(person)}>
+    <li>
       <Link to="/crm/people/$personId" params={{ personId: person.id }} className={CRM_ROW_CLASS}>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{person.name || person.email}</span>
@@ -207,7 +220,7 @@ export function PersonRow({ person }: { readonly person: CrmPerson }) {
           ) : null}
         </span>
       </Link>
-    </SelectableListItem>
+    </li>
   );
 }
 

@@ -15,7 +15,6 @@ import { usePerson } from "../people/peopleDirectory";
 import { Button } from "../../components/ui/button";
 import { Group, GroupSeparator } from "../../components/ui/group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
-import { cn } from "../../lib/utils";
 import { formatMailDate, type ReplyMode } from "./compose";
 import { getAttachment } from "./gmailApi";
 import { downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
@@ -33,9 +32,6 @@ import {
   splitQuotedText,
 } from "./mime";
 import { errorMessage } from "../errorMessage";
-import type { ItemRef } from "../links/itemRef";
-import { mailMessageItem, mailMessageKey } from "../selection/items";
-import { SELECTED_ROW_CLASS, SelectMenuItem, useSelectable } from "../selection/useSelectable";
 
 const NO_INLINE_IMAGES: ReadonlyMap<string, string> = new Map();
 
@@ -136,7 +132,6 @@ export function MailMessageView({
   onToggle,
   onReply,
   onBlockedImages,
-  threadItem,
 }: {
   readonly message: ParsedMessage;
   readonly myEmail: string;
@@ -146,24 +141,14 @@ export function MailMessageView({
   readonly onToggle: () => void;
   readonly onReply: (mode: ReplyMode) => void;
   readonly onBlockedImages: (messageId: string, blocked: boolean) => void;
-  /** The thread as a work item; a selected message links its session to it. */
-  readonly threadItem: ItemRef | null;
 }) {
   const date = formatMailDate(message.date);
-  const selectKey = mailMessageKey(message.id);
-  const buildSelection = () => mailMessageItem(message, { ref: threadItem });
-  const selectable = useSelectable(selectKey, buildSelection);
   if (!expanded) {
     return (
       <button
         type="button"
         onClick={onToggle}
-        onClickCapture={selectable.onClickCapture}
-        data-selected={selectable.selected ? "" : undefined}
-        className={cn(
-          "flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/60",
-          selectable.selected && SELECTED_ROW_CLASS,
-        )}
+        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/60"
       >
         <SenderAvatar address={message.from} />
         <span className="min-w-0 truncate font-medium text-sm max-sm:flex-1 sm:w-40 sm:shrink-0">
@@ -177,11 +162,7 @@ export function MailMessageView({
     );
   }
   return (
-    <article
-      onClickCapture={selectable.onClickCapture}
-      data-selected={selectable.selected ? "" : undefined}
-      className={cn("px-4 py-3", selectable.selected && SELECTED_ROW_CLASS)}
-    >
+    <article className="px-4 py-3">
       <header className="flex items-start gap-3">
         <SenderAvatar address={message.from} />
         <button type="button" onClick={onToggle} className="min-w-0 flex-1 text-left">
@@ -218,7 +199,6 @@ export function MailMessageView({
               <ForwardIcon />
               Forward
             </MenuItem>
-            <SelectMenuItem itemKey={selectKey} build={buildSelection} />
           </MenuPopup>
         </Menu>
       </header>

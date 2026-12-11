@@ -6,8 +6,8 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
-import { ItemSessionsRow } from "../links/AddToSessionButton";
-import { itemKindNoun, type ItemRef } from "../links/itemRef";
+import { ItemPresence } from "../links/ItemPresence";
+import type { ItemRef } from "../links/itemRef";
 import { useHandoffSuggestions } from "../links/sessionStart";
 import type { WorkObject } from "../objects/workObject";
 import { ITEM_NOUN, useAskThread } from "./askThread";
@@ -121,14 +121,8 @@ export function ItemAsk({
           ))}
         </ul>
       ) : null}
-      {links.map((link, index) => (
-        <ItemSessionsRow
-          key={link.id}
-          items={[link]}
-          noun={index === 0 ? noun : itemKindNoun(link.kind)}
-          named={index > 0}
-          className="pl-1"
-        />
+      {links.map((link) => (
+        <ItemPresence key={link.id} itemId={link.id} className="pl-1" />
       ))}
     </div>
   );

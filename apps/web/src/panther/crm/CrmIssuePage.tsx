@@ -28,7 +28,7 @@ import type { BriefItem } from "../ai/briefStore";
 import { presentRefs } from "../links/itemRef";
 import { HomeSection } from "../home/HomeSection";
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
-import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -61,7 +61,7 @@ import {
   CRM_REASON,
   CRM_ROW_CLASS,
   CrmList,
-  CrmPageBody,
+  CrmPage,
   formatDay,
   PriorityIcon,
   StateDot,
@@ -90,7 +90,7 @@ export function CrmIssuePage() {
   const bundle = useTitlecatQuery(`crm-issue:${issueId}`, (signal) => fetchIssue(issueId, signal));
   const ready = bundle.status === "ready" ? bundle.data.issue : null;
   return (
-    <PantherPage
+    <CrmPage
       title={ready ? ready.identifier : "Issue"}
       actions={
         <>
@@ -113,12 +113,10 @@ export function CrmIssuePage() {
         </>
       }
     >
-      <CrmPageBody>
-        <TitlecatQueryView state={bundle} reason={CRM_REASON}>
-          {(data) => <IssueDetail key={data.issue.id} data={data} reload={bundle.reload} />}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+      <TitlecatQueryView state={bundle} reason={CRM_REASON}>
+        {(data) => <IssueDetail key={data.issue.id} data={data} reload={bundle.reload} />}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 

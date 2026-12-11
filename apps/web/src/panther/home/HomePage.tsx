@@ -1,4 +1,4 @@
-import { useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ArrowUpIcon,
@@ -16,7 +16,7 @@ import { Input } from "../../components/ui/input";
 import { Spinner } from "../../components/ui/spinner";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useVisibleThreadShells } from "../../state/entities";
-import { openSessionInPanel } from "../sessions/sessionPanelStore";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { useStartPantherSession } from "../sessions/startSession";
 import { KitProposalList } from "../crm/KitProposals";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
@@ -33,6 +33,7 @@ import { AttentionGroups, AttentionList } from "./HomeAttention";
 import { DailyBrief } from "./HomeDailyBrief";
 import { NextUpCard } from "./HomeNextUp";
 import { HomeSection } from "./HomeSection";
+import { HomeSectionNav } from "./HomeSectionNav";
 import { ConnectGoogleCard } from "./HomeToday";
 import {
   activeSessions,
@@ -84,6 +85,9 @@ export function HomePage() {
     <PantherPage
       title={view === undefined ? "Home" : GROUP_TITLES[view]}
       actions={<RefreshButton onClick={refresh} />}
+      sidebar={<HomeSectionNav />}
+      sidebarLabel="Home navigation"
+      sidebarScrollKey="home"
     >
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         {view === undefined ? (
@@ -222,6 +226,7 @@ function KitSuggests() {
 }
 
 function YourSessions() {
+  const navigate = useNavigate();
   const sessions = activeSessions(useVisibleThreadShells());
   if (sessions.length === 0) return null;
   return (
@@ -232,7 +237,12 @@ function YourSessions() {
             key={`${thread.environmentId}:${thread.id}`}
             size="sm-pill"
             variant="outline"
-            onClick={() => openSessionInPanel(scopeThreadRef(thread.environmentId, thread.id))}
+            onClick={() =>
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+              })
+            }
           >
             <span
               aria-hidden

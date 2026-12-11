@@ -231,35 +231,3 @@ export function formatListDate(timestamp: number, now: Date) {
   }
   return date.toLocaleDateString(undefined, { year: "numeric", month: "numeric", day: "numeric" });
 }
-
-function addDays(date: Date, days: number) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-}
-
-/** The locale's first day of the week as a `Date#getDay` index (0 is Sunday). */
-export function localeWeekStart() {
-  const info = new Intl.Locale(navigator.language) as Intl.Locale & {
-    readonly getWeekInfo?: () => { readonly firstDay: number };
-    readonly weekInfo?: { readonly firstDay: number };
-  };
-  return ((info.getWeekInfo?.() ?? info.weekInfo)?.firstDay ?? 7) % 7;
-}
-
-/** The thread list's section for a date: Today, Yesterday, This week, Last week, then by month. */
-export function listDateGroup(timestamp: number, now: Date, weekStart: number, locale?: string) {
-  const date = new Date(timestamp);
-  const day = addDays(date, 0).getTime();
-  const today = addDays(now, 0);
-  if (day >= today.getTime()) return "Today";
-  if (day >= addDays(today, -1).getTime()) return "Yesterday";
-  const thisWeek = addDays(today, -((today.getDay() - weekStart + 7) % 7));
-  if (day >= thisWeek.getTime()) return "This week";
-  if (day >= addDays(thisWeek, -7).getTime()) return "Last week";
-  if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()) {
-    return "Earlier this month";
-  }
-  return date.toLocaleDateString(locale, {
-    month: "long",
-    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
-}

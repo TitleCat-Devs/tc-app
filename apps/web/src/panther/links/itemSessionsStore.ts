@@ -44,10 +44,6 @@ function noteFailure(error: unknown) {
   notify();
 }
 
-export function usePresenceAvailable(): boolean {
-  return useSyncExternalStore(subscribe, () => !unavailable);
-}
-
 const results = new Map<string, ReadonlyArray<ItemSession>>();
 const held = new Map<string, number>();
 const due = new Set<string>();
@@ -137,12 +133,6 @@ export const sessionRef = (session: {
 
 export function useMySessions(): ReadonlyMap<string, MySession> {
   return useSyncExternalStore(subscribe, () => mine);
-}
-
-export function useMySession(key: string | null): MySession | null {
-  return useSyncExternalStore(subscribe, () =>
-    key === null || unavailable ? null : (mine.get(key) ?? null),
-  );
 }
 
 function setMine(next: ReadonlyMap<string, MySession>) {
@@ -285,21 +275,6 @@ export function linkItemsToSession(
     status: existing?.status ?? defaults.status,
     items: mergeItems(existing?.items ?? [], items),
   });
-}
-
-/** Unlinks items; a session left with none is removed from the server. */
-export function unlinkItemsFromSession(key: string, itemIds: ReadonlyArray<string>) {
-  const existing = mine.get(key);
-  if (existing === undefined) return;
-  const items = existing.items.filter((item) => !itemIds.includes(item.id));
-  if (items.length === existing.items.length) return;
-  update(key, items.length === 0 ? undefined : { ...existing, items });
-}
-
-export function setSessionPrivate(key: string, isPrivate: boolean) {
-  const existing = mine.get(key);
-  if (existing === undefined || existing.private === isPrivate) return;
-  update(key, { ...existing, private: isPrivate });
 }
 
 /** Sends a session's new title or status; a no-op when the server already has them. */

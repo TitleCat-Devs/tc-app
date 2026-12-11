@@ -268,8 +268,7 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { PantherSidebarTop, usePantherSessionsHidden } from "../panther/PantherSectionNav";
-import { openBesideWorkspacePage } from "../panther/sessions/openBesidePage";
+import { PantherWorkspaceNav } from "../panther/PantherWorkspaceNav";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1736,11 +1735,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
     if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
-      return;
-    }
-    // Panther: beside a Panther page, a plain click opens the session in its panel.
-    if (openBesideWorkspacePage(event, router.state.location.pathname, threadRef)) {
-      if (isMobile) setOpenMobile(false);
       return;
     }
     navigateToThread(threadRef);
@@ -3258,22 +3252,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
-  const pantherSessionsHidden = usePantherSessionsHidden();
-  // Panther: omit SidebarContent while a section nav fills the sidebar, keeping child slots aligned.
-  if (pantherSessionsHidden) {
-    return (
-      <SidebarFolderDrop>
-        <SidebarChromeHeader isElectron={isElectron} />
-        <PantherSidebarTop />
-        {null}
-        <SidebarChromeFooter />
-      </SidebarFolderDrop>
-    );
-  }
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
-      <PantherSidebarTop />
+      <SidebarGroup className="md:hidden">
+        <PantherWorkspaceNav />
+      </SidebarGroup>
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"

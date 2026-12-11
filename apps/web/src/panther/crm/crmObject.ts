@@ -1,4 +1,4 @@
-import { companyGroup, crmCompanyRef, crmIssueRef, crmPersonRef } from "../links/itemRef";
+import { companyGroup, crmCompanyRef, crmIssueRef } from "../links/itemRef";
 import {
   workObject,
   type WorkObject,
@@ -193,33 +193,6 @@ export function crmCompanyObject(
         ["People", peopleText(people)],
       ]),
       thread: activityThread(activities),
-    },
-  });
-}
-
-export function crmPersonObject(
-  person: CrmPerson,
-  options: { readonly company?: CrmCompanyName | null } = {},
-): WorkObject {
-  const { company } = options;
-  const name = person.name || person.email;
-  const emails = [...new Set([person.email, ...(person.emails ?? [])])].filter(Boolean);
-  return workObject({
-    kind: "crm-person",
-    title: name,
-    ref: crmPersonRef(person.id, name, {
-      group: companyGroup(person.companyId),
-      snippet: person.title,
-    }),
-    body: person.summary?.trim() ?? "",
-    details: {
-      source: company?.name ?? "CRM person",
-      fields: fields([
-        ["Email", emails.join(", ")],
-        ["Role", person.title],
-        ["Company", company?.name],
-      ]),
-      related: relatedCompanies(company ? [company] : []),
     },
   });
 }

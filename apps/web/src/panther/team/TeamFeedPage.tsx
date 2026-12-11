@@ -22,9 +22,9 @@ import {
 } from "../../components/ui/menu";
 import { Spinner } from "../../components/ui/spinner";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
-import { formatDay, CRM_REASON, CrmEmpty, CrmList, CrmPageBody, StateDot } from "../crm/CrmParts";
+import { formatDay, CRM_REASON, CrmEmpty, CrmList, CrmPage, StateDot } from "../crm/CrmParts";
 import { ItemPresence } from "../links/ItemPresence";
-import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
   ALL_TEAMS,
@@ -74,24 +74,22 @@ export function TeamFeedPage() {
         : "Team";
 
   return (
-    <PantherPage title={name} actions={<RefreshButton onClick={feed.reload} />}>
-      <CrmPageBody>
-        <TitlecatQueryView state={feed} reason={CRM_REASON}>
-          {(data) => (
-            <FeedView
-              key={team}
-              team={team}
-              data={data}
-              filters={filters}
-              onOlder={() => {
-                requestOlder(key, data.steps);
-                feed.reload();
-              }}
-            />
-          )}
-        </TitlecatQueryView>
-      </CrmPageBody>
-    </PantherPage>
+    <CrmPage title={name} actions={<RefreshButton onClick={feed.reload} />}>
+      <TitlecatQueryView state={feed} reason={CRM_REASON}>
+        {(data) => (
+          <FeedView
+            key={team}
+            team={team}
+            data={data}
+            filters={filters}
+            onOlder={() => {
+              requestOlder(key, data.steps);
+              feed.reload();
+            }}
+          />
+        )}
+      </TitlecatQueryView>
+    </CrmPage>
   );
 }
 

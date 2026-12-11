@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import type { GmailMessage } from "./gmailApi";
 import {
   applyUnreadDelta,
-  listDateGroup,
   mergeFirstPage,
   summarizeThread,
   type ThreadSummary,
@@ -38,31 +37,6 @@ describe("applyUnreadDelta", () => {
     expect(next.get("INBOX")).toEqual({ count: 0, more: false });
     expect(next.get("Label_1")).toEqual({ count: 100, more: true });
     expect(next.has("SENT")).toBe(false);
-  });
-});
-
-describe("listDateGroup", () => {
-  // Wednesday, December 9 2026, afternoon local time.
-  const now = new Date(2026, 11, 9, 15, 0);
-  const at = (year: number, month: number, day: number, hour = 9) =>
-    new Date(year, month, day, hour).getTime();
-  const sunday = 0;
-  const monday = 1;
-
-  it("groups recent mail by day and week", () => {
-    expect(listDateGroup(at(2026, 11, 9, 0), now, sunday, "en-US")).toBe("Today");
-    expect(listDateGroup(at(2026, 11, 8, 23), now, sunday, "en-US")).toBe("Yesterday");
-    expect(listDateGroup(at(2026, 11, 6), now, sunday, "en-US")).toBe("This week");
-    expect(listDateGroup(at(2026, 11, 5), now, sunday, "en-US")).toBe("Last week");
-    expect(listDateGroup(at(2026, 11, 6), now, monday, "en-US")).toBe("Last week");
-    expect(listDateGroup(at(2026, 11, 7), now, monday, "en-US")).toBe("This week");
-  });
-
-  it("falls back to the month, with the year once it differs", () => {
-    const lateInMonth = new Date(2026, 11, 23, 15, 0);
-    expect(listDateGroup(at(2026, 11, 2), lateInMonth, sunday, "en-US")).toBe("Earlier this month");
-    expect(listDateGroup(at(2026, 10, 20), now, sunday, "en-US")).toBe("November");
-    expect(listDateGroup(at(2025, 11, 20), now, sunday, "en-US")).toBe("December 2025");
   });
 });
 

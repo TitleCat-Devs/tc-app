@@ -1,6 +1,8 @@
 import {
   ArchiveIcon,
   ArrowLeftIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ForwardIcon,
   ImageIcon,
   InboxIcon,
@@ -56,11 +58,13 @@ export interface ThreadActions {
 function ToolbarButton({
   label,
   command,
+  disabled,
   onClick,
   children,
 }: {
   readonly label: string;
   readonly command?: KeybindingCommand;
+  readonly disabled?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }) {
@@ -68,7 +72,15 @@ function ToolbarButton({
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Button size="icon-sm" variant="ghost" aria-label={label} onClick={onClick} />}
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+          />
+        }
       >
         {children}
       </TooltipTrigger>
@@ -90,7 +102,10 @@ export function MailReader({
   composer,
   hiddenDraftIds,
   actions,
+  position,
   onBack,
+  onPrevious,
+  onNext,
   onReply,
   onEditDraft,
   onDraftWithAgent,
@@ -105,7 +120,14 @@ export function MailReader({
   readonly composer: ComposeRequest | null;
   readonly hiddenDraftIds: ReadonlySet<string>;
   readonly actions: ThreadActions;
+  readonly position?: {
+    readonly index: number;
+    readonly total: number;
+    readonly hasMore: boolean;
+  };
   readonly onBack: () => void;
+  readonly onPrevious?: () => void;
+  readonly onNext?: () => void;
   /** `text` goes above the quote of an unsent reply. */
   readonly onReply: (mode: ReplyMode, message?: ParsedMessage, text?: string) => void;
   readonly onEditDraft: (message: ParsedMessage) => void;
@@ -195,11 +217,10 @@ export function MailReader({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1.5">
-        <span className="md:hidden">
-          <ToolbarButton label="Back to list" command="panther.mail.backToList" onClick={onBack}>
-            <ArrowLeftIcon />
-          </ToolbarButton>
-        </span>
+        <ToolbarButton label="Back to list" command="panther.mail.backToList" onClick={onBack}>
+          <ArrowLeftIcon />
+        </ToolbarButton>
+        <span aria-hidden className="mx-1 h-4 w-px bg-border" />
         {trashed ? (
           <ToolbarButton label="Restore from Trash" onClick={actions.restore}>
             <Undo2Icon />
@@ -258,6 +279,30 @@ export function MailReader({
             </MenuGroup>
           </MenuPopup>
         </Menu>
+        {position ? (
+          <div className="ms-auto flex items-center gap-1 pe-1">
+            <span className="text-muted-foreground text-xs tabular-nums">
+              {position.index + 1} of {position.total}
+              {position.hasMore ? "+" : ""}
+            </span>
+            <ToolbarButton
+              label="Newer conversation"
+              command="panther.mail.previous"
+              disabled={!onPrevious}
+              onClick={() => onPrevious?.()}
+            >
+              <ChevronLeftIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Older conversation"
+              command="panther.mail.next"
+              disabled={!onNext}
+              onClick={() => onNext?.()}
+            >
+              <ChevronRightIcon />
+            </ToolbarButton>
+          </div>
+        ) : null}
       </div>
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-3 py-6 md:px-5">
@@ -324,7 +369,6 @@ export function MailReader({
                   onToggle={() => toggle(message.id)}
                   onReply={(mode) => onReply(mode, message)}
                   onBlockedImages={reportBlockedImages}
-                  threadItem={threadRef}
                 />
               ),
             )}

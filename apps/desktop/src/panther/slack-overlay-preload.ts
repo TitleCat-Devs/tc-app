@@ -5,14 +5,12 @@ import {
   PANTHER_SLACK_CONTEXT_CHANNEL,
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
-  PANTHER_SLACK_SELECT_CHANNEL,
-  PANTHER_SLACK_SELECTED_CHANNEL,
   PANTHER_SLACK_VISIBLE_CHANNEL,
 } from "./channels.ts";
 
 // ID-only overlay bridge for Slack web (`https://app.slack.com/*`). Never reads message text:
 // only extracts channel and message timestamp IDs from URLs and container attributes so Panther
-// can render teammate presence badges, hover "Ask agent", and Cmd/Ctrl-click selection.
+// can render teammate presence badges and hover "Ask agent".
 
 interface PresenceBadge {
   readonly owner: string;
@@ -39,18 +37,11 @@ const ROW_ATTR = "data-panther-slack-key";
 const CHANNEL_ATTR = "data-panther-slack-channel";
 const TS_ATTR = "data-panther-slack-ts";
 const THREAD_TS_ATTR = "data-panther-slack-thread-ts";
-const SELECTED_ATTR = "data-panther-slack-selected";
 const OVERLAY_ATTR = "data-panther-slack-overlay";
 
 const CLIENT_URL_RE = /^\/client\/([TE][A-Z0-9]+)(?:\/([CDG][A-Z0-9]+))?/;
 const ARCHIVES_RE = /\/archives\/([CDG][A-Z0-9]+)\/p(\d{1,12})(\d{6})/;
 const SLACK_TS_RE = /^(\d{1,12}\.\d{6})$/;
-
-const INTERACTIVE_SELECTOR =
-  'a, button, input, textarea, select, [contenteditable="true"], [role="button"], [role="link"], [data-panther-slack-overlay]';
-
-// oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes process.platform in sandboxed preloads.
-const isMac = process.platform === "darwin";
 
 function sendToHost(channel: string, payload: unknown): void {
   try {
@@ -122,11 +113,6 @@ function ensureStyles(): void {
   style.textContent = `
 [${ROW_ATTR}] {
   position: relative;
-}
-[${ROW_ATTR}][${SELECTED_ATTR}="true"] {
-  box-shadow: inset 2px 0 0 #3b82f6, inset 0 0 0 1px rgba(59, 130, 246, 0.35);
-  background-color: rgba(59, 130, 246, 0.07) !important;
-  border-radius: 6px;
 }
 [${OVERLAY_ATTR}="tray"] {
   position: absolute;
@@ -335,7 +321,6 @@ function install(): void {
   let lastContextKey = "";
   let lastVisibleSignature = "";
   let presenceByKey: Readonly<Record<string, ReadonlyArray<PresenceBadge>>> = {};
-  let selectedKeys = new Set<string>();
   const rowsByKey = new Map<string, Set<Element>>();
   let scanScheduled = false;
 
@@ -352,10 +337,6 @@ function install(): void {
   };
 
   const applyRowDecorations = (row: Element, key: string) => {
-    const isSelected = selectedKeys.has(key);
-    if (isSelected) row.setAttribute(SELECTED_ATTR, "true");
-    else row.removeAttribute(SELECTED_ATTR);
-
     const presenceEl = row.querySelector(
       `:scope > [${OVERLAY_ATTR}="tray"] > [${OVERLAY_ATTR}="presence"]`,
     );
@@ -460,47 +441,8 @@ function install(): void {
     }
   });
 
-  ipcRenderer.on(PANTHER_SLACK_SELECTED_CHANNEL, (_event, payload: unknown) => {
-    try {
-      if (typeof payload !== "object" || payload === null || !("keys" in payload)) return;
-      const keys = (payload as { keys?: unknown }).keys;
-      if (!Array.isArray(keys)) return;
-      selectedKeys = new Set(keys.filter((key): key is string => typeof key === "string"));
-      applyAllDecorations();
-    } catch {
-      // Ignore malformed host payloads.
-    }
-  });
-
-  const onDocumentClick = (event: MouseEvent) => {
-    try {
-      const isMod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (!isMod || event.altKey || event.shiftKey || event.button !== 0) return;
-      if (!(event.target instanceof Element)) return;
-      // Leave Cmd/Ctrl-clicks on links, buttons, and inputs alone so Slack works normally.
-      if (event.target.closest(INTERACTIVE_SELECTOR) !== null) return;
-      const row = event.target.closest(`[${ROW_ATTR}]`);
-      if (row === null) return;
-      const channelId = row.getAttribute(CHANNEL_ATTR);
-      const ts = row.getAttribute(TS_ATTR);
-      const threadTs = row.getAttribute(THREAD_TS_ATTR) || null;
-      if (!channelId || !ts) return;
-      event.preventDefault();
-      event.stopPropagation();
-      sendToHost(PANTHER_SLACK_SELECT_CHANNEL, {
-        type: PANTHER_SLACK_SELECT_CHANNEL,
-        channelId,
-        ts,
-        ...(threadTs ? { threadTs } : {}),
-      });
-    } catch {
-      // Never interfere with clicks if DOM lookup fails.
-    }
-  };
-
   const start = () => {
     try {
-      document.addEventListener("click", onDocumentClick, true);
       window.addEventListener("popstate", scheduleScan);
       window.addEventListener("hashchange", scheduleScan);
       const nav = (window as unknown as { navigation?: EventTarget }).navigation;

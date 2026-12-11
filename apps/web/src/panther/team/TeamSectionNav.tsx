@@ -6,16 +6,16 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebarMobile,
 } from "../../components/ui/sidebar";
 import { SectionNavLabel } from "../PantherNavParts";
+import { useClosePageSidebar } from "../PantherPage";
 import { useCrmTeams } from "./teamData";
 
 /** The CRM sidebar's Teams group: every team's feed, then one per customer team. */
 export function TeamSectionNav() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const closePageSidebar = useClosePageSidebar();
   const teams = useCrmTeams();
 
   const row = (key: string, label: string, companyId: string | null) => {
@@ -28,7 +28,7 @@ export function TeamSectionNav() {
           isActive={active}
           aria-current={active ? "page" : undefined}
           onClick={() => {
-            if (isMobile) setOpenMobile(false);
+            closePageSidebar();
             void (companyId === null
               ? navigate({ to: "/crm/teams" })
               : navigate({ to: "/crm/teams/$companyId", params: { companyId } }));

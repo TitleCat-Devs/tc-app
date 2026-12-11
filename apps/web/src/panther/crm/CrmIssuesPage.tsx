@@ -1,10 +1,10 @@
 import { useSearch } from "@tanstack/react-router";
 
-import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import type { CrmIssueView } from "./crmApi";
 import { fetchViewIssues, MY_ISSUES, reloadCrmLists, useCrmMyIssues, useCrmViews } from "./crmData";
-import { CRM_REASON, CrmEmpty, CrmPageBody, IssueList } from "./CrmParts";
+import { CRM_REASON, CrmEmpty, CrmPage, IssueList } from "./CrmParts";
 
 /** `/crm`: one issue view, chosen in the sidebar. */
 export function CrmIssuesPage() {
@@ -17,23 +17,21 @@ export function CrmIssuesPage() {
   const title = viewId === MY_ISSUES ? "My issues" : (saved?.name ?? "Issues");
 
   return (
-    <PantherPage title={title} actions={<RefreshButton onClick={reloadCrmLists} />}>
-      <CrmPageBody>
-        {viewId === MY_ISSUES ? (
-          <MyIssues />
-        ) : (
-          <TitlecatQueryView state={views} reason={CRM_REASON}>
-            {() =>
-              saved ? (
-                <SavedViewIssues key={saved.id} view={saved} />
-              ) : (
-                <CrmEmpty>This view was removed or isn’t shared with you.</CrmEmpty>
-              )
-            }
-          </TitlecatQueryView>
-        )}
-      </CrmPageBody>
-    </PantherPage>
+    <CrmPage title={title} actions={<RefreshButton onClick={reloadCrmLists} />}>
+      {viewId === MY_ISSUES ? (
+        <MyIssues />
+      ) : (
+        <TitlecatQueryView state={views} reason={CRM_REASON}>
+          {() =>
+            saved ? (
+              <SavedViewIssues key={saved.id} view={saved} />
+            ) : (
+              <CrmEmpty>This view was removed or isn’t shared with you.</CrmEmpty>
+            )
+          }
+        </TitlecatQueryView>
+      )}
+    </CrmPage>
   );
 }
 

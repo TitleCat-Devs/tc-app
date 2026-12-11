@@ -123,8 +123,6 @@ export const slackMessageRef = (
     snippet,
   });
 
-export const slackMessageId = (channel: string, ts: string) => `slack:${channel}:${ts}`;
-
 /** `details.group` is `companyGroup` of the record's company, when known. */
 export const crmIssueRef = (id: string, title: string, details?: ItemDetails) =>
   itemRef("crm-issue", `crm-issue:${id}`, title, undefined, details);

@@ -1,22 +1,21 @@
-import { PaperclipIcon, StarIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  MailIcon,
+  MailOpenIcon,
+  PaperclipIcon,
+  StarIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
+import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
 import { Skeleton } from "../../components/ui/skeleton";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
-import { mailThreadItem, mailThreadKey } from "../selection/items";
-import { SELECTED_ROW_CLASS, useSelectable } from "../selection/useSelectable";
-import { SenderAvatar } from "./MailMessageView";
-import {
-  formatListDate,
-  isUnread,
-  listDateGroup,
-  localeWeekStart,
-  type MailView,
-  type ThreadSummary,
-} from "./mailModel";
+import type { GmailLabel } from "./gmailApi";
+import { formatListDate, isUnread, type MailView, type ThreadSummary } from "./mailModel";
 
 function emptyCopy(view: MailView) {
   if (view.kind === "search")
@@ -38,52 +37,44 @@ function emptyCopy(view: MailView) {
 export function MailThreadListSkeleton() {
   return (
     <ul aria-busy="true" aria-label="Loading conversations">
-      {Array.from({ length: 8 }, (_, index) => (
-        <li key={index} className="flex gap-3 border-b px-3 py-3">
-          <Skeleton shape="pill" className="size-8 shrink-0" />
-          <span className="flex min-w-0 flex-1 flex-col gap-2 pt-0.5">
-            <Skeleton className="h-3.5 w-1/2" />
-            <Skeleton className="h-3 w-4/5" />
-            <Skeleton className="h-3 w-3/5" />
-          </span>
+      {Array.from({ length: 12 }, (_, index) => (
+        <li key={index} className="flex items-center gap-3 border-b px-3 py-2.5">
+          <Skeleton shape="pill" className="size-4 shrink-0" />
+          <Skeleton className="h-3.5 w-36 shrink-0" />
+          <Skeleton className="h-3.5 flex-1" />
+          <Skeleton className="h-3 w-12 shrink-0" />
         </li>
       ))}
     </ul>
   );
 }
 
-function groupByDate(threads: readonly ThreadSummary[], now: Date) {
-  const weekStart = localeWeekStart();
-  const groups: { label: string; threads: ThreadSummary[] }[] = [];
-  for (const thread of threads) {
-    const label = listDateGroup(thread.date, now, weekStart);
-    const last = groups.at(-1);
-    if (last?.label === label) last.threads.push(thread);
-    else groups.push({ label, threads: [thread] });
-  }
-  return groups;
-}
-
 export function MailThreadList({
   view,
   threads,
-  selectedId,
+  labels,
   hasMore,
   loadingMore,
   fetchedAt,
   onLoadMore,
   onOpen,
   onToggleStar,
+  onArchive,
+  onTrash,
+  onToggleRead,
 }: {
   readonly view: MailView;
   readonly threads: readonly ThreadSummary[];
-  readonly selectedId: string | undefined;
+  readonly labels: ReadonlyMap<string, GmailLabel>;
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
   readonly fetchedAt: number;
   readonly onLoadMore: () => void;
   readonly onOpen: (thread: ThreadSummary) => void;
   readonly onToggleStar: (thread: ThreadSummary) => void;
+  readonly onArchive: (thread: ThreadSummary) => void;
+  readonly onTrash: (thread: ThreadSummary) => void;
+  readonly onToggleRead: (thread: ThreadSummary) => void;
 }) {
   if (threads.length === 0) {
     const copy = emptyCopy(view);
@@ -97,28 +88,26 @@ export function MailThreadList({
     );
   }
 
+  const activeLabelId = view.kind === "label" ? view.labelId : undefined;
   const now = new Date(fetchedAt);
   return (
     <div>
-      {groupByDate(threads, now).map((group) => (
-        <section key={group.threads[0]!.id} aria-label={group.label}>
-          <h3 className="sticky top-0 z-10 border-b bg-background px-4 py-1.5 font-medium text-muted-foreground text-xs">
-            {group.label}
-          </h3>
-          <ul>
-            {group.threads.map((thread) => (
-              <ThreadRow
-                key={thread.id}
-                thread={thread}
-                now={now}
-                selected={thread.id === selectedId}
-                onOpen={onOpen}
-                onToggleStar={onToggleStar}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
+      <ul aria-label="Conversations">
+        {threads.map((thread) => (
+          <ThreadRow
+            key={thread.id}
+            thread={thread}
+            labels={labels}
+            activeLabelId={activeLabelId}
+            now={now}
+            onOpen={onOpen}
+            onToggleStar={onToggleStar}
+            onArchive={onArchive}
+            onTrash={onTrash}
+            onToggleRead={onToggleRead}
+          />
+        ))}
+      </ul>
       {hasMore ? (
         <LoadMoreSentinel key={threads.length} loading={loadingMore} onVisible={onLoadMore} />
       ) : null}
@@ -128,82 +117,44 @@ export function MailThreadList({
 
 function ThreadRow({
   thread,
+  labels,
+  activeLabelId,
   now,
-  selected,
   onOpen,
   onToggleStar,
+  onArchive,
+  onTrash,
+  onToggleRead,
 }: {
   readonly thread: ThreadSummary;
+  readonly labels: ReadonlyMap<string, GmailLabel>;
+  readonly activeLabelId: string | undefined;
   readonly now: Date;
-  readonly selected: boolean;
   readonly onOpen: (thread: ThreadSummary) => void;
   readonly onToggleStar: (thread: ThreadSummary) => void;
+  readonly onArchive: (thread: ThreadSummary) => void;
+  readonly onTrash: (thread: ThreadSummary) => void;
+  readonly onToggleRead: (thread: ThreadSummary) => void;
 }) {
   const unread = isUnread(thread.labelIds);
   const starred = thread.labelIds.includes("STARRED");
-  const selectable = useSelectable(mailThreadKey(thread.id), () => mailThreadItem(thread));
+  const inInbox = thread.labelIds.includes("INBOX");
+  const trashed = thread.labelIds.includes("TRASH");
+  const rowLabels = thread.labelIds
+    .filter((id) => id !== activeLabelId)
+    .map((id) => labels.get(id))
+    .filter((label): label is GmailLabel => label !== undefined && label.type === "user")
+    .slice(0, 2);
+
   return (
     <li
       data-thread-id={thread.id}
-      data-selected={selectable.selected ? "" : undefined}
-      onClickCapture={selectable.onClickCapture}
       className={cn(
-        "group relative border-b",
-        selected
-          ? "bg-accent before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-primary"
-          : "hover:bg-accent/50",
-        selectable.selected && SELECTED_ROW_CLASS,
+        "group relative flex items-center border-b transition-colors hover:bg-accent/50",
+        unread ? "bg-card/60" : "bg-background",
       )}
     >
-      <button
-        type="button"
-        aria-current={selected ? "true" : undefined}
-        onClick={() => onOpen(thread)}
-        className="flex w-full gap-3 py-2.5 ps-3 pe-10 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      >
-        <SenderAvatar address={thread.avatar} />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-center gap-1.5">
-            {unread ? (
-              <span className="size-1.5 shrink-0 rounded-full bg-primary">
-                <span className="sr-only">Unread</span>
-              </span>
-            ) : null}
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate",
-                unread ? "font-semibold text-foreground" : "font-medium text-foreground/85",
-              )}
-            >
-              {thread.participants}
-              {thread.messageCount > 1 ? (
-                <span className="ms-1 font-normal text-muted-foreground text-xs">
-                  {thread.messageCount}
-                </span>
-              ) : null}
-            </span>
-            {thread.hasAttachment ? (
-              <PaperclipIcon
-                aria-label="Has attachments"
-                className="size-3 shrink-0 text-muted-foreground"
-              />
-            ) : null}
-            <span
-              className={cn(
-                "shrink-0 text-xs tabular-nums",
-                unread ? "font-semibold text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {formatListDate(thread.date, now)}
-            </span>
-          </span>
-          <span className={cn("truncate", unread ? "font-semibold" : "text-foreground/85")}>
-            {thread.subject || "(no subject)"}
-          </span>
-          <span className="truncate text-muted-foreground text-xs">{thread.snippet}</span>
-        </span>
-      </button>
-      <span className="absolute end-2 bottom-2">
+      <div className="flex shrink-0 items-center ps-2">
         <Button
           size="icon-xs"
           variant="ghost"
@@ -211,9 +162,112 @@ function ThreadRow({
           aria-pressed={starred}
           onClick={() => onToggleStar(thread)}
         >
-          <StarIcon className={starred ? "fill-warning text-warning" : undefined} />
+          <StarIcon
+            className={cn(
+              "size-3.5",
+              starred ? "fill-warning text-warning" : "text-muted-foreground/60",
+            )}
+          />
         </Button>
-      </span>
+      </div>
+      <button
+        type="button"
+        onClick={() => onOpen(thread)}
+        className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-1.5 pe-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-sm:flex-col max-sm:items-stretch max-sm:gap-0.5 sm:pe-24"
+      >
+        <span className="flex min-w-0 shrink-0 items-center gap-1.5 sm:w-44 md:w-52">
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              unread ? "bg-primary" : "bg-transparent",
+            )}
+          />
+          {unread ? <span className="sr-only">Unread</span> : null}
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              unread ? "font-semibold text-foreground" : "font-normal text-foreground/85",
+            )}
+          >
+            {thread.participants}
+            {thread.messageCount > 1 ? (
+              <span className="ms-1 font-normal text-muted-foreground text-xs">
+                {thread.messageCount}
+              </span>
+            ) : null}
+          </span>
+          <span
+            className={cn(
+              "shrink-0 text-xs tabular-nums sm:hidden",
+              unread ? "font-semibold text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {formatListDate(thread.date, now)}
+          </span>
+        </span>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          {rowLabels.map((label) => (
+            <Badge key={label.id} size="sm" variant="secondary" className="shrink-0">
+              {label.name}
+            </Badge>
+          ))}
+          <span className="min-w-0 flex-1 truncate">
+            <span className={cn(unread ? "font-semibold text-foreground" : "text-foreground/90")}>
+              {thread.subject || "(no subject)"}
+            </span>
+            {thread.snippet ? (
+              <span className="text-muted-foreground"> - {thread.snippet}</span>
+            ) : null}
+          </span>
+          {thread.hasAttachment ? (
+            <PaperclipIcon
+              aria-label="Has attachments"
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+          ) : null}
+        </span>
+      </button>
+      <div className="pointer-events-none absolute end-3 hidden items-center sm:flex">
+        <span
+          className={cn(
+            "text-xs tabular-nums group-focus-within:hidden group-hover:hidden",
+            unread ? "font-semibold text-foreground" : "text-muted-foreground",
+          )}
+        >
+          {formatListDate(thread.date, now)}
+        </span>
+        <div className="pointer-events-auto hidden items-center gap-0.5 group-focus-within:flex group-hover:flex">
+          {inInbox ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Archive"
+              onClick={() => onArchive(thread)}
+            >
+              <ArchiveIcon />
+            </Button>
+          ) : null}
+          {trashed ? null : (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Move to Trash"
+              onClick={() => onTrash(thread)}
+            >
+              <Trash2Icon />
+            </Button>
+          )}
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={unread ? "Mark as read" : "Mark as unread"}
+            onClick={() => onToggleRead(thread)}
+          >
+            {unread ? <MailOpenIcon /> : <MailIcon />}
+          </Button>
+        </div>
+      </div>
     </li>
   );
 }

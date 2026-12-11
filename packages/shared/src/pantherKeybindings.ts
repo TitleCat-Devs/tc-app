@@ -10,7 +10,6 @@ export const PANTHER_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "k", command: "panther.go.calendar", when: "workspaceJumpPending" },
   { key: "s", command: "panther.go.slack", when: "workspaceJumpPending" },
   { key: "t", command: "panther.go.titlecat", when: "workspaceJumpPending" },
-  { key: "mod+i", command: "panther.chat.open", when: "!editableFocus" },
   { key: "j", command: "panther.mail.next", when: "mailPageOpen && !editableFocus" },
   { key: "k", command: "panther.mail.previous", when: "mailPageOpen && !editableFocus" },
   { key: "u", command: "panther.mail.backToList", when: "mailPageOpen && !editableFocus" },

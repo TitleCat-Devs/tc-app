@@ -1,115 +1,136 @@
-import { useAtomValue } from "@effect/atom-react";
 import { useLocation } from "@tanstack/react-router";
-import { PanelRightIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { PanelLeftIcon } from "lucide-react";
+import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { isElectron } from "../env";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { RefreshIcon } from "../components/ui/refresh-icon";
+import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../components/ui/sheet";
 import { SidebarInset } from "../components/ui/sidebar";
-import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
-import { Toggle } from "../components/ui/toggle";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { useMediaQuery } from "../hooks/useMediaQuery";
-import { shortcutLabelForCommand } from "../keybindings";
-import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
-import { primaryServerKeybindingsAtom } from "../state/server";
-import { FloatingChat, FloatingChatToggle } from "./floating/FloatingChat";
-import { SessionPanel } from "./sessions/SessionPanel";
-import {
-  setSessionPanelOpen,
-  usePantherPanelRef,
-  useSessionPanelMaximized,
-  useSessionPanelOpen,
-} from "./sessions/sessionPanelStore";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
+const ClosePageSidebarContext = createContext<() => void>(() => {});
+
+/** Closes the mobile section-navigation sheet when a link inside `PantherPage`'s sidebar is picked. */
+export function useClosePageSidebar() {
+  return use(ClosePageSidebarContext);
+}
+
+const sidebarScrollPositions = new Map<string, number>();
+
+const SECTION_SIDEBAR_BASE_CLASS =
+  "flex-col overflow-y-auto py-1 [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0";
+
+function PageSidebarColumn({
+  label,
+  scrollKey,
+  children,
+}: {
+  readonly label: string;
+  readonly scrollKey?: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const ref = useRef<HTMLElement | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores scroll position of an inner section nav across sub-route switches
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || !scrollKey) return;
+    const saved = sidebarScrollPositions.get(scrollKey);
+    if (saved !== undefined) node.scrollTop = saved;
+  }, [scrollKey]);
+
+  return (
+    <aside
+      ref={ref}
+      aria-label={label}
+      onScroll={(event) => {
+        if (scrollKey) sidebarScrollPositions.set(scrollKey, event.currentTarget.scrollTop);
+      }}
+      className={`hidden w-52 shrink-0 border-r bg-background md:flex ${SECTION_SIDEBAR_BASE_CLASS}`}
+    >
+      {children}
+    </aside>
+  );
+}
+
 /**
- * Shell for every Panther page: T3's page header and inset, with the page's own body and the
- * shared right panel beside it.
+ * Shell for every Panther page: T3's page header and inset, an optional in-page section sidebar
+ * (with a slide-over sheet on narrow viewports), and the page's body.
  */
 export function PantherPage({
   title,
   actions,
+  sidebar,
+  sidebarLabel = "Section navigation",
+  sidebarScrollKey,
   children,
 }: {
   readonly title: ReactNode;
   readonly actions?: ReactNode;
+  readonly sidebar?: ReactNode;
+  readonly sidebarLabel?: string;
+  readonly sidebarScrollKey?: string;
   readonly children: ReactNode;
 }) {
-  const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLElement | null>(null);
-  const prefersSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
-  const panelOpen = useSessionPanelOpen();
-  const panelMaximized = useSessionPanelMaximized();
-  const sheet = prefersSheet && !panelMaximized;
-  const inlinePanelOpen = panelOpen && !sheet;
-  const pageHidden = panelOpen && panelMaximized;
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
   return (
     <SidebarInset
-      ref={setWorkspaceLayoutElement}
       {...workspaceAreaProps("conversation", 1, "Workspace page")}
-      className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none"
+      className="h-dvh min-h-0 flex-col overflow-hidden overscroll-y-none"
     >
-      {/* Hidden, not unmounted, under a maximized panel, so the page keeps its place. */}
-      <div
-        className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", pageHidden && "hidden")}
-        inert={pageHidden}
-      >
-        <WorkspacePageHeader
-          electron={isElectron}
-          reserveNativeControls={isElectron && !inlinePanelOpen}
-          className="border-b bg-background"
-        >
-          <WorkspaceBreadcrumb ariaLabel="Page">
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">{title}</h1>
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-          <div className="min-w-0 flex-1" />
-          <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
-            {actions}
-            <FloatingChatToggle />
-            {inlinePanelOpen ? null : <SessionPanelToggle />}
-          </div>
-        </WorkspacePageHeader>
-        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-        <FloatingChat />
+      <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
+        {sidebar ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={`Open ${sidebarLabel}`}
+            className="[-webkit-app-region:no-drag] md:hidden"
+            onClick={() => setMobileNavOpen(true)}
+          >
+            <PanelLeftIcon />
+          </Button>
+        ) : null}
+        <WorkspaceBreadcrumb ariaLabel="Page">
+          <WorkspaceBreadcrumbItem current>
+            <h1 className="truncate">{title}</h1>
+          </WorkspaceBreadcrumbItem>
+        </WorkspaceBreadcrumb>
+        <div className="min-w-0 flex-1" />
+        {actions ? (
+          <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">{actions}</div>
+        ) : null}
+      </WorkspacePageHeader>
+      <div className="flex min-h-0 flex-1">
+        {sidebar ? (
+          <>
+            <PageSidebarColumn label={sidebarLabel} scrollKey={sidebarScrollKey}>
+              {sidebar}
+            </PageSidebarColumn>
+            <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+              <SheetPopup side="left" className="w-64 max-w-[80vw]">
+                <SheetHeader>
+                  <SheetTitle>{sidebarLabel}</SheetTitle>
+                </SheetHeader>
+                <ClosePageSidebarContext value={() => setMobileNavOpen(false)}>
+                  <div className={`flex min-h-0 flex-1 ${SECTION_SIDEBAR_BASE_CLASS}`}>
+                    {sidebar}
+                  </div>
+                </ClosePageSidebarContext>
+              </SheetPopup>
+            </Sheet>
+          </>
+        ) : null}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       </div>
-      <SessionPanel workspaceLayoutElement={workspaceLayoutElement} />
     </SidebarInset>
-  );
-}
-
-function SessionPanelToggle() {
-  const panelRef = usePantherPanelRef();
-  const open = useSessionPanelOpen();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const shortcut = shortcutLabelForCommand(keybindings, "rightPanel.toggle");
-  const baseLabel = open ? "Hide right panel" : "Show right panel";
-  return (
-    <SharedTooltipTrigger
-      label={shortcut ? `${baseLabel} (${shortcut})` : baseLabel}
-      side="bottom"
-      render={<span className="flex shrink-0" />}
-    >
-      <Toggle
-        variant="ghost"
-        size="sm"
-        pressed={open}
-        disabled={panelRef === null}
-        aria-label="Toggle right panel"
-        data-right-panel-toggle
-        onPressedChange={setSessionPanelOpen}
-      >
-        <PanelRightIcon className="size-4" />
-      </Toggle>
-    </SharedTooltipTrigger>
   );
 }
 

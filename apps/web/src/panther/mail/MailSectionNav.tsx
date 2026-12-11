@@ -17,11 +17,11 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebarMobile,
 } from "../../components/ui/sidebar";
-import { ALL_MAIL, SYSTEM_FOLDERS, unreadBadge, userLabelsForList } from "./mailModel";
-import { requestCompose, useMailFolders } from "./mailStore";
 import { SectionNavLabel } from "../PantherNavParts";
+import { useClosePageSidebar } from "../PantherPage";
+import { ALL_MAIL, SYSTEM_FOLDERS, unreadBadge, userLabelsForList } from "./mailModel";
+import { useMailFolders } from "./mailStore";
 
 const FOLDER_ICONS: Readonly<Record<string, LucideIcon>> = {
   INBOX: InboxIcon,
@@ -33,18 +33,14 @@ const FOLDER_ICONS: Readonly<Record<string, LucideIcon>> = {
   TRASH: Trash2Icon,
 };
 
-/** Mail's folders and labels in the app sidebar, in place of the thread list on /mail. */
-export function MailSectionNav() {
+/** Mail's folders and labels inside the Mail page, matching Gmail's left categories column. */
+export function MailSectionNav({ onCompose }: { readonly onCompose: () => void }) {
   const navigate = useNavigate();
   const search = useSearch({ strict: false });
   const folders = useMailFolders();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const closePageSidebar = useClosePageSidebar();
   const selected = search.q ? undefined : (search.label ?? "INBOX");
   const userLabels = folders?.labels ? userLabelsForList([...folders.labels.values()]) : [];
-
-  const close = () => {
-    if (isMobile) setOpenMobile(false);
-  };
 
   const row = (id: string, name: string, Icon: LucideIcon) => {
     const badge = unreadBadge(folders?.unread.get(id));
@@ -56,7 +52,7 @@ export function MailSectionNav() {
           aria-current={active ? "page" : undefined}
           aria-label={badge ? `${name}, ${badge} unread` : undefined}
           onClick={() => {
-            close();
+            closePageSidebar();
             void navigate({ to: "/mail", search: { label: id } });
           }}
         >
@@ -80,8 +76,8 @@ export function MailSectionNav() {
             <SidebarMenuButton
               variant="outline"
               onClick={() => {
-                close();
-                requestCompose();
+                closePageSidebar();
+                onCompose();
               }}
             >
               <SquarePenIcon />

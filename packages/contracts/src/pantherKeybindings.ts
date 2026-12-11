@@ -7,7 +7,6 @@ export const PANTHER_KEYBINDING_COMMANDS = [
   "panther.go.calendar",
   "panther.go.slack",
   "panther.go.titlecat",
-  "panther.chat.open",
   "panther.mail.next",
   "panther.mail.previous",
   "panther.mail.backToList",

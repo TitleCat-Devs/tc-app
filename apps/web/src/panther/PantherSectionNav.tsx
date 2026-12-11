@@ -9,7 +9,6 @@ import { SidebarGroup, useSidebarMobile } from "../components/ui/sidebar";
 import { cn } from "../lib/utils";
 import { useVisibleThreadShells } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { CalendarSectionNav } from "./calendar/CalendarSectionNav";
 import { CrmSectionNav } from "./crm/CrmSectionNav";
 import { activeSessions } from "./home/homeLogic";
 import { HomeSectionNav } from "./home/HomeSectionNav";
@@ -25,7 +24,6 @@ const SECTIONS = [
   { path: "/home", Nav: HomeSectionNav },
   { path: "/crm", Nav: CrmSectionNav },
   { path: "/mail", Nav: MailSectionNav },
-  { path: "/calendar", Nav: CalendarSectionNav },
   { path: "/slack", Nav: SlackSectionNav },
 ] as const;
 

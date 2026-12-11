@@ -7,9 +7,6 @@ import { slackMessageObject } from "../slack/agentPrompt";
 import type { MentionNames } from "../slack/mrkdwn";
 import { fetchPermalink, type SlackMessage } from "../slack/slackApi";
 import type { MessageAuthor } from "../slack/slackLogic";
-import type { CalendarEntry } from "../calendar/calendarEvents";
-import { calendarStore } from "../calendar/calendarStore";
-import { calendarEventObject } from "../calendar/eventText";
 import type { CrmCompany, CrmIssue, CrmPerson } from "../crm/crmApi";
 import {
   type CrmCompanyName,
@@ -21,7 +18,6 @@ import {
 import type { WorkObject } from "../objects/workObject";
 import {
   domainGroup,
-  calendarEventRef,
   crmCompanyRef,
   crmPersonRef,
   emailItemRef,
@@ -164,23 +160,4 @@ export function crmPersonItem(person: CrmPerson): SelectableItem | null {
   return crmItem(crmPersonRef(person.id, person.name || person.email), () =>
     crmPersonObject(person),
   );
-}
-
-export const calendarEntryKey = (entry: CalendarEntry) => `calendar-entry:${entry.key}`;
-
-export function calendarEntryItem(entry: CalendarEntry): SelectableItem {
-  return {
-    key: calendarEntryKey(entry),
-    kind: "calendar-event",
-    title: entry.event.summary?.trim() || "(No title)",
-    load: () => {
-      const { settings, calendars } = calendarStore.getSnapshot();
-      const object = calendarEventObject(entry, {
-        timeZone: settings.timeZone,
-        hour12: settings.hour12,
-        calendar: calendars.find((calendar) => calendar.id === entry.calendarId),
-      });
-      return Promise.resolve({ ref: calendarEventRef(entry.event), content: object.body, object });
-    },
-  };
 }

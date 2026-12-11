@@ -253,13 +253,23 @@ export function activeSessions(
 
 export interface CalendarEvent {
   readonly id: string;
+  readonly iCalUID?: string;
   readonly status?: string;
   readonly summary?: string;
+  readonly description?: string;
+  readonly location?: string;
   readonly htmlLink?: string;
   readonly hangoutLink?: string;
+  readonly organizer?: { readonly email?: string; readonly displayName?: string };
   readonly start?: { readonly dateTime?: string; readonly date?: string };
   readonly end?: { readonly dateTime?: string; readonly date?: string };
-  readonly attendees?: ReadonlyArray<{ readonly self?: boolean; readonly responseStatus?: string }>;
+  readonly attendees?: ReadonlyArray<{
+    readonly email?: string;
+    readonly displayName?: string;
+    readonly self?: boolean;
+    readonly resource?: boolean;
+    readonly responseStatus?: string;
+  }>;
   readonly conferenceData?: {
     readonly entryPoints?: ReadonlyArray<{
       readonly entryPointType?: string;
@@ -270,14 +280,24 @@ export interface CalendarEvent {
 
 export interface TodayEvent {
   readonly id: string;
+  readonly iCalUID: string | null;
   readonly title: string;
   /** Local midnight of the first day for all-day events. */
   readonly start: Date | null;
   readonly end: Date | null;
   readonly allDay: boolean;
   readonly attendees: number;
+  readonly guests: ReadonlyArray<string>;
+  readonly organizer: { readonly email?: string; readonly displayName?: string } | null;
+  readonly location: string | null;
+  readonly description: string | null;
   readonly joinUrl: string | null;
   readonly url: string | null;
+}
+
+function formatPerson(person: { readonly email?: string; readonly displayName?: string }) {
+  if (person.displayName && person.email) return `${person.displayName} <${person.email}>`;
+  return person.displayName ?? person.email ?? "";
 }
 
 /** Events the user hasn't declined, all-day events first, then timed ones in start order. */
@@ -292,6 +312,7 @@ function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<Tod
       const allDay = event.start?.dateTime === undefined;
       return {
         id: event.id,
+        iCalUID: event.iCalUID ?? null,
         title: event.summary?.trim() || "(No title)",
         start: event.start?.dateTime
           ? new Date(event.start.dateTime)
@@ -301,6 +322,13 @@ function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<Tod
         end: event.end?.dateTime ? new Date(event.end.dateTime) : null,
         allDay,
         attendees: event.attendees?.length ?? 0,
+        guests: (event.attendees ?? [])
+          .filter((attendee) => !attendee.resource)
+          .map(formatPerson)
+          .filter((guest) => guest !== ""),
+        organizer: event.organizer ?? null,
+        location: event.location ?? null,
+        description: event.description ?? null,
         joinUrl:
           event.hangoutLink ??
           event.conferenceData?.entryPoints?.find((entry) => entry.entryPointType === "video")
@@ -372,8 +400,8 @@ export function dayLabel(date: Date, now: Date): string {
   }).format(date);
 }
 
-/** `YYYY-MM-DD` in local time, as the calendar route takes it. */
-export function civilDate(date: Date): string {
+/** `YYYY-MM-DD` in local time. */
+function civilDate(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

@@ -147,6 +147,7 @@ export function calendarEventRef(
     readonly id: string;
     readonly iCalUID?: string;
     readonly summary?: string;
+    readonly htmlLink?: string;
     readonly organizer?: { readonly email?: string };
   },
   snippet?: string | null,
@@ -157,7 +158,7 @@ export function calendarEventRef(
     "calendar-event",
     `calendar:${event.iCalUID}`,
     event.summary || "(No title)",
-    `/calendar?${new URLSearchParams({ event: event.id })}`,
+    event.htmlLink ?? "/calendar",
     { group: organizer ? `organizer:${organizer}` : null, snippet },
   );
 }
@@ -216,6 +217,8 @@ export function itemHref(ref: ItemRef): string | null {
       if (prefix !== "slack" || !channel || !ts) return null;
       return `/slack?${new URLSearchParams({ c: channel, at: tsToParam(ts) })}`;
     }
+    case "calendar-event":
+      return prefix === "calendar" ? "/calendar" : null;
     default:
       return null;
   }

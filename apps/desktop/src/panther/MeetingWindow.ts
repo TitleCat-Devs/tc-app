@@ -1,8 +1,10 @@
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -10,10 +12,20 @@ import { PANTHER_OPEN_MEETING_CHANNEL } from "./channels.ts";
 import { installGranolaCompanion } from "./GranolaCompanion.ts";
 
 const MEET_HOST = "meet.google.com";
+const GOOGLE_AUTH_HOST = "accounts.google.com";
+const GOOGLE_REDIRECT_HOSTS = new Set(["www.google.com", "google.com"]);
 /** A meeting's own address, as opposed to Meet's landing page or `/new`. */
 const MEETING_PATH = /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 /** Meetings get their own browser profile, so its extensions and screen sharing stay out of previews. */
 const MEETING_BROWSER_SCOPE = "panther-meetings";
+
+const POPUP_WINDOW_OPTIONS = {
+  webPreferences: {
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+  },
+} satisfies Electron.BrowserWindowConstructorOptions;
 
 const parseMeetUrl = (raw: string): URL | null => {
   try {
@@ -25,6 +37,35 @@ const parseMeetUrl = (raw: string): URL | null => {
 };
 
 export const isMeetUrl = (raw: string): boolean => parseMeetUrl(raw) !== null;
+
+/** Unwraps Google Calendar's `/url?q=...` redirects so Meet links in descriptions still open here. */
+const resolveMeetUrl = (raw: string): string | null => {
+  const direct = parseMeetUrl(raw);
+  if (direct !== null) return direct.href;
+  try {
+    const url = new URL(raw);
+    if (
+      url.protocol !== "https:" ||
+      !GOOGLE_REDIRECT_HOSTS.has(url.host) ||
+      url.pathname !== "/url"
+    ) {
+      return null;
+    }
+    const target = url.searchParams.get("q") ?? url.searchParams.get("url");
+    return target === null ? null : (parseMeetUrl(target)?.href ?? null);
+  } catch {
+    return null;
+  }
+};
+
+const isGoogleAuthUrl = (raw: string): boolean => {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && url.host === GOOGLE_AUTH_HOST;
+  } catch {
+    return false;
+  }
+};
 
 const meetingUrl = (raw: string): string | null => {
   const url = parseMeetUrl(raw);
@@ -157,3 +198,90 @@ export const openMeeting = DesktopIpc.makeIpcMethod({
   result: Schema.NullOr(Schema.String),
   handler: openMeetingWindow,
 });
+
+const attachMeetingWebview = (
+  contents: Electron.WebContents,
+  openMeet: (url: string) => void,
+  openExternal: (url: string) => void,
+): void => {
+  contents.setWindowOpenHandler((details) => {
+    const meetTarget = resolveMeetUrl(details.url);
+    if (meetTarget !== null) {
+      openMeet(meetTarget);
+      return { action: "deny" };
+    }
+    // OAuth / SSO popups keep their opener on the shared session while staying sandboxed.
+    if (
+      details.disposition === "new-window" &&
+      Option.isSome(ElectronShell.parseWebExternalUrl(details.url))
+    ) {
+      return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
+    }
+    // Account-switch and sign-in links that target a new tab stay inside the shared profile.
+    if (isGoogleAuthUrl(details.url)) {
+      void contents.loadURL(details.url).catch(() => undefined);
+      return { action: "deny" };
+    }
+    if (Option.isSome(ElectronShell.parseWebExternalUrl(details.url))) {
+      openExternal(details.url);
+    }
+    return { action: "deny" };
+  });
+  contents.on("did-create-window", (popup) => {
+    popup.webContents.setWindowOpenHandler(({ url }) => {
+      const meetTarget = resolveMeetUrl(url);
+      if (meetTarget !== null) openMeet(meetTarget);
+      return { action: "deny" };
+    });
+  });
+  contents.on("will-navigate", (event, targetUrl) => {
+    const meetTarget = resolveMeetUrl(targetUrl);
+    if (meetTarget === null) return;
+    event.preventDefault();
+    openMeet(meetTarget);
+  });
+};
+
+/**
+ * Intercepts links and popups from embedded webviews sharing the `panther-meetings` browser
+ * profile (such as Google Calendar): Meet links open in a Panther meeting window, Google sign-in
+ * stays usable in-profile, and other web links open in the system browser.
+ */
+export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebviewLinks")(
+  function* () {
+    const electronApp = yield* ElectronApp.ElectronApp;
+    const manager = yield* PreviewManager.PreviewManager;
+    const shell = yield* ElectronShell.ElectronShell;
+    const context = yield* Effect.context<
+      | DesktopEnvironment.DesktopEnvironment
+      | ElectronShell.ElectronShell
+      | PreviewManager.PreviewManager
+    >();
+    const runFork = Effect.runForkWith(context);
+    const meetingSession = yield* manager.getBrowserSession(MEETING_BROWSER_SCOPE, true).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Couldn't prepare the meeting browser profile for webviews", {
+          cause,
+        }).pipe(Effect.as(null)),
+      ),
+    );
+    if (meetingSession === null) return;
+
+    const openMeet = (target: string) => {
+      runFork(
+        openMeetingWindow(target).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("Couldn't open the meeting", { cause })),
+        ),
+      );
+    };
+    const openExternal = (target: string) => {
+      runFork(shell.openExternal(target));
+    };
+
+    yield* electronApp.on("web-contents-created", (_event, contents: Electron.WebContents) => {
+      if (contents.isDestroyed() || contents.getType() !== "webview") return;
+      if (contents.session !== meetingSession) return;
+      attachMeetingWebview(contents, openMeet, openExternal);
+    });
+  },
+);

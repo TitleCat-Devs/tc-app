@@ -231,6 +231,8 @@ interface RightPanelStoreState {
     surfaceId: string,
     patch: { readonly href?: string; readonly title?: string | undefined },
   ) => void;
+  // Panther: carries open workspace tabs from one thread to a newly created thread so they stay visible.
+  carryPantherSurfaces: (fromRef: ScopedThreadRef, toRef: ScopedThreadRef) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -1294,6 +1296,43 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }),
           })),
         ),
+      carryPantherSurfaces: (fromRef, toRef) =>
+        set((state) => {
+          const fromKey = scopedThreadKey(fromRef);
+          const toKey = scopedThreadKey(toRef);
+          if (fromKey === toKey) return state;
+          const fromState = state.byThreadKey[fromKey];
+          if (!fromState) return state;
+          const carried = fromState.surfaces.filter(
+            (surface): surface is PantherSurface => surface.kind === "panther",
+          );
+          if (carried.length === 0) return state;
+          return automaticUpdate(state, toKey, (current) => {
+            const carriedById = new Map<string, PantherSurface>(
+              carried.map((surface) => [surface.id, surface]),
+            );
+            const updated = current.surfaces.map(
+              (surface) => carriedById.get(surface.id) ?? surface,
+            );
+            const existingIds = new Set(updated.map((surface) => surface.id));
+            const merged = [
+              ...updated,
+              ...carried.filter((surface) => !existingIds.has(surface.id)),
+            ];
+            const activeFrom =
+              fromState.activeSurfaceId !== null && carriedById.has(fromState.activeSurfaceId)
+                ? fromState.activeSurfaceId
+                : carried[0]!.id;
+            return {
+              ...current,
+              isOpen: fromState.isOpen || current.isOpen,
+              surfaces: merged,
+              activeSurfaceId: fromState.isOpen
+                ? activeFrom
+                : (current.activeSurfaceId ?? activeFrom),
+            };
+          });
+        }),
       splitTerminal: (ref, surfaceId, terminalId, direction = "horizontal") =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({

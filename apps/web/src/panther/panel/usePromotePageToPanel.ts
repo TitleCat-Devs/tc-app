@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -49,24 +49,31 @@ function resolveThreadRefFromPathname(pathname: string): ScopedThreadRef | null 
   }
 }
 
-/**
- * Whenever the user leaves a full-page Panther workspace view (Mail, Slack, CRM, Calendar, Home,
- * TitleCat) by opening an existing thread or creating a new thread, promotes that workspace page
- * into an open tab in the thread's right panel so it stays visible beside the conversation.
- */
 export function usePromotePageToPanel() {
   const router = useRouter();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to router navigations to carry the current Panther page into the opened thread's right panel
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to router navigations to preserve Panther workspace tabs in the opened or newly created thread's right panel
   useEffect(() => {
     return router.subscribe("onBeforeNavigate", ({ fromLocation, toLocation }) => {
       if (!fromLocation || !toLocation) return;
       if (fromLocation.href === toLocation.href) return;
+      const toThreadRef = resolveThreadRefFromPathname(toLocation.pathname);
+      if (toThreadRef === null) return;
+
       const pantherSource = parsePantherHref(fromLocation.href);
-      if (pantherSource === null) return;
-      const threadRef = resolveThreadRefFromPathname(toLocation.pathname);
-      if (threadRef === null) return;
-      useRightPanelStore.getState().openPanther(threadRef, pantherSource);
+      if (pantherSource !== null) {
+        useRightPanelStore.getState().openPanther(toThreadRef, pantherSource);
+        return;
+      }
+
+      const fromThreadRef = resolveThreadRefFromPathname(fromLocation.pathname);
+      if (fromThreadRef === null) return;
+      const store = useRightPanelStore.getState();
+      const isNewDraft = toLocation.pathname.startsWith("/draft/");
+      const hasSavedPanel = scopedThreadKey(toThreadRef) in store.byThreadKey;
+      if (isNewDraft || !hasSavedPanel) {
+        store.carryPantherSurfaces(fromThreadRef, toThreadRef);
+      }
     });
   }, [router]);
 }

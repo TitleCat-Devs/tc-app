@@ -479,7 +479,7 @@ it("uses the browser on older desktops, then finishes local sign-in without reau
   expect(importWebAppCookies).not.toHaveBeenCalled();
 });
 
-it("clears only the confirmed local app and ignores a confirmation after an employee switch", async () => {
+it("releases the previous employee’s Slack view without signing out the next employee", async () => {
   const key = "panther:titlecat-auth";
   const local = createMemoryStorage();
   const secondSession = JSON.stringify({ clientId: "second", accessToken: "test" });
@@ -538,13 +538,20 @@ it("clears only the confirmed local app and ignores a confirmation after an empl
   await userEvent.click(page.getByRole("button", { name: "Cancel" }));
   await expect.element(button).toBeEnabled();
   expect(signOutWebApp).not.toHaveBeenCalled();
+  expect(usePantherWebviewStore.getState().slackContext).toEqual({ teamId: "T1", channelId: "C2" });
   await userEvent.click(button);
   local.setItem(key, secondSession);
   window.dispatchEvent(new StorageEvent("storage", { key }));
+  const switched = usePantherWebviewStore.getState();
+  expect(switched.activated).toEqual({ calendar: {} });
+  expect(switched.slackContext).toEqual({ teamId: null, channelId: null });
+  expect(switched.slackVisibleKeys).toEqual([]);
+  switched.activate("slack", "https://app.slack.com/client/T2/C8");
+  switched.setSlackContext({ teamId: "T2", channelId: "C8" });
   await userEvent.click(page.getByRole("button", { name: "Confirm" }));
   await expect.element(button).toBeEnabled();
   expect(signOutWebApp).not.toHaveBeenCalled();
-  expect(usePantherWebviewStore.getState().activated.slack).toBeDefined();
+  expect(usePantherWebviewStore.getState().slackContext).toEqual({ teamId: "T2", channelId: "C8" });
   await userEvent.click(button);
   await userEvent.click(page.getByRole("button", { name: "Confirm" }));
   await expect.element(page.getByRole("button", { name: "Sign in to Slack" })).toBeVisible();

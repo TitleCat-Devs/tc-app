@@ -5,27 +5,40 @@ import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useRightPanelStore } from "../../rightPanelStore";
 
-export function ShareSessionButton({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+import { ThreadVisibility } from "./ThreadVisibility";
+
+export function ShareSessionButton({
+  threadRef,
+  draft,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly draft: boolean;
+}) {
   const label = "Share a checkpoint or hand over work";
   return (
-    <SharedTooltipTrigger
-      label={label}
-      render={
-        <Button
-          aria-label={label}
-          className="[-webkit-app-region:no-drag]"
-          variant="ghost-muted"
-          size="icon-sm"
-          onClick={() =>
-            useRightPanelStore.getState().openPanther(threadRef, {
-              section: "sessions",
-              href: "/sessions?share=1",
-            })
+    <>
+      <ThreadVisibility threadRef={threadRef} header draft={draft} />
+      {!draft ? (
+        <SharedTooltipTrigger
+          label={label}
+          render={
+            <Button
+              aria-label={label}
+              className="[-webkit-app-region:no-drag]"
+              variant="ghost-muted"
+              size="icon-sm"
+              onClick={() =>
+                useRightPanelStore.getState().openPanther(threadRef, {
+                  section: "sessions",
+                  href: "/sessions?share=1",
+                })
+              }
+            >
+              <UsersRoundIcon />
+            </Button>
           }
-        >
-          <UsersRoundIcon />
-        </Button>
-      }
-    />
+        />
+      ) : null}
+    </>
   );
 }

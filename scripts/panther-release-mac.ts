@@ -80,13 +80,17 @@ const nextVersion = Effect.fn("release.nextVersion")(function* () {
   const now = DateTime.toPartsUtc(yield* DateTime.now);
   const day = `${now.year}${String(now.month).padStart(2, "0")}${String(now.day).padStart(2, "0")}`;
   const client = yield* HttpClient.HttpClient;
-  const manifest = yield* client.get(`${FEED_URL}/latest-mac.yml`).pipe(
-    Effect.flatMap((response) => (response.status === 200 ? response.text : Effect.succeed(""))),
-    Effect.orElseSucceed(() => ""),
-  );
+  const response = yield* client.get(`${FEED_URL}/latest-mac.yml`);
+  if (response.status !== 200) return yield* fail("Could not read the stable release feed.");
+  const manifest = yield* response.text;
   const previous = /^version:\s*(\S+)/m.exec(manifest)?.[1];
   const [, previousDay, previousBuild] = /^1\.(\d{8})\.(\d+)$/.exec(previous ?? "") ?? [];
-  if (previousDay !== undefined && previousDay > day) {
+  if (!previousDay || !Number.isSafeInteger(Number(previousBuild) + 1)) {
+    return yield* fail(
+      "The stable feed has no valid Panther version. Aborting to avoid overwriting a release.",
+    );
+  }
+  if (previousDay > day) {
     return yield* fail(
       `The feed already has ${previous}, newer than today. Check this Mac's date.`,
     );

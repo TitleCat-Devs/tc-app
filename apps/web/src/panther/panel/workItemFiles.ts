@@ -3,6 +3,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ChatAttachment,
+  type ChatFileAttachment,
   type ComposerContextRecord,
   type EnvironmentId,
   type OrchestrationMessageContext,
@@ -27,6 +28,8 @@ import {
   type WorkObject,
 } from "../objects/workObject";
 
+import { isRecoveredPantherFile, markPantherFileContent } from "./pantherSendReceipts";
+
 // Keep room for T3's context envelope, other attachment references and the user's prompt.
 const INLINE_BUDGET = Math.floor(PROVIDER_SEND_TURN_MAX_INPUT_CHARS * 0.75);
 
@@ -34,7 +37,7 @@ function nameFor(id: string) {
   return `${id}.txt`;
 }
 
-function asText(item: WorkObject) {
+export function workItemText(item: WorkObject) {
   const entry = (message: {
     readonly author?: string | undefined;
     readonly at?: string | undefined;
@@ -54,7 +57,7 @@ function asText(item: WorkObject) {
   return [header, ...(item.thread ?? []).map(entry), entry(item)].join("\n\n");
 }
 
-function fileFor(record: ComposerContextRecord) {
+export function fileFor(record: ComposerContextRecord) {
   if (record.kind !== WORK_OBJECT_KIND || !("payload" in record)) return null;
   const payload = record.payload;
   return payload &&
@@ -68,6 +71,26 @@ function fileFor(record: ComposerContextRecord) {
 /** The file is owned by the chip, including when a queued message is edited. */
 export function workItemFileNames(records: ReadonlyArray<ComposerContextRecord>) {
   return new Set(records.flatMap((record) => fileFor(record) ?? []));
+}
+
+function userFile(records: ReadonlyArray<ComposerContextRecord>, id: string) {
+  return records.some(
+    (item) => item.kind === "file" && "attachmentId" in item && item.attachmentId === id,
+  );
+}
+
+export function queuedItemFile(
+  record: ComposerContextRecord,
+  records: ReadonlyArray<ComposerContextRecord>,
+  attachments: ReadonlyArray<ChatAttachment>,
+) {
+  const name = fileFor(record);
+  if (!name) return;
+  const matches = attachments.filter(
+    (item): item is ChatFileAttachment =>
+      item.type === "file" && item.name === name && !userFile(records, item.id),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 // T3 edits ordinary attachments. Panther rebuilds work items from the prompt, carrying
@@ -87,7 +110,10 @@ export function queuedEditContent(
   return {
     records: records.filter((record) => record.kind !== WORK_OBJECT_KIND),
     attachments: attachments.filter(
-      (attachment) => attachment.type !== "file" || !hidden.has(attachment.name),
+      (attachment) =>
+        attachment.type !== "file" ||
+        !hidden.has(attachment.name) ||
+        userFile(records, attachment.id),
     ),
   };
 }
@@ -120,7 +146,11 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
     };
     const newSize = JSON.stringify(payload).length;
     if (newSize >= size) continue;
-    const file = new File([asText(item)], name, { type: "text/plain" });
+    const text = isRecoveredPantherFile(record) ? item.body : workItemText(item);
+    const wireRecord = { ...record, payload };
+    wire[index] = wireRecord;
+    markPantherFileContent(wireRecord, text);
+    const file = new File([text], name, { type: "text/plain" });
     files.set(index, {
       type: "file",
       id: ChatAttachmentId.make(randomUUID()),
@@ -129,7 +159,6 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
       sizeBytes: file.size,
       file,
     });
-    wire[index] = { ...record, payload };
     total += newSize - size;
   }
   return total <= budget
@@ -143,41 +172,60 @@ export function workItemUploads(
   environmentId: EnvironmentId,
   isCurrent: () => boolean,
   subscribe: (listener: () => void) => () => void,
+  recovered: ReadonlyArray<ChatFileAttachment> = [],
 ) {
+  const count = files.length + recovered.length;
   let stopWatching: (() => void) | undefined;
+  let upload: Promise<ReadonlyArray<ChatAttachment>> | undefined;
   const dispose = () => {
     if (!stopWatching) return;
     stopWatching();
     stopWatching = undefined;
     releaseDraftAttachments(files);
   };
+  const uploadFiles = async () => {
+    if (!files.length) return recovered;
+    stopWatching = subscribe(() => {
+      if (!isCurrent()) dispose();
+    });
+    for (const image of files) startAttachmentUpload({ environmentId, image });
+    await awaitAttachmentUploads(files.map((file) => file.id));
+    const uploaded = getUploadedAttachments({ environmentId, images: files });
+    if (!isCurrent() || !uploaded)
+      throw new Error(
+        "The complete text could not be uploaded. Review the attachments and try again.",
+      );
+    return [...recovered, ...uploaded];
+  };
+  const prepare = (otherCount: number) => {
+    if (!isCurrent()) throw new Error("The draft changed. Review it before sending again.");
+    if (count + otherCount > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
+      throw new Error("Too many attachments. Send these items in smaller groups.");
+    const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+    const reason = fileAttachmentCapabilityBlockReason({
+      files: [...files, ...recovered],
+      attachmentUploadsCapabilityKnown: !!config,
+      supportsAttachmentUploads: !!config,
+      maxFileAttachmentBytes:
+        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+    });
+    if (reason) throw new Error(reason);
+    return (upload ??= uploadFiles());
+  };
   return {
     [Symbol.dispose]: dispose,
+    hasFiles: count > 0,
+    async preflight(otherCount: number) {
+      try {
+        if (count) await prepare(otherCount);
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : "Couldn’t prepare the complete text.";
+      }
+    },
     async withFiles<T>(attachments: T[]): Promise<(T | ChatAttachment)[]> {
-      if (!files.length) return attachments;
-      if (!isCurrent()) throw new Error("The draft changed. Review it before sending again.");
-      if (files.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
-        throw new Error("Too many attachments. Send these items in smaller groups.");
-      const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
-      const reason = fileAttachmentCapabilityBlockReason({
-        files,
-        attachmentUploadsCapabilityKnown: !!config,
-        supportsAttachmentUploads: !!config,
-        maxFileAttachmentBytes:
-          config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
-      });
-      if (reason) throw new Error(reason);
-      stopWatching = subscribe(() => {
-        if (!isCurrent()) dispose();
-      });
-      for (const image of files) startAttachmentUpload({ environmentId, image });
-      await awaitAttachmentUploads(files.map((file) => file.id));
-      const uploaded = getUploadedAttachments({ environmentId, images: files });
-      if (!isCurrent() || !uploaded)
-        throw new Error(
-          "The complete text could not be uploaded. Review the attachments and try again.",
-        );
-      return [...attachments, ...uploaded];
+      if (!count) return attachments;
+      return [...attachments, ...(await prepare(attachments.length))];
     },
   };
 }

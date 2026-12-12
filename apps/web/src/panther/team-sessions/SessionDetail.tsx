@@ -1,14 +1,26 @@
+import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowRightLeftIcon,
   BookmarkCheckIcon,
   BookmarkIcon,
   ChevronLastIcon,
+  ExternalLinkIcon,
+  LockIcon,
   MessageCircleQuestionMarkIcon,
   NotebookPenIcon,
   SquarePenIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../../components/ui/alert-dialog";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -20,15 +32,19 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog";
 import { toastManager } from "../../components/ui/toast";
+import { useQuietThreadShell } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { refreshPantherSessionCapture } from "../capture/usePantherSessionCapture";
 import { HANDOVERS_KEY, QUESTIONS_KEY } from "../home/workApi";
+import { makeItemSessionPrivate, sessionRef } from "../links/itemSessionsStore";
 import { usePantherNavigate } from "../panel/pantherRouter";
+import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
 import { CheckpointEditor, StopSharing } from "./CheckpointEditor";
-import { ArchiveContinuation, SessionDraft, useSessionDraftOpener } from "./SessionDraft";
+import { SessionDraft, TranscriptContinuation, useSessionDraftOpener } from "./SessionDraft";
 import { TeamSessionQuestions } from "./TeamSessionQuestions";
 import {
   SessionBackLink,
@@ -62,7 +78,7 @@ type SessionDialog =
   | { readonly kind: "edit" }
   | { readonly kind: "questions" }
   | { readonly kind: "accept" }
-  | { readonly kind: "draft"; readonly message: SessionMessage | null };
+  | { readonly kind: "draft"; readonly messageId: string | null };
 
 export function SessionDetail({
   id,
@@ -76,21 +92,25 @@ export function SessionDetail({
   const navigate = usePantherNavigate();
   const pages = useSessionPages();
   const [latest, setLatest] = useState(false);
+  const source = sessionSource(id);
   const [dialog, setDialog] = useState<SessionDialog | null>(
-    questionId && sessionSource(id) === "panther"
-      ? { kind: "questions" }
-      : filters.view === "handovers"
-        ? { kind: "accept" }
-        : null,
+    source !== "panther"
+      ? null
+      : questionId
+        ? { kind: "questions" }
+        : filters.view === "handovers"
+          ? { kind: "accept" }
+          : null,
   );
   const [saving, setSaving] = useState(false);
-  const archive = sessionSource(id) === "archive";
   const cursor = latest ? "latest" : pages.cursor;
   const query = useSessionQuery(
     `${id}:${cursor}`,
     (signal) => readSessionPage(id, cursor, signal),
-    dialog ? "paused" : archive ? "once" : "live",
+    dialog && source !== "thread" ? "paused" : source === "archive" ? "once" : "live",
   );
+  const backToSessions = () =>
+    void navigate({ to: "/sessions", replace: true, search: { ...filters } });
   const close = () => {
     setDialog(null);
     if (questionId)
@@ -115,9 +135,10 @@ export function SessionDetail({
         <TitlecatQueryView state={query} reason={SIGN_IN_REASON}>
           {(data) => {
             const { session, checkpoint, viewer, messages, nextCursor } = data;
+            const transcript = session.source !== "panther";
             const canTake = canAcceptHandover(session, viewer);
             const history =
-              !archive && nextCursor === null && messages.at(-1)?.text === checkpoint
+              !transcript && nextCursor === null && messages.at(-1)?.text === checkpoint
                 ? messages.slice(0, -1)
                 : messages;
             return (
@@ -125,7 +146,13 @@ export function SessionDetail({
                 <header className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
                     <SessionStatus session={session} />
-                    <span>{archive ? "Read-only archive" : "Panther"}</span>
+                    <span>
+                      {session.source === "thread"
+                        ? "Public within TitleCat"
+                        : session.source === "archive"
+                          ? "Read-only archive"
+                          : "Panther"}
+                    </span>
                     <SessionTime value={session.updatedAt} />
                   </div>
                   <h2
@@ -135,11 +162,19 @@ export function SessionDetail({
                     {sessionTitle(session)}
                   </h2>
                   <div className="space-y-0.5 text-sm text-muted-foreground wrap-anywhere">
-                    <p>Owned by {session.mine ? `you (${session.owner})` : session.owner}</p>
-                    {session.owner !== session.author ? <p>Shared by {session.author}.</p> : null}
-                    {session.detached || session.owner !== session.author ? (
-                      <p>Updates are manual. No thread or live status is shared.</p>
-                    ) : null}
+                    {session.source === "thread" ? (
+                      <p>Started by {session.mine ? `you (${session.author})` : session.author}</p>
+                    ) : (
+                      <>
+                        <p>Owned by {session.mine ? `you (${session.owner})` : session.owner}</p>
+                        {session.owner !== session.author ? (
+                          <p>Shared by {session.author}.</p>
+                        ) : null}
+                        {session.detached || session.owner !== session.author ? (
+                          <p>Updates are manual. No thread or live status is shared.</p>
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 </header>
                 <div className="flex flex-wrap items-center gap-2">
@@ -148,13 +183,13 @@ export function SessionDetail({
                       <ArrowRightLeftIcon /> Review handover
                     </Button>
                   ) : null}
-                  {!archive && session.mine ? (
+                  {!transcript && session.mine ? (
                     <Button size="sm" onClick={() => setDialog({ kind: "edit" })}>
                       <NotebookPenIcon />{" "}
                       {session.offeredTo ? "Manage handover" : "Update or hand over"}
                     </Button>
                   ) : null}
-                  {!archive ? (
+                  {!transcript ? (
                     <Button
                       size="sm"
                       variant="outline"
@@ -166,33 +201,34 @@ export function SessionDetail({
                   ) : null}
                   <Button
                     size="sm"
-                    variant={archive ? "default" : "outline"}
-                    onClick={() => setDialog({ kind: "draft", message: null })}
+                    variant={transcript ? "default" : "outline"}
+                    onClick={() => setDialog({ kind: "draft", messageId: null })}
                   >
-                    <SquarePenIcon /> {archive ? "Continue in new thread" : "Prepare draft"}
+                    <SquarePenIcon /> {transcript ? "Continue in new thread" : "Prepare draft"}
                   </Button>
                   <FollowButton session={session} onChanged={query.reload} />
-                  {!archive && session.canRevoke ? (
-                    <StopSharing
-                      session={session}
-                      onRevoked={() =>
-                        void navigate({
-                          to: "/sessions",
-                          replace: true,
-                          search: { ...filters },
-                        })
-                      }
+                  {session.source === "thread" &&
+                  session.mine &&
+                  session.environmentId &&
+                  session.threadId ? (
+                    <OriginalThreadActions
+                      environmentId={session.environmentId}
+                      threadId={session.threadId}
+                      onPrivate={backToSessions}
                     />
                   ) : null}
+                  {!transcript && session.canRevoke ? (
+                    <StopSharing session={session} onRevoked={backToSessions} />
+                  ) : null}
                 </div>
-                {session.offeredTo ? (
+                {!transcript && session.offeredTo ? (
                   <p className="text-sm text-info-foreground wrap-anywhere">
                     {canTake
                       ? "This session is offered to you. Review the checkpoint before accepting."
                       : `Handover offered to ${session.offeredTo}. Ownership stays with ${session.owner} until they accept.`}
                   </p>
                 ) : null}
-                {!archive && checkpoint ? (
+                {!transcript && checkpoint ? (
                   <section className="flex flex-col gap-2 rounded-xl border bg-card px-4 py-3">
                     <h3 className="font-medium text-sm">Latest checkpoint</h3>
                     <p
@@ -207,17 +243,19 @@ export function SessionDetail({
                     </p>
                   </section>
                 ) : null}
-                {archive || history.length || pages.page > 1 ? (
+                {transcript || history.length || pages.page > 1 ? (
                   <section className="flex min-w-0 flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
                       <h3 className="font-medium text-sm">
-                        {archive
+                        {transcript
                           ? latest
                             ? "Latest messages"
-                            : `${sourceName(session)} transcript`
+                            : session.source === "thread"
+                              ? "Conversation"
+                              : `${sourceName(session)} transcript`
                           : "Earlier checkpoints"}
                       </h3>
-                      {archive && (latest || nextCursor !== null) ? (
+                      {transcript && (latest || nextCursor !== null) ? (
                         <Button variant="ghost" size="sm" onClick={() => setLatest(!latest)}>
                           {latest ? (
                             `Back to page ${pages.page}`
@@ -229,7 +267,13 @@ export function SessionDetail({
                         </Button>
                       ) : null}
                     </div>
-                    {archive ? (
+                    {session.source === "thread" && session.omitted > 0 ? (
+                      <p className="text-muted-foreground text-xs">
+                        {session.omitted.toLocaleString()} older{" "}
+                        {session.omitted === 1 ? "message" : "messages"} omitted
+                      </p>
+                    ) : null}
+                    {session.source === "archive" ? (
                       <p className="text-muted-foreground text-xs leading-relaxed">
                         {session.indexing
                           ? "Indexing is in progress. More messages may appear when you refresh."
@@ -243,13 +287,13 @@ export function SessionDetail({
                             key={message.id}
                             session={session}
                             message={message}
-                            onDraft={() => setDialog({ kind: "draft", message })}
+                            onDraft={() => setDialog({ kind: "draft", messageId: message.id })}
                           />
                         ))}
                       </ol>
                     ) : (
                       <p className="py-4 text-muted-foreground text-sm">
-                        {archive
+                        {transcript
                           ? "No visible messages on this page."
                           : "You’ve reached the latest checkpoint."}
                       </p>
@@ -259,7 +303,7 @@ export function SessionDetail({
                     )}
                   </section>
                 ) : null}
-                {dialog?.kind === "edit" && session.mine && !archive ? (
+                {dialog?.kind === "edit" && session.mine && !transcript ? (
                   <Dialog
                     open
                     onOpenChange={(open) => {
@@ -288,7 +332,7 @@ export function SessionDetail({
                 {dialog?.kind === "accept" && canTake ? (
                   <ReviewHandover data={data} onCancel={close} onAnswered={changed} />
                 ) : null}
-                {dialog?.kind === "questions" && !archive ? (
+                {dialog?.kind === "questions" && !transcript ? (
                   <TeamSessionQuestions
                     data={data}
                     questionId={questionId}
@@ -296,14 +340,20 @@ export function SessionDetail({
                     onStale={changed}
                   />
                 ) : null}
-                {dialog?.kind === "draft" && archive && !dialog.message ? (
-                  <ArchiveContinuation data={data} cursor={cursor} onClose={close} />
+                {dialog?.kind === "draft" && transcript && dialog.messageId === null ? (
+                  <TranscriptContinuation
+                    data={data}
+                    cursor={cursor}
+                    onClose={close}
+                    onUnavailable={changed}
+                  />
                 ) : dialog?.kind === "draft" ? (
                   <SessionDraft
                     data={data}
-                    message={dialog.message}
+                    messageId={dialog.messageId}
                     cursor={cursor}
                     onClose={close}
+                    onUnavailable={changed}
                   />
                 ) : null}
               </>
@@ -312,6 +362,62 @@ export function SessionDetail({
         </TitlecatQueryView>
       </div>
     </div>
+  );
+}
+
+function OriginalThreadActions({
+  environmentId,
+  threadId,
+  onPrivate,
+}: {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly onPrivate: () => void;
+}) {
+  const navigate = useNavigate();
+  const ref = sessionRef({ environmentId, threadId });
+  const local = useQuietThreadShell(ref);
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <>
+      {local && !local.deletedAt && !local.archivedAt ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            revealPantherThread(ref);
+            void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+          }}
+        >
+          <ExternalLinkIcon /> Open original
+        </Button>
+      ) : null}
+      <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
+        <LockIcon /> Make private
+      </Button>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Make this thread private?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This hides the whole thread from your teammates, including future messages. Copies
+              already saved in other drafts or threads will remain.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <Button
+              onClick={() => {
+                makeItemSessionPrivate(ref);
+                onPrivate();
+              }}
+            >
+              Make private
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
   );
 }
 
@@ -326,11 +432,13 @@ function SessionEntry({
 }) {
   const [expanded, setExpanded] = useState(false);
   const long = message.text.length > 2_400;
-  const archive = session.source === "archive";
-  const author = archive
+  const transcript = session.source !== "panther";
+  const author = transcript
     ? message.role === "assistant"
       ? "Assistant"
-      : session.owner
+      : session.source === "thread"
+        ? "User"
+        : session.owner
     : (message.author ?? session.author);
   return (
     <li className="flex flex-col gap-2 py-4 first:pt-1">
@@ -338,7 +446,7 @@ function SessionEntry({
         <span className="font-medium text-foreground wrap-anywhere">{author}</span>
         <SessionTime value={message.timestamp} />
         {message.truncated ? <span>Source truncated</span> : null}
-        {archive && message.text.trim() ? (
+        {transcript && message.text.trim() ? (
           <Button size="compact" variant="ghost-muted" className="ms-auto" onClick={onDraft}>
             <SquarePenIcon /> Use excerpt
           </Button>

@@ -13,7 +13,12 @@ const decodeFragment = Schema.decodeUnknownOption(ComposerContextClipboardFragme
 export function encodeComposerContextFragment(
   fragment: ComposerContextClipboardFragment,
 ): string | null {
-  const encoded = JSON.stringify(fragment);
+  // Business attachments stay bound to the employee and draft, even when copying a failed send.
+  const records = fragment.records.filter(
+    ({ kind }) => kind !== "panther-item" && kind !== "panther-session",
+  );
+  if (fragment.records.length > 0 && !records.length) return null;
+  const encoded = JSON.stringify({ ...fragment, records });
   return encoded.length <= MAX_FRAGMENT_CHARS ? encoded : null;
 }
 

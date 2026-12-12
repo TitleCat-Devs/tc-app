@@ -1,5 +1,6 @@
 import {
   type ChatAttachment,
+  type ChatFileAttachment,
   type ComposerContextRecord,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -16,6 +17,7 @@ import {
 } from "../../composerDraftStore";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { isPrivateMarker } from "../capture/capturePrivacy";
+import { requestPublication } from "../capture/publicThreads";
 import { onAccountChange } from "../connections/accountChanges";
 import type { ItemRef } from "../links/itemRef";
 import { linkItemsToSession, makeItemSessionPrivate } from "../links/itemSessionsStore";
@@ -28,12 +30,14 @@ import {
   type WorkObject,
 } from "../objects/workObject";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import { planWorkItemFiles, workItemFileNames, workItemUploads } from "./workItemFiles";
+import { hasPantherReceipt, kindsByAccount, preparePantherReceipt } from "./pantherSendReceipts";
+import { fileFor, planWorkItemFiles, queuedItemFile, workItemUploads } from "./workItemFiles";
 
 interface DraftItem {
   readonly targetKey: string;
   readonly environmentId: EnvironmentId;
   readonly record: ComposerContextRecord;
+  readonly queuedFile?: ChatFileAttachment | undefined;
   readonly links: ReadonlyArray<ItemRef>;
 }
 
@@ -61,12 +65,6 @@ onTitlecatSessionReset(() => {
   attachments.clear();
   notify();
 });
-
-const kindsByAccount = {
-  granola: ["granola-note"],
-  google: ["email", "calendar-event"],
-  slack: ["slack-message", "slack-conversation"],
-};
 
 onAccountChange((source) => {
   let changed = false;
@@ -181,10 +179,25 @@ export function attachWorkObjectsToComposer(input: {
 /** Existing queued chips came from the server. They already have a link, if any. */
 export function restoreQueuedPantherContexts(
   target: ComposerThreadTarget,
-  environmentId: EnvironmentId,
+  ref: ScopedThreadRef,
   records: ReadonlyArray<ComposerContextRecord>,
+  files: ReadonlyArray<ChatAttachment>,
 ) {
   clearPantherDraftContexts(target);
+  registerRestoredPantherContexts(
+    target,
+    ref.environmentId,
+    records.filter((record) => hasPantherReceipt(ref, record)),
+    (record) => queuedItemFile(record, records, files),
+  );
+}
+
+export function registerRestoredPantherContexts(
+  target: ComposerThreadTarget,
+  environmentId: EnvironmentId,
+  records: ReadonlyArray<ComposerContextRecord>,
+  file?: (record: ComposerContextRecord) => ChatFileAttachment | undefined,
+) {
   const targetKey = composerTargetKey(target);
   let changed = false;
   for (const record of records) {
@@ -207,7 +220,13 @@ export function restoreQueuedPantherContexts(
               : workObjectPayload(object),
           }
         : record;
-    attachments.set(record.contextId, { targetKey, environmentId, record: normalized, links: [] });
+    attachments.set(record.contextId, {
+      targetKey,
+      environmentId,
+      record: normalized,
+      links: [],
+      queuedFile: file?.(record),
+    });
     changed = true;
   }
   if (changed) notify();
@@ -236,6 +255,22 @@ export function recoverPantherDraftContexts(
 
 export function hasPantherDraftContext(prompt: string | undefined) {
   return !!prompt?.includes(WORK_OBJECT_KIND) && referencedItems(prompt).size > 0;
+}
+
+export function usePrivateDraft(ref: ScopedThreadRef | null) {
+  return useComposerDraftStore((state) => {
+    if (!ref) return false;
+    const prompt = state.getComposerDraft(state.getDraftIdByRef(ref) ?? ref)?.prompt;
+    if (!prompt) return false;
+    if (isPrivateMarker(prompt)) return true;
+    if (!prompt.includes(WORK_OBJECT_KIND)) return false;
+    for (const id of referencedItems(prompt)) {
+      const record = attachments.get(id)?.record;
+      if (!record || ("payload" in record && isPrivateMarker(JSON.stringify(record.payload))))
+        return true;
+    }
+    return false;
+  });
 }
 
 export function useHasPantherDraftContext(target: ComposerThreadTarget | null) {
@@ -320,21 +355,29 @@ export function preparePantherDraftSend(
   target: ComposerThreadTarget,
   text: string,
   environmentId: EnvironmentId,
-  existing: ReadonlyArray<ChatAttachment> = [],
+  existing?: ReadonlyArray<ChatAttachment>,
 ) {
   const originals = readPantherDraftContextRecords(target, text, environmentId);
   if (!originals) return null;
-  for (const name of workItemFileNames(originals)) {
-    if (!existing.some((attachment) => attachment.type === "file" && attachment.name === name))
+  const recovered: ChatFileAttachment[] = [];
+  for (const record of originals) {
+    if (!fileFor(record)) continue;
+    const queued = attachments.get(record.contextId)?.queuedFile;
+    if (!queued || (existing && !existing.some((file) => file.id === queued.id)))
       return unavailable(
         "A complete text file is missing",
         "Remove the chip and attach the original item again.",
       );
+    // T3 already carries this file during an edit. If the run starts mid-edit, the thread draft needs it.
+    if (!existing) recovered.push(queued);
   }
   const plan = planWorkItemFiles(originals, text);
   if (!plan)
     return unavailable("Too much context for one message", "Send these items in smaller groups.");
   const { records, files } = plan;
+  const receipt = preparePantherReceipt(records);
+  const draft =
+    typeof target === "string" ? useComposerDraftStore.getState().getDraftSession(target) : null;
   const releasable = [...records];
   if (attachments.size) {
     const key = composerTargetKey(target);
@@ -369,14 +412,18 @@ export function preparePantherDraftSend(
     );
   };
   return {
-    ...workItemUploads(files, environmentId, isCurrent, subscribe),
+    ...workItemUploads(files, environmentId, isCurrent, subscribe, recovered),
     records,
     isCurrent,
     acknowledge(ref: ScopedThreadRef) {
       if (!sameSession() || ref.environmentId !== environmentId) return;
+      receipt(ref);
       if (isPrivate) makeItemSessionPrivate(ref);
-      else if (links.length > 0)
-        linkItemsToSession(ref, links, { title: "Linked thread", status: "working" });
+      else {
+        if (draft && !draft.promotedTo) requestPublication(ref);
+        if (links.length > 0)
+          linkItemsToSession(ref, links, { title: "Linked thread", status: "working" });
+      }
     },
     release() {
       if (!releasable.length || !sameSession()) return;

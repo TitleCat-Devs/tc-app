@@ -11,6 +11,7 @@ export type LiveNotice =
   | { readonly source: "gmail"; readonly historyId: string | null }
   | { readonly source: "calendar"; readonly calendarId: string | null }
   | { readonly source: "team-inbox" }
+  | { readonly source: "team-threads" }
   | {
       readonly source: "slack";
       readonly type: SlackNoticeType;
@@ -92,6 +93,8 @@ export function readLiveEvent({ event, data }: SseMessage): LiveEvent | null {
       return { kind: "change", notice: { source: "gmail", historyId: text(raw.historyId) } };
     case "calendar":
       return { kind: "change", notice: { source: "calendar", calendarId: text(raw.calendarId) } };
+    case "team-threads":
+      return { kind: "change", notice: { source: "team-threads" } };
     case "team-inbox":
       return { kind: "change", notice: { source: "team-inbox" } };
     case "slack": {

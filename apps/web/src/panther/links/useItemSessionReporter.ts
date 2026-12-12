@@ -29,7 +29,7 @@ function reportShells() {
     const ref = scopeThreadRef(shell.environmentId, shell.id);
     const key = scopedThreadKey(ref);
     const latest = shell.source.latestVisibleMessage;
-    if (isPrivateMarker(shell.title) || (latest?.role === "user" && isPrivateMarker(latest.text))) {
+    if (isPrivateMarker(shell.title) || (latest && isPrivateMarker(latest.text))) {
       makeItemSessionPrivate(ref);
     } else if (shell.deletedAt !== null) {
       deleted.add(key);

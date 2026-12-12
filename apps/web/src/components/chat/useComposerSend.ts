@@ -1179,6 +1179,16 @@ export function useComposerSend(input: ComposerSendInput) {
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
+    if (
+      approvalFeedbackTarget !== undefined &&
+      (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined)
+    ) {
+      setThreadError(
+        threadIdForSend,
+        m(msg("Send approval feedback without attachments or added context.")),
+      );
+      return;
+    }
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
     const outgoingMessageText = formatOutgoingPrompt({
@@ -1290,8 +1300,8 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     // Declining is irreversible, so a redirect waits for its uploads instead of failing after.
     if (
-      turnUsesAttachmentUploads &&
-      composerAttachmentsSnapshot.length > 0 &&
+      ((turnUsesAttachmentUploads && composerAttachmentsSnapshot.length > 0) ||
+        pantherDraft.hasFiles) &&
       (sendCtx?.shownPendingApprovalIds.length ?? 0) > 0
     ) {
       await refreshExpiredAttachmentUploads({
@@ -1299,6 +1309,7 @@ export function useComposerSend(input: ComposerSendInput) {
         images: composerAttachmentsSnapshot,
         draftTarget: composerDraftTarget,
       });
+      const pantherBlockReason = await pantherDraft.preflight(composerAttachmentsSnapshot.length);
       if (draftChangedDuringPreparation()) {
         sendInFlightRef.current = false;
         setThreadError(
@@ -1311,6 +1322,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       const uploadBlockReason =
+        pantherBlockReason ??
         readLiveAttachmentCapabilities().fileBlockReason ??
         (getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot }) === null
           ? m(msg("Retry or remove failed uploads before sending."))
@@ -1379,14 +1391,6 @@ export function useComposerSend(input: ComposerSendInput) {
         respondingRequestIdsRef.current.includes(approval.requestId),
       );
       if (approvalFeedbackTarget !== undefined) {
-        if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
-          setThreadError(
-            threadIdForSend,
-            m(msg("Send approval feedback without attachments or added context.")),
-          );
-          sendInFlightRef.current = false;
-          return;
-        }
         if (
           changedBeforeDecline ||
           approvalResponding ||

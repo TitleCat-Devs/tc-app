@@ -1,6 +1,10 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { ThreadHistoryMeta } from "@t3tools/client-runtime/state/threads";
-import type { ComposerContextRecord, OrchestrationMessageContext } from "@t3tools/contracts";
+import type {
+  ChatAttachment,
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -10,14 +14,15 @@ export function isPrivateMarker(text: string) {
   return /\[private\]/i.test(text);
 }
 
-// Catch deterministic archive redactions before the draft leaves this device.
-// A human still reviews the whole checkpoint, and the server applies its own checks.
+// Catch deterministic archive redactions before text leaves this device.
 const CREDENTIAL_PATTERNS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
   /\bgrn_[a-z\d._~+/-]{8,}/i,
   /\b(?:sk-[a-z\d_-]{16,}|(?:AKIA|ASIA)[A-Z\d]{16}|gh[pousr]_[a-z\d]{20,}|github_pat_[a-z\d_]{20,}|xox[baprs]-[a-z\d-]{10,}|AIza[a-z\d_-]{30,})/i,
   /(?:password|passwd|api[ _-]?key|secret(?:[ _-]?(?:access[ _-]?)?key)?|token|authorization|cookie)["']?\s*[=:]/i,
   /\bbearer\s+\S+|\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s:/]+:[^\s@]+@/i,
+  /\b(?:Basic\s+[A-Za-z\d+/]{20,}={0,2}|eyJ[\w-]+\.[\w-]+\.[\w-]+|ya29\.[\w.-]{10,})/,
+  /--(?:password|passwd|api[-_]key|token|secret)\s+\S+|\b(?:password|api[ _-]?key|access token) is\s+\S+/i,
   /\b(?:\d[ -]?){13,19}\b|\b\d{3}-\d{2}-\d{4}\b/,
   /[a-z\d+/_=-]{100,}|data:[\w.+/-]+;base64,|\p{Bidi_Control}/iu,
 ];
@@ -26,29 +31,35 @@ export function containsLikelySecret(text: string) {
   return CREDENTIAL_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-interface Prompt {
-  readonly text: string;
+interface Message {
+  // Quiet thread projections keep assistant text on the message, not the turn item.
+  readonly text?: string | undefined;
   readonly context?: OrchestrationMessageContext | undefined;
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
 }
 
-const promptPrivacy = new WeakMap<Prompt, boolean>();
+const messagePrivacy = new WeakMap<Message, boolean>();
 
 function privateRecord(record: ComposerContextRecord) {
-  if (isPrivateMarker(record.label)) return true;
-  if (!("payload" in record)) return false;
+  if (isPrivateMarker(JSON.stringify(record))) return true;
   if (record.kind === WORK_OBJECT_KIND) {
+    if (!("payload" in record)) return true;
     const item = readWorkObject(record.payload);
-    if (Option.isNone(item) || isPrivateWorkItem(item.value)) return true;
+    return Option.isNone(item) || item.value.complete === true || isPrivateWorkItem(item.value);
   }
-  return isPrivateMarker(JSON.stringify(record.payload));
+  return false;
 }
 
-function isPrivatePrompt(prompt: Prompt) {
-  const cached = promptPrivacy.get(prompt);
+export function isPrivateMessage(message: Message) {
+  const cached = messagePrivacy.get(message);
   if (cached !== undefined) return cached;
   const marked =
-    isPrivateMarker(prompt.text) || prompt.context?.records.some(privateRecord) === true;
-  promptPrivacy.set(prompt, marked);
+    isPrivateMarker(message.text ?? "") ||
+    (message.context?.guest !== undefined &&
+      isPrivateMarker(JSON.stringify(message.context.guest))) ||
+    message.context?.records.some(privateRecord) === true ||
+    message.attachments?.some((attachment) => isPrivateMarker(JSON.stringify(attachment))) === true;
+  messagePrivacy.set(message, marked);
   return marked;
 }
 
@@ -56,9 +67,11 @@ export function isPrivateProjection(
   projection: Pick<ThreadStructure, "messages" | "visibleTurnItems">,
 ) {
   return (
-    projection.messages.some((message) => message.role === "user" && isPrivatePrompt(message)) ||
+    projection.messages.some((message) => message.role !== "system" && isPrivateMessage(message)) ||
     projection.visibleTurnItems.some(
-      ({ item }) => item.type === "user_message" && isPrivatePrompt(item),
+      ({ item }) =>
+        (item.type === "user_message" || item.type === "assistant_message") &&
+        isPrivateMessage(item),
     )
   );
 }

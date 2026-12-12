@@ -5,6 +5,7 @@ import { refreshPresence, routePresenceEvent } from "./links/itemSessionsStore";
 import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvents";
 import { createLiveRouter } from "./liveRouting";
 import { syncMailInBackground } from "./mail/mailSync";
+import { refreshTeamThreads } from "./team-sessions/useSessionQuery";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 
 const MAIL_MS = 60_000;
@@ -26,6 +27,7 @@ const routeLiveEvent = createLiveRouter({
 });
 
 function routeEvent(event: LiveEvent) {
+  if (event.kind === "resync" || event.notice.source === "team-threads") refreshTeamThreads();
   routeLiveEvent(event);
   routePresenceEvent(event);
 }
@@ -33,6 +35,7 @@ function routeEvent(event: LiveEvent) {
 function onFeedConnected(reconnected: boolean) {
   refreshPresence();
   // The rail already loads the inbox on sign-in. Only catch up after a gap in the stream.
+  if (reconnected) refreshTeamThreads();
   if (reconnected) routeLiveEvent({ kind: "change", notice: { source: "team-inbox" } });
 }
 

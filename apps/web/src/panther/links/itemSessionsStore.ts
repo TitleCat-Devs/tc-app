@@ -275,6 +275,10 @@ function stopWrite(key: string) {
 const PRIVATE_PREFIX = "panther:pending-private:";
 const pendingPrivate = new Map<string, { ref: ScopedThreadRef; storageKey: string }>();
 
+export function isPrivateWithdrawalPending(ref: ScopedThreadRef) {
+  return pendingPrivate.has(scopedThreadKey(ref));
+}
+
 function rememberPrivate(ref: ScopedThreadRef) {
   const login = titlecatSessionId();
   if (!login) return;
@@ -365,7 +369,8 @@ function setLocal(ref: ScopedThreadRef, session: MySession | undefined) {
   const key = scopedThreadKey(ref);
   if (loadingMine) touchedDuringLoad.add(key);
   const previous = mine.get(key) ?? writes.get(key)?.base;
-  if (sameSession(previous, session)) return;
+  // A withdrawal receipt changes "Hiding…" to "Private" even when the marker is unchanged.
+  if (!session?.private && sameSession(previous, session)) return;
   const next = new Map(mine);
   if (session) next.set(key, session);
   else next.delete(key);
@@ -529,7 +534,7 @@ function failed(write: Write) {
       write.action === "private" ? "Couldn’t confirm thread privacy" : "Couldn’t save linked items",
     description:
       write.action === "private"
-        ? "Panther will retry when you reconnect. Previously shared checkpoints may still be visible."
+        ? "Panther will retry when you reconnect. Previously shared threads and checkpoints may still be visible."
         : "Refresh the workspace and try again.",
   });
 }

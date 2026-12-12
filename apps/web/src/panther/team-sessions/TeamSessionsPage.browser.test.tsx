@@ -558,6 +558,59 @@ it.each([true, false])(
   },
 );
 
+it("retains a separate handover while consulting another thread and drops it on an account change", async () => {
+  const local = createMemoryStorage();
+  const key = "panther:titlecat-auth";
+  const login = (id: string) => {
+    local.setItem(key, JSON.stringify({ clientId: "test", sessionId: id, accessToken: "test" }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  };
+  using _storage = stubGlobal("localStorage", local);
+  login("first");
+  using _fetch = stubGlobal("fetch", async () =>
+    Response.json({
+      employee: recipient,
+      google: { connected: false },
+      slack: { connected: false },
+    }),
+  );
+  const panel = (id: string) => {
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(id));
+    return (
+      <PantherPanelHostContext
+        value={{
+          threadRef,
+          composerDraftTarget: threadRef,
+          section: "sessions",
+          surfaceId: "sessions",
+          active: true,
+          href: "/sessions?share=handover",
+          navigateHref: vi.fn(),
+          setTitle: vi.fn(),
+          attachToThread: vi.fn(),
+        }}
+      >
+        <TeamSessionsPage />
+      </PantherPanelHostContext>
+    );
+  };
+  await using screen = await render(panel("one"));
+  const body = screen.getByRole("textbox", { name: "Checkpoint" });
+  const title = screen.getByRole("textbox", { name: "Shared title" });
+  const recipientInput = screen.getByRole("combobox", { name: "Teammate email" });
+  await userEvent.fill(title, "Parcel review");
+  await userEvent.fill(body, "Check the previous deed.");
+  await userEvent.fill(recipientInput, sender);
+  await screen.rerender(panel("two"));
+  await expect.element(title).toHaveValue("Parcel review");
+  await expect.element(body).toHaveValue("Check the previous deed.");
+  await expect.element(recipientInput).toHaveValue(sender);
+  await act(() => login("second"));
+  await expect.element(title).toHaveValue("");
+  await expect.element(body).toHaveValue("");
+  await expect.element(recipientInput).toHaveValue("");
+});
+
 it("offers only manually reviewed text without a device or thread association", async () => {
   const local = createMemoryStorage();
   local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));

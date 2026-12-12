@@ -348,7 +348,12 @@ export function useQueuedRunEdit(input: {
     store.clearComposerContent(target);
     store.clearDraftThread(target);
     store.setPrompt(target, text);
-    restoreQueuedPantherContexts(target, environmentId, records);
+    restoreQueuedPantherContexts(
+      target,
+      routeThreadRef,
+      context?.records ?? records,
+      request.attachments,
+    );
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection

@@ -429,8 +429,8 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isServerThread && canOperateThread ? (
-        <ShareSessionButton threadRef={activeThreadRef} />
+      {canOperateThread ? (
+        <ShareSessionButton threadRef={activeThreadRef} draft={!isServerThread} />
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>

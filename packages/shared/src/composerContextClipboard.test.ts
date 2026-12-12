@@ -8,6 +8,38 @@ import {
 } from "./composerContextClipboard.ts";
 
 describe("composerContextClipboard", () => {
+  it("keeps business attachments out of clipboard metadata, including mixed selections", () => {
+    const source = { environmentId: "env" as never };
+    const records = ["panther-item", "panther-session"].map((kind) => ({
+      version: 1 as const,
+      kind,
+      contextId: kind as never,
+      label: "Meeting",
+      payload: { body: "private discussion" },
+    }));
+    expect(encodeComposerContextFragment({ version: 1, source, records })).toBeNull();
+    const ordinary = {
+      version: 1 as const,
+      kind: "terminal" as const,
+      contextId: "line" as never,
+      label: "Build",
+      terminalId: "main",
+      terminalLabel: "Main",
+      lineStart: 1,
+      lineEnd: 1,
+      text: "Done",
+    };
+    const encoded = encodeComposerContextFragment({
+      version: 1,
+      source,
+      records: [ordinary, ...records],
+    });
+    expect(encoded).not.toContain("private discussion");
+    expect(
+      decodeComposerContextClipboardHtml(encodeComposerContextClipboardHtml("Meeting", encoded!))
+        ?.records,
+    ).toEqual([ordinary]);
+  });
   it("preserves rich HTML while carrying context metadata", () => {
     const fragment = encodeComposerContextFragment({
       version: 1,

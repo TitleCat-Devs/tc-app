@@ -12,7 +12,7 @@ import { sourceName, type SessionFilters } from "./teamSessions";
 import type { TeamSession } from "./teamSessionsApi";
 
 export const SIGN_IN_REASON =
-  "Sign in to browse the team’s shared checkpoints and archived sessions.";
+  "Sign in to browse TitleCat threads, shared checkpoints and archived sessions.";
 
 export function SessionBackLink({ filters }: { readonly filters: SessionFilters }) {
   return (
@@ -27,6 +27,13 @@ export function SessionBackLink({ filters }: { readonly filters: SessionFilters 
 }
 
 export function SessionStatus({ session }: { readonly session: TeamSession }) {
+  if (session.source === "thread") {
+    return session.completed ? (
+      <Badge variant="secondary">Completed</Badge>
+    ) : (
+      <Badge variant="info">Live</Badge>
+    );
+  }
   if (session.indexing) return <Badge variant="warning">Indexing</Badge>;
   if (session.source === "archive") return <Badge variant="secondary">{sourceName(session)}</Badge>;
   if (session.detached) return <Badge variant="secondary">Summary only</Badge>;

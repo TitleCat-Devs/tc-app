@@ -24,9 +24,12 @@ import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDra
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { workObjectRecord } from "../../panther/objects/workObject";
+import { preparePantherReceipt } from "../../panther/panel/pantherSendReceipts";
+import { titlecatSessionId } from "../../panther/titlecat/titlecatAdmin";
 import { planWorkItemFiles } from "../../panther/panel/workItemFiles";
 import {
   attachWorkObjectsToComposer,
+  preparePantherDraftSend,
   readPantherDraftContextRecords,
 } from "../../panther/panel/pantherComposerContextStore";
 import { deriveComposerSendState } from "../ChatView.logic";
@@ -66,6 +69,22 @@ vi.mock("../../state/use-atom-command", () => ({
         ? mocks.cancelQueuedRun
         : mocks.editQueuedRun,
 }));
+
+vi.mock(import("../../panther/titlecat/titlecatAdmin"), async (load) => ({
+  ...(await load()),
+  titlecatSessionId: vi.fn(() => "current"),
+}));
+
+vi.mock("../../state/server", async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const config = {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 2_000_000 } } },
+  };
+  return {
+    ...(await importOriginal<typeof import("../../state/server")>()),
+    environmentServerConfigsAtom: Atom.make(new Map([["env-1", config]])),
+  };
+});
 
 vi.mock("../../hooks/useSettings", () => ({
   useEnvironmentIdentificationMode: () => "none",
@@ -598,6 +617,7 @@ describe("useQueuedRunEdit", () => {
     };
     const kept = workObjectRecord(company);
     const removed = workObjectRecord({ ...company, title: "Removed" });
+    preparePantherReceipt([kept, removed])(THREAD_A);
     const text = [kept, removed].map(formatComposerContextReference).join(" ");
     await using _screen = await render(
       view(THREAD_A, "queued", hook, [
@@ -649,6 +669,7 @@ describe("useQueuedRunEdit", () => {
     });
     const text = formatComposerContextReference(transcript);
     const { records, files } = planWorkItemFiles([transcript], text)!;
+    preparePantherReceipt(records)(THREAD_A);
     const { file: _body, ...attachment } = files[0]!;
     await using _screen = await render(
       view(THREAD_A, "queued", hook, [{ id: messageId, text, context: { version: 1, records } }]),
@@ -674,6 +695,45 @@ describe("useQueuedRunEdit", () => {
         }),
       );
     }
+  });
+
+  it("keeps the transcript file with an interrupted edit and refuses to recover it under another login", async () => {
+    const { hook } = setup();
+    const login = vi.mocked(titlecatSessionId);
+    login.mockReturnValue("original");
+    const messageId = MessageId.make("message-1");
+    const transcript = workObjectRecord({
+      kind: "granola-note",
+      source: "Granola",
+      title: "Handoff",
+      complete: true,
+      body: "speech ".repeat(20_000),
+    });
+    const text = formatComposerContextReference(transcript);
+    const { records, files } = planWorkItemFiles([transcript], text)!;
+    const { file: _body, ...attachment } = files[0]!;
+    preparePantherReceipt(records)(THREAD_A);
+    const input = { runId: RUN, messageId, text, attachments: [attachment] };
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [{ id: messageId, text, context: { version: 1, records } }]),
+    );
+    await act(() => requireHook(hook).beginEdit(input));
+    const prompt = "Review this " + text;
+    await act(() =>
+      useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, prompt),
+    );
+    await act(() => setRuns(THREAD_A, "running"));
+    expect(promptOf(THREAD_A)).toBe(prompt);
+    using send = preparePantherDraftSend(THREAD_A, prompt, ENV)!;
+    expect(send.records).toEqual(records);
+    expect(await send.preflight(0)).toBeNull();
+    expect(await send.withFiles([])).toEqual([attachment]);
+    send.release();
+    await act(() => setRuns(THREAD_A, "queued"));
+    login.mockReturnValue("different");
+    await act(() => requireHook(hook).beginEdit(input));
+    expect(preparePantherDraftSend(requireHook(hook).draftTarget, text, ENV)).toBeNull();
+    login.mockReset();
   });
 
   it("keeps an open edit when the user leaves the thread and comes back", async () => {

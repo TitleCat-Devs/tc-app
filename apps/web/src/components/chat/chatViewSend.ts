@@ -51,6 +51,7 @@ import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { preparePantherRewind } from "../../panther/panel/pantherRewind";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -202,12 +203,14 @@ export async function rewindToMessage(input: {
     }
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
+    const panther = preparePantherRewind(input, recallComposerMessage);
     const files = await prepareRevertedMessageAttachments({
       message,
       environmentId,
       httpBaseUrl: connection.httpBaseUrl,
       createAssetUrl: input.createAssetUrl,
     });
+    if (panther) await panther.recover(files);
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(draftTarget);
     if (
@@ -224,6 +227,7 @@ export async function rewindToMessage(input: {
       input.turnCount,
       commandId,
       async () => {
+        panther?.check();
         const result = await input.revertThreadCheckpoint({
           environmentId,
           input: {
@@ -254,10 +258,12 @@ export async function rewindToMessage(input: {
         ),
       });
     }
+    const pantherChips = panther?.restore();
     const images: ComposerImageAttachment[] = [];
     const restoredFiles: ComposerFileAttachment[] = [];
     const chipsByAttachmentId = new Map<string, string>();
     files.forEach((file, index) => {
+      if (panther?.generated.has(index)) return;
       const attachment = {
         id: randomUUID(),
         name: file.name,
@@ -293,6 +299,7 @@ export async function rewindToMessage(input: {
       }),
     );
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
+    for (const [id, chip] of pantherChips ?? []) attachmentChips.set(id, chip);
     const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
     const nextPrompt =
       restoredPrompt.length === 0

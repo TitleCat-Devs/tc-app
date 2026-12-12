@@ -51,7 +51,7 @@ export function withoutHandoverTemplate(body: string, previous: string) {
   const answers = lines.join("\n").trim();
   return prefix && answers ? `${prefix}\n\n${answers}` : prefix || answers;
 }
-export type SessionSource = TeamSession["source"] | keyof typeof archiveTools;
+export type SessionSource = "panther" | "archive" | keyof typeof archiveTools;
 export const sessionViews = {
   all: "All",
   live: "Live",
@@ -69,12 +69,16 @@ export interface SessionFilters {
 
 export function parseSessionFilters(params: URLSearchParams): SessionFilters {
   const selected = params.get("source");
+  const session = sessionSource(params.get("session") ?? "");
   const source =
-    selected === "archive" || selected === "claude" || selected === "codex" || selected === "cursor"
-      ? selected
-      : selected === "panther"
-        ? "panther"
-        : (sessionSource(params.get("session") ?? "") ?? "panther");
+    session === "thread" || selected === "panther"
+      ? "panther"
+      : selected === "archive" ||
+          selected === "claude" ||
+          selected === "codex" ||
+          selected === "cursor"
+        ? selected
+        : (session ?? "panther");
   const view = params.get("view");
   return {
     source,
@@ -103,7 +107,7 @@ export function sessionSearch(filters: SessionFilters, cursor: number): SessionS
 }
 
 export function sourceName(session: TeamSession) {
-  if (session.source === "panther") return "Panther";
+  if (session.source !== "archive") return "Panther";
   const { tool } = session;
   return tool === "claude" || tool === "codex" || tool === "cursor"
     ? archiveTools[tool]
@@ -121,7 +125,7 @@ export function canAcceptHandover(session: TeamSession, viewer: string) {
 
 export async function readSessionPage(id: string, cursor: number | "latest", signal?: AbortSignal) {
   const page = await readTeamSession(id, cursor, signal);
-  if (page.session.source !== "archive") return page;
+  if (page.session.source === "panther") return page;
   const now = Date.now();
   const privateSession = isPrivateMarker(page.session.title);
   // Keep the turn boundary even when its text cannot be used. An earlier question may be unrelated.
@@ -152,7 +156,7 @@ function latestMessages(messages: ReadonlyArray<SessionMessage>) {
   return [question, answer].filter((message): message is SessionMessage => !!message?.text.trim());
 }
 
-export function latestArchiveExchange(messages: ReadonlyArray<SessionMessage>) {
+export function latestSessionExchange(messages: ReadonlyArray<SessionMessage>) {
   const selected = latestMessages(messages);
   const labels = selected.map((message) => (message.role === "user" ? "User: " : "Assistant: "));
   let remaining = MAX_CHECKPOINT - labels.join("\n\n").length;
@@ -177,6 +181,10 @@ export function sameLatestExchange(reviewed: ReadSessionResult, current: ReadSes
     current.session.indexing === reviewed.session.indexing &&
     current.session.updatedAt === reviewed.session.updatedAt &&
     current.session.messageCount === reviewed.session.messageCount &&
+    (reviewed.session.source !== "thread" ||
+      (current.session.source === "thread" &&
+        current.session.omitted === reviewed.session.omitted &&
+        current.session.completed === reviewed.session.completed)) &&
     current.nextCursor === reviewed.nextCursor &&
     before.length === after.length &&
     before.every((item, index) => sameSessionMessage(item, after[index]))
@@ -221,7 +229,9 @@ export function sessionContext(session: TeamSession, text: string): WorkObject {
     source:
       session.source === "archive"
         ? `${sourceName(session)} archive excerpt`
-        : "Panther checkpoint",
+        : session.source === "thread"
+          ? "Panther thread excerpt"
+          : "Panther checkpoint",
     url: `/sessions?${new URLSearchParams({ session: session.id })}`,
     sessionOwner: session.owner,
     fields: [

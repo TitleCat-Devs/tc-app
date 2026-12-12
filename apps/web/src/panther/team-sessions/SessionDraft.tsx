@@ -23,9 +23,10 @@ import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { readTitlecatProject } from "../project/titlecatProject";
 import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { useSessionProject } from "../sessions/sessionProject";
+import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import {
   estimateFreshTokens,
-  latestArchiveExchange,
+  latestSessionExchange,
   readSessionPage,
   sameDraftSession,
   sameLatestExchange,
@@ -92,12 +93,38 @@ interface DraftProps {
   readonly data: ReadSessionResult;
   readonly cursor: number | "latest";
   readonly onClose: () => void;
+  readonly onUnavailable: () => void;
 }
 
-export function ArchiveContinuation(props: DraftProps) {
-  const { id } = props.data.session;
-  const latest = useSessionQuery(id, (signal) => readSessionPage(id, "latest", signal), "paused");
-  return <SessionDraft {...props} message={null} latest={latest} />;
+async function readDraftPage(props: DraftProps, cursor: number | "latest", signal?: AbortSignal) {
+  const { session } = props.data;
+  try {
+    return await readSessionPage(session.id, cursor, signal);
+  } catch (error) {
+    const code = titlecatErrorCode(error);
+    const status = titlecatErrorStatus(error);
+    if (
+      !signal?.aborted &&
+      session.source === "thread" &&
+      (code === "private_session" ||
+        code === "unavailable" ||
+        status === 401 ||
+        status === 403 ||
+        status === 404)
+    )
+      props.onUnavailable();
+    throw error;
+  }
+}
+
+export function TranscriptContinuation(props: DraftProps) {
+  // Keep the reviewed exchange fixed while the detail view keeps checking access.
+  const latest = useSessionQuery(
+    props.data.session.id,
+    (signal) => readDraftPage(props, "latest", signal),
+    "paused",
+  );
+  return <SessionDraft {...props} messageId={null} latest={latest} />;
 }
 
 const changedSource = "The session changed. Refresh and review the current source first.";
@@ -111,20 +138,19 @@ function exchangeDescription(messages: ReadonlyArray<SessionMessage>) {
   return "No messages are available to include. Write your own summary below.";
 }
 
-export function SessionDraft({
-  data,
-  message,
-  cursor,
-  latest,
-  onClose,
-}: DraftProps & {
-  readonly message: SessionMessage | null;
-  readonly latest?: ReturnType<typeof useSessionQuery<ReadSessionResult>>;
-}) {
+export function SessionDraft(
+  props: DraftProps & {
+    readonly messageId: string | null;
+    readonly latest?: ReturnType<typeof useSessionQuery<ReadSessionResult>>;
+  },
+) {
+  const { messageId, cursor, latest, onClose } = props;
+  const [data] = useState(props.data);
+  const message = data.messages.find((item) => item.id === messageId);
   const { session, checkpoint } = data;
   const page =
     latest?.status === "ready" && sameDraftSession(data, latest.data) ? latest.data : null;
-  const exchange = page ? latestArchiveExchange(page.messages) : null;
+  const exchange = page ? latestSessionExchange(page.messages) : null;
   const excerpt = message ? sessionExcerpt(message) : exchange;
   const [writeSummary, setWriteSummary] = useState(false);
   const empty = exchange?.messages.length === 0;
@@ -140,11 +166,14 @@ export function SessionDraft({
   const { destination, openDraft } = useSessionDraftOpener();
   const tokens = estimateFreshTokens(session, text);
 
-  const open = async () => {
+  const open = async (trigger: HTMLElement) => {
     const review = usingSummary ? null : page;
-    const current = await readSessionPage(session.id, review ? "latest" : cursor);
+    const current = await readDraftPage(props, review ? "latest" : cursor);
+    // A live privacy check can remove the dialog while the validation request is in flight.
+    if (!trigger.isConnected) return;
     if (
       !sameDraftSession(data, current) ||
+      (messageId !== null && !message) ||
       (message && !current.messages.some((item) => sameSessionMessage(message, item))) ||
       (review && !sameLatestExchange(review, current))
     ) {
@@ -218,7 +247,8 @@ export function SessionDraft({
                 {exchange && page && (!usingSummary || empty) ? (
                   <div className="space-y-1 text-xs text-muted-foreground">
                     <p>{exchangeDescription(exchange.messages)}</p>
-                    {page.session.indexing || page.nextCursor !== null ? (
+                    {session.source === "archive" &&
+                    (page.session.indexing || page.nextCursor !== null) ? (
                       <p className="text-warning-foreground">
                         The archive may be incomplete. Check the context before continuing.
                       </p>
@@ -241,7 +271,7 @@ export function SessionDraft({
                   disabled={busy}
                   placeholder="Summarize what matters for the new thread."
                   onPaste={(event) => {
-                    if (session.source !== "archive") return;
+                    if (session.source === "panther") return;
                     const { value, selectionStart, selectionEnd } = event.currentTarget;
                     const paste = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
                     if (
@@ -291,10 +321,10 @@ export function SessionDraft({
           </Button>
           <Button
             disabled={!tokens || !destination || busy}
-            onClick={() => {
+            onClick={(event) => {
               setBusy(true);
               setError(null);
-              void open()
+              void open(event.currentTarget)
                 .catch(() => {
                   setError("Couldn’t open a draft. Check access to the source and your workspace.");
                 })

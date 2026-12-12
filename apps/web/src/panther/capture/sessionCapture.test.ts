@@ -1,10 +1,15 @@
 import {
+  ComposerContextId,
   EnvironmentId,
+  GuestMessageId,
   MessageId,
   ThreadId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadTranscript,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,6 +17,7 @@ import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../..
 import { workObjectRecord } from "../objects/workObject";
 import { containsLikelySecret, hasShareablePrompt, isPrivateProjection } from "./capturePrivacy";
 import { checkpointReplies } from "./checkpointReplies";
+import { projectPublicTranscript } from "./publicTranscript";
 import { createSessionCapture, HEARTBEAT_MS } from "./sessionCapture";
 
 const shared = {
@@ -189,6 +195,8 @@ describe("Reviewed checkpoint excerpts", () => {
     expect(hasShareablePrompt(detail, "2026-03-04T00:00:00.000Z")).toBe(false);
     const queued = { ...user, id: MessageId.make("queued"), text: "[private] Customer record" };
     expect(hasShareablePrompt({ ...detail, messages: [user, queued] }, promptAt)).toBe(false);
+    const reply = { ...queued, role: "assistant" as const, streaming: true };
+    expect(isPrivateProjection({ messages: [reply], visibleTurnItems: [] })).toBe(true);
   });
 
   it("includes only a finished local answer, never the prompt, logs, attachments or live draft", () => {
@@ -258,5 +266,265 @@ describe("Reviewed checkpoint excerpts", () => {
     expect(checkpointReplies(projection, replaceAnswer("Done🌱"), 5)).toEqual([
       { id: "history-assistant-item", text: "Done", truncated: true },
     ]);
+  });
+});
+
+const transcript = OrchestrationV2ThreadTranscript.make({
+  threadId: timeline.threadId,
+  title: "Test results",
+  updatedAt,
+  items: timeline.visibleTurnItems,
+});
+
+function row(item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem {
+  return {
+    item,
+    sourceThreadId: item.threadId,
+    sourceItemId: item.id,
+    visibility: "local",
+    position: item.ordinal,
+  };
+}
+
+describe("Public Panther transcripts", () => {
+  const prompt = timeline.visibleTurnItems[0]!.item;
+  const answer = timeline.visibleTurnItems[2]!.item;
+  if (prompt.type !== "user_message" || answer.type !== "assistant_message")
+    throw new Error("Missing conversation fixture");
+
+  it("exports the conversation in order, stripping bound chips, work, drafts and intermediate replies", () => {
+    const record = workObjectRecord({
+      kind: "crm-company",
+      title: "Do not copy the title",
+      source: "CRM",
+      body: "Do not copy the record",
+    });
+    const items = [
+      row({
+        ...prompt,
+        text: `Inspect ${formatComposerContextReference(record)}`,
+        context: { version: 1, records: [record] },
+        attachments: [
+          { type: "file", name: "notes.txt", id: "file", mimeType: "text/plain", sizeBytes: 1 },
+        ],
+      }),
+      transcript.items[1]!,
+      row({ ...answer, text: "Progress", phase: "commentary" }),
+      row({ ...answer, text: "Working", type: "reasoning" }),
+      row({ ...answer, text: "Nested", parentItemId: prompt.id }),
+      row({ ...answer, text: "Async", delivery: "async" }),
+      row(answer),
+      transcript.items[3]!,
+      row({ ...answer, runId: timeline.runId, text: "About to read a file" }),
+      transcript.items[4]!,
+    ];
+    expect(projectPublicTranscript({ ...transcript, items })).toEqual({
+      kind: "public",
+      title: transcript.title,
+      omitted: 0,
+      messages: [
+        { role: "user", text: "Inspect", timestamp: timeline.time(0), truncated: false },
+        { role: "assistant", text: "Done", timestamp: timeline.time(3), truncated: false },
+        { role: "user", text: "Continue", timestamp: timeline.time(5), truncated: false },
+      ],
+    });
+    const finished = projectPublicTranscript({
+      ...transcript,
+      items: [
+        ...transcript.items,
+        row({ ...answer, runId: timeline.runId, phase: "partial_answer", text: "Draft" }),
+        row({ ...answer, runId: timeline.runId, phase: "final_answer", text: "Finished" }),
+      ],
+    });
+    expect.assert(finished.kind === "public");
+    expect(finished.messages.map((message) => message.text)).toEqual([
+      "Inspect",
+      "Done",
+      "Continue",
+      "Finished",
+    ]);
+    expect(projectPublicTranscript({ ...transcript, items: [] })).toEqual({ kind: "skip" });
+  });
+
+  it("checks hidden, streaming and clipped text before deciding whether to publish anything", () => {
+    const long = "safe ".repeat(13_000);
+    const hidden = row({ ...answer, phase: "commentary", text: long + "[PrIvAtE]" });
+    expect(isPrivateProjection({ messages: [], visibleTurnItems: [hidden] })).toBe(true);
+    const uncertain = [
+      row({ ...answer, streaming: true, text: long + "password=synthetic" }),
+      row({ ...answer, text: '<t3_context version="1">hidden' }),
+      row({ ...answer, text: "[Response: label; ref=response_abc]" }),
+      row({ ...prompt, text: "See [note](t3-context://v1/panther-item/missing)" }),
+      row({ ...prompt, text: "<system-reminder>internal instructions</system-reminder>" }),
+      row({ ...prompt, text: long + "sk-proj-abcdefghijklmnopqrst" }),
+    ];
+    for (const extra of uncertain) {
+      expect(
+        projectPublicTranscript({ ...transcript, items: [...transcript.items, extra] }),
+      ).toEqual({ kind: "skip" });
+    }
+    for (const extra of [
+      hidden,
+      row({
+        ...answer,
+        attachments: [
+          {
+            type: "image",
+            name: "file[PRIVATE].png",
+            id: "image",
+            mimeType: "image/png",
+            sizeBytes: 50,
+          },
+        ],
+      }),
+    ]) {
+      expect(
+        projectPublicTranscript({
+          ...transcript,
+          items: [...transcript.items, ...uncertain, extra],
+        }),
+      ).toEqual({ kind: "private" });
+    }
+    expect(projectPublicTranscript({ ...transcript, title: long + "[private]" })).toEqual({
+      kind: "private",
+    });
+  });
+
+  it("does not interpret code, commands or withheld tool output as conversational privacy", () => {
+    const work = [
+      row({
+        ...timeline.base("test", timeline.historyRunId, 1),
+        type: "command_execution",
+        input: "rg '[private]'",
+        outputOmitted: true,
+      }),
+      row({
+        ...timeline.base("edit", timeline.historyRunId, 2),
+        type: "file_change",
+        fileName: "capturePrivacy.ts",
+        diffStr: '+const token = "[private]";'.repeat(10_000),
+      }),
+      row({
+        ...timeline.base("read", timeline.historyRunId, 3),
+        type: "dynamic_tool",
+        toolName: "read_file",
+        input: { path: "capturePrivacy.ts", query: "[private]" },
+        output: { token: "hidden" },
+      }),
+    ];
+    const result = projectPublicTranscript({
+      ...transcript,
+      items: [row({ ...prompt, creationSource: "mobile" }), ...work, row(answer)],
+    });
+    expect.assert(result.kind === "public");
+    expect(result.messages.map((message) => message.text)).toEqual(["Inspect", "Done"]);
+  });
+
+  it("distinguishes protected records from unverified imports, guests and tool context", () => {
+    const protectedItem = workObjectRecord({
+      kind: "email",
+      title: "Customer",
+      source: "Mail",
+      body: "Details",
+    });
+    const guest = { name: "Guest", guestMessageId: GuestMessageId.make("guest"), text: "Question" };
+    expect(
+      projectPublicTranscript({
+        ...transcript,
+        items: [
+          ...transcript.items,
+          row({ ...prompt, context: { version: 1, records: [protectedItem] } }),
+        ],
+      }),
+    ).toEqual({ kind: "private" });
+    for (const extra of [
+      row({ ...prompt, context: { version: 1, guest, records: [] } }),
+      row({
+        ...timeline.base("login", timeline.runId, 8),
+        type: "secret_request",
+        label: "Login",
+        reason: "Needed",
+        secretStatus: "saved",
+      }),
+      { ...row(prompt), visibility: "inherited" as const },
+      { ...row(answer), sourceThreadId: shared.threadId },
+      row({ ...prompt, createdBy: "agent", creationSource: "mcp" }),
+      row({ ...prompt, runId: null, creationSource: "server" }),
+      row({
+        ...prompt,
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "response",
+              contextId: ComposerContextId.make("other"),
+              label: "Reply",
+              itemId: answer.id,
+              citation: {
+                version: 1,
+                environmentId: shared.environmentId,
+                threadId: shared.threadId,
+                messageId: answer.messageId,
+                text: "Elsewhere",
+                prefix: "",
+                suffix: "",
+                start: 0,
+                end: 9,
+              },
+            },
+          ],
+        },
+      }),
+      row({
+        ...answer,
+        type: "dynamic_tool",
+        toolName: "read_file",
+        input: { path: "/repo/.env.local" },
+      }),
+      row({ ...answer, type: "dynamic_tool", toolName: "mcp__gmail__read", input: {} }),
+    ]) {
+      expect(
+        projectPublicTranscript({ ...transcript, items: [...transcript.items, extra] }),
+      ).toEqual({ kind: "skip" });
+    }
+  });
+
+  it("keeps the most recent 5,000 messages but checks even those omitted for privacy", () => {
+    const items = Array.from({ length: 5_002 }, (_, index) =>
+      row({
+        ...prompt,
+        ...timeline.base(String(index), timeline.runId, index),
+        text: String(index),
+      }),
+    );
+    const result = projectPublicTranscript({ ...transcript, items });
+    expect.assert(result.kind === "public");
+    expect(result.omitted).toBe(2);
+    expect(result.messages).toHaveLength(5_000);
+    expect(result.messages[0]?.text).toBe("2");
+    expect(result.messages.at(-1)?.text).toBe("5001");
+    items[0] = row({ ...prompt, text: "[private]" });
+    expect(projectPublicTranscript({ ...transcript, items })).toEqual({ kind: "private" });
+  });
+
+  it("budgets escaped UTF-8 JSON and never clips a surrogate pair in a message or title", () => {
+    const title = "界".repeat(159) + "🌱";
+    const text = '界"\n'.repeat(21_333) + "🌱more";
+    const items = Array.from({ length: 40 }, (_, index) =>
+      row({ ...prompt, ...timeline.base(String(index), timeline.runId, index), text }),
+    );
+    const result = projectPublicTranscript({ ...transcript, title, items });
+    expect.assert(result.kind === "public");
+    expect(result.title).toBe(title.slice(0, 159));
+    expect(result.messages[0]?.text).toBe(text.slice(0, 63_999));
+    expect(result.messages[0]?.truncated).toBe(true);
+    expect(result.messages[0]?.timestamp).toBe(timeline.time(result.omitted));
+    expect(result.messages.length + result.omitted).toBe(40);
+    const bytes = new TextEncoder().encode(JSON.stringify(result)).byteLength;
+    expect(bytes).toBeLessThanOrEqual(3.8 * 1024 * 1024);
+    expect(
+      bytes + new TextEncoder().encode(JSON.stringify(result.messages[0])).byteLength,
+    ).toBeGreaterThan(3.8 * 1024 * 1024);
   });
 });

@@ -6,13 +6,11 @@ import { containsLikelySecret, isPrivateMarker } from "../capture/capturePrivacy
 import { requestTitlecat, titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 
-const Summary = Schema.Struct({
+const summaryFields = {
   id: Schema.String,
-  source: Schema.Literals(["archive", "panther"]),
   owner: Schema.String,
   author: Schema.String,
   title: Schema.String,
-  tool: Schema.String,
   updatedAt: Schema.String,
   messageCount: Schema.Int,
   indexing: Schema.Boolean,
@@ -23,7 +21,23 @@ const Summary = Schema.Struct({
   offeredTo: Schema.NullOr(Schema.String),
   canRevoke: Schema.Boolean,
   detached: Schema.optionalKey(Schema.Boolean),
-});
+};
+const Summary = Schema.Union([
+  Schema.Struct({
+    ...summaryFields,
+    source: Schema.Literals(["archive", "panther"]),
+    tool: Schema.String,
+  }),
+  Schema.Struct({
+    ...summaryFields,
+    source: Schema.Literal("thread"),
+    tool: Schema.Literal("panther"),
+    completed: Schema.Boolean,
+    omitted: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    environmentId: Schema.optionalKey(Schema.String),
+    threadId: Schema.optionalKey(Schema.String),
+  }),
+]);
 export type TeamSession = typeof Summary.Type;
 
 const Message = Schema.Struct({
@@ -72,6 +86,7 @@ export const MAX_TITLE = 160;
 export const MAX_QUERY = 240;
 
 export function sessionSource(id: string) {
+  if (/^thread:[a-f0-9]{32}$/.test(id)) return "thread";
   if (/^panther:[a-f0-9]{32}$/.test(id)) return "panther";
   if (/^archive:[a-f0-9]{64}$/.test(id)) return "archive";
   return null;
@@ -81,11 +96,20 @@ function invalidSession() {
   return new Error("Panther couldn’t verify the team session. Refresh and try again.");
 }
 
-function verifySession(session: TeamSession, source: TeamSession["source"], id?: string) {
+function verifySession(
+  session: TeamSession,
+  source: TeamSession["source"],
+  id?: string,
+  viewer?: string,
+) {
   if (
     session.source !== source ||
     sessionSource(session.id) !== source ||
-    (id !== undefined && session.id !== id)
+    (id !== undefined && session.id !== id) ||
+    (session.source === "thread" &&
+      (isPrivateMarker(session.title) ||
+        (session.mine && session.author !== viewer) ||
+        (!session.mine && (session.environmentId !== undefined || session.threadId !== undefined))))
   ) {
     throw invalidSession();
   }
@@ -134,16 +158,20 @@ export interface SessionSearch {
 
 export async function listTeamSessions(input: SessionSearch, signal?: AbortSignal) {
   const result = await post("search", input, SearchResult, { read: true, signal });
-  for (const session of result.sessions) verifySession(session, input.source);
+  for (const session of result.sessions)
+    verifySession(session, input.source, undefined, result.viewer);
   return result;
 }
 
 export async function readTeamSession(id: string, cursor: number | "latest", signal?: AbortSignal) {
   const source = sessionSource(id);
-  if (!source || (cursor === "latest" && source !== "archive")) throw invalidSession();
+  if (!source || (cursor === "latest" && source === "panther")) throw invalidSession();
   const page = cursor === "latest" ? { latest: true } : { cursor };
   const result = await post("read", { id, ...page, limit: 20 }, ReadResult, { read: true, signal });
-  verifySession(result.session, source, id);
+  verifySession(result.session, source, id, result.viewer);
+  if (source === "thread" && result.messages.some((item) => isPrivateMarker(item.text))) {
+    throw invalidSession();
+  }
   return result;
 }
 

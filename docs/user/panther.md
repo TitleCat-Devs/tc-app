@@ -57,9 +57,25 @@ Open the attachment in the draft to check what will go to the agent. Large sourc
 text files when you send. If a draft says **Reattach**, remove the expired chip and add the
 source again. Unsent source text stays in memory and can expire after a restart or account change.
 
+## Share a conversation
+
+**Team sessions → Panther** lists your local threads, including settled and completed work.
+New conversations you start while signed in are visible to TitleCat teammates by default.
+Teammates can read your messages and final replies. They can’t operate your agent. Older
+conversations marked **Only here** stay local unless you choose **Share with team**.
+**Limited** means the latest content couldn’t be shared. Earlier messages may still be visible.
+
+Choose **Make private** in the thread header or include `[private]` anywhere in a message.
+Sending private source material can also make a thread private. This hides the entire
+conversation, including earlier replies, once Panther confirms the change. It stays private.
+If you see **Hiding…**, reconnect to finish. Open the original thread on its computer to let
+Panther find matching archive sessions. Older sessions without a matching identifier and copies
+other people already saved can remain.
+
 ## Pick up someone else’s work
 
-**Team sessions → Panther** shows checkpoints teammates chose to share. A checkpoint and
+Use **Continue in new thread** to review a short exchange and start your own private draft.
+For a handover, share a checkpoint. A checkpoint and
 its history are visible to everyone at TitleCat. Keep private details out. Sharing a checkpoint
 can also show live status. **New handover** lets you write a separate summary without linking a
 thread. Questions to the owner are private between the two of you and disappear on transfer

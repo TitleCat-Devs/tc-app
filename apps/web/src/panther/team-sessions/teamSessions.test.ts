@@ -5,9 +5,10 @@ import { createMemoryStorage } from "../../lib/storage";
 import {
   canAcceptHandover,
   estimateFreshTokens,
-  latestArchiveExchange,
+  latestSessionExchange,
   parseSessionFilters,
   readSessionPage,
+  sameDraftSession,
   sameLatestExchange,
   sessionContext,
   sessionExcerpt,
@@ -19,6 +20,7 @@ import {
   acceptHandover,
   askSessionOwner,
   declineHandover,
+  followTeamSession,
   listTeamQuestions,
   listTeamSessions,
   MAX_CHECKPOINT,
@@ -27,6 +29,7 @@ import {
   readTeamSession,
   respondToTeamQuestion,
   revokeTeamSession,
+  sessionSource,
   type TeamQuestion,
   type TeamSession,
 } from "./teamSessionsApi";
@@ -58,6 +61,15 @@ const archive: TeamSession = {
   canRevoke: false,
   status: "idle",
   version: 0,
+};
+const thread: TeamSession = {
+  ...native,
+  source: "thread",
+  id: `thread:${"c".repeat(32)}`,
+  tool: "panther",
+  completed: false,
+  omitted: 8,
+  canRevoke: false,
 };
 const request = {
   title: native.title,
@@ -122,6 +134,80 @@ afterEach(() => {
 });
 
 describe("Team sessions", () => {
+  it("reads public threads from Panther, keeping local references and unselected messages out of drafts", async () => {
+    const mine = { ...thread, environmentId: "private-machine", threadId: "local-thread" };
+    const shared = {
+      ...thread,
+      id: `thread:${"d".repeat(32)}`,
+      owner: teammate,
+      author: teammate,
+      mine: false,
+    };
+    const page = {
+      session: mine,
+      viewer: owner,
+      messages: [
+        { ...passage, id: "1", role: "user", text: "Earlier prompt" },
+        { ...passage, id: "2", role: "user", text: "What happened?" },
+        passage,
+      ],
+      checkpoint: null,
+      nextCursor: null,
+    };
+    const calls = respond(
+      {
+        sessions: [mine, shared],
+        owners: [owner, teammate],
+        total: 2,
+        viewer: owner,
+        nextCursor: null,
+      },
+      page,
+      { ok: true },
+    );
+    const filters = parseSessionFilters(new URLSearchParams({ session: thread.id, view: "live" }));
+    expect(filters.source).toBe("panther");
+    const search = await listTeamSessions({ ...sessionSearch(filters, 0), source: "thread" });
+    expect(search.sessions).toEqual([mine, shared]);
+    const latest = await readSessionPage(thread.id, "latest");
+    await followTeamSession(shared);
+    expect(calls.map((entry) => entry.body)).toEqual([
+      { source: "thread", live: true, limit: 30, cursor: 0 },
+      { id: thread.id, latest: true, limit: 20 },
+      { id: shared.id, following: true },
+    ]);
+    const object = sessionContext(latest.session, latestSessionExchange(latest.messages).body);
+    expect(object.body).toBe("User: What happened?\n\nAssistant: The order was delayed.");
+    expect(object.url).toBe(`/sessions?session=${encodeURIComponent(thread.id)}`);
+    expect(JSON.stringify(object)).not.toMatch(/private-machine|local-thread|Earlier prompt/);
+    expect(sameDraftSession(latest, { ...latest, viewer: teammate })).toBe(false);
+    expect(sameLatestExchange(latest, { ...latest, session: { ...mine, omitted: 9 } })).toBe(false);
+  });
+
+  it("rejects a whole thread on a privacy marker or a mismatched author reference", async () => {
+    const page = {
+      session: thread,
+      viewer: owner,
+      messages: [passage],
+      checkpoint: null,
+      nextCursor: null,
+    };
+    const calls = respond(
+      { ...page, messages: [passage, { ...passage, id: "2", text: "[PRIVATE] hidden" }] },
+      { ...page, session: { ...thread, title: "[private] hidden" } },
+      { ...page, viewer: teammate, session: { ...thread, mine: false, threadId: "hidden" } },
+    );
+    expect(sessionSource(thread.id)).toBe("thread");
+    expect(sessionSource(`thread:${"C".repeat(32)}`)).toBeNull();
+    await expect(readTeamSession(thread.id + "0", 0)).rejects.toThrow("verify");
+    await expect(readSessionPage(thread.id, 0)).rejects.toThrow("verify");
+    await expect(readSessionPage(thread.id, "latest")).rejects.toThrow("verify");
+    await expect(readSessionPage(thread.id, 0)).rejects.toThrow("verify");
+    await expect(publishCheckpoint({ session: thread }, update)).rejects.toThrow();
+    await expect(revokeTeamSession({ ...thread, canRevoke: true })).rejects.toThrow();
+    expect(calls.map((entry) => entry.operation)).toEqual(["read", "read", "read"]);
+  });
+
   it("keeps archive searches and byte cursors separate from live sessions, even when jumping to the end", async () => {
     const page = {
       session: archive,
@@ -186,7 +272,7 @@ describe("Team sessions", () => {
     );
     const latest = await readSessionPage(archive.id, "latest");
     expect(JSON.stringify(latest)).not.toMatch(/hidden|Future reply/);
-    expect(latestArchiveExchange(latest.messages).body).toBe("");
+    expect(latestSessionExchange(latest.messages).body).toBe("");
   });
 
   it("keeps unreviewed content, credentials and private markers off the network", async () => {
@@ -273,12 +359,12 @@ describe("Team sessions", () => {
   it("keeps the last request with its own reply and leaves space for both in a large exchange", () => {
     const user = { ...passage, id: "1", role: "user" as const, text: "Was the order delayed?" };
     const followup = { ...user, id: "3", text: "Did anyone notify the customer?" };
-    expect(latestArchiveExchange([user, passage, followup])).toEqual({
+    expect(latestSessionExchange([user, passage, followup])).toEqual({
       body: "User: Did anyone notify the customer?",
       messages: [followup],
       truncated: false,
     });
-    expect(latestArchiveExchange([{ ...passage, truncated: true }])).toMatchObject({
+    expect(latestSessionExchange([{ ...passage, truncated: true }])).toMatchObject({
       body: "Assistant: The order was delayed.",
       truncated: true,
     });
@@ -292,7 +378,7 @@ describe("Team sessions", () => {
       nextCursor: null,
       checkpoint: null,
     };
-    const huge = latestArchiveExchange(page.messages);
+    const huge = latestSessionExchange(page.messages);
     expect(huge.truncated).toBe(true);
     expect(huge.body).toHaveLength(MAX_CHECKPOINT);
     expect(huge.body).toContain("User: Was the order delayed?");
@@ -302,12 +388,12 @@ describe("Team sessions", () => {
       ...page,
       messages: [request, { ...reply, text: reply.text + "Correction." }],
     };
-    expect(latestArchiveExchange(revised.messages).body).toBe(huge.body);
+    expect(latestSessionExchange(revised.messages).body).toBe(huge.body);
     expect(sameLatestExchange(page, revised)).toBe(false);
     expect(sameLatestExchange(page, { ...page, messages: [...page.messages, followup] })).toBe(
       false,
     );
-    const fits = latestArchiveExchange([user, { ...passage, text: long.slice(0, 7_500) }]);
+    const fits = latestSessionExchange([user, { ...passage, text: long.slice(0, 7_500) }]);
     expect(fits.truncated).toBe(false);
     expect(fits.body).toBe(`User: ${user.text}\n\nAssistant: ${long.slice(0, 7_500).trim()}`);
   });

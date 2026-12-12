@@ -10,6 +10,12 @@ import {
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatSignedIn, type TitlecatQueryState } from "../useTitlecatQuery";
 
+const threadQueries = new Set<() => void>();
+
+export function refreshTeamThreads() {
+  for (const refresh of threadQueries) refresh();
+}
+
 export function useSessionEpoch() {
   return useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
 }
@@ -38,7 +44,7 @@ function readFailure(error: unknown): TitlecatQueryState<never> {
 export function useSessionQuery<A>(
   key: string,
   load: (signal: AbortSignal) => Promise<A>,
-  mode: "live" | "once" | "paused",
+  mode: "live" | "once" | "paused" | "off",
 ) {
   const host = usePantherPanelHost();
   const active = !use(HiddenThreadContext) && (host?.active ?? true);
@@ -54,13 +60,19 @@ export function useSessionQuery<A>(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the visible page and checks live status only in a foreground tab
   useEffect(() => {
-    if (!active || !signedIn || paused) return;
+    if (!active || !signedIn || paused || mode === "off") return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
     let running = false;
+    let missed = false;
     const run = () => {
-      if (running || signal.aborted || document.visibilityState === "hidden") return;
+      if (signal.aborted || document.visibilityState === "hidden") return;
+      if (running) {
+        missed = true;
+        return;
+      }
+      missed = false;
       running = true;
       window.clearTimeout(timer);
       void loadLatest(signal)
@@ -74,13 +86,24 @@ export function useSessionQuery<A>(
         )
         .finally(() => {
           running = false;
-          if (!signal.aborted && mode === "live") timer = window.setTimeout(run, 30_000);
+          if (!signal.aborted && (missed || mode === "live"))
+            timer = window.setTimeout(run, missed ? 100 : 30_000);
         });
     };
+    const refresh = () => {
+      if (running) {
+        missed = true;
+        return;
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(run, 150);
+    };
+    if (mode === "live") threadQueries.add(refresh);
     run();
     document.addEventListener("visibilitychange", run);
     window.addEventListener("online", run);
     return () => {
+      threadQueries.delete(refresh);
       controller.abort();
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", run);

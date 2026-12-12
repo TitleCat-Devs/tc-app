@@ -28,6 +28,8 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import { dispatchMenuAction } from "../shortcuts/dispatcher";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
+import { usePrivateArchiveCopies } from "./capture/usePrivateArchiveCopies";
+import { usePublicThreads } from "./capture/usePublicThreads";
 import { usePantherSessionCapture } from "./capture/usePantherSessionCapture";
 import { useHomeUnseen } from "./home/homeData";
 import { useItemSessionReporter } from "./links/useItemSessionReporter";
@@ -260,6 +262,8 @@ export function PantherWorkspaceRail() {
   useWorkspaceBackgroundSync();
   useItemSessionReporter();
   usePantherSessionCapture();
+  usePublicThreads();
+  usePrivateArchiveCopies();
   usePromotePageToPanel();
   const { isMobile } = useSidebarMobile();
   const goToWorkspace = useGoToWorkspace();

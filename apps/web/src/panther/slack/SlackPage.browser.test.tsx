@@ -1,0 +1,158 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render, stubGlobal } from "../../../test/render";
+import { toastManager } from "../../components/ui/toast";
+import { createMemoryStorage } from "../../lib/storage";
+import { workObjectRecord } from "../objects/workObject";
+import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
+import { planWorkItemFiles } from "../panel/workItemFiles";
+import { handleSlackWebviewIpcMessage } from "../webview/pantherWebviewStore";
+import { SlackPage } from "./SlackPage";
+import { readSlackDirectory } from "./slackStore";
+
+vi.mock(import("../../env"), () => ({ isElectron: true }));
+vi.mock(import("../sessions/newThread"), async (load) => ({
+  ...(await load()),
+  useOpenPantherDraft: () => async () => null,
+}));
+
+it("connects Slack in the panel, confirms only attached replies and cancels work on account change", async () => {
+  const local = createMemoryStorage();
+  const auth = "panther:titlecat-auth";
+  local.setItem(auth, JSON.stringify({ clientId: "fixture", accessToken: "fixture" }));
+  using _storage = stubGlobal("localStorage", local);
+  window.dispatchEvent(new StorageEvent("storage", { key: auth }));
+  const popup = { opener: window, location: { replace: vi.fn() } };
+  using _open = stubGlobal("open", () => popup);
+  const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("draft"));
+  const attach = vi.fn<PantherPanelHost["attachToThread"]>();
+  using toast = vi.spyOn(toastManager, "add");
+  const root = { ts: "1712345678.000100", user: "U1", text: "Question " + "input ".repeat(12_000) };
+  const reply = { ts: "1712345679.000200", thread_ts: root.ts, user: "U1", text: "Selected reply" };
+  const page = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  let granted = false;
+  let reads = 0;
+  using _fetch = stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (url.pathname.endsWith("/connections/connect")) {
+      expect(JSON.parse(String(init.body))).toEqual({ provider: "slack" });
+      return Response.json({ url: "https://example.test/authorize" });
+    }
+    if (url.pathname.endsWith("/connections"))
+      return Response.json({
+        employee: "employee@example.test",
+        google: { connected: false },
+        slack: { connected: granted },
+      });
+    const request = JSON.parse(String(init.body)) as { path: string };
+    switch (request.path) {
+      case "auth.test":
+        return Response.json({
+          user_id: "U1",
+          user: "ana",
+          team_id: "T1",
+          team: "Work",
+          url: "https://work.slack.com/",
+        });
+      case "users.list":
+        return Response.json({ members: [{ id: "U1", name: "Ana" }] });
+      case "users.conversations":
+        return Response.json({ channels: [{ id: "C1", name: "orders" }] });
+      case "chat.getPermalink":
+        return Response.json({ permalink: "https://work.slack.com/archives/C1/test" });
+      case "conversations.replies": {
+        reads += 1;
+        if (reads === 2) {
+          started.resolve();
+          return page.promise;
+        }
+        return Response.json({ messages: reads === 1 ? [root, reply] : [root] });
+      }
+      default:
+        throw new Error("Unexpected request");
+    }
+  });
+  await using screen = await render(
+    <div style={{ width: 320 }} className="flex h-dvh flex-col">
+      <PantherPanelHostContext
+        value={{
+          section: "slack",
+          href: "/slack",
+          surfaceId: "test",
+          active: true,
+          threadRef: thread,
+          composerDraftTarget: thread,
+          navigateHref: vi.fn(),
+          setTitle: vi.fn(),
+          attachToThread: attach,
+        }}
+      >
+        <SlackPage />
+      </PantherPanelHostContext>
+    </div>,
+  );
+  const connect = screen.getByRole("button", { name: "Connect Slack" });
+  await expect.element(connect).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open Slack" }).element().getAttribute("target")).toBe(
+    "_blank",
+  );
+  await userEvent.click(connect);
+  await vi.waitFor(() =>
+    expect(popup.location.replace).toHaveBeenCalledWith("https://example.test/authorize"),
+  );
+  using _bridge = stubGlobal("desktopBridge", { getSlackWebviewConfig: vi.fn() });
+  granted = true;
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(connect).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(readSlackDirectory()?.identity.team_id).toBe("T1"));
+  handleSlackWebviewIpcMessage("panther:slack-context", { teamId: "T1", channelId: "C1" });
+  const add = () =>
+    handleSlackWebviewIpcMessage("panther:slack-ask", {
+      channelId: "C1",
+      ts: reply.ts,
+      threadTs: root.ts,
+    });
+  add();
+  add();
+  await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(1));
+  const item = attach.mock.calls[0]![0].objects[0]!;
+  expect(item).toMatchObject({
+    complete: true,
+    id: `slack:C1:${reply.ts}`,
+    body: expect.stringContaining("Selected reply"),
+  });
+  const plan = planWorkItemFiles([workObjectRecord(item)], "");
+  expect(plan?.records[0]).toMatchObject({ payload: { archive: "[private]" } });
+  expect(plan?.files).toHaveLength(1);
+  const file = await plan!.files[0]!.file!.text();
+  expect(file).toContain(root.text);
+  expect(file.endsWith(reply.text)).toBe(true);
+  expect(toast).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "success", title: expect.stringContaining("1 reply") }),
+  );
+  expect(reads).toBe(1);
+
+  add();
+  await started.promise;
+  window.dispatchEvent(new StorageEvent("storage", { key: "panther:provider-change:slack" }));
+  page.resolve(Response.json({ messages: [root, reply] }));
+  await vi.waitFor(() => expect(readSlackDirectory()?.identity.team_id).toBe("T1"));
+  add();
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description: expect.stringContaining("no longer available"),
+      }),
+    ),
+  );
+  expect(reads).toBe(3);
+  expect(attach).toHaveBeenCalledTimes(1);
+  local.removeItem(auth);
+  window.dispatchEvent(new StorageEvent("storage", { key: auth }));
+  await expect.element(screen.getByRole("button", { name: "Sign in with TitleCat" })).toBeVisible();
+});

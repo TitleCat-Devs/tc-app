@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { lazy, Suspense } from "react";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import { cn } from "../../lib/utils";
@@ -21,11 +22,25 @@ import { TeamFeedPage } from "../team/TeamFeedPage";
 import { attachWorkObjectsToComposer } from "./pantherComposerContextStore";
 import { PantherPanelHostContext, parseHrefParts, type PantherPanelHost } from "./pantherRouter";
 import { parsePantherHref, type PantherSurface } from "./pantherSurface";
+import { revealPantherThread } from "./usePromotePageToPanel";
+
+const GranolaPage = lazy(async () => ({
+  default: (await import("../granola/GranolaPage")).GranolaPage,
+}));
+const TeamSessionsPage = lazy(async () => ({
+  default: (await import("../team-sessions/TeamSessionsPage")).TeamSessionsPage,
+}));
+const RecordsPage = lazy(async () => ({
+  default: (await import("../records/RecordsPage")).RecordsPage,
+}));
 
 function renderPantherRoute(href: string) {
   const { pathname } = parseHrefParts(href);
   if (pathname === "/home") return <HomePage />;
   if (pathname === "/mail") return <MailPage />;
+  if (pathname === "/granola") return <GranolaPage />;
+  if (pathname === "/sessions") return <TeamSessionsPage />;
+  if (pathname === "/records") return <RecordsPage />;
   if (pathname === "/calendar") return <CalendarPage />;
   if (pathname === "/slack") return <SlackPage />;
   if (pathname === "/crm") return <CrmIssuesPage />;
@@ -84,6 +99,7 @@ function PantherTabPane({
         objects,
         links,
       });
+      revealPantherThread(threadRef);
     },
   };
 
@@ -93,6 +109,7 @@ function PantherTabPane({
     <div
       data-panther-panel-tab={surface.id}
       aria-hidden={active ? undefined : true}
+      inert={!active}
       className={cn(
         active
           ? "relative z-10 flex min-h-0 flex-1 flex-col bg-background"
@@ -100,7 +117,15 @@ function PantherTabPane({
       )}
     >
       <PantherPanelHostContext value={host}>
-        {renderPantherRoute(surface.href)}
+        <Suspense
+          fallback={
+            <div role="status" className="m-auto text-sm text-muted-foreground">
+              Opening workspace…
+            </div>
+          }
+        >
+          {renderPantherRoute(surface.href)}
+        </Suspense>
       </PantherPanelHostContext>
     </div>
   );

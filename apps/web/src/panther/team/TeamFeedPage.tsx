@@ -19,18 +19,19 @@ import {
   MenuPopup,
   MenuTrigger,
 } from "../../components/ui/menu";
+import { toastManager } from "../../components/ui/toast";
 import { Spinner } from "../../components/ui/spinner";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
+import { ActivityDisclosure } from "../crm/CrmHistory";
 import { formatDay, CRM_REASON, CrmEmpty, CrmList, CrmPage, StateDot } from "../crm/CrmParts";
 import { ItemPresence } from "../links/ItemPresence";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { useSharedTitlecatQuery } from "../useTitlecatQuery";
+import { refreshSharedTitlecatQuery, useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
   ALL_TEAMS,
   feedKey,
   loadTeamFeed,
-  requestOlder,
   setFeedFilters,
   type TeamFeed,
   useCrmTeams,
@@ -68,26 +69,31 @@ export function TeamFeedPage() {
   const feed = useSharedTitlecatQuery(key, (signal) => loadTeamFeed(team, filters, signal));
   const name =
     team === ALL_TEAMS
-      ? "All teams"
-      : teams.status === "ready"
-        ? (teams.data.find((entry) => entry.companyId === team)?.name ?? "Team")
-        : "Team";
+      ? "All activity"
+      : (feed.status === "ready" && feed.data.companyName) ||
+        (teams.status === "ready" && teams.data.find((entry) => entry.companyId === team)?.name) ||
+        "Company activity";
 
   return (
-    <CrmPage title={name} actions={<RefreshButton onClick={feed.reload} />}>
+    <CrmPage
+      title={name}
+      actions={
+        <>
+          {team !== ALL_TEAMS ? (
+            <Button
+              size="xs"
+              variant="outline"
+              render={<PantherLink to="/crm/companies/$companyId" params={{ companyId: team }} />}
+            >
+              Open company
+            </Button>
+          ) : null}
+          <RefreshButton onClick={feed.reload} />
+        </>
+      }
+    >
       <TitlecatQueryView state={feed} reason={CRM_REASON}>
-        {(data) => (
-          <FeedView
-            key={team}
-            team={team}
-            data={data}
-            filters={filters}
-            onOlder={() => {
-              requestOlder(key, data.steps);
-              feed.reload();
-            }}
-          />
-        )}
+        {(data) => <FeedView key={key} team={team} data={data} filters={filters} />}
       </TitlecatQueryView>
     </CrmPage>
   );
@@ -97,15 +103,25 @@ function FeedView({
   team,
   data,
   filters,
-  onOlder,
 }: {
   readonly team: string;
   readonly data: TeamFeed;
   readonly filters: FeedFilters;
-  readonly onOlder: () => void;
 }) {
-  const [pendingSteps, setPendingSteps] = useState<number | null>(null);
-  const loadingOlder = pendingSteps !== null && data.steps < pendingSteps;
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const onOlder = () => {
+    if (loadingOlder) return;
+    setLoadingOlder(true);
+    refreshSharedTitlecatQuery(feedKey(team, filters), (signal) =>
+      loadTeamFeed(team, filters, signal, data)
+        .catch(() => {
+          if (!signal.aborted)
+            toastManager.add({ type: "error", title: "Couldn’t load older activity" });
+          return data;
+        })
+        .finally(() => setLoadingOlder(false)),
+    );
+  };
   const rows = applyFilters(data.rows, filters);
   const days = groupByDay(rows, useNowMinute());
 
@@ -126,7 +142,7 @@ function FeedView({
             <h2 className="px-1 font-medium text-muted-foreground text-xs">{day.label}</h2>
             <CrmList>
               {day.rows.map((row) => (
-                <FeedRowItem key={row.key} row={row} />
+                <FeedRowItem key={row.key} row={row} team={team} />
               ))}
             </CrmList>
           </section>
@@ -134,18 +150,8 @@ function FeedView({
       )}
       {data.horizon === null ? null : (
         <div className="flex flex-col items-center gap-2">
-          <p className="text-muted-foreground text-xs">
-            Showing everything since {formatDay(data.horizon)}.
-          </p>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={loadingOlder}
-            onClick={() => {
-              setPendingSteps(data.steps + 1);
-              onOlder();
-            }}
-          >
+          <p className="text-muted-foreground text-xs">Activity since {formatDay(data.horizon)}.</p>
+          <Button size="xs" variant="outline" disabled={loadingOlder} onClick={onOlder}>
             {loadingOlder ? <Spinner /> : null}
             Show older
           </Button>
@@ -239,7 +245,7 @@ function FeedFilterBar({
   );
 }
 
-function FeedRowItem({ row }: { readonly row: FeedRow }) {
+function FeedRowItem({ row, team }: { readonly row: FeedRow; readonly team: string }) {
   const Icon = SOURCE_ICONS[row.source];
   const body = (
     <>
@@ -257,7 +263,7 @@ function FeedRowItem({ row }: { readonly row: FeedRow }) {
           <span className="truncate text-sm">{row.title}</span>
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
-          <span className="shrink-0">{row.change}</span>
+          <span className="min-w-0 truncate">{row.change}</span>
           {row.issue?.state.name ? (
             <>
               <span aria-hidden>·</span>
@@ -275,6 +281,18 @@ function FeedRowItem({ row }: { readonly row: FeedRow }) {
       </span>
     </>
   );
+  if (row.target?.kind === "activity") {
+    return (
+      <li>
+        <ActivityDisclosure
+          activityId={row.target.id}
+          companyId={team === ALL_TEAMS ? undefined : team}
+        >
+          {body}
+        </ActivityDisclosure>
+      </li>
+    );
+  }
   return (
     <li className="flex items-center hover:bg-accent/40">
       {row.target?.kind === "issue" ? (
@@ -285,10 +303,11 @@ function FeedRowItem({ row }: { readonly row: FeedRow }) {
         >
           {body}
         </PantherLink>
-      ) : row.target?.kind === "thread" ? (
+      ) : row.target ? (
         <PantherLink
-          to="/crm/threads/$threadId"
-          params={{ threadId: row.target.id }}
+          {...(row.target.kind === "support"
+            ? { to: "/mail", search: { mailbox: "support", thread: row.target.id } }
+            : { to: "/crm/threads/$threadId", params: { threadId: row.target.id } })}
           className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2"
         >
           {body}
@@ -296,8 +315,10 @@ function FeedRowItem({ row }: { readonly row: FeedRow }) {
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4">{body}</div>
       )}
-      <ItemPresence itemId={row.presenceId} compact className="shrink-0 ps-3" />
-      <span className="hidden w-28 shrink-0 truncate px-4 text-end text-muted-foreground text-xs sm:block">
+      {row.issue ? (
+        <ItemPresence itemId={`crm-issue:${row.issue.id}`} compact className="shrink-0 ps-3" />
+      ) : null}
+      <span className="hidden w-28 shrink-0 truncate px-4 text-end text-muted-foreground text-xs @xl/list:block">
         {row.source === "issue" ? (row.assignee ?? "Unassigned") : null}
       </span>
     </li>

@@ -58,16 +58,12 @@ export function useMailFolders() {
 }
 
 export function updateMailFolders(email: string, update: (current: MailFolders) => MailFolders) {
+  if (readMailAccount() !== email) return;
   const folders = readCache<MailFolders>(FOLDERS_KEY);
   writeCache(
     FOLDERS_KEY,
     update(folders?.email === email ? folders : { email, labels: null, unread: new Map() }),
   );
-}
-
-export function readMailLabels(email: string) {
-  const folders = readCache<MailFolders>(FOLDERS_KEY);
-  return folders?.email === email ? folders.labels : null;
 }
 
 export const readThreadList = (email: string, view: MailView) =>
@@ -79,6 +75,7 @@ export function useThreadList(email: string, view: MailView) {
 
 /** Pages past the first few stay in memory only; on disk they'd need their page tokens. */
 export function writeThreadList(email: string, page: ThreadPage) {
+  if (readMailAccount() !== email) return;
   writeCache(
     listKey(email, page.view),
     page,
@@ -98,11 +95,16 @@ export function useThreadBody(email: string, threadId: string | undefined) {
 }
 
 export function writeThreadBody(email: string, thread: GmailThread) {
+  if (readMailAccount() !== email) return;
   writeCache(bodyKey(email, thread.id), thread);
 }
 
 // Label changes Gmail hasn't confirmed yet, reapplied over anything read from Gmail meanwhile.
 const pending = new Map<string, LabelChange[]>();
+
+export function clearPendingChanges() {
+  pending.clear();
+}
 
 export function addPendingChange(threadId: string, change: LabelChange) {
   pending.set(threadId, [...(pending.get(threadId) ?? []), change]);
@@ -178,7 +180,7 @@ export function useMailUnseen(active: boolean) {
   const newest = useSyncExternalStore(subscribeCache, () => newestUnreadInbox(account));
   const seen = useSyncExternalStore(subscribeCache, () => readCache<number>(SEEN_KEY));
   const unseen = seen !== undefined && newest > seen;
-  const first = useCacheLoaded() && seen === undefined;
+  const first = useCacheLoaded() && account !== undefined && seen === undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records in the persisted cache that the user has seen Mail
   useEffect(() => {
     if (first || (active && unseen)) writeCache(SEEN_KEY, Math.max(Date.now(), newest));

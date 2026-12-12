@@ -40,7 +40,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("starting without a project moves focus to the newly mounted No project trigger", async () => {
+it("starting without a project moves focus to the newly mounted General trigger", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: scratchProjectId, title: "scratch" }],
@@ -76,7 +76,17 @@ it("starting without a project moves focus to the newly mounted No project trigg
     .toBeVisible();
   await vi.waitFor(() => {
     const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
-    expect(trigger?.textContent).toBe("No project");
+    expect(trigger?.textContent).toBe("General");
     expect(document.activeElement).toBe(trigger);
   });
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("render");
+  await expect.element(page.getByRole("option", { name: /render/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    const activeId = DraftId.make(router.state.location.pathname.slice("/draft/".length));
+    expect(useComposerDraftStore.getState().getDraftSession(activeId)?.projectId).toBe(PROJECT_ID);
+  });
+  await expect.element(startScratchButton).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Toggle terminal drawer" })).toBeVisible();
 });

@@ -303,6 +303,9 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useWorkspacePaletteItems } from "../panther/pantherPaletteItems";
+import { useWorkspaceSearchGroups } from "../panther/paletteSearch";
+import { scratchLabel } from "../panther/project/scratchLabel";
+import { isWorkspaceQuery } from "../panther/workspaceSearch";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -589,7 +592,8 @@ function OpenCommandPaletteDialog(props: {
     query: deferredQuery,
   });
   const currentView = viewStack.at(-1)?.view ?? null;
-  const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
+  const threadSearchQuery =
+    currentView === null && !isActionsOnly && !isWorkspaceQuery(deferredQuery) ? deferredQuery : "";
   const [previousThreadSearchQuery, setPreviousThreadSearchQuery] = useState(threadSearchQuery);
   if (previousThreadSearchQuery !== threadSearchQuery) {
     setPreviousThreadSearchQuery(threadSearchQuery);
@@ -1057,8 +1061,8 @@ function OpenCommandPaletteDialog(props: {
         {
           kind: "action" as const,
           value: NEW_THREAD_NO_PROJECT_VALUE,
-          searchTerms: ["no project", "without project", "none"],
-          title: gt`No project`,
+          searchTerms: ["no project", "without project", "none", "general"],
+          title: scratchLabel(gt`No project`),
           icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
           shortcutCommand: "chat.newWithoutProject" as const,
           run: () => startScratchThread(scratchTargetEnvironmentId),
@@ -2028,7 +2032,7 @@ function OpenCommandPaletteDialog(props: {
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
-  const searchedGroups = filterCommandPaletteGroups(
+  const localGroups = filterCommandPaletteGroups(
     {
       activeGroups,
       query: deferredQuery,
@@ -2072,6 +2076,12 @@ function OpenCommandPaletteDialog(props: {
     },
     messages,
   );
+  const searchedGroups = useWorkspaceSearchGroups({
+    localGroups,
+    query: deferredQuery,
+    currentView,
+    disabled: isBrowsing || isLinkedThreadSearch || isActionsOnly || workspaceFolder !== null,
+  });
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
   const filteredGroups = searchedGroups.map((group) => {
     if (group.value !== NEW_THREAD_IN_GROUP) return group;

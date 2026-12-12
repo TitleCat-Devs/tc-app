@@ -5,6 +5,9 @@ import {
   HashIcon,
   HouseIcon,
   MailIcon,
+  FileSearchIcon,
+  NotebookTextIcon,
+  UsersRoundIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -28,6 +31,9 @@ const SECTION_ICONS: Readonly<Record<PantherLauncherSectionId, LucideIcon>> = {
   mail: MailIcon,
   calendar: CalendarIcon,
   slack: HashIcon,
+  granola: NotebookTextIcon,
+  sessions: UsersRoundIcon,
+  records: FileSearchIcon,
   titlecat: CatIcon,
 };
 

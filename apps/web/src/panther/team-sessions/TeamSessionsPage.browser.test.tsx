@@ -1,0 +1,937 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "../../index.css";
+import "../theme.css";
+import { act, render, stubGlobal } from "../../../test/render";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  clearPantherDraftContexts,
+  readPantherDraftContextRecords,
+} from "../panel/pantherComposerContextStore";
+import { createMemoryStorage } from "../../lib/storage";
+import { useQuietThreadProjection } from "../../state/entities";
+import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { CheckpointExcerpts } from "../capture/CheckpointExcerpts";
+import { workObjectRecord } from "../objects/workObject";
+import { PantherPanelHostContext } from "../panel/pantherRouter";
+import { ShareCheckpoint } from "./CheckpointEditor";
+import { estimateFreshTokens, handoverSource, sessionContext } from "./teamSessions";
+import { TeamSessionsPage } from "./TeamSessionsPage";
+import type { TeamQuestion, TeamSession } from "./teamSessionsApi";
+
+vi.mock("../sessions/sessionProject", () => ({
+  useSessionProject: () => ({
+    ref: null,
+    destination: "General",
+    getProject: async () => ({ id: "team-drafts", environmentId: "test-machine" }),
+  }),
+}));
+
+vi.mock(import("../../state/entities"), async (load) => ({
+  ...(await load()),
+  useQuietThreadProjection: vi.fn(() => null),
+}));
+vi.mock(import("../../state/session"), async (load) => ({
+  ...(await load()),
+  readEnvironmentScope: () => true,
+}));
+vi.mock(import("../capture/usePrivatePantherThread"), async (load) => ({
+  ...(await load()),
+  canSharePantherThread: () => true,
+}));
+
+it("requires fresh consent after edits and clears the pending checkpoint when the employee changes", async () => {
+  const owner = "lee@example.test";
+  const session: TeamSession = {
+    id: `panther:${"f".repeat(32)}`,
+    title: "Check the queue",
+    source: "panther",
+    owner,
+    author: owner,
+    status: "working",
+    tool: "panther",
+    following: false,
+    mine: true,
+    offeredTo: null,
+    canRevoke: true,
+    messageCount: 1,
+    updatedAt: "2026-10-12T12:00:00Z",
+    version: 3,
+    indexing: false,
+  };
+  const local = createMemoryStorage();
+  using _storage = stubGlobal("localStorage", local);
+  const writes: string[] = [];
+  let employee = owner;
+  using _fetch = stubGlobal("fetch", async (url: URL) => {
+    const path = url.pathname;
+    if (path.endsWith("/api/connections")) {
+      return Response.json({ employee, google: { connected: false }, slack: { connected: false } });
+    }
+    if (path.endsWith("/api/sessions/search")) {
+      return Response.json({
+        sessions: [session],
+        owners: [owner],
+        total: 1,
+        viewer: employee,
+        nextCursor: null,
+      });
+    }
+    if (path.endsWith("/api/sessions/read")) {
+      if (employee !== owner) return Response.json({ code: "unavailable" }, { status: 400 });
+      return Response.json({
+        session,
+        viewer: owner,
+        messages: [],
+        checkpoint: "Request queued.",
+        nextCursor: null,
+      });
+    }
+    if (path.includes("/api/sessions/")) writes.push(path);
+    return Response.json({}, { status: 404 });
+  });
+  const signIn = (email: string) => {
+    employee = email;
+    const key = "panther:titlecat-auth";
+    local.setItem(key, JSON.stringify({ clientId: "test", sessionId: email, accessToken: "test" }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  };
+  signIn(owner);
+  await using screen = await render(<TeamSessionsPage />, { router: "/sessions" });
+  await userEvent.fill(
+    screen.getByRole("searchbox", { name: "Search sessions" }),
+    "customer-lookup",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Search", exact: true }));
+  await userEvent.click(screen.getByRole("link", { name: /Check the queue/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Update or hand over" }));
+  expect(screen.router!.state.location.href).not.toContain("customer-lookup");
+
+  const body = page.getByRole("textbox", { name: "Checkpoint" });
+  const approval = page.getByRole("checkbox", { name: /I reviewed/ });
+  const save = page.getByRole("button", { name: "Save changes" });
+  await userEvent.fill(body, "Replacement queued.");
+  await userEvent.click(approval);
+  await expect.element(save).toBeEnabled();
+  await userEvent.click(page.getByRole("button", { name: "Add handover template" }));
+  await expect.element(approval).not.toBeChecked();
+  await expect
+    .element(body)
+    .toHaveValue(
+      "Replacement queued.\n\nOutcome\n\nEvidence\n\nOutstanding work\n\nActions to verify before retrying\n",
+    );
+  await userEvent.click(page.getByRole("button", { name: "Remove template" }));
+  await expect.element(body).toHaveValue("Replacement queued.");
+  await userEvent.click(approval);
+  await userEvent.fill(body, "New, unreviewed content");
+  await expect.element(approval).not.toBeChecked();
+  await expect.element(save).toBeDisabled();
+  await userEvent.click(approval);
+  await userEvent.click(page.getByRole("checkbox", { name: "Offer a handover" }));
+  await expect.element(approval).not.toBeChecked();
+  await userEvent.fill(page.getByRole("combobox", { name: "Teammate email" }), "sam@example.test");
+  await userEvent.click(approval);
+  await userEvent.fill(page.getByRole("combobox", { name: "Teammate email" }), "alex@example.test");
+  await expect.element(approval).not.toBeChecked();
+  await act(() => signIn("alex@example.test"));
+  await expect.element(screen.getByText(/session is unavailable/)).toBeVisible();
+  expect(page.getByRole("dialog").query()).toBeNull();
+  expect(document.body.textContent).not.toContain("New, unreviewed content");
+  await userEvent.click(screen.getByRole("link", { name: "Team sessions" }));
+  await expect.element(screen.getByRole("searchbox", { name: "Search sessions" })).toHaveValue("");
+  expect(writes).toEqual([]);
+});
+
+it.each(["excerpt", "exchange", "summary"])(
+  "opens only the reviewed %s in an unsent draft and leaves the previous draft intact",
+  async (mode) => {
+    const local = createMemoryStorage();
+    local.setItem(
+      "panther:titlecat-auth",
+      JSON.stringify({ clientId: "test", accessToken: "test" }),
+    );
+    using _storage = stubGlobal("localStorage", local);
+    const viewer = "sam@example.test";
+    const owner = "lee@example.test";
+    const session: TeamSession = {
+      id: `archive:${"f".repeat(64)}`,
+      title: "Find the order",
+      source: "archive",
+      owner,
+      author: owner,
+      status: "idle",
+      tool: "codex",
+      following: false,
+      mine: false,
+      offeredTo: null,
+      canRevoke: false,
+      messageCount: 4000,
+      updatedAt: "2026-10-12T12:00:00Z",
+      version: 0,
+      indexing: false,
+    };
+    const writes: string[] = [];
+    const prompt = {
+      id: "11109999",
+      role: "user",
+      text: "Where is my order?",
+      timestamp: null,
+      truncated: false,
+    };
+    const answer = { ...prompt, id: "11110000", role: "assistant", text: "Last visible answer" };
+    const original = mode === "summary" ? [prompt] : [prompt, answer];
+    let latestMessages = original;
+    let latestViewer = viewer;
+    let failed = false;
+    const latestReads: unknown[] = [];
+    using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+      const path = url.pathname;
+      if (path.endsWith("/api/sessions/read")) {
+        const body = JSON.parse(String(init?.body));
+        const latest = body.latest === true;
+        if (latest) {
+          latestReads.push(body);
+          if (failed) return Response.json({}, { status: 503 });
+        }
+        return Response.json({
+          session: latest && mode === "summary" ? { ...session, indexing: true } : session,
+          viewer: latest ? latestViewer : viewer,
+          checkpoint: null,
+          nextCursor: latest ? null : 9_543_210,
+          messages: latest
+            ? latestMessages
+            : [{ ...answer, id: "1", text: "Early unselected history" }],
+        });
+      }
+      if (path.endsWith("/api/sessions/search")) {
+        return Response.json({
+          sessions: [session],
+          owners: [owner],
+          viewer,
+          total: 1,
+          nextCursor: null,
+        });
+      }
+      if (path.includes("/api/sessions/") || path.endsWith("/api/item-sessions")) writes.push(path);
+      return Response.json({}, { status: 404 });
+    });
+    const project = scopeProjectRef(
+      EnvironmentId.make("test-machine"),
+      ProjectId.make("team-drafts"),
+    );
+    const old = DraftId.make("old");
+    const drafts = useComposerDraftStore.getState();
+    using _drafts = {
+      [Symbol.dispose]: () => {
+        const opened = drafts.getDraftSessionByProjectRef(project);
+        if (opened) clearPantherDraftContexts(opened.draftId);
+        useComposerDraftStore.setState(drafts, true);
+      },
+    };
+    drafts.setProjectDraftThreadId(project, old);
+    drafts.setPrompt(old, "Keep my current work");
+    await using screen = await render(<TeamSessionsPage />, {
+      router: `/sessions?session=${session.id}`,
+    });
+    await expect.element(screen.getByText("Early unselected history")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Ask owner" }).query()).toBeNull();
+    const edit = page.getByRole("textbox", { name: "Context to attach" });
+    const open = page.getByRole("button", { name: "Open unsent draft" });
+    const reviewed =
+      mode === "exchange"
+        ? "User: Where is my order?\n\nAssistant: It shipped."
+        : "Only the reviewed summary";
+    const continueButton = screen.getByRole("button", { name: "Continue in new thread" });
+    if (mode === "excerpt") {
+      await userEvent.click(screen.getByRole("button", { name: "Latest" }));
+      await expect.element(screen.getByText("Last visible answer")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Use excerpt" }).last());
+      await expect.element(edit).toHaveValue(answer.text);
+      await userEvent.fill(edit, reviewed);
+    } else if (mode === "summary") {
+      await userEvent.click(continueButton);
+      await expect.element(edit).toHaveValue("User: Where is my order?");
+      await expect.element(page.getByText(/No reply is available/)).toBeVisible();
+      await expect.element(page.getByText(/archive may be incomplete/)).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "My summary" }));
+      await expect.element(open).toBeDisabled();
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "Large summary. ".repeat(1_000));
+      const paste = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      await act(() => {
+        edit.element().dispatchEvent(paste);
+      });
+      expect(paste.defaultPrevented).toBe(true);
+      await expect.element(page.getByText(/Nothing was pasted/)).toBeVisible();
+      await userEvent.fill(edit, reviewed);
+    } else {
+      expect(latestReads).toEqual([]);
+      failed = true;
+      await userEvent.click(continueButton);
+      await expect.element(page.getByText(/Couldn’t load the latest/)).toBeVisible();
+      await expect.element(open).toBeDisabled();
+      expect(latestReads).toEqual([{ id: session.id, latest: true, limit: 20 }]);
+      failed = false;
+      await userEvent.click(page.getByRole("button", { name: "Try again" }));
+      const snapshot = "User: Where is my order?\n\nAssistant: Last visible answer";
+      await expect.element(edit).toHaveValue(snapshot);
+      const cost = (text: string) =>
+        `About ${estimateFreshTokens(session, text).toLocaleString()} fresh input tokens`;
+      await expect.element(page.getByText(cost(snapshot))).toBeVisible();
+      await userEvent.fill(edit, reviewed);
+      await expect.element(page.getByText(cost(reviewed))).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "My summary" }));
+      await expect.element(edit).toHaveValue("");
+      await userEvent.fill(edit, "Separate notes");
+      await userEvent.click(page.getByRole("button", { name: "Latest exchange" }));
+      await expect.element(edit).toHaveValue(reviewed);
+
+      latestMessages = [{ ...prompt, text: "Changed request" }, answer];
+      await userEvent.click(open);
+      await expect.element(page.getByText(/session changed/)).toBeVisible();
+      expect(drafts.getDraftSessionByProjectRef(project)?.draftId).toBe(old);
+      latestMessages = original;
+      failed = true;
+      await userEvent.click(open);
+      await expect.element(page.getByText(/Check access/)).toBeVisible();
+      failed = false;
+      latestViewer = owner;
+      await userEvent.click(open);
+      await expect.element(page.getByText(/session changed/)).toBeVisible();
+      await expect.element(edit).toHaveValue(reviewed);
+      latestViewer = viewer;
+    }
+    expect(drafts.getDraftSessionByProjectRef(project)?.draftId).toBe(old);
+    await userEvent.click(open);
+    await vi.waitFor(() => {
+      const opened = drafts.getDraftSessionByProjectRef(project);
+      expect(opened?.draftId).not.toBe(old);
+      const prompt = drafts.getComposerDraft(opened!.draftId)?.prompt ?? "";
+      const records = readPantherDraftContextRecords(opened!.draftId, prompt);
+      if (!records) throw new Error("Missing session attachment");
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        kind: "panther-item",
+        label: "Session",
+        payload: { kind: "team-session", body: reviewed, archive: "[private]" },
+      });
+      expect(prompt).not.toContain(session.title);
+      expect(JSON.stringify({ records, prompt })).not.toMatch(
+        /unselected history|Last visible answer|Separate notes|Changed request/,
+      );
+    });
+    expect(drafts.getComposerDraft(old)?.prompt).toBe("Keep my current work");
+    expect(writes).toEqual([]);
+  },
+);
+
+it("requires a fresh handover review after a competing update without starting a draft or running work", async () => {
+  const local = createMemoryStorage();
+  local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
+  using _storage = stubGlobal("localStorage", local);
+  const viewer = "sam@example.test";
+  const owner = "lee@example.test";
+  let session: TeamSession = {
+    id: `panther:${"5".repeat(32)}`,
+    title: "Verify the order",
+    source: "panther",
+    owner,
+    author: owner,
+    status: "working",
+    tool: "panther",
+    following: false,
+    mine: false,
+    offeredTo: viewer,
+    canRevoke: false,
+    messageCount: 1,
+    updatedAt: "2026-10-12T12:00:00Z",
+    version: 3,
+    indexing: false,
+  };
+  const writes: unknown[] = [];
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    const path = url.pathname;
+    if (path.endsWith("/api/sessions/read")) {
+      return Response.json({
+        session,
+        viewer,
+        checkpoint: session.version === 3 ? "Original task." : "Revised task.",
+        nextCursor: null,
+        messages: [],
+      });
+    }
+    if (path.endsWith("/api/sessions/takeover")) {
+      writes.push(JSON.parse(String(init?.body)));
+      if (session.version === 3) {
+        session = { ...session, version: 4 };
+        return Response.json({ code: "conflict" }, { status: 400 });
+      }
+      session = {
+        ...session,
+        owner: viewer,
+        offeredTo: null,
+        mine: true,
+        canRevoke: true,
+        status: "idle",
+        version: 5,
+      };
+      return Response.json({
+        session,
+        viewer,
+        messages: [],
+        nextCursor: null,
+        checkpoint: "Revised task.",
+      });
+    }
+    if (path.includes("/api/sessions/")) writes.push(path);
+    return Response.json({}, { status: 404 });
+  });
+  const href = `/sessions?view=handovers&session=${session.id}`;
+  const previousDrafts = useComposerDraftStore.getState().listDraftThreadKeys();
+  await using screen = await render(<TeamSessionsPage />, { router: href });
+  const open = screen.getByRole("button", { name: "Review handover" });
+  const accept = page.getByRole("button", { name: "Accept only" });
+  await expect.element(page.getByRole("dialog").getByText("Original task.")).toBeVisible();
+  await expect.element(page.getByRole("dialog").getByText(session.title)).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/Check pending actions before retrying/)).toBeVisible();
+  expect(writes).toEqual([]);
+  await userEvent.click(accept);
+  await expect.element(screen.getByText("Revised task.")).toBeVisible();
+  expect(page.getByRole("dialog").query()).toBeNull();
+  expect(writes).toEqual([{ id: session.id, version: 3 }]);
+  await userEvent.click(open);
+  await expect.element(page.getByRole("dialog").getByText("Revised task.")).toBeVisible();
+  await userEvent.click(accept);
+  await expect.element(screen.getByText(/Owned by you/)).toBeVisible();
+  expect(writes).toEqual([
+    { id: session.id, version: 3 },
+    { id: session.id, version: 4 },
+  ]);
+  expect(useComposerDraftStore.getState().listDraftThreadKeys()).toEqual(previousDrafts);
+  expect(screen.router!.state.location.pathname).toBe("/sessions");
+});
+
+const sender = "sam@example.test";
+const recipient = "lee@example.test";
+const shared: TeamSession = {
+  id: `panther:${"5".repeat(32)}`,
+  title: "Verify the order",
+  source: "panther",
+  owner: recipient,
+  author: recipient,
+  status: "working",
+  tool: "panther",
+  following: false,
+  mine: false,
+  offeredTo: sender,
+  canRevoke: false,
+  messageCount: 1,
+  updatedAt: "2026-10-12T12:00:00Z",
+  version: 3,
+  indexing: false,
+};
+const queued: TeamQuestion = {
+  id: `question:${"4".repeat(32)}`,
+  sessionId: shared.id,
+  title: shared.title,
+  asker: sender,
+  owner: recipient,
+  question: "Was the notification delivered?",
+  answer: null,
+  unread: false,
+  status: "open",
+  version: 1,
+  sessionVersion: 2,
+  createdAt: shared.updatedAt,
+  updatedAt: shared.updatedAt,
+};
+const sessionLink = `/sessions?session=${encodeURIComponent(shared.id)}`;
+const questionLink = `${sessionLink}&question=${encodeURIComponent(queued.id)}`;
+
+it.each([true, false])(
+  "accepts the offer and opens only a matching, privately marked checkpoint (matches %s)",
+  async (matches) => {
+    const local = createMemoryStorage();
+    local.setItem(
+      "panther:titlecat-auth",
+      JSON.stringify({ clientId: "test", accessToken: "test" }),
+    );
+    using _storage = stubGlobal("localStorage", local);
+    let session = shared;
+    const writes: unknown[] = [];
+    using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+      const path = url.pathname;
+      if (path.endsWith("/api/sessions/search")) {
+        return Response.json({
+          sessions: [session],
+          viewer: sender,
+          total: 1,
+          owners: [sender],
+          nextCursor: null,
+        });
+      }
+      if (path.endsWith("/api/sessions/takeover")) {
+        writes.push(JSON.parse(String(init?.body)));
+        session = {
+          ...session,
+          mine: true,
+          owner: sender,
+          offeredTo: null,
+          version: 4,
+          status: "idle",
+        };
+      } else if (!path.endsWith("/api/sessions/read")) {
+        if (path.includes("/api/sessions/") || path.endsWith("/api/item-sessions"))
+          writes.push(path);
+        return Response.json({}, { status: 404 });
+      }
+      return Response.json({
+        session,
+        viewer: sender,
+        checkpoint: matches || !session.mine ? "Verify the queued order." : "A different task.",
+        nextCursor: null,
+        messages: [
+          {
+            role: "user",
+            id: "1",
+            text: "Earlier messages stay here.",
+            timestamp: null,
+            truncated: false,
+          },
+        ],
+      });
+    });
+    const project = scopeProjectRef(
+      EnvironmentId.make("test-machine"),
+      ProjectId.make("team-drafts"),
+    );
+    const drafts = useComposerDraftStore.getState();
+    const before = drafts.listDraftThreadKeys();
+    using _drafts = {
+      [Symbol.dispose]: () => {
+        const opened = drafts.getDraftSessionByProjectRef(project);
+        if (opened) clearPantherDraftContexts(opened.draftId);
+        useComposerDraftStore.setState(drafts, true);
+      },
+    };
+    await using screen = await render(<TeamSessionsPage />, { router: sessionLink });
+    await userEvent.click(screen.getByRole("button", { name: "Review handover" }));
+    const cost = estimateFreshTokens({ ...session, owner: sender }, "Verify the queued order.");
+    const estimate = page.getByText(/sender’s prompt cache/);
+    await expect.element(estimate).toBeVisible();
+    expect(estimate.element().textContent).toContain(cost.toLocaleString() + " fresh input tokens");
+    expect(writes).toEqual([]);
+    await userEvent.click(page.getByRole("button", { name: "Accept and open draft" }));
+    if (matches) {
+      await vi.waitFor(() => {
+        const opened = drafts.getDraftSessionByProjectRef(project);
+        expect(opened).toBeDefined();
+        const prompt = drafts.getComposerDraft(opened!.draftId)?.prompt ?? "";
+        const records = readPantherDraftContextRecords(opened!.draftId, prompt);
+        expect(records).toHaveLength(1);
+        expect(records?.[0]).toMatchObject({
+          kind: "panther-item",
+          payload: {
+            kind: "team-session",
+            id: `team-session:${shared.id}`,
+            sessionOwner: sender,
+            fields: [
+              { label: "Session owner", value: sender },
+              { label: "Originally shared by", value: recipient },
+            ],
+            body: "Verify the queued order.",
+            archive: "[private]",
+          },
+        });
+        expect(JSON.stringify({ records, prompt })).not.toContain("Earlier messages");
+      });
+    } else {
+      await expect.element(screen.getByText(/Owned by you/)).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Prepare draft" })).toBeVisible();
+      expect(drafts.listDraftThreadKeys()).toEqual(before);
+    }
+    expect(writes).toEqual([{ id: shared.id, version: shared.version }]);
+  },
+);
+
+it("offers only manually reviewed text without a device or thread association", async () => {
+  const local = createMemoryStorage();
+  local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
+  using _storage = stubGlobal("localStorage", local);
+  const writes: unknown[] = [];
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    const path = url.pathname;
+    if (path.endsWith("/api/connections")) {
+      return Response.json({
+        employee: recipient,
+        google: { connected: false },
+        slack: { connected: false },
+      });
+    }
+    if (path.endsWith("/api/sessions/search")) {
+      return Response.json({
+        sessions: [],
+        viewer: recipient,
+        total: 0,
+        owners: [],
+        nextCursor: null,
+      });
+    }
+    const session = { ...shared, mine: true, canRevoke: true, status: "idle", detached: true };
+    if (path.endsWith("/api/sessions/read")) {
+      return Response.json({
+        viewer: recipient,
+        session,
+        messages: [],
+        checkpoint: "Check status first.",
+        nextCursor: null,
+      });
+    }
+    if (path.includes("/api/sessions/") || path.endsWith("/api/item-sessions")) {
+      writes.push({ path, body: JSON.parse(String(init?.body)) });
+    }
+    if (path.endsWith("/api/sessions/handover")) return Response.json({ session });
+    return Response.json({}, { status: 404 });
+  });
+  await using screen = await render(<TeamSessionsPage />, { router: "/sessions" });
+  await userEvent.click(screen.getByRole("link", { name: "New handover" }));
+  await expect.element(screen.getByText(/No thread is linked/)).toBeVisible();
+  const body = screen.getByRole("textbox", { name: "Checkpoint" });
+  const title = screen.getByRole("textbox", { name: "Shared title" });
+  const offer = screen.getByRole("button", { name: "Share and offer" });
+  const review = screen.getByRole("checkbox", { name: /I reviewed/ });
+  await expect.element(title).toHaveValue("");
+  await expect.element(body).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Choose a reply" }).query()).toBeNull();
+  await userEvent.fill(title, shared.title);
+  await userEvent.fill(body, "Check status first.");
+  await userEvent.click(review);
+  await expect.element(offer).toBeDisabled();
+  await userEvent.fill(screen.getByRole("combobox", { name: "Teammate email" }), sender);
+  await expect.element(review).not.toBeChecked();
+  await userEvent.click(review);
+  expect(writes).toEqual([]);
+  await userEvent.click(offer);
+  await expect.element(screen.getByRole("button", { name: "Manage handover" })).toBeVisible();
+  await expect.element(screen.getByText("Summary only")).toBeVisible();
+  expect(writes).toEqual([
+    {
+      path: expect.stringMatching(/\/api\/sessions\/handover$/),
+      body: {
+        title: shared.title,
+        checkpoint: "Check status first.",
+        offerTo: sender,
+        requestId: expect.any(String),
+        reviewed: true,
+      },
+    },
+  ]);
+});
+
+it("updates the original shared handover without sending any part of the private continuation", async () => {
+  const local = createMemoryStorage();
+  local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
+  using _storage = stubGlobal("localStorage", local);
+  const session = { ...shared, mine: true, owner: recipient, author: sender, offeredTo: null };
+  const timeline = makeStreamingTimelineFixture();
+  const base = makeThreadProjectionFixture();
+  const threadRef = scopeThreadRef(EnvironmentId.make("private-device"), timeline.threadId);
+  const record = workObjectRecord(sessionContext(session, "Private edits to the received draft."));
+  const projection = {
+    ...base,
+    thread: { ...base.thread, id: threadRef.threadId },
+    visibleTurnItems: timeline.visibleTurnItems.map((row) =>
+      row.item.type === "user_message"
+        ? {
+            ...row,
+            item: {
+              ...row.item,
+              text: "A private instruction",
+              context: { version: 1 as const, records: [record] },
+            },
+          }
+        : row,
+    ),
+  };
+  expect(handoverSource(projection, sender)).toBeNull();
+  expect(
+    handoverSource(
+      {
+        ...projection,
+        visibleTurnItems: projection.visibleTurnItems.map((row) => ({
+          ...row,
+          visibility: "inherited" as const,
+        })),
+      },
+      recipient,
+    ),
+  ).toBeNull();
+  vi.mocked(useQuietThreadProjection).mockImplementation((ref) =>
+    ref === threadRef ? { projection, environmentId: ref.environmentId } : null,
+  );
+  using _projection = { [Symbol.dispose]: () => vi.mocked(useQuietThreadProjection).mockReset() };
+  const calls: unknown[] = [];
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    const path = url.pathname;
+    if (path.endsWith("/api/connections")) {
+      return Response.json({
+        employee: recipient,
+        google: { connected: false },
+        slack: { connected: false },
+      });
+    }
+    if (path.includes("/api/sessions/") || path.endsWith("/api/item-sessions")) {
+      calls.push({ operation: path.split("/").at(-1), body: JSON.parse(String(init?.body)) });
+    }
+    if (path.endsWith("/api/sessions/read")) {
+      return Response.json({
+        viewer: recipient,
+        session,
+        messages: [],
+        checkpoint: "Shared status.",
+        nextCursor: null,
+      });
+    }
+    if (path.endsWith("/api/sessions/update")) return Response.json({ session });
+    return Response.json({}, { status: 404 });
+  });
+  await using screen = await render(
+    <ShareCheckpoint
+      threadRef={threadRef}
+      filters={{ source: "panther", owner: "", q: "", view: "all" }}
+    />,
+  );
+  await expect.element(screen.getByText(/This thread stays private/)).toBeVisible();
+  expect(calls).toEqual([]);
+  await userEvent.click(screen.getByRole("button", { name: "Update handover" }));
+  const body = screen.getByRole("textbox", { name: "Checkpoint" });
+  await expect.element(body).toHaveValue("Shared status.");
+  expect(screen.getByRole("button", { name: "Choose a reply" }).query()).toBeNull();
+  await userEvent.fill(body, "Verified the queued order.");
+  await userEvent.click(screen.getByRole("checkbox", { name: /I reviewed/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await vi.waitFor(() =>
+    expect(calls).toEqual([
+      { operation: "read", body: { id: shared.id, cursor: 0, limit: 20 } },
+      {
+        operation: "update",
+        body: {
+          id: shared.id,
+          version: 3,
+          checkpoint: "Verified the queued order.",
+          offerTo: null,
+          reviewed: true,
+        },
+      },
+    ]),
+  );
+});
+
+it("stages an editable summary request only on click and preserves an existing draft", async () => {
+  const threadRef = scopeThreadRef(
+    EnvironmentId.make("summary-device"),
+    ThreadId.make("summary-thread"),
+  );
+  const drafts = useComposerDraftStore.getState();
+  using _drafts = { [Symbol.dispose]: () => useComposerDraftStore.setState(drafts, true) };
+  drafts.setPrompt(threadRef, "Existing work");
+  const add = vi.fn();
+  await using screen = await render(
+    <PantherPanelHostContext
+      value={{
+        active: true,
+        section: "sessions",
+        surfaceId: "test",
+        href: "/sessions?share=1",
+        threadRef,
+        composerDraftTarget: threadRef,
+        navigateHref: vi.fn(),
+        setTitle: vi.fn(),
+        attachToThread: vi.fn(),
+      }}
+    >
+      <CheckpointExcerpts threadRef={threadRef} maxLength={8000} onAdd={add} />
+    </PantherPanelHostContext>,
+  );
+  const button = screen.getByRole("button", { name: "Draft a summary request" });
+  await expect.element(button).toBeDisabled();
+  expect(drafts.getComposerDraft(threadRef)?.prompt).toBe("Existing work");
+  await act(() => drafts.setPrompt(threadRef, ""));
+  await expect.element(button).toBeEnabled();
+  expect(drafts.getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+  await userEvent.click(button);
+  await expect.element(button).toBeDisabled();
+  expect(drafts.getComposerDraft(threadRef)?.prompt).toContain("brief handover for my review");
+  expect(add).not.toHaveBeenCalled();
+});
+
+function questionServer(viewer: string, initial: TeamQuestion | null, competingCancel = false) {
+  const local = createMemoryStorage();
+  local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
+  const storage = stubGlobal("localStorage", local);
+  let current = initial;
+  const writes: unknown[] = [];
+  const reads: unknown[] = [];
+  const fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    const path = url.pathname;
+    if (path.endsWith("/api/sessions/read")) {
+      return Response.json({
+        viewer,
+        session: { ...shared, mine: viewer === recipient },
+        checkpoint: "Do not retry yet.",
+        messages: [],
+        nextCursor: null,
+      });
+    }
+    if (!path.includes("/api/sessions/")) return Response.json({}, { status: 404 });
+    const body = JSON.parse(String(init?.body));
+    if (path.endsWith("/questions")) {
+      reads.push(body);
+      return Response.json({
+        viewer,
+        questions: current ? [current] : [],
+        total: current ? 1 : 0,
+        nextCursor: null,
+      });
+    }
+    writes.push(body);
+    if (path.endsWith("/ask")) {
+      current = { ...queued, question: body.question, sessionVersion: body.version };
+      return Response.json({ question: current });
+    }
+    if (path.endsWith("/respond") && current) {
+      if (competingCancel) {
+        current = null;
+        return Response.json({ code: "conflict" }, { status: 400 });
+      }
+      if (body.action === "acknowledge") current = { ...current, unread: false };
+      else
+        current = {
+          ...current,
+          version: current.version + 1,
+          status:
+            body.action === "reply"
+              ? "answered"
+              : body.action === "decline"
+                ? "declined"
+                : "cancelled",
+          answer: body.answer ?? null,
+        };
+      return Response.json({ ok: true });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  return {
+    writes,
+    reads,
+    [Symbol.dispose]() {
+      fetch[Symbol.dispose]();
+      storage[Symbol.dispose]();
+    },
+  };
+}
+
+it("lets the asker ask about a handover and cancel without transferring ownership or sending a draft", async () => {
+  using server = questionServer(sender, null);
+  const previousDrafts = useComposerDraftStore.getState().listDraftThreadKeys();
+  await using screen = await render(<TeamSessionsPage />, { router: sessionLink });
+  await userEvent.click(screen.getByRole("button", { name: "Ask owner" }));
+  const question = page.getByRole("textbox", { name: "Question" });
+  const review = page.getByRole("checkbox", { name: /I reviewed this question for lee/ });
+  const send = page.getByRole("button", { name: "Send question" });
+  await userEvent.fill(question, "[PRIVATE] account number");
+  await expect.element(review).toBeDisabled();
+  await userEvent.fill(question, "Did you send it?");
+  await userEvent.click(review);
+  await userEvent.fill(question, queued.question);
+  await expect.element(review).not.toBeChecked();
+  await expect.element(send).toBeDisabled();
+  expect(server.writes).toEqual([]);
+  await userEvent.click(review);
+  await userEvent.click(send);
+  await expect.element(page.getByText("Awaiting reply")).toBeVisible();
+  expect(page.getByRole("textbox", { name: "Question" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Cancel question" }));
+  await expect.element(page.getByText("Cancelled")).toBeVisible();
+  await expect.element(question).toHaveValue("");
+  expect(server.writes).toEqual([
+    {
+      id: shared.id,
+      version: shared.version,
+      question: queued.question,
+      reviewed: true,
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    },
+    { id: queued.id, version: 1, action: "cancel" },
+  ]);
+  expect(useComposerDraftStore.getState().listDraftThreadKeys()).toEqual(previousDrafts);
+  expect(screen.router!.state.location.href).not.toContain("notification");
+});
+
+it.each(["reply", "decline", "competing cancel"])(
+  "opens the exact question from Home and reconciles %s against its version",
+  async (action) => {
+    using server = questionServer(recipient, queued, action === "competing cancel");
+    await using screen = await render(<TeamSessionsPage />, { router: questionLink });
+    await expect.element(page.getByText(queued.question)).toBeVisible();
+    await expect.element(page.getByText(/Asked on session version 2/)).toBeVisible();
+    await userEvent.click(page.getByText(/Current checkpoint/));
+    await expect.element(page.getByRole("dialog").getByText("Do not retry yet.")).toBeVisible();
+    expect(server.reads[0]).toEqual({ id: shared.id, questionId: queued.id, limit: 5, cursor: 0 });
+    expect(server.writes).toEqual([]);
+    if (action === "decline") {
+      await userEvent.click(page.getByRole("button", { name: "Decline", exact: true }));
+      await expect.element(page.getByText("Declined")).toBeVisible();
+      expect(server.writes).toEqual([{ id: queued.id, version: 1, action: "decline" }]);
+      return;
+    }
+    const reply = page.getByRole("textbox", { name: "Reply" });
+    const review = page.getByRole("checkbox", { name: /I reviewed this reply for sam/ });
+    const send = page.getByRole("button", { name: "Send reply" });
+    await userEvent.fill(reply, "Yes.");
+    await userEvent.click(review);
+    await userEvent.fill(reply, "Yes, delivered.");
+    await expect.element(send).toBeDisabled();
+    await userEvent.click(review);
+    await userEvent.click(send);
+    if (action === "competing cancel") {
+      await expect.element(page.getByText("This question is no longer available.")).toBeVisible();
+      expect(document.body.textContent).not.toContain(queued.question);
+      expect(document.body.textContent).not.toContain("Yes, delivered.");
+    } else {
+      await expect.element(page.getByText("Answered", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("Yes, delivered.")).toBeVisible();
+    }
+    expect(server.writes).toEqual([
+      { id: queued.id, version: 1, action: "reply", answer: "Yes, delivered.", reviewed: true },
+    ]);
+    expect(reply.query()).toBeNull();
+    expect(screen.router!.state.location.href).not.toContain("delivered");
+  },
+);
+
+it("keeps answers unread until explicitly acknowledged, then closes the deep link", async () => {
+  using server = questionServer(sender, {
+    ...queued,
+    version: 2,
+    status: "answered",
+    answer: "Yes, delivered.",
+    unread: true,
+  });
+  await using screen = await render(<TeamSessionsPage />, { router: questionLink });
+  const acknowledge = page.getByRole("button", { name: "Mark as read" });
+  await expect.element(page.getByText("Yes, delivered.")).toBeVisible();
+  expect(server.writes).toEqual([]);
+  await userEvent.click(acknowledge);
+  await expect.element(page.getByText("Yes, delivered.")).toBeVisible();
+  await expect.element(acknowledge).not.toBeInTheDocument();
+  expect(server.writes).toEqual([{ id: queued.id, version: 2, action: "acknowledge" }]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("button", { name: "Ask owner" })).toBeVisible();
+  expect(screen.router!.state.location.href).not.toContain("question=");
+  expect(document.body.textContent).not.toContain("Yes, delivered.");
+});

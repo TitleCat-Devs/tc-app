@@ -15,11 +15,12 @@ export function useOpenSurfaceInMainView(panelRef: ScopedThreadRef | null) {
   const navigate = useNavigate();
   return (surface: ThreadSurface | LinkedThreadSurface | PantherSurface) => {
     if (panelRef === null) return;
-    useRightPanelStore.getState().closeSurface(panelRef, surface.id);
     if (surface.kind === "panther") {
+      // The standalone page returns to this same workspace tab, including its position.
       void navigate({ href: surface.href });
       return;
     }
+    useRightPanelStore.getState().closeSurface(panelRef, surface.id);
     if (surface.kind === "linked-thread") {
       void navigate({
         to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",

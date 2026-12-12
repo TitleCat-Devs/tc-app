@@ -4,9 +4,10 @@
 
 import * as Schema from "effect/Schema";
 
+import { titlecatSiteUrl } from "../records/recordLinks";
 import { decodeTitlecatResponse, requestTitlecat } from "../titlecat/titlecatAdmin";
 
-type CrmMethod = "GET" | "POST" | "PUT" | "PATCH";
+type CrmMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type CrmQueryValue = string | number | boolean | ReadonlyArray<string | number>;
 type CrmQuery = Readonly<Record<string, CrmQueryValue | undefined>>;
 
@@ -23,7 +24,7 @@ function crmQuery(query: CrmQuery) {
 }
 
 /** One call to the ops CRM, forwarded by the admin server's `POST /api/crm`. */
-async function crmRequest<A>(
+export async function crmRequest<A>(
   method: CrmMethod,
   path: string,
   schema: Schema.Codec<A>,
@@ -76,6 +77,8 @@ export type CrmIssueState = typeof CrmIssueState.Type;
 
 const CrmIssue = Schema.Struct({
   id: Schema.String,
+  staffWide: Schema.optionalKey(Schema.Boolean),
+  archivedAt: optionalNullableString,
   identifier: Schema.String,
   url: Schema.String,
   title: Schema.String,
@@ -171,6 +174,24 @@ export function listIssueViews(signal?: AbortSignal) {
   return crmRequest("GET", "/issues/views", IssueViewsResponse, { signal });
 }
 
+const CreatedIssueView = Schema.Struct({ id: Schema.String, ...IssueViewsResponse.fields });
+
+export function createIssueView(name: string, state: CrmIssueView["state"]) {
+  return crmRequest("POST", "/issues/views", CreatedIssueView, {
+    body: { name, shared: false, state },
+  });
+}
+
+export function updateIssueView(viewId: string, state: CrmIssueView["state"]) {
+  return crmRequest("PATCH", `/issues/views/${id(viewId)}`, IssueViewsResponse, {
+    body: { state },
+  });
+}
+
+export function deleteIssueView(viewId: string) {
+  return crmRequest("DELETE", `/issues/views/${id(viewId)}`, IssueViewsResponse, {});
+}
+
 const CrmTaskDraft = Schema.Struct({
   id: Schema.String,
   companyId: NullableString,
@@ -195,6 +216,8 @@ export type CrmPerson = typeof CrmPerson.Type;
 
 const TaskResponse = Schema.Struct({
   issue: CrmIssue,
+  threadId: optionalNullableString,
+  sourceActivityId: optionalNullableString,
   people: Schema.Array(CrmPerson),
   drafts: Schema.Array(CrmTaskDraft),
 });
@@ -205,6 +228,25 @@ export function getTask(issueId: string, signal?: AbortSignal) {
 }
 
 const IssueResponse = Schema.Struct({ issue: CrmIssue });
+
+export interface CrmIssueSource {
+  readonly companyId?: string;
+  readonly personIds?: ReadonlyArray<string>;
+  readonly threadId?: string;
+  readonly sourceActivityId?: string;
+}
+
+export function createIssue(
+  fields: CrmIssueSource & {
+    readonly id: string;
+    readonly title: string;
+    readonly description?: string;
+    readonly assigneeEmail?: string | null;
+    readonly priority: number;
+  },
+) {
+  return crmRequest("POST", "/tasks", IssueResponse, { body: fields });
+}
 
 /**
  * Defers an issue until `checkpointAt` while waiting on `waitingFor`; both null resumes it. The CRM
@@ -230,6 +272,9 @@ export type CrmTaskItem = typeof CrmTaskItem.Type;
 const TasksResponse = Schema.Struct({
   items: Schema.Array(CrmTaskItem),
   viewer: Schema.String,
+  people: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ name: NullableString, email: Schema.String })),
+  ),
   counts: Schema.Record(Schema.String, Schema.Number),
   nextOffset: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
@@ -242,9 +287,11 @@ const TasksResponse = Schema.Struct({
 export function listTasks(
   filter: {
     readonly owner?: "all";
+    readonly order?: "updated";
     readonly company?: string;
     readonly person?: string;
-    readonly view?: "open" | "settled";
+    readonly view?: "open" | "waiting" | "drafts" | "settled";
+    readonly search?: string;
     readonly limit?: number;
     readonly offset?: number;
   },
@@ -300,15 +347,16 @@ const CommentsPage = Schema.Struct({
   canComment: Schema.optionalKey(Schema.Boolean),
 });
 
-export function listIssueComments(issueId: string, signal?: AbortSignal) {
+export function listIssueComments(issueId: string, signal?: AbortSignal, after?: string) {
   return crmRequest("GET", `/issues/${id(issueId)}/comments`, CommentsPage, {
-    query: { limit: 50 },
+    query: { limit: 50, after },
     signal,
   });
 }
 
 const CommentResponse = Schema.Struct({
   comment: CrmComment,
+  previousIssueVersion: Schema.optionalKey(Schema.Number),
   issueVersion: Schema.optionalKey(Schema.Number),
 });
 
@@ -390,22 +438,60 @@ const CrmCompany = Schema.Struct({
   category: optionalNullableString,
   ownerId: optionalNullableString,
   summary: optionalNullableString,
+  summaryReviewedAt: optionalNullableString,
   lastActivityAt: optionalNullableString,
   /** The product account a customer company is synced from; `teamId` names its app team. */
   account: Schema.optionalKey(Schema.Unknown),
 });
 export type CrmCompany = typeof CrmCompany.Type;
 
-const CrmAddress = Schema.Struct({ name: optionalNullableString, email: optionalNullableString });
-export type CrmAddress = typeof CrmAddress.Type;
-
-const AddressList = Schema.optionalKey(
-  Schema.NullOr(
-    Schema.Union([Schema.String, Schema.Array(Schema.Union([CrmAddress, Schema.String]))]),
-  ),
+// Directory snapshots may predate the product account fields. A malformed snapshot shouldn't
+// keep the employee from opening the rest of the customer record.
+export const isCompanyAccount = Schema.is(
+  Schema.Struct({
+    teamName: optionalNullableString,
+    status: optionalNullableString,
+    databaseStatus: optionalNullableString,
+    orders30d: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+    lastOrderAt: optionalNullableString,
+    since: optionalNullableString,
+  }),
 );
 
-const CrmActivity = Schema.Struct({
+const CrmAddress = Schema.Struct({ name: optionalNullableString, email: optionalNullableString });
+const Address = Schema.Union([CrmAddress, Schema.String]);
+const AddressList = Schema.optionalKey(
+  Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Address)])),
+);
+
+const ActivityData = Schema.Struct({
+  // Gmail imports provide one sender. CRM's own sent-mail records use an array.
+  from: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Array(Address), Address]))),
+  to: AddressList,
+  cc: AddressList,
+  direction: optionalNullableString,
+  text: optionalNullableString,
+  truncated: Schema.optionalKey(Schema.Boolean),
+  summary: optionalNullableString,
+  author: optionalNullableString,
+  description: optionalNullableString,
+  notes: optionalNullableString,
+  attendees: AddressList,
+  // Calendar imports come from several generations of the sync service.
+  status: Schema.optionalKey(Schema.Unknown),
+  cancelled: Schema.optionalKey(Schema.Unknown),
+  canceled: Schema.optionalKey(Schema.Unknown),
+  isCanceled: Schema.optionalKey(Schema.Unknown),
+  allDay: Schema.optionalKey(Schema.Unknown),
+  all_day: Schema.optionalKey(Schema.Unknown),
+  transcript: optionalNullableString,
+  hasTranscript: Schema.optionalKey(Schema.Boolean),
+  attachments: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  ),
+});
+
+const ActivityResponse = Schema.Struct({
   id: Schema.String,
   /** "email", "meeting" or "note" today; the CRM may add kinds. */
   kind: Schema.String,
@@ -413,25 +499,53 @@ const CrmActivity = Schema.Struct({
   occurredAt: Schema.String,
   threadId: NullableString,
   source: NullableString,
+  sourceUrl: optionalNullableString,
   visibility: Schema.String,
   /** An email's thread root Message-ID, which agent sessions link emails by. */
   rootMessageId: optionalNullableString,
-  data: Schema.Struct({
-    from: Schema.optionalKey(Schema.NullOr(Schema.Union([CrmAddress, Schema.String]))),
-    to: AddressList,
-    cc: AddressList,
-    direction: optionalNullableString,
-    text: optionalNullableString,
-    summary: optionalNullableString,
-    author: optionalNullableString,
-    attachments: Schema.optionalKey(
-      Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
-    ),
-  }),
+  // PHP serializes an empty metadata map as [].
+  data: Schema.Union([ActivityData, Schema.Tuple([])]),
 });
-export type CrmActivity = typeof CrmActivity.Type;
 
-const CompaniesResponse = Schema.Struct({ companies: Schema.Array(CrmCompany) });
+export type CrmActivity = Omit<typeof ActivityResponse.Type, "data"> & {
+  readonly data: typeof ActivityData.Type;
+};
+
+function visibleActivity(activity: typeof ActivityResponse.Type): CrmActivity {
+  const data: typeof ActivityData.Type = "length" in activity.data ? {} : activity.data;
+  return activity.visibility === "metadata"
+    ? {
+        ...activity,
+        subject: "Shared metadata only",
+        data: {},
+        rootMessageId: null,
+        sourceUrl: null,
+      }
+    : { ...activity, data };
+}
+
+const ActivityDetail = Schema.Struct({ activity: ActivityResponse });
+
+export async function getActivity(activityId: string, signal?: AbortSignal) {
+  const { activity } = await crmRequest("GET", `/activities/${id(activityId)}`, ActivityDetail, {
+    signal,
+  });
+  return visibleActivity(activity);
+}
+
+export interface CrmTimelineFilters {
+  readonly kind?: "email" | "meeting" | "note";
+  readonly when?: "upcoming";
+  readonly q?: string;
+}
+
+const CompaniesResponse = Schema.Struct({
+  companies: Schema.Array(CrmCompany),
+  viewerId: Schema.optionalKey(Schema.String),
+  stages: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ key: Schema.String, label: Schema.String })),
+  ),
+});
 
 /** Every company, or those matching `search` by name, alias, domain or one of their people. */
 export function listCompanies(search: string, signal?: AbortSignal) {
@@ -452,26 +566,41 @@ const Pagination = Schema.Struct({ page: Schema.Number, hasMore: Schema.Boolean 
 const CompanyTimelineResponse = Schema.Struct({
   company: CrmCompany,
   people: Schema.Array(CrmPerson),
-  activities: Schema.Array(CrmActivity),
+  activities: Schema.Array(ActivityResponse),
   pagination: Schema.optionalKey(Pagination),
 });
 
 /** The company with its people and its timeline of email, meetings and notes, 30 per page. */
-export function getCompanyTimeline(companyId: string, signal?: AbortSignal, page = 1) {
-  return crmRequest("GET", `/companies/${id(companyId)}/timeline`, CompanyTimelineResponse, {
-    query: { page: page === 1 ? undefined : page },
-    signal,
-  });
+export async function getCompanyTimeline(
+  companyId: string,
+  signal?: AbortSignal,
+  page = 1,
+  filters: CrmTimelineFilters = {},
+) {
+  const result = await crmRequest(
+    "GET",
+    `/companies/${id(companyId)}/timeline`,
+    CompanyTimelineResponse,
+    {
+      query: { ...filters, page: page === 1 ? undefined : page },
+      signal,
+    },
+  );
+  return { ...result, activities: result.activities.map(visibleActivity) };
 }
 
 const ActivitiesPage = Schema.Struct({
-  activities: Schema.Array(CrmActivity),
+  activities: Schema.Array(ActivityResponse),
   pagination: Pagination,
 });
 
 /** Every activity the employee can see, newest first, 30 per page. */
-export function listActivities(page: number, signal?: AbortSignal) {
-  return crmRequest("GET", "/activities", ActivitiesPage, { query: { page }, signal });
+export async function listActivities(page: number, signal?: AbortSignal) {
+  const result = await crmRequest("GET", "/activities", ActivitiesPage, {
+    query: { page },
+    signal,
+  });
+  return { ...result, activities: result.activities.map(visibleActivity) };
 }
 
 const PeoplePage = Schema.Struct({ people: Schema.Array(CrmPerson), peoplePagination: Pagination });
@@ -486,29 +615,65 @@ export function listPeople(search: string, page: number, signal?: AbortSignal) {
 const PersonResponse = Schema.Struct({
   person: CrmPerson,
   company: nullable(CrmCompany),
-  activities: Schema.Array(CrmActivity),
+  activities: Schema.Array(ActivityResponse),
+  pagination: Schema.optionalKey(Pagination),
 });
 
-export function getPerson(personId: string, signal?: AbortSignal) {
-  return crmRequest("GET", `/people/${id(personId)}`, PersonResponse, { signal });
+export async function getPerson(
+  personId: string,
+  signal?: AbortSignal,
+  page = 1,
+  filters: CrmTimelineFilters = {},
+) {
+  const result = await crmRequest("GET", `/people/${id(personId)}`, PersonResponse, {
+    query: { ...filters, page: page === 1 ? undefined : page },
+    signal,
+  });
+  return { ...result, activities: result.activities.map(visibleActivity) };
 }
 
 const ThreadResponse = Schema.Struct({
   subject: NullableString,
   companyIds: Strings,
   personIds: Strings,
-  messages: Schema.Array(CrmActivity),
+  messages: Schema.Array(ActivityResponse),
   pagination: Pagination,
 });
 
-export function getThread(threadId: string, signal?: AbortSignal) {
-  return crmRequest("GET", `/threads/${id(threadId)}`, ThreadResponse, { signal });
+export async function getThread(threadId: string, signal?: AbortSignal, page = 1) {
+  const result = await crmRequest("GET", `/threads/${id(threadId)}`, ThreadResponse, {
+    query: { page: page === 1 ? undefined : page },
+    signal,
+  });
+  return { ...result, messages: result.messages.map(visibleActivity) };
+}
+
+const CompanyFeedbackResponse = Schema.Struct({ id: Schema.String, companyName: Schema.String });
+
+export function saveCompanyFeedback(companyId: string, noteId: string, text: string) {
+  return crmRequest("POST", `/companies/${id(companyId)}/feedback`, CompanyFeedbackResponse, {
+    body: { id: noteId, text },
+  });
 }
 
 const CrmKitProposal = Schema.Struct({
   id: Schema.String,
   companyId: Schema.String,
+  companyName: optionalNullableString,
   kind: Schema.Literals(["human_work", "draft"]),
+  draft: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        to: Strings,
+        cc: Strings,
+        subject: Schema.String,
+      }),
+    ),
+  ),
+  assigneeEmail: optionalNullableString,
+  evidence: Schema.optionalKey(Strings),
+  issueId: optionalNullableString,
+  draftId: optionalNullableString,
   title: Schema.String,
   body: Schema.String,
   dueOn: NullableString,
@@ -540,8 +705,18 @@ export type CrmSender = typeof CrmSender.Type;
 
 const Attachments = Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }));
 
+const CrmSendAttempt = Schema.Struct({
+  id: Schema.String,
+  approvedBy: Schema.String,
+  from: Schema.String,
+  draftRevision: Schema.Number,
+  state: Schema.String,
+  message: Schema.String,
+});
+
 const CrmDraft = Schema.Struct({
   id: Schema.String,
+  threadId: optionalNullableString,
   issueId: NullableString,
   companyId: NullableString,
   status: Schema.String,
@@ -557,10 +732,11 @@ const CrmDraft = Schema.Struct({
   bodyText: NullableString,
   /** The whole body when it has markup; null for plain text. */
   bodyHtml: NullableString,
+  signatureHtml: optionalNullableString,
   attachments: Attachments,
   canEdit: Schema.Boolean,
   canApproveRecipients: Schema.optionalKey(Schema.Boolean),
-  sendAttempt: nullable(Schema.Struct({ state: Schema.String, message: Schema.String })),
+  sendAttempt: nullable(CrmSendAttempt),
   updatedAt: NullableString,
 });
 export type CrmDraft = typeof CrmDraft.Type;
@@ -569,6 +745,11 @@ const DraftResponse = Schema.Struct({ draft: CrmDraft });
 
 const DraftDetailResponse = Schema.Struct({
   draft: CrmDraft,
+  sendDriver: Schema.optionalKey(Schema.String),
+  writesEnabled: Schema.optionalKey(Schema.Boolean),
+  workItem: Schema.optionalKey(
+    nullable(Schema.Struct({ state: Schema.String, view: Schema.String })),
+  ),
   issue: nullable(CrmIssue),
   company: nullable(CrmCompany),
 });
@@ -577,10 +758,35 @@ export function getDraft(draftId: string, signal?: AbortSignal) {
   return crmRequest("GET", `/drafts/${id(draftId)}`, DraftDetailResponse, { signal });
 }
 
+const DraftAttachment = Schema.Struct({ file_id: Schema.String, url: Schema.String });
+
+export async function draftAttachmentUrl(draftId: string, fileId: string, signal: AbortSignal) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fileId));
+  const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  signal.throwIfAborted();
+  const result = await crmRequest(
+    "GET",
+    `/drafts/${id(draftId)}/attachments/${key}`,
+    DraftAttachment,
+    { signal },
+  );
+  const url = titlecatSiteUrl(result.url);
+  if (
+    result.file_id !== fileId ||
+    url?.pathname !== `/api/internal/crm/plugin/download/${id(draftId)}/${key}` ||
+    !url.searchParams.get("signature")
+  ) {
+    throw new Error("The download link is invalid.");
+  }
+  return url.href;
+}
+
 export function saveDraft(
   draftId: string,
   version: number,
-  fields: { readonly subject: string; readonly body: string; readonly placeholderFormat?: 1 },
+  fields: { readonly subject: string; readonly bodyText?: string },
 ) {
   return crmRequest("PUT", `/drafts/${id(draftId)}`, DraftResponse, {
     body: { ...fields, version },
@@ -596,29 +802,46 @@ export function discardDraft(draftId: string, version: number) {
 const DraftSendResult = Schema.Struct({
   state: Schema.Literals(["sent", "pending", "rejected", "not_started"]),
   message: Schema.String,
+  newMessages: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))),
 });
 export type DraftSendResult = typeof DraftSendResult.Type;
 
-/**
- * Sends a reviewed draft as `fromEmail`. The admin server re-reads the draft, refuses a stale
- * revision or an unfilled placeholder, and `requestId` makes a retry reuse the same attempt.
- */
-export async function sendDraft(input: {
+interface DraftDelivery {
   readonly draftId: string;
   readonly companyId: string;
   readonly revision: number;
   readonly requestId: string;
+  readonly personEmail: string;
   readonly fromEmail: string;
-}) {
+}
+
+function deliveryFields(input: DraftDelivery) {
+  return {
+    draft_id: input.draftId,
+    company_id: input.companyId,
+    revision: input.revision,
+    request_id: input.requestId,
+    // A personal draft can be reviewed and sent by another employee from their own mailbox.
+    person_email: input.personEmail,
+    from_email: input.fromEmail,
+  };
+}
+
+export async function sendDraft(input: DraftDelivery, acknowledgeActivityId?: string) {
   const response = await requestTitlecat<unknown>("/api/drafts/send", {
     method: "POST",
     body: {
-      draft_id: input.draftId,
-      company_id: input.companyId,
-      revision: input.revision,
-      request_id: input.requestId,
-      from_email: input.fromEmail,
+      ...deliveryFields(input),
+      ...(acknowledgeActivityId ? { acknowledgeActivityId, approved: true } : {}),
     },
   });
   return decodeTitlecatResponse(DraftSendResult, response, "TitleCat draft send");
+}
+
+export async function reconcileDraftSend(input: DraftDelivery) {
+  const response = await requestTitlecat<unknown>("/api/drafts/reconcile", {
+    method: "POST",
+    body: deliveryFields(input),
+  });
+  return decodeTitlecatResponse(DraftSendResult, response, "TitleCat delivery check");
 }

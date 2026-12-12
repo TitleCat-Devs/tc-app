@@ -25,11 +25,14 @@ import { Route as ChatTitlecatRouteImport } from './routes/_chat.titlecat'
 import { Route as ChatSlackRouteImport } from './routes/_chat.slack'
 import { Route as ChatSetupRouteImport } from './routes/_chat.setup'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
+import { Route as ChatSessionsRouteImport } from './routes/_chat.sessions'
+import { Route as ChatRecordsRouteImport } from './routes/_chat.records'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatMailRouteImport } from './routes/_chat.mail'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatHomeRouteImport } from './routes/_chat.home'
+import { Route as ChatGranolaRouteImport } from './routes/_chat.granola'
 import { Route as ChatCalendarRouteImport } from './routes/_chat.calendar'
 import { Route as ChatCrmIndexRouteImport } from './routes/_chat.crm.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
@@ -156,6 +159,16 @@ const ChatSettingsRoute = ChatSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => ChatRoute,
 } as any)
+const ChatSessionsRoute = ChatSessionsRouteImport.update({
+  id: '/sessions',
+  path: '/sessions',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatRecordsRoute = ChatRecordsRouteImport.update({
+  id: '/records',
+  path: '/records',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatPullRequestsRoute = ChatPullRequestsRouteImport.update({
   id: '/pull-requests',
   path: '/pull-requests',
@@ -179,6 +192,11 @@ const ChatIssuesRoute = ChatIssuesRouteImport.update({
 const ChatHomeRoute = ChatHomeRouteImport.update({
   id: '/home',
   path: '/home',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatGranolaRoute = ChatGranolaRouteImport.update({
+  id: '/granola',
+  path: '/granola',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatCalendarRoute = ChatCalendarRouteImport.update({
@@ -432,11 +450,14 @@ export interface FileRoutesByFullPath {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/calendar': typeof ChatCalendarRoute
+  '/granola': typeof ChatGranolaRoute
   '/home': typeof ChatHomeRoute
   '/issues': typeof ChatIssuesRoute
   '/mail': typeof ChatMailRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
+  '/records': typeof ChatRecordsRoute
+  '/sessions': typeof ChatSessionsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/setup': typeof ChatSetupRoute
   '/slack': typeof ChatSlackRoute
@@ -499,11 +520,14 @@ export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/calendar': typeof ChatCalendarRoute
+  '/granola': typeof ChatGranolaRoute
   '/home': typeof ChatHomeRoute
   '/issues': typeof ChatIssuesRoute
   '/mail': typeof ChatMailRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
+  '/records': typeof ChatRecordsRoute
+  '/sessions': typeof ChatSessionsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/setup': typeof ChatSetupRoute
   '/slack': typeof ChatSlackRoute
@@ -569,11 +593,14 @@ export interface FileRoutesById {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/calendar': typeof ChatCalendarRoute
+  '/_chat/granola': typeof ChatGranolaRoute
   '/_chat/home': typeof ChatHomeRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/mail': typeof ChatMailRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
+  '/_chat/records': typeof ChatRecordsRoute
+  '/_chat/sessions': typeof ChatSessionsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/setup': typeof ChatSetupRoute
   '/_chat/slack': typeof ChatSlackRoute
@@ -640,11 +667,14 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/calendar'
+    | '/granola'
     | '/home'
     | '/issues'
     | '/mail'
     | '/new'
     | '/pull-requests'
+    | '/records'
+    | '/sessions'
     | '/settings'
     | '/setup'
     | '/slack'
@@ -707,11 +737,14 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/calendar'
+    | '/granola'
     | '/home'
     | '/issues'
     | '/mail'
     | '/new'
     | '/pull-requests'
+    | '/records'
+    | '/sessions'
     | '/settings'
     | '/setup'
     | '/slack'
@@ -776,11 +809,14 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/_chat/calendar'
+    | '/_chat/granola'
     | '/_chat/home'
     | '/_chat/issues'
     | '/_chat/mail'
     | '/_chat/new'
     | '/_chat/pull-requests'
+    | '/_chat/records'
+    | '/_chat/sessions'
     | '/_chat/settings'
     | '/_chat/setup'
     | '/_chat/slack'
@@ -963,6 +999,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/sessions': {
+      id: '/_chat/sessions'
+      path: '/sessions'
+      fullPath: '/sessions'
+      preLoaderRoute: typeof ChatSessionsRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/records': {
+      id: '/_chat/records'
+      path: '/records'
+      fullPath: '/records'
+      preLoaderRoute: typeof ChatRecordsRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/pull-requests': {
       id: '/_chat/pull-requests'
       path: '/pull-requests'
@@ -996,6 +1046,13 @@ declare module '@tanstack/react-router' {
       path: '/home'
       fullPath: '/home'
       preLoaderRoute: typeof ChatHomeRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/granola': {
+      id: '/_chat/granola'
+      path: '/granola'
+      fullPath: '/granola'
+      preLoaderRoute: typeof ChatGranolaRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/calendar': {
@@ -1393,11 +1450,14 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 
 interface ChatRouteChildren {
   ChatCalendarRoute: typeof ChatCalendarRoute
+  ChatGranolaRoute: typeof ChatGranolaRoute
   ChatHomeRoute: typeof ChatHomeRoute
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatMailRoute: typeof ChatMailRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
+  ChatRecordsRoute: typeof ChatRecordsRoute
+  ChatSessionsRoute: typeof ChatSessionsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatSetupRoute: typeof ChatSetupRoute
   ChatSlackRoute: typeof ChatSlackRoute
@@ -1425,11 +1485,14 @@ interface ChatRouteChildren {
 
 const ChatRouteChildren: ChatRouteChildren = {
   ChatCalendarRoute: ChatCalendarRoute,
+  ChatGranolaRoute: ChatGranolaRoute,
   ChatHomeRoute: ChatHomeRoute,
   ChatIssuesRoute: ChatIssuesRoute,
   ChatMailRoute: ChatMailRoute,
   ChatNewRoute: ChatNewRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
+  ChatRecordsRoute: ChatRecordsRoute,
+  ChatSessionsRoute: ChatSessionsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatSetupRoute: ChatSetupRoute,
   ChatSlackRoute: ChatSlackRoute,

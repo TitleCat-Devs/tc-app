@@ -6,22 +6,38 @@ import {
 
 import type { AttentionItem } from "../titlecat/workspaceApi";
 
-export function greetingFor(now: Date): string {
-  const hour = now.getHours();
-  if (hour >= 5 && hour < 12) return "Good morning";
-  if (hour >= 12 && hour < 17) return "Good afternoon";
-  return "Good evening";
+export const HOME_VIEWS = {
+  needs: "Needs you",
+  running: "Running",
+  waiting: "Waiting",
+  activity: "Activity",
+  automations: "Automations",
+  tasks: "Tasks",
+  today: "Today",
+};
+
+export type HomeView = keyof typeof HOME_VIEWS | AttentionGroupId;
+
+export function isHomeView(value: unknown): value is HomeView {
+  return (
+    typeof value === "string" && (Object.hasOwn(HOME_VIEWS, value) || isAttentionGroupId(value))
+  );
 }
 
-/** `employee` is a display name or an email; emails use their local part (`sam.lee@` is Sam). */
-export function firstNameFrom(employee: string | null | undefined): string | null {
-  const source = employee?.includes("@") ? employee.split("@")[0] : employee;
-  const first = source
-    ?.trim()
-    .split(/[\s._-]+/)
-    .find((part) => part.length > 0);
-  if (first === undefined) return null;
-  return first.charAt(0).toUpperCase() + first.slice(1);
+export function matchesFilter(query: string, ...parts: ReadonlyArray<string | null | undefined>) {
+  if (!query.trim()) return true;
+  const text = parts.join(" ").toLowerCase();
+  return query
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .every((part) => text.includes(part));
+}
+
+export function webLink(value: string | null | undefined) {
+  if (!value || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
 }
 
 export function attentionPrompt(item: AttentionItem): string {
@@ -49,22 +65,22 @@ export interface AttentionGroup {
 }
 
 export const GROUP_TITLES: Record<AttentionGroupId, string> = {
-  decision: "Needs your decision",
-  replies: "Replies owed",
-  tasks: "Your tasks",
+  decision: "Questions for you",
+  replies: "Drafts to review",
+  tasks: "Open tasks",
   waiting: "Waiting on others",
 };
 
-export const ATTENTION_GROUP_IDS = Object.keys(GROUP_TITLES) as ReadonlyArray<AttentionGroupId>;
+const ATTENTION_GROUP_IDS = Object.keys(GROUP_TITLES) as ReadonlyArray<AttentionGroupId>;
 
-export function isAttentionGroupId(value: unknown): value is AttentionGroupId {
+function isAttentionGroupId(value: unknown): value is AttentionGroupId {
   return typeof value === "string" && Object.hasOwn(GROUP_TITLES, value);
 }
 
 function groupOf(item: AttentionItem): AttentionGroupId {
   if (item.waiting) return "waiting";
-  if (item.input_question) return "decision";
-  if ((item.drafts?.length ?? 0) > 0) return "replies";
+  if (item.input_question?.trim()) return "decision";
+  if ((item.drafts?.length ?? 0) > 0 || item.kind === "review_draft") return "replies";
   return "tasks";
 }
 
@@ -91,7 +107,7 @@ export function groupAttention(
   for (const item of waiting) {
     if (seen.has(item.id)) continue;
     seen.add(item.id);
-    buckets.waiting.push(item);
+    buckets.waiting.push(item.waiting ? item : { ...item, waiting: true });
   }
   return ATTENTION_GROUP_IDS.filter((id) => buckets[id].length > 0).map((id) => ({
     id,
@@ -100,23 +116,65 @@ export function groupAttention(
   }));
 }
 
-function countOf(groups: ReadonlyArray<AttentionGroup>, id: AttentionGroupId) {
-  return groups.find((group) => group.id === id)?.items.length ?? 0;
+function needsYou(item: AttentionItem, now: Date): boolean {
+  const followUpDue = Boolean(item.review_at && Date.parse(item.review_at) <= now.getTime());
+  if (item.waiting) return followUpDue;
+  if (
+    followUpDue ||
+    groupOf(item) !== "tasks" ||
+    item.priority === 1 ||
+    item.priority_group === "now"
+  )
+    return true;
+  const due = item.due_date ? localDay(item.due_date) : null;
+  return due !== null && due <= now;
 }
 
-export function attentionSummary(groups: ReadonlyArray<AttentionGroup>): string {
-  const decisions = countOf(groups, "decision");
-  const replies = countOf(groups, "replies");
-  const tasks = countOf(groups, "tasks");
-  const parts = [
-    decisions > 0 ? `${decisions} ${decisions === 1 ? "needs" : "need"} your decision` : null,
-    replies > 0 ? `${replies} ${replies === 1 ? "reply" : "replies"} to review` : null,
-    tasks > 0 ? `${tasks} ${tasks === 1 ? "task is" : "tasks are"} on your list` : null,
-  ].filter((part) => part !== null);
-  if (parts.length === 0) return "Nothing needs you right now.";
-  const sentence =
-    parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
-  return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`;
+export function matchesAttentionItem(
+  item: AttentionItem,
+  query: string,
+  related: readonly string[] = [],
+) {
+  if (!query.trim()) return true;
+  return matchesFilter(
+    query,
+    GROUP_TITLES[groupOf(item)],
+    item.drafts?.length ? "draft" : null,
+    item.title,
+    item.identifier,
+    item.next_action,
+    item.input_question,
+    item.waiting_for,
+    item.status,
+    item.context_summary,
+    ...(item.companies?.map((company) => company.name) ?? []),
+    ...(item.drafts?.flatMap((draft) => [draft.subject, draft.to]) ?? []),
+    ...related,
+  );
+}
+
+export function attentionForView(
+  groups: ReadonlyArray<AttentionGroup>,
+  view: HomeView,
+  now: Date,
+  query: string,
+): ReadonlyArray<AttentionGroup> {
+  const selected: AttentionGroup[] = [];
+  for (const group of groups) {
+    if (view !== "needs" && group.id !== view) continue;
+    const items = group.items.filter(
+      (item) => (view !== "needs" || needsYou(item, now)) && matchesAttentionItem(item, query),
+    );
+    if (!items.length) continue;
+    const title =
+      view === "needs" && group.id === "tasks"
+        ? "Urgent and due"
+        : view === "needs" && group.id === "waiting"
+          ? "Follow up now"
+          : GROUP_TITLES[group.id];
+    selected.push({ ...group, items, title });
+  }
+  return selected;
 }
 
 export interface AttentionChip {
@@ -127,7 +185,8 @@ export interface AttentionChip {
 function localDay(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   if (match === null) return null;
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const day = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return day.getMonth() === Number(match[2]) - 1 && day.getDate() === Number(match[3]) ? day : null;
 }
 
 function startOfDay(date: Date) {
@@ -140,18 +199,16 @@ function daysBetween(from: Date, to: Date) {
 
 const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-/**
- * Due date for open work, the next check-in for waiting work, else how long it has been open.
- * Labels spell out what the date means so "35d" never has to be decoded.
- */
+const shortTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 export function attentionChip(item: AttentionItem, now: Date): AttentionChip | null {
-  if (item.waiting) {
-    const reviewAt = item.review_at ? new Date(item.review_at) : null;
-    if (reviewAt !== null && !Number.isNaN(reviewAt.getTime())) {
+  if (item.review_at) {
+    const reviewAt = new Date(item.review_at);
+    if (!Number.isNaN(reviewAt.getTime())) {
       const days = daysBetween(now, reviewAt);
-      if (days <= 0) return { label: "Waiting · check today", tone: "warning" };
+      if (reviewAt <= now) return { label: "Follow-up due", tone: "warning" };
+      if (days === 0) return { label: `Check ${shortTime.format(reviewAt)}`, tone: "outline" };
       return {
-        label: `Waiting · check ${days === 1 ? "tomorrow" : shortDate.format(reviewAt)}`,
+        label: `Check ${days === 1 ? "tomorrow" : shortDate.format(reviewAt)}`,
         tone: "outline",
       };
     }
@@ -165,11 +222,9 @@ export function attentionChip(item: AttentionItem, now: Date): AttentionChip | n
     if (days < 14) return { label: `Due in ${days}d`, tone: "outline" };
     return { label: `Due ${shortDate.format(due)}`, tone: "outline" };
   }
-  const updatedAt = item.updated_at ? new Date(item.updated_at) : null;
-  if (updatedAt === null || Number.isNaN(updatedAt.getTime())) return null;
-  const age = daysBetween(updatedAt, now);
-  if (age < 1) return null;
-  return { label: `Open ${age}d`, tone: "outline" };
+  if (item.priority === 1) return { label: "Urgent", tone: "error" };
+  if (item.priority_group === "now") return { label: "High priority", tone: "warning" };
+  return null;
 }
 
 export type AttentionSource = "draft" | "task" | "company" | "waiting";
@@ -273,16 +328,22 @@ function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<Tod
     )
     .map((event) => {
       const allDay = event.start?.dateTime === undefined;
+      const start = event.start?.dateTime
+        ? parseEventTime(event.start.dateTime)
+        : event.start?.date
+          ? localDay(event.start.date)
+          : null;
+      const end = event.end?.dateTime
+        ? parseEventTime(event.end.dateTime)
+        : event.end?.date
+          ? localDay(event.end.date)
+          : null;
       return {
         id: event.id,
         iCalUID: event.iCalUID ?? null,
         title: event.summary?.trim() || "(No title)",
-        start: event.start?.dateTime
-          ? new Date(event.start.dateTime)
-          : event.start?.date
-            ? localDay(event.start.date)
-            : null,
-        end: event.end?.dateTime ? new Date(event.end.dateTime) : null,
+        start,
+        end,
         allDay,
         attendees: event.attendees?.length ?? 0,
         guests: (event.attendees ?? [])
@@ -293,11 +354,12 @@ function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<Tod
         location: event.location ?? null,
         description: event.description ?? null,
         joinUrl:
-          event.hangoutLink ??
-          event.conferenceData?.entryPoints?.find((entry) => entry.entryPointType === "video")
-            ?.uri ??
-          null,
-        url: event.htmlLink ?? null,
+          webLink(event.hangoutLink) ??
+          webLink(
+            event.conferenceData?.entryPoints?.find((entry) => entry.entryPointType === "video")
+              ?.uri,
+          ),
+        url: webLink(event.htmlLink),
       };
     })
     .toSorted(
@@ -305,6 +367,22 @@ function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<Tod
         Number(right.allDay) - Number(left.allDay) ||
         (left.start?.getTime() ?? 0) - (right.start?.getTime() ?? 0),
     );
+}
+
+function parseEventTime(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function agendaForToday(events: ReadonlyArray<CalendarEvent>, now: Date) {
+  const today = startOfDay(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return attendedEvents(events).filter(
+    (event) =>
+      event.start !== null &&
+      event.start < tomorrow &&
+      (event.start >= today || (event.end !== null && event.end > today)),
+  );
 }
 
 const NEXT_UP_WINDOW_MS = 36 * 3_600_000;
@@ -345,63 +423,4 @@ export function dayLabel(date: Date, now: Date): string {
     month: "short",
     day: "numeric",
   }).format(date);
-}
-
-const clockFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-
-export type SuggestionId = "plan" | "reply" | "prep" | "slack";
-
-export interface HomeSuggestion {
-  readonly id: SuggestionId;
-  readonly label: string;
-  readonly prompt: string;
-}
-
-/** Starters for the composer, built from what is actually on the user's plate today. */
-export function homeSuggestions(input: {
-  readonly groups: ReadonlyArray<AttentionGroup>;
-  readonly next: TodayEvent | null;
-  readonly now: Date;
-}): ReadonlyArray<HomeSuggestion> {
-  const reply = input.groups.find((group) => group.id === "replies")?.items[0];
-  const { next } = input;
-  return [
-    {
-      id: "plan" as const,
-      label: "Plan my day",
-      prompt: [
-        "Plan my day.",
-        "Read what needs my attention and my calendar for today, then list what matters in priority order with the next concrete action for each, fitted around my meetings.",
-        "Do not send or change anything without asking me.",
-      ].join("\n"),
-    },
-    reply
-      ? {
-          id: "reply" as const,
-          label: `Reply to ${reply.title}`,
-          prompt: [
-            "Review the draft reply waiting on this item with me and suggest edits before anything is sent.",
-            "",
-            attentionPrompt(reply),
-          ].join("\n"),
-        }
-      : null,
-    next?.start
-      ? {
-          id: "prep" as const,
-          label: `Prep ${next.title}`,
-          prompt: [
-            `Prep me for "${next.title}", ${dayLabel(next.start, input.now).toLowerCase()} at ${clockFormat.format(next.start)}.`,
-            "Tell me who is attending, what we last discussed with them, open items, and what I should bring.",
-            "Use my calendar, email and the TitleCat tools. Do not send or change anything without asking me.",
-          ].join("\n"),
-        }
-      : null,
-    {
-      id: "slack" as const,
-      label: "Catch up on Slack",
-      prompt:
-        "Catch me up on my recent Slack conversations: what was discussed, what is asked of me, and what needs a reply today. Do not post anything without asking me.",
-    },
-  ].filter((suggestion) => suggestion !== null);
 }

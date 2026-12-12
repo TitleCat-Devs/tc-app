@@ -5,7 +5,7 @@ import {
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
-import { ExternalLinkIcon, Globe2Icon, PlusIcon, XIcon } from "lucide-react";
+import { ExternalLinkIcon, FileSearchIcon, Globe2Icon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { usePreviewAvailable } from "../../browser/previewRuntime";
@@ -26,7 +26,9 @@ import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PantherPage } from "../PantherPage";
+import { PantherLink } from "../panel/pantherRouter";
 import {
+  isTitlecatPreviewSession,
   openTitlecatBrowserTab,
   TITLECAT_SITE_URL,
   titlecatPageThreadRef,
@@ -163,6 +165,14 @@ function TitlecatBrowserWorkspace({ environmentId }: { readonly environmentId: E
             <PlusIcon />
           </Button>
         </div>
+        {activeTabId && isTitlecatPreviewSession(preview.sessions[activeTabId]) ? (
+          <div className="shrink-0 [-webkit-app-region:no-drag]">
+            <Button size="xs" variant="ghost-muted" render={<PantherLink to="/records" />}>
+              <FileSearchIcon />
+              Find records
+            </Button>
+          </div>
+        ) : null}
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col">
         <PreviewPanel mode="embedded" threadRef={threadRef} tabId={activeTabId} visible />
@@ -176,15 +186,25 @@ function TitlecatExternalFallback() {
     <PantherPage title="TitleCat">
       <Empty className="flex-1">
         <EmptyHeader>
-          <EmptyTitle>TitleCat opens in the desktop app</EmptyTitle>
+          <EmptyTitle>TitleCat files</EmptyTitle>
           <EmptyDescription>
-            TitleCat can’t be embedded in a browser tab, so it opens in a new one here.
+            Search records here in Panther or open the full TitleCat site in a new tab.
           </EmptyDescription>
         </EmptyHeader>
-        <Button size="sm" render={<a href={TITLECAT_SITE_URL} target="_blank" rel="noreferrer" />}>
-          Open TitleCat
-          <ExternalLinkIcon />
-        </Button>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button size="sm" render={<PantherLink to="/records" />}>
+            <FileSearchIcon />
+            Find records
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            render={<a href={TITLECAT_SITE_URL} target="_blank" rel="noreferrer" />}
+          >
+            Open TitleCat
+            <ExternalLinkIcon />
+          </Button>
+        </div>
       </Empty>
     </PantherPage>
   );

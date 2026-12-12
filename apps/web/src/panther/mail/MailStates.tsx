@@ -31,8 +31,8 @@ export function MailErrorState({
           <>
             <EmptyTitle>Connect Google first</EmptyTitle>
             <EmptyDescription>
-              Mail reads and sends from your own Gmail. Connect your Google account, then come back
-              and retry.
+              Connect Google to read and send your own mail. You can still open shared mail from the
+              sidebar with your TitleCat sign-in.
             </EmptyDescription>
             <div className="mt-5 flex justify-center gap-2">
               <Button size="sm" onClick={() => void connectAccount("google")}>
@@ -67,6 +67,52 @@ export function MailPaneSkeleton() {
       <Skeleton className="h-5 w-1/3" />
       <Skeleton className="h-4 w-2/3" />
       <Skeleton className="h-4 w-1/2" />
+    </div>
+  );
+}
+
+export function SharedMailError({
+  message,
+  onRetry,
+}: {
+  readonly message: string;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <Empty size="compact">
+      <EmptyHeader>
+        <EmptyTitle>Couldn’t load shared mail</EmptyTitle>
+        <EmptyDescription>{message}</EmptyDescription>
+        <Button size="sm" variant="outline" onClick={onRetry}>
+          <RotateCwIcon />
+          Retry
+        </Button>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+export function SharedMailMore({
+  label,
+  loading,
+  error,
+  onClick,
+}: {
+  readonly label: string;
+  readonly loading: boolean;
+  readonly error: string | null | undefined;
+  readonly onClick: () => void;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-2 p-3">
+      {error ? (
+        <p role="alert" className="text-destructive-foreground text-xs">
+          {error}
+        </p>
+      ) : null}
+      <Button variant="outline" size="sm" disabled={loading} onClick={onClick}>
+        {loading ? "Loading…" : error ? "Try again" : label}
+      </Button>
     </div>
   );
 }

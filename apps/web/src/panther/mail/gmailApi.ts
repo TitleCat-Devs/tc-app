@@ -213,25 +213,44 @@ export async function getAttachment(messageId: string, attachmentId: string, sig
   return result.data ?? "";
 }
 
-export function createDraft(raw: string, threadId?: string) {
+export function createDraft(raw: string, threadId: string | undefined, signal: AbortSignal) {
   return gmail("/drafts", GmailDraft, {
+    signal,
     method: "POST",
     body: { message: { raw, ...(threadId ? { threadId } : {}) } },
   });
 }
 
-export function updateDraft(draftId: string, raw: string, threadId?: string) {
-  return gmail(`/drafts/${id(draftId)}`, GmailDraft, {
+export function updateDraft(
+  draftId: string,
+  expectedRevision: string,
+  raw: string,
+  threadId: string | undefined,
+  signal: AbortSignal,
+) {
+  return gmail(`/drafts/${id(draftId)}/edit`, GmailDraft, {
+    signal,
     method: "PUT",
-    body: { id: draftId, message: { raw, ...(threadId ? { threadId } : {}) } },
+    body: { expectedRevision, message: { raw, ...(threadId ? { threadId } : {}) } },
   });
 }
 
-/** The admin server only sends saved drafts, and `raw`/`threadId` must match what was saved. */
-export function sendDraft(draftId: string, raw: string, threadId?: string) {
+/** Gmail normalizes the saved MIME. The bridge checks this revision and reads it back before sending. */
+export function sendDraft(
+  draftId: string,
+  message: GmailMessage,
+  expectedRecipients: { readonly to: string; readonly cc: string; readonly bcc: string },
+  signal: AbortSignal,
+) {
   return gmail("/drafts/send", GmailMessage, {
+    signal,
     method: "POST",
-    body: { id: draftId, message: { raw, ...(threadId ? { threadId } : {}) } },
+    body: {
+      id: draftId,
+      expectedRevision: message.id,
+      expectedThreadId: message.threadId,
+      expectedRecipients,
+    },
   });
 }
 
@@ -245,6 +264,7 @@ export async function listDraftIdsByMessage(signal?: AbortSignal) {
   const byMessage = new Map<string, string>();
   let pageToken: string | undefined;
   do {
+    signal?.throwIfAborted();
     const page = await gmail("/drafts", DraftPage, {
       signal,
       query: { maxResults: 500, ...(pageToken ? { pageToken } : {}) },

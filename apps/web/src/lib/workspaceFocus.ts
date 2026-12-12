@@ -1,5 +1,6 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { dismissContextMenu } from "../contextMenuFallback";
+import { selectPanelByKey } from "../panther/panel/workspacePanels";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
@@ -428,8 +429,8 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
     for (const [threadKey, revision] of Object.entries(state.userActionRevisionByThreadKey)) {
       if (previous.userActionRevisionByThreadKey[threadKey] === revision) continue;
-      const next = state.byThreadKey[threadKey];
-      const before = previous.byThreadKey[threadKey];
+      const next = selectPanelByKey(state.byThreadKey, threadKey);
+      const before = selectPanelByKey(previous.byThreadKey, threadKey);
       if (next?.isOpen && (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId))
         requestWorkspaceFocus({ area: "panel" });
     }

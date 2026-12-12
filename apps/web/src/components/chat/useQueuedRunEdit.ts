@@ -58,6 +58,14 @@ import {
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
+import { queuedEditContent } from "../../panther/panel/workItemFiles";
+import {
+  clearPantherDraftContexts,
+  preparePantherDraftSend,
+  recoverPantherDraftContexts,
+  restoreQueuedPantherContexts,
+  useHasPantherDraftContext,
+} from "../../panther/panel/pantherComposerContextStore";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -149,21 +157,29 @@ async function submitQueuedRunEdit(input: {
     return uploaded;
   };
   try {
+    using pantherDraft = preparePantherDraftSend(
+      draftTarget,
+      editText,
+      environmentId,
+      editing.existingAttachments,
+    );
+    if (!pantherDraft) return m(msg("Could not save the edited queued message."));
+    const existing = queuedEditContent(editing, pantherDraft.records);
     const uploads = await prepareQueuedEditAttachments({
-      existingAttachments: editing.existingAttachments,
+      existingAttachments: existing.attachments,
       images: content.images,
       files: content.files,
       readImage: readFileAsDataUrl,
       uploadFiles,
-    });
-    if (input.draftChanged())
+    }).then(pantherDraft.withFiles);
+    if (input.draftChanged() || !pantherDraft.isCurrent())
       return m(msg("Draft changed while preparing this message. Review it and save again."));
     // The edit draft owns thread and machine mentions, so a chip removed while editing is dropped.
-    const keptRecords = (editing.context?.records ?? []).filter(
+    const keptRecords = existing.records.filter(
       (record) =>
         !isDraftOwnedRecord(record) &&
         (!("attachmentId" in record) ||
-          editing.existingAttachments.some((attachment) => attachment.id === record.attachmentId)),
+          existing.attachments.some((attachment) => attachment.id === record.attachmentId)),
     );
     const newRecords =
       buildMessageContext({
@@ -175,9 +191,10 @@ async function submitQueuedRunEdit(input: {
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
         replyTo: content.replyTo ?? null,
+        extraRecords: pantherDraft.records,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
-          attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
+          attachmentId: uploads[existing.attachments.length + index]?.id ?? attachment.id,
         })),
       })?.records ?? [];
     const result = await input.editQueuedRun({
@@ -203,7 +220,9 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
+    if (result._tag === "Failure") return m(msg("Could not save the edited queued message."));
+    pantherDraft.acknowledge({ environmentId, threadId: editing.threadId });
+    return null;
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
@@ -261,8 +280,10 @@ export function useQueuedRunEdit(input: {
         );
   // A stash entry holds only the draft, so it must hold everything a save would keep: thread and
   // machine records and the referenced reply live in the draft; any other kept record does not.
+  const hasPantherChip = useHasPantherDraftContext(editing && draftTarget);
   const canMoveEditToStash =
     editing !== null &&
+    !hasPantherChip &&
     editing.existingAttachments.length === 0 &&
     (editing.context?.records ?? []).every(
       (record) =>
@@ -273,7 +294,7 @@ export function useQueuedRunEdit(input: {
   const editingAttachments =
     editing === null
       ? null
-      : editing.existingAttachments.map((attachment) => ({
+      : queuedEditContent(editing).attachments.map((attachment) => ({
           attachment,
           url: urlByAttachmentId.get(attachment.id) ?? null,
           contextIds: attachmentContextIds(attachment),
@@ -298,6 +319,7 @@ export function useQueuedRunEdit(input: {
   };
   const clearEditDraft = (runId: RunId) => {
     const target = queuedRunEditDraftId(routeThreadRef, runId);
+    clearPantherDraftContexts(target);
     // A save in flight still sends these uploads.
     if (isSaving) {
       const store = useComposerDraftStore.getState();
@@ -326,6 +348,7 @@ export function useQueuedRunEdit(input: {
     store.clearComposerContent(target);
     store.clearDraftThread(target);
     store.setPrompt(target, text);
+    restoreQueuedPantherContexts(target, environmentId, records);
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
@@ -388,6 +411,7 @@ export function useQueuedRunEdit(input: {
                 : [],
             ),
           });
+          recoverPantherDraftContexts(target, recovery === "kept" ? threadDraftTarget : null);
           if (recovery === "clean") return;
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
@@ -452,6 +476,7 @@ export function useQueuedRunEdit(input: {
     if (finishRemoval(!changedDuringCancel) && !changedDuringCancel) {
       // Clears the draft without releasing the uploads the stash entry now holds.
       move.clearComposer();
+      clearPantherDraftContexts(draftTarget);
       discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
       focusComposerSoon();
     }

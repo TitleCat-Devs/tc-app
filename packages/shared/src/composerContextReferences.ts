@@ -462,7 +462,12 @@ function formatEnvelopeEntry(
     "payload" in record
       ? JSON.stringify(record.payload)
       : formatComposerContextProviderPayload(record);
-  return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
+  // Panther: older Cursor archive clients skip a line that parses as JSON, so mark the opening tag too.
+  const privacy =
+    kind === "panther-item" && body.toLowerCase().includes("[private]")
+      ? ' archive="[private]"'
+      : "";
+  return `${open}${privacy}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
 export function projectComposerContextForProvider(input: {

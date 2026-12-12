@@ -6,11 +6,12 @@ import {
   ReplyAllIcon,
   ReplyIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { formatBytes } from "@t3tools/shared/formatBytes";
 
 import { usePerson } from "../people/peopleDirectory";
+import { MessageRecordLinks } from "../records/MessageRecordLinks";
 
 import { Button } from "../../components/ui/button";
 import { Group, GroupSeparator } from "../../components/ui/group";
@@ -125,6 +126,7 @@ async function loadParts(message: ParsedMessage, signal: AbortSignal): Promise<L
 }
 
 export function MailMessageView({
+  children,
   message,
   myEmail,
   expanded,
@@ -133,6 +135,7 @@ export function MailMessageView({
   onReply,
   onBlockedImages,
 }: {
+  readonly children?: ReactNode;
   readonly message: ParsedMessage;
   readonly myEmail: string;
   readonly expanded: boolean;
@@ -205,6 +208,7 @@ export function MailMessageView({
       <div className="mt-3 sm:ps-11">
         <MessageBody message={message} showImages={showImages} onBlockedImages={onBlockedImages} />
         <AttachmentList message={message} myEmail={myEmail} />
+        {children}
       </div>
     </article>
   );
@@ -221,7 +225,6 @@ function MessageBody({
 }) {
   const [loaded, setLoaded] = useState<LoadedParts | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [showQuoted, setShowQuoted] = useState(false);
   const fetchParts = needsFetch(message);
 
   const startLoad = useEffectEvent((messageId: string, signal: AbortSignal) => {
@@ -254,6 +257,7 @@ function MessageBody({
       ? prepareMailHtml(parts.html, {
           showRemoteImages: showImages,
           inlineImages: parts.inlineImages,
+          inspectRecords: true,
         })
       : null;
   const blocked = !showImages && (prepared?.remoteImageCount ?? 0) > 0;
@@ -267,11 +271,29 @@ function MessageBody({
   if (parts === null) {
     return <p className="text-muted-foreground text-sm">Loading message…</p>;
   }
-  if (prepared !== null) return <MailHtmlFrame prepared={prepared} />;
-  const { body, quoted } = splitQuotedText(parts.text ?? message.snippet);
+  if (prepared !== null)
+    return (
+      <div className="space-y-2">
+        <MessageRecordLinks source="email" records={prepared.records} />
+        <MailHtmlFrame prepared={prepared} />
+      </div>
+    );
+  return <MailText text={parts.text ?? message.snippet} inspectRecords={parts.text !== null} />;
+}
+
+export function MailText({
+  text,
+  inspectRecords = false,
+}: {
+  readonly text: string;
+  readonly inspectRecords?: boolean;
+}) {
+  const [showQuoted, setShowQuoted] = useState(false);
+  const { body, quoted } = splitQuotedText(text);
   return (
-    <div className="whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere">
-      {body}
+    <div className="space-y-2 whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere">
+      {inspectRecords ? <MessageRecordLinks source="email" text={body} /> : null}
+      <div>{body}</div>
       {quoted ? (
         <>
           <div className="mt-2">

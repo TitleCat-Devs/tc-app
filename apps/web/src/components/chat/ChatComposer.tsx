@@ -138,6 +138,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { ComposerRecordLinks } from "../../panther/records/ComposerRecordLinks";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
@@ -479,6 +480,7 @@ export interface ChatComposerProps {
   activeThreadModelSelection: ModelSelection | null | undefined;
   reportedModelSelection?: ModelSelection | null;
   activeProjectId: ProjectId | null;
+  defaultPlaceholder?: string | undefined;
   projectName?: string | undefined;
 
   compactThreadUnavailable: boolean;
@@ -618,6 +620,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadModelSelection,
     reportedModelSelection,
     activeProjectId,
+    defaultPlaceholder,
     projectName,
     compactThreadUnavailable,
     compactDisabled,
@@ -3997,6 +4000,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {canOperateThread &&
+          !showComposerTopDrawer &&
+          !isComposerApprovalState &&
+          !showCollapsedMobilePromptRow ? (
+            <ComposerRecordLinks
+              key={composerDraftTargetKey}
+              prompt={prompt}
+              threadRef={routeThreadRef}
+              editPrompt={editPromptFromTraitsStable}
+            />
+          ) : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -4274,7 +4288,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : (offeredPromptSuggestion ??
+                                defaultPlaceholder ??
+                                m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

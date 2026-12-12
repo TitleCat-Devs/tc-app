@@ -1,4 +1,5 @@
-import type { CrmActivity, CrmAddress, CrmCompany, CrmIssue } from "../crm/crmApi";
+import type { CrmActivity, CrmCompany, CrmIssue } from "../crm/crmApi";
+import { addressText } from "../crm/crmModel";
 
 // A team is a customer: a CRM company synced from an app team (crm_companies.team_id), which the
 // directory exposes as `account.teamId`. The feed is raw: every issue and activity, newest first.
@@ -45,7 +46,7 @@ export function customerTeams(companies: ReadonlyArray<CrmCompany>): CrmTeam[] {
 
 export type FeedTarget =
   | { readonly kind: "issue"; readonly id: string }
-  | { readonly kind: "thread"; readonly id: string };
+  | { readonly kind: "thread" | "support" | "activity"; readonly id: string };
 
 export interface FeedRow {
   readonly key: string;
@@ -57,8 +58,6 @@ export interface FeedRow {
   readonly issue: CrmIssue | null;
   readonly labels: ReadonlyArray<string>;
   readonly assignee: string | null;
-  /** The shared item id agent sessions link to, for "who's working on it". */
-  readonly presenceId: string | null;
   readonly target: FeedTarget | null;
 }
 
@@ -85,27 +84,20 @@ export function issueRow(issue: CrmIssue): FeedRow | null {
     issue,
     labels: issue.labels.nodes.flatMap((label) => (label.name ? [label.name] : [])),
     assignee: issue.assignee?.name ?? issue.assignee?.email ?? null,
-    presenceId: `crm-issue:${issue.id}`,
     target: { kind: "issue", id: issue.id },
   };
-}
-
-function address(value: CrmAddress | string | null | undefined) {
-  if (!value) return null;
-  if (typeof value === "string") return value;
-  return value.name || value.email || null;
 }
 
 function firstAddress(list: CrmActivity["data"]["to"]) {
   if (!list) return null;
   if (typeof list === "string") return list.split(",")[0]?.trim() || null;
-  return address(list[0]);
+  return addressText(list[0]);
 }
 
 function activityChange(activity: CrmActivity) {
   const { data } = activity;
   if (activity.kind === "email") {
-    const from = address(data.from);
+    const from = addressText(data.from);
     const to = firstAddress(data.to);
     if (data.direction === "outbound") {
       return [from ? `Sent by ${from}` : "Sent", to ? `to ${to}` : null].filter(Boolean).join(" ");
@@ -124,16 +116,32 @@ export function activityRow(activity: CrmActivity): FeedRow {
     key: `activity:${activity.id}`,
     at: activity.occurredAt,
     source,
-    title: activity.subject || (source === "email" ? "(no subject)" : "Untitled"),
-    change: activityChange(activity),
+    title:
+      activity.visibility === "metadata"
+        ? "Shared metadata only"
+        : activity.subject || (source === "email" ? "(no subject)" : "Untitled"),
+    change:
+      activity.visibility === "metadata"
+        ? "Details hidden"
+        : [
+            activity.visibility === "private" && "Private",
+            activity.visibility === "support" && "Support",
+            activityChange(activity),
+          ]
+            .filter(Boolean)
+            .join(" · "),
     issue: null,
     labels: [],
     assignee: null,
-    presenceId: activity.rootMessageId ? `email:${activity.rootMessageId}` : null,
     target:
-      activity.kind === "email" && activity.threadId
-        ? { kind: "thread", id: activity.threadId }
-        : null,
+      activity.visibility === "metadata"
+        ? null
+        : activity.kind === "email" && activity.threadId
+          ? {
+              kind: activity.visibility === "support" ? "support" : "thread",
+              id: activity.threadId,
+            }
+          : { kind: "activity", id: activity.id },
   };
 }
 
@@ -141,6 +149,33 @@ export function activityRow(activity: CrmActivity): FeedRow {
 export interface FeedSlice {
   readonly rows: ReadonlyArray<FeedRow>;
   readonly complete: boolean;
+}
+
+export interface FeedPage<Cursor> extends FeedSlice {
+  readonly next: Cursor | null;
+}
+
+function oldestRow(rows: ReadonlyArray<FeedRow>) {
+  return rows.reduce((oldest, row) => Math.min(oldest, Date.parse(row.at)), Infinity);
+}
+
+// Only the stream at the feed boundary needs a new page. Rows older than the boundary
+// stay in their own stream until every source covers that period.
+export async function extendFeed<Cursor>(
+  previous: FeedPage<Cursor> | undefined,
+  horizon: string | null,
+  load: (
+    cursor: Cursor | null,
+  ) => Promise<{ readonly rows: ReadonlyArray<FeedRow>; readonly next: Cursor | null }>,
+): Promise<FeedPage<Cursor>> {
+  if (
+    previous &&
+    (previous.complete || (horizon && oldestRow(previous.rows) < Date.parse(horizon)))
+  ) {
+    return previous;
+  }
+  const { rows, next } = await load(previous?.next ?? null);
+  return { rows: previous ? [...previous.rows, ...rows] : rows, complete: next === null, next };
 }
 
 /**
@@ -151,13 +186,15 @@ export function mergeFeed(slices: ReadonlyArray<FeedSlice>) {
   let horizon: number | null = null;
   for (const slice of slices) {
     if (slice.complete || slice.rows.length === 0) continue;
-    const oldest = Math.min(...slice.rows.map((row) => Date.parse(row.at)));
+    const oldest = oldestRow(slice.rows);
     if (horizon === null || oldest > horizon) horizon = oldest;
   }
   const rows = new Map<string, FeedRow>();
   for (const slice of slices) {
     for (const row of slice.rows) {
-      if (horizon === null || Date.parse(row.at) >= horizon) rows.set(row.key, row);
+      if (horizon !== null && Date.parse(row.at) < horizon) continue;
+      const seen = rows.get(row.key);
+      if (!seen || Date.parse(row.at) > Date.parse(seen.at)) rows.set(row.key, row);
     }
   }
   return {

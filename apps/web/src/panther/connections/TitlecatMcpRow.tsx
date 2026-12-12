@@ -5,11 +5,9 @@ import {
   isManagedSettingPath,
   type McpServerConfig,
   mcpServerTransportSummary,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { useNavigate } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
 import { CircleAlertIcon, CircleCheckIcon, PlugIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -19,7 +17,6 @@ import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { m } from "../../i18n/messages";
-import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -38,17 +35,11 @@ const TITLECAT_MCP_CONFIG: McpServerConfig = {
   },
 };
 
-const EMPTY_SETTINGS_ATOM = Atom.make<ServerSettings | null>(null);
-const FALSE_PERMISSION_ATOM = Atom.make(false);
-
-const ROW_DESCRIPTION =
-  "Gives Codex, Claude and every other agent live TitleCat tools (ask_kit, company_info, link_session_items).";
-
 function Title() {
   return (
     <span className="inline-flex items-center gap-2">
       <PlugIcon className="size-4 text-muted-foreground" />
-      TitleCat MCP tools
+      TitleCat tools for agents
     </span>
   );
 }
@@ -75,18 +66,19 @@ function Warn({ children }: { readonly children: ReactNode }) {
  * One-click configuration of the TitleCat HTTP MCP server in T3's environment settings so every
  * provider automatically gets live TitleCat tools.
  */
-export function TitlecatMcpRow({ mode }: { readonly mode: "setup" | "settings" }) {
+export function TitlecatMcpRow({
+  mode,
+  environmentId,
+  label,
+}: {
+  readonly mode: "setup" | "settings";
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
   const navigate = useNavigate();
-  const environmentId = usePrimaryEnvironmentId();
-  const settings = useAtomValue(
-    environmentId === null
-      ? EMPTY_SETTINGS_ATOM
-      : serverEnvironment.settingsValueAtom(environmentId),
-  );
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const canManage = useAtomValue(
-    environmentId === null
-      ? FALSE_PERMISSION_ATOM
-      : serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
+    serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const policy = useManagedPolicy(environmentId);
@@ -99,8 +91,7 @@ export function TitlecatMcpRow({ mode }: { readonly mode: "setup" | "settings" }
     policy !== undefined &&
     (policy.lockedSettings.includes("mcpServers") ||
       isManagedSettingPath(policy, `mcpServers.${TITLECAT_MCP_SERVER_NAME}`));
-  const canEdit =
-    environmentId !== null && settings !== null && canManage && canWriteSettings && !locked;
+  const canEdit = settings !== null && canManage && canWriteSettings && !locked;
 
   const config =
     settings !== null && Object.hasOwn(settings.mcpServers, TITLECAT_MCP_SERVER_NAME)
@@ -109,11 +100,16 @@ export function TitlecatMcpRow({ mode }: { readonly mode: "setup" | "settings" }
   const matchesUrl = config?.transport.type === "http" && config.transport.url === TITLECAT_MCP_URL;
   const configured = config !== undefined && config.enabled && matchesUrl;
   const gatewayEnabled = settings?.mcpGatewayEnabled === true;
+  const description =
+    mode === "setup" && !configured
+      ? `Optional. Sign in separately to let agents on ${label} ask Kit and work with company records.`
+      : `Agents on ${label} use a separate TitleCat sign-in to ask Kit and work with company records.`;
 
-  const openTools = () => void navigate({ to: "/settings/tools" });
+  const openTools = () =>
+    void navigate({ to: "/settings/tools", search: { machine: environmentId } });
 
   const configure = async () => {
-    if (environmentId === null || busy || !canEdit) return;
+    if (busy || !canEdit) return;
     setBusy(true);
     setError(null);
     const result = await save({
@@ -121,7 +117,7 @@ export function TitlecatMcpRow({ mode }: { readonly mode: "setup" | "settings" }
       input: {
         patch: {
           mcpServers: {
-            [TITLECAT_MCP_SERVER_NAME]: TITLECAT_MCP_CONFIG,
+            [TITLECAT_MCP_SERVER_NAME]: config ? { ...config, enabled: true } : TITLECAT_MCP_CONFIG,
           },
         },
       },
@@ -134,17 +130,18 @@ export function TitlecatMcpRow({ mode }: { readonly mode: "setup" | "settings" }
     if (gatewayEnabled) setSignInNext(true);
     toastManager.add({
       type: "success",
-      title: "TitleCat MCP tools configured",
+      title: "TitleCat tools enabled",
       description: gatewayEnabled
         ? "Sign in once to share TitleCat access across all agents."
-        : "Every agent now receives the TitleCat MCP server.",
+        : "Agents can sign in when they first use a TitleCat tool.",
     });
   };
 
-  if (environmentId !== null && configured && gatewayEnabled) {
+  if (configured && gatewayEnabled) {
     return (
       <TitlecatMcpGatewayRow
         mode={mode}
+        description={description}
         environmentId={environmentId}
         canManage={canManage}
         signInNext={signInNext}
@@ -165,12 +162,10 @@ export function TitlecatMcpRow({ mode }: { readonly mode: "setup" | "settings" }
         Try again
       </Button>
     );
-  } else if (environmentId === null || settings === null) {
+  } else if (settings === null) {
     status = <span>Waiting for this machine to connect…</span>;
   } else if (configured) {
-    status = (
-      <Ok>Configured for every agent. Agents sign in to TitleCat when they first use a tool.</Ok>
-    );
+    status = <Ok>Enabled. Agents sign in the first time they use a tool.</Ok>;
     control =
       mode === "settings" ? (
         <Button size="sm" variant="outline" onClick={openTools}>
@@ -191,36 +186,37 @@ export function TitlecatMcpRow({ mode }: { readonly mode: "setup" | "settings" }
     control = (
       <Button size="sm" disabled={busy || !canEdit} onClick={() => void configure()}>
         {busy ? <Spinner /> : null}
-        Enable TitleCat tools
+        Enable tools
       </Button>
     );
   } else {
     status = locked ? (
       <span>Managed by {policy.organization}.</span>
-    ) : (
-      <span>Not configured. Agents can't use TitleCat tools yet.</span>
+    ) : canEdit ? null : (
+      <span>This connection can't manage agent tools.</span>
     );
     control = (
-      <Button size="sm" disabled={busy || !canEdit} onClick={() => void configure()}>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy || !canEdit}
+        onClick={() => void configure()}
+      >
         {busy ? <Spinner /> : null}
-        Configure TitleCat tools
+        Enable tools
       </Button>
     );
   }
 
   return (
-    <SettingsRow
-      title={<Title />}
-      description={ROW_DESCRIPTION}
-      status={status}
-      control={control}
-    />
+    <SettingsRow title={<Title />} description={description} status={status} control={control} />
   );
 }
 
 /** Gateway-aware row shown once `titlecat` is configured and T3's MCP gateway is enabled. */
 function TitlecatMcpGatewayRow({
   mode,
+  description,
   environmentId,
   canManage,
   signInNext,
@@ -228,6 +224,7 @@ function TitlecatMcpGatewayRow({
   onOpenTools,
 }: {
   readonly mode: "setup" | "settings";
+  readonly description: string;
   readonly environmentId: EnvironmentId;
   readonly canManage: boolean;
   readonly signInNext: boolean;
@@ -283,6 +280,19 @@ function TitlecatMcpGatewayRow({
 
   let status: ReactNode;
   let control: ReactNode = manageButton;
+  const retry = (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={query.isPending}
+        onClick={() => query.refresh()}
+      >
+        Check again
+      </Button>
+      {manageButton}
+    </div>
+  );
 
   if (query.data === null) {
     if (query.error === null) {
@@ -293,52 +303,42 @@ function TitlecatMcpGatewayRow({
         </span>
       );
     } else {
-      status = <Warn>Configured, but couldn't check sign-in: {query.error}</Warn>;
-      control = (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button size="sm" variant="outline" onClick={() => query.refresh()}>
-            Check again
-          </Button>
-          {manageButton}
-        </div>
-      );
+      status = <Warn>Couldn't check sign-in. {query.error}</Warn>;
+      control = retry;
     }
-  } else if (server?.signIn === "signed-in") {
-    status = <Ok>Configured and signed in for every agent.</Ok>;
+  } else if (!server || server.unavailable !== undefined) {
+    status = <Warn>TitleCat tools are unavailable. Check your agent settings.</Warn>;
+    control = retry;
+  } else if (server.signIn === "signed-in") {
+    status = <Ok>Signed in for all agents.</Ok>;
   } else if (offersSignIn) {
-    status = <Warn>Configured. Sign in once so every agent can use TitleCat tools.</Warn>;
+    status = (
+      <Warn>
+        {canManage
+          ? "Sign in once to share access with all agents."
+          : "This connection can’t manage agent sign-in."}
+      </Warn>
+    );
     control = (
       <div className="flex flex-wrap items-center justify-end gap-2">
         {canManage ? (
           <Button size="sm" onClick={() => void begin()}>
-            Sign in
+            Sign in for agents
           </Button>
         ) : null}
         {manageButton}
       </div>
     );
-  } else if (server?.signIn === "unreachable") {
-    status = <Warn>Configured, but TitleCat didn't answer the sign-in check.</Warn>;
-    control = (
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button size="sm" variant="outline" onClick={() => query.refresh()}>
-          Check again
-        </Button>
-        {manageButton}
-      </div>
-    );
+  } else if (server.signIn === "unreachable") {
+    status = <Warn>Couldn't reach TitleCat to check sign-in.</Warn>;
+    control = retry;
   } else {
-    status = <Ok>Configured for every agent.</Ok>;
+    status = <Ok>Enabled for all agents.</Ok>;
   }
 
   return (
     <>
-      <SettingsRow
-        title={<Title />}
-        description={ROW_DESCRIPTION}
-        status={status}
-        control={control}
-      />
+      <SettingsRow title={<Title />} description={description} status={status} control={control} />
       {dialog}
     </>
   );

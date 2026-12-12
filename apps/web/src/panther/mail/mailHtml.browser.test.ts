@@ -1,3 +1,4 @@
+import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { describe, expect, it } from "vite-plus/test";
 
 import { prepareMailHtml } from "./mailHtml";
@@ -7,6 +8,23 @@ function parse(srcDoc: string) {
 }
 
 describe("prepareMailHtml", () => {
+  it("extracts only explicit record destinations from the displayed message", () => {
+    const site = `https://${TITLECAT_ADMIN_HOSTNAME}`;
+    const { records } = prepareMailHtml(
+      `<a href="${site}/tc/17?signature=private">Review this file</a>
+       <p>Also see ${site}/tc/17 and ${site}/feedback-reviews/24.</p>
+       <a href="https://example.test/tc/25">${site}/tc/25</a>
+       <div style="display:none"><a href="${site}/tc/26">Hidden</a></div>
+       <div class="gmail_quote"><a href="${site}/tc/27">Earlier file</a></div>
+       <img src="${site}/tc/28"><script>open("${site}/tc/29")</script>`,
+      { showRemoteImages: false, inspectRecords: true, inlineImages: new Map() },
+    );
+    expect(records).toEqual([
+      { kind: "commitment", id: "17" },
+      { kind: "feedback", id: "24" },
+    ]);
+  });
+
   it("strips active content, blocks remote images by default and resolves cid images", () => {
     const { srcDoc, remoteImageCount, styled } = prepareMailHtml(
       `<html><head><style>p{color:red}</style><meta http-equiv="refresh" content="0;url=https://evil"></head>

@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
+import type { GranolaRequest, GranolaResponse } from "./panther/granola.ts";
+export * from "./panther/granola.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -1123,6 +1125,24 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopWebAppSchema = Schema.Literals(["slack", "google"]);
+export type DesktopWebApp = typeof DesktopWebAppSchema.Type;
+
+export const DesktopWebAppSignInStatusSchema = Schema.Struct({
+  slack: Schema.Boolean,
+  google: Schema.Boolean,
+  loginIds: Schema.Struct({
+    slack: Schema.NullOr(Schema.String),
+    google: Schema.NullOr(Schema.String),
+  }),
+});
+export type DesktopWebAppSignInStatus = typeof DesktopWebAppSignInStatusSchema.Type;
+
+export const DesktopWebAppSignOutInputSchema = Schema.Struct({
+  app: DesktopWebAppSchema,
+  loginId: Schema.String.check(Schema.isNonEmpty()),
+});
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1145,17 +1165,18 @@ export interface DesktopBridge {
    * Settles with the meeting's address once known (`/new` makes one), or null if closed first.
    */
   openMeeting?: (url: string) => Promise<string | null>;
+  granola?: (request: GranolaRequest) => Promise<GranolaResponse>;
   /**
    * Panther: prepares the dedicated Slack webview session (huddle screen sharing, link routing,
    * and the ID-only overlay preload) and returns its partition, webPreferences, and preload URL.
    */
   getSlackWebviewConfig?: () => Promise<DesktopPreviewWebviewConfig>;
   /** Panther: checks whether Panther's desktop Slack and Google Calendar/Meet sessions are signed in. */
-  getWebAppSignInStatus?: () => Promise<{ readonly slack: boolean; readonly google: boolean }>;
+  getWebAppSignInStatus?: () => Promise<DesktopWebAppSignInStatus>;
   /** Panther: opens a sign-in window on the shared Slack or Google Calendar/Meet desktop session. */
-  signInWebApp?: (
-    app: "slack" | "google",
-  ) => Promise<{ readonly slack: boolean; readonly google: boolean }>;
+  signInWebApp?: (app: DesktopWebApp) => Promise<DesktopWebAppSignInStatus>;
+  /** Panther: clears one embedded login on this device. False if it changed after confirmation opened. */
+  signOutWebApp?: (input: typeof DesktopWebAppSignOutInputSchema.Type) => Promise<boolean>;
   /** Panther: copies Google and/or Slack cookies from an installed desktop browser into Panther's web-app sessions. */
   importWebAppCookies?: (input: {
     readonly sourceId: BrowserImportSourceId;
@@ -1163,7 +1184,7 @@ export interface DesktopBridge {
     readonly target: "both" | "google" | "slack";
   }) => Promise<{
     readonly result: BrowserImportResult;
-    readonly status: { readonly slack: boolean; readonly google: boolean };
+    readonly status: DesktopWebAppSignInStatus;
   }>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:

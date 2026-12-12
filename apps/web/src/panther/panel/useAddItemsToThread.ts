@@ -1,14 +1,20 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-import { useHandleNewThread } from "../../hooks/useHandleNewThread";
-import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
 import type { ItemRef } from "../links/itemRef";
 import type { WorkObject } from "../objects/workObject";
-import { useSessionProject } from "../sessions/sessionProject";
+import { useOpenPantherDraft } from "../sessions/newThread";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { attachWorkObjectsToComposer } from "./pantherComposerContextStore";
 import { usePantherPanelHost } from "./pantherRouter";
+
+function addPrompt(target: ComposerThreadTarget, prompt: string | undefined) {
+  if (!prompt) return;
+  const store = useComposerDraftStore.getState();
+  const current = store.getComposerDraft(target)?.prompt;
+  if (!current || current.includes(prompt)) return;
+  store.setPrompt(target, current + (current.endsWith("\n") ? "" : "\n") + prompt);
+}
 
 /**
  * Adds work items as `panther-item` chips to the open thread's composer when inside a thread's
@@ -16,52 +22,35 @@ import { usePantherPanelHost } from "./pantherRouter";
  */
 export function useAddItemsToThread() {
   const panelHost = usePantherPanelHost();
-  const sessionProject = useSessionProject();
-  const { defaultProjectRef, handleNewThread } = useHandleNewThread();
+  const openDraft = useOpenPantherDraft();
 
   return async (input: {
     readonly objects: ReadonlyArray<WorkObject>;
     readonly links?: ReadonlyArray<ItemRef> | undefined;
+    readonly prompt?: string | undefined;
+    readonly isCurrent?: () => boolean;
   }): Promise<ScopedThreadRef | null> => {
-    const { objects, links } = input;
-    if (objects.length === 0) return null;
+    const { objects, links, prompt, isCurrent } = input;
+    if (objects.length === 0 || isCurrent?.() === false) return null;
 
     if (panelHost !== null) {
-      const panelState = selectThreadRightPanelState(
-        useRightPanelStore.getState().byThreadKey,
-        panelHost.threadRef,
-      );
-      if (panelState.maximized !== true) {
-        panelHost.attachToThread({ objects, links });
-        return panelHost.threadRef;
-      }
+      if (!panelHost.active) return null;
+      // The panel host also reveals its composer if the workspace was maximized.
+      panelHost.attachToThread({ objects, links });
+      addPrompt(panelHost.composerDraftTarget, prompt);
+      return panelHost.threadRef;
     }
 
-    const project = await sessionProject();
-    const projectRef =
-      project !== null ? scopeProjectRef(project.environmentId, project.id) : defaultProjectRef;
-    if (projectRef === null) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Couldn't open a thread",
-          description: "Add or connect a project first.",
-        }),
-      );
-      return null;
-    }
-
-    const opened = await handleNewThread(projectRef);
-    if (opened === null) return null;
-
-    const threadRef = scopeThreadRef(projectRef.environmentId, opened.threadId);
-    useRightPanelStore.getState().setMaximized(threadRef, false);
+    const epoch = titlecatSessionEpoch();
+    const opened = await openDraft();
+    if (opened === null || epoch !== titlecatSessionEpoch() || isCurrent?.() === false) return null;
     attachWorkObjectsToComposer({
       target: opened.draftId,
-      threadRef,
+      threadRef: opened.threadRef,
       objects,
       links,
     });
-    return threadRef;
+    addPrompt(opened.draftId, prompt);
+    return opened.threadRef;
   };
 }

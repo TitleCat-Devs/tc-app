@@ -14,6 +14,10 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  attachWorkObjectsToComposer,
+  readPantherDraftContextRecords,
+} from "~/panther/panel/pantherComposerContextStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -606,4 +610,93 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
+});
+
+it("sends a complete transcript as one private chip and an untruncated UTF-8 upload", async () => {
+  const thread = threadWithHistory("full-transcript", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _view = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _uploads = acceptAttachmentUploads();
+  const discarded = vi.fn(() => Effect.void);
+  using _delete = answerRpc(WS_METHODS.attachmentsDelete, discarded);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const source = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  await insertText("Analyze this transcript ");
+  const body = "00:02 Speaker — Café 東京.\n".repeat(6000) + "01:40 Closing line 🐆";
+  const item = {
+    kind: "granola-note",
+    title: "Synthetic meeting",
+    source: "Granola",
+    complete: true,
+    body,
+  };
+  const draftFiles = new Set<string>();
+  using _watch = {
+    [Symbol.dispose]: useComposerDraftStore.subscribe((state) => {
+      for (const draft of Object.values(state.draftsByThreadKey)) {
+        for (const file of draft.files) draftFiles.add(file.name);
+      }
+    }),
+  };
+  await act(() =>
+    attachWorkObjectsToComposer({ target: source, threadRef: source, objects: [item] }),
+  );
+  const draft = useComposerDraftStore.getState().getComposerDraft(source)!;
+  expect(draft.files).toHaveLength(0);
+  expect(readPantherDraftContextRecords(source, draft.prompt)).toMatchObject([
+    { payload: { body } },
+  ]);
+  const send = vi.mocked(XMLHttpRequest.prototype.send);
+  expect(send).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  const message = dispatchedCommands().find((command) => command.type === "message.dispatch")!;
+  expect(send).toHaveBeenCalledTimes(1);
+  const file = send.mock.calls[0]![0];
+  if (!(file instanceof File)) throw new Error("Missing file upload");
+  expect(file.name).toMatch(/^panther-[a-zA-Z0-9_-]+\.txt$/);
+  expect(await file.text()).toBe(`${item.title}\nGranola\n\n${body}`);
+  expect(message).toMatchObject({
+    attachments: [{ type: "file", name: file.name, sizeBytes: file.size, mimeType: "text/plain" }],
+    context: {
+      records: [
+        {
+          kind: "panther-item",
+          payload: { archive: "[private]", body: expect.stringContaining(file.name) },
+        },
+      ],
+    },
+  });
+  expect(JSON.stringify(message)).not.toContain("Closing line");
+  await vi.waitFor(() => expect(discarded).toHaveBeenCalledOnce());
+
+  await userEvent.click(editor);
+  await insertText("Unrelated question");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "Unrelated question",
+        attachments: [],
+      }),
+    ),
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(draftFiles).not.toContain(file.name);
 });

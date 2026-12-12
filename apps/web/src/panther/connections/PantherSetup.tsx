@@ -1,29 +1,44 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useEffect, useEffectEvent } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
+import { isEditableFocused } from "../../lib/editableFocus";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { PantherWordmark } from "../PantherWordmark";
+import { overlayOwnsKeys } from "../pageShortcuts";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { AccountRows } from "./AccountRows";
-import { useConnections } from "./connections";
 import { completeSetup } from "./setupState";
 
-/** First-run onboarding: sign in to TitleCat, connect Google and Slack, and pick the TitleCat project. */
 export function PantherSetup() {
   const navigate = useNavigate();
   const signedIn = useTitlecatSignedIn();
-  const connections = useConnections();
-  const allConnected =
-    connections.status === "ready" &&
-    connections.data.google.connected &&
-    connections.data.slack.connected;
+  const fromSettings = useLocation({ select: (location) => location.hash === "accounts" });
   const finish = () => {
     completeSetup();
-    void navigate({ to: "/home", replace: true });
+    void navigate({ to: fromSettings ? "/settings/accounts" : "/home", replace: true });
   };
+  const dismiss = useEffectEvent(finish);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leave setup on Escape only after dialogs and input fields have had a chance to handle it
+  useEffect(
+    () =>
+      registerCommands(
+        {},
+        {
+          observe(event, consumed) {
+            if (consumed || event.key !== "Escape" || event.repeat || event.isComposing) return;
+            if (overlayOwnsKeys(event) || isEditableFocused(event.target)) return;
+            event.preventDefault();
+            dismiss();
+          },
+        },
+      ),
+    [],
+  );
 
   return (
     <SidebarInset
@@ -34,29 +49,31 @@ export function PantherSetup() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col gap-8 px-6 pt-12 pb-8 sm:pt-20">
-            <div className="space-y-3">
+          <div className="mx-auto flex w-full max-w-2xl flex-col gap-7 px-4 pt-8 sm:px-6 sm:pt-14">
+            <header>
               <PantherWordmark onBackdrop={false} />
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-                Set up Panther
+              <h1 className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
+                {signedIn ? "Your workspace is ready" : "Welcome"}
               </h1>
-              <p className="max-w-prose text-pretty text-muted-foreground text-sm">
-                Panther works as you in TitleCat, Google and Slack, and its agents work in your
-                TitleCat checkout. Set them up once here. You can change any of them later in
-                Settings, under Accounts.
+              <p className="mt-1.5 text-pretty text-sm text-muted-foreground">
+                {signedIn
+                  ? "Connect the services you use, or go straight to work."
+                  : "Sign in to see customer records, shared mail and your team’s work."}
               </p>
-            </div>
+            </header>
             <AccountRows mode="setup" />
-            <div className="flex items-center justify-end gap-2">
-              {allConnected ? null : (
-                <Button variant="ghost-muted" onClick={finish}>
-                  Skip for now
-                </Button>
-              )}
-              <Button disabled={!signedIn} onClick={finish}>
-                Open Panther
+            <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-background pt-4 pb-6">
+              <p className="text-xs text-muted-foreground">
+                You can always return to Settings → Accounts.
+              </p>
+              <Button
+                variant={signedIn || fromSettings ? "default" : "outline"}
+                onClick={finish}
+                aria-keyshortcuts="Escape"
+              >
+                {fromSettings ? "Back to Accounts" : signedIn ? "Open Panther" : "Skip for now"}
               </Button>
-            </div>
+            </footer>
           </div>
         </div>
       </div>

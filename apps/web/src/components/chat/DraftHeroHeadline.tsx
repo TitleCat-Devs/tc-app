@@ -14,6 +14,8 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
+import { hasPantherDraftContext } from "~/panther/panel/pantherComposerContextStore";
+import { scratchLabel } from "~/panther/project/scratchLabel";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -77,6 +79,9 @@ export function DraftHeroHeadline({
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
+  );
+  const hasWorkItems = useComposerDraftStore((store) =>
+    draftId ? hasPantherDraftContext(store.getComposerDraft(draftId)?.prompt) : false,
   );
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
@@ -239,7 +244,11 @@ export function DraftHeroHeadline({
           }
         >
           <DraftProjectName
-            value={isScratchDraft ? gt`No project` : (resolvedProjectTitle ?? gt`Choose a project`)}
+            value={
+              isScratchDraft
+                ? scratchLabel(gt`No project`)
+                : (resolvedProjectTitle ?? gt`Choose a project`)
+            }
             singleLine
           />
         </TooltipTrigger>
@@ -359,15 +368,16 @@ export function DraftHeroHeadline({
     );
   }
 
+  const workDraft = isScratchDraft || (hasResolvedProject && hasWorkItems);
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      {hasResolvedProject && !isScratchDraft ? (
+      {hasResolvedProject && !workDraft ? (
         <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
           {projectSelector}
         </DraftHeroProjectHeading>
       ) : (
         <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
-          {isScratchDraft ? (
+          {workDraft ? (
             <T>What should we work on?</T>
           ) : canChooseProject ? (
             <T>
@@ -378,9 +388,9 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
+      {scratchWorkspaceRoot === null && !workDraft ? null : (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
+          {workDraft ? projectSelector : orStartWithoutProject}
         </p>
       )}
     </div>

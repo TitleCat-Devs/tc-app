@@ -35,14 +35,19 @@ interface ParsedMessageId {
 const INSTALL_FLAG = "__pantherSlackOverlayInstalled";
 const STYLE_ID = "panther-slack-overlay-style";
 const ROW_ATTR = "data-panther-slack-key";
-const CHANNEL_ATTR = "data-panther-slack-channel";
-const TS_ATTR = "data-panther-slack-ts";
-const THREAD_TS_ATTR = "data-panther-slack-thread-ts";
 const OVERLAY_ATTR = "data-panther-slack-overlay";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CLIENT_URL_RE = /^\/client\/([TE][A-Z0-9]+)(?:\/([CDG][A-Z0-9]+))?/;
-const ARCHIVES_RE = /\/archives\/([CDG][A-Z0-9]+)\/p(\d{1,12})(\d{6})/;
+const ARCHIVES_RE = /^\/archives\/([CDG][A-Z0-9]+)\/p(\d{1,12})(\d{6})\/?$/;
+const VIRTUAL_ROW = '[data-qa="virtual-list-item"][data-item-key]';
+const MESSAGE_ROW = '[data-qa="message_container"]';
+const ROW_SELECTOR = `${VIRTUAL_ROW}, ${MESSAGE_ROW}`;
+const EMBEDDED_CONTENT =
+  'blockquote, [data-qa="message-text"], [data-qa="message_attachment"], .c-message_kit__text, .c-message_attachment, .c-unfurl';
+const ROW_BOUNDARY = `${ROW_SELECTOR}, ${EMBEDDED_CONTENT}`;
+const TIMESTAMP =
+  '.c-timestamp, [data-qa="message_timestamp"], [data-qa="timestamp"], time[datetime]';
 const SLACK_TS_RE = /^(\d{1,12}\.\d{6})$/;
 
 function sendToHost(channel: string, payload: unknown): void {
@@ -65,60 +70,86 @@ function parseUrlContext(): { readonly teamId: string | null; readonly channelId
   }
 }
 
-function parseMessageId(row: Element, fallbackChannelId: string | null): ParsedMessageId | null {
-  try {
-    const permalink = row.querySelector<HTMLAnchorElement>('a[href*="/archives/"]');
-    const href = permalink?.getAttribute("href");
-    if (href) {
-      const match = ARCHIVES_RE.exec(href);
-      if (match?.[1] && match[2] && match[3]) {
-        const channelId = match[1];
-        const ts = `${match[2]}.${match[3]}`;
-        const parsedUrl = URL.parse(href, window.location.origin);
-        const rawThreadTs = parsedUrl?.searchParams.get("thread_ts") ?? null;
-        const threadTs = rawThreadTs && SLACK_TS_RE.test(rawThreadTs) ? rawThreadTs : null;
-        return { channelId, ts, threadTs, key: `slack:${channelId}:${ts}` };
-      }
-    }
-    if (fallbackChannelId === null) return null;
-    const itemKey = row.getAttribute("data-item-key") ?? row.getAttribute("data-ts");
-    if (itemKey === null) return null;
-    const tsMatch = SLACK_TS_RE.exec(itemKey.trim());
-    if (tsMatch === null) return null;
-    // Skip dividers, headers, and spacers that reuse virtual-list-item without message content.
-    if (
-      row.getAttribute("data-qa") === "virtual-list-item" &&
-      row.querySelector(
-        '[data-qa="message_container"], [data-qa="message-text"], .c-message_kit__background',
-      ) === null
-    ) {
-      return null;
-    }
-    const ts = tsMatch[1]!;
-    return {
-      channelId: fallbackChannelId,
-      ts,
-      threadTs: null,
-      key: `slack:${fallbackChannelId}:${ts}`,
-    };
-  } catch {
-    return null;
+// A thread can render real reply rows inside the parent. Give each its own
+// controls. Quoted messages and link previews belong to the surrounding body.
+function ownsPart(row: Element, part: Element) {
+  for (let parent = part.parentElement; parent && parent !== row; parent = parent.parentElement) {
+    if (parent.matches(ROW_BOUNDARY)) return false;
   }
+  return true;
 }
 
-function readRowMessageId(row: Element | null): ParsedMessageId | null {
-  if (row === null) return null;
-  const key = row.getAttribute(ROW_ATTR);
-  const channelId = row.getAttribute(CHANNEL_ATTR);
-  const ts = row.getAttribute(TS_ATTR);
-  if (!key || !channelId || !ts) return null;
-  const rawThreadTs = row.getAttribute(THREAD_TS_ATTR);
-  return {
-    key,
-    channelId,
-    ts,
-    threadTs: rawThreadTs && rawThreadTs.length > 0 ? rawThreadTs : null,
-  };
+function rowPart(row: Element, selector: string) {
+  const first = row.querySelector(selector);
+  if (!first || ownsPart(row, first)) return first;
+  for (const part of row.querySelectorAll(selector)) {
+    if (ownsPart(row, part)) return part;
+  }
+  return null;
+}
+
+function parseMessageId(row: Element, fallbackChannelId: string | null): ParsedMessageId | null {
+  if (
+    row.matches(VIRTUAL_ROW) &&
+    (rowPart(row, MESSAGE_ROW) ||
+      !rowPart(row, '[data-qa="message-text"], .c-message_kit__background'))
+  ) {
+    return null;
+  }
+  if (row.closest(EMBEDDED_CONTENT)) return null;
+  const parent = row.parentElement?.closest(ROW_SELECTOR);
+  const wrapper =
+    parent?.matches(VIRTUAL_ROW) && rowPart(parent, MESSAGE_ROW) === row ? parent : null;
+  const timestamps = [
+    row.getAttribute("data-ts"),
+    row.getAttribute("data-item-key"),
+    wrapper?.getAttribute("data-item-key"),
+  ].filter((value): value is string => !!value && SLACK_TS_RE.test(value));
+  const rowTs = timestamps[0];
+  if (timestamps.some((ts) => ts !== rowTs)) return null;
+  const rowChannel =
+    row.getAttribute("data-channel-id") ?? wrapper?.getAttribute("data-channel-id");
+
+  let selected: ParsedMessageId | null = null;
+  let conflict = false;
+  for (const link of row.querySelectorAll('a[href*="/archives/"]')) {
+    if (!ownsPart(row, link)) continue;
+    if (
+      !link.matches(TIMESTAMP) &&
+      !link.parentElement?.matches(TIMESTAMP) &&
+      !link.querySelector(TIMESTAMP)
+    )
+      continue;
+    const url = URL.parse(link.getAttribute("href")!, window.location.origin);
+    if (!url || url.protocol !== "https:" || !/(^|\.)slack\.com$/i.test(url.hostname)) continue;
+    const match = ARCHIVES_RE.exec(url.pathname);
+    if (!match) continue;
+    const channelId = match[1]!;
+    const ts = `${match[2]}.${match[3]}`;
+    if ((rowTs && rowTs !== ts) || (rowChannel && rowChannel !== channelId)) {
+      conflict = true;
+      continue;
+    }
+    const key = `slack:${channelId}:${ts}`;
+    if (selected && selected.key !== key) return null;
+    const thread = url.searchParams.get("thread_ts");
+    const threadTs = thread && SLACK_TS_RE.test(thread) ? thread : null;
+    selected = { key, channelId, ts, threadTs };
+  }
+  if (selected) return selected;
+  // Slack reuses virtual rows. Don't act while their own identifiers disagree.
+  const channelId = rowChannel ?? fallbackChannelId;
+  if (conflict || !rowTs || !channelId || !/^[CDG][A-Z0-9]+$/.test(channelId)) return null;
+  return { channelId, ts: rowTs, threadTs: null, key: `slack:${channelId}:${rowTs}` };
+}
+
+function clearRow(row: Element) {
+  for (const element of row.querySelectorAll(
+    `[${OVERLAY_ATTR}="add-btn"], [${OVERLAY_ATTR}="presence"]`,
+  )) {
+    if (element.closest(`[${ROW_ATTR}]`) === row) element.remove();
+  }
+  row.removeAttribute(ROW_ATTR);
 }
 
 function createSvgIcon(
@@ -149,7 +180,7 @@ const ICON_ADD_TO_THREAD = [
   "M12 7v6",
   "M9 10h6",
 ];
-const ICON_CHECK = ["M20 6 9 17l-5-5"];
+const ICON_PENDING = ["M5 12h.2", "M12 12h.2", "M19 12h.2"];
 const ICON_THREAD_SPARK = [
   "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
 ];
@@ -224,7 +255,7 @@ function ensureStyles(): void {
 }
 [${ROW_ATTR}]:hover [${OVERLAY_ATTR}="add-btn"],
 [${OVERLAY_ATTR}="add-btn"]:focus-visible,
-[${OVERLAY_ATTR}="add-btn"][data-added="true"] {
+[${OVERLAY_ATTR}="add-btn"][aria-busy="true"] {
   opacity: 1;
   pointer-events: auto;
 }
@@ -233,10 +264,8 @@ function ensureStyles(): void {
   border-color: rgba(56, 189, 248, 0.45);
   color: #7dd3fc;
 }
-[${OVERLAY_ATTR}="add-btn"][data-added="true"] {
-  background: color-mix(in srgb, #22c55e 16%, rgb(var(--sk_primary_background, 26, 29, 33)));
-  border-color: rgba(74, 222, 128, 0.45);
-  color: #4ade80;
+[${OVERLAY_ATTR}="add-btn"][aria-busy="true"] {
+  cursor: progress;
 }
 [${OVERLAY_ATTR}="add-btn"]:focus-visible {
   outline: 2px solid #38bdf8;
@@ -512,11 +541,10 @@ function createAddButton(
   const button = document.createElement("button");
   button.type = "button";
   button.setAttribute(OVERLAY_ATTR, "add-btn");
-  button.setAttribute("aria-label", "Add to thread");
-  button.title = "Add to thread";
-
   const renderIdle = () => {
-    button.removeAttribute("data-added");
+    button.removeAttribute("aria-busy");
+    button.title = "Add this message and its thread to a Panther draft";
+    button.setAttribute("aria-label", button.title);
     button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 14));
   };
   renderIdle();
@@ -535,8 +563,11 @@ function createAddButton(
       ts: message.ts,
       ...(message.threadTs ? { threadTs: message.threadTs } : {}),
     });
-    button.setAttribute("data-added", "true");
-    button.replaceChildren(createSvgIcon(ICON_CHECK, 14));
+    // The guest only knows a request was sent. Panther confirms the draft attachment.
+    button.setAttribute("aria-busy", "true");
+    button.title = "Loading Slack conversation…";
+    button.setAttribute("aria-label", button.title);
+    button.replaceChildren(createSvgIcon(ICON_PENDING, 14));
     if (resetTimer !== null) window.clearTimeout(resetTimer);
     resetTimer = window.setTimeout(() => {
       resetTimer = null;
@@ -562,6 +593,7 @@ function install(): void {
   let lastVisibleSignature = "";
   let presenceByKey: Readonly<Record<string, ReadonlyArray<PresenceBadge>>> = {};
   const rowsByKey = new Map<string, Set<Element>>();
+  const dirty = new WeakSet<Element>();
   let scanScheduled = false;
   let openPopover: {
     readonly key: string;
@@ -806,7 +838,7 @@ function install(): void {
   };
 
   const syncAddButtonLayout = (row: Element): void => {
-    const gutterLeft = row.querySelector(".c-message_kit__gutter__left");
+    const gutterLeft = rowPart(row, ".c-message_kit__gutter__left");
     if (gutterLeft === null) return;
     const button = gutterLeft.querySelector<HTMLButtonElement>(
       `:scope > [${OVERLAY_ATTR}="add-btn"]`,
@@ -815,14 +847,14 @@ function install(): void {
     const leftRect = gutterLeft.getBoundingClientRect();
     if (leftRect.height === 0) return;
 
-    const presence = row.querySelector(`[${OVERLAY_ATTR}="presence"]`);
+    const presence = rowPart(row, `[${OVERLAY_ATTR}="presence"]`);
     const presenceRect =
       presence !== null && presence.childElementCount > 0 ? presence.getBoundingClientRect() : null;
 
     let targetBottom: number | null =
       presenceRect !== null && presenceRect.height > 0 ? presenceRect.bottom : null;
     if (targetBottom === null) {
-      const gutterRight = row.querySelector(".c-message_kit__gutter__right");
+      const gutterRight = rowPart(row, ".c-message_kit__gutter__right");
       if (gutterRight !== null) {
         const rightRect = gutterRight.getBoundingClientRect();
         if (rightRect.height > 0) {
@@ -854,23 +886,26 @@ function install(): void {
   };
 
   const ensureAddButton = (row: Element): void => {
-    const host = row.querySelector(".c-message_kit__gutter__left") ?? row;
+    const host = rowPart(row, ".c-message_kit__gutter__left") ?? row;
     const existing = host.querySelector(`:scope > [${OVERLAY_ATTR}="add-btn"]`);
     if (existing !== null) return;
     // Remove any previously mounted fallback button if Slack later rendered the left gutter.
     for (const stale of row.querySelectorAll(`[${OVERLAY_ATTR}="add-btn"]`)) {
-      stale.remove();
+      if (ownsPart(row, stale)) stale.remove();
     }
     host.appendChild(
       createAddButton(
-        () => readRowMessageId(row),
+        () => {
+          const message = parseMessageId(row, parseUrlContext().channelId);
+          return message?.key === row.getAttribute(ROW_ATTR) ? message : null;
+        },
         () => syncAddButtonLayout(row),
       ),
     );
   };
 
   const ensurePresenceContainer = (row: Element): Element => {
-    const host = row.querySelector(".c-message_kit__gutter__right") ?? row;
+    const host = rowPart(row, ".c-message_kit__gutter__right") ?? row;
     let presence = host.querySelector(`:scope > [${OVERLAY_ATTR}="presence"]`);
     if (presence === null) {
       presence = document.createElement("div");
@@ -905,46 +940,43 @@ function install(): void {
   const scan = () => {
     scanScheduled = false;
     try {
+      const previousContext = lastContextKey;
       emitContext();
       ensureStyles();
       const { channelId: urlChannelId } = parseUrlContext();
-      const candidates = document.querySelectorAll(
-        '[data-qa="virtual-list-item"][data-item-key], [data-qa="message_container"]',
-      );
       const nextRowsByKey = new Map<string, Set<Element>>();
 
-      for (const candidate of candidates) {
-        // Avoid nesting overlays on both virtual-list-item and its inner message_container.
+      for (const target of document.querySelectorAll(ROW_SELECTOR)) {
+        const previous = target.getAttribute(ROW_ATTR);
+        let key = previous;
         if (
-          candidate.getAttribute("data-qa") === "message_container" &&
-          candidate.closest('[data-qa="virtual-list-item"][data-item-key]') !== null
+          dirty.delete(target) ||
+          previousContext !== lastContextKey ||
+          !key ||
+          !rowsByKey.get(key)?.has(target)
         ) {
-          continue;
+          const parsed = parseMessageId(target, urlChannelId);
+          if (!parsed) continue;
+          key = parsed.key;
+          if (previous !== key) target.setAttribute(ROW_ATTR, key);
+          ensureAddButton(target);
+          applyRowDecorations(target, key);
         }
-        const parsed = parseMessageId(candidate, urlChannelId);
-        if (parsed === null) continue;
 
-        const target =
-          candidate.querySelector<Element>('[data-qa="message_container"]') ?? candidate;
-        const previousKey = target.getAttribute(ROW_ATTR);
-        const previousThreadTs = target.getAttribute(THREAD_TS_ATTR);
-        if (previousKey !== parsed.key || previousThreadTs !== (parsed.threadTs ?? "")) {
-          target.setAttribute(ROW_ATTR, parsed.key);
-          target.setAttribute(CHANNEL_ATTR, parsed.channelId);
-          target.setAttribute(TS_ATTR, parsed.ts);
-          target.setAttribute(THREAD_TS_ATTR, parsed.threadTs ?? "");
-        }
-        ensureAddButton(target);
-
-        let set = nextRowsByKey.get(parsed.key);
+        let set = nextRowsByKey.get(key);
         if (set === undefined) {
           set = new Set();
-          nextRowsByKey.set(parsed.key, set);
+          nextRowsByKey.set(key, set);
         }
         set.add(target);
-        applyRowDecorations(target, parsed.key);
       }
 
+      for (const [key, rows] of rowsByKey) {
+        for (const row of rows) {
+          if (row.getAttribute(ROW_ATTR) === key && !nextRowsByKey.get(key)?.has(row))
+            clearRow(row);
+        }
+      }
       rowsByKey.clear();
       for (const [key, set] of nextRowsByKey) rowsByKey.set(key, set);
 
@@ -1021,9 +1053,30 @@ function install(): void {
       const nav = (window as unknown as { navigation?: EventTarget }).navigation;
       nav?.addEventListener("navigatesuccess", scheduleScan);
 
-      const observer = new MutationObserver(scheduleScan);
+      // Typing indicators and unrelated Slack UI update often. Only re-parse rows
+      // whose identity or contents may have changed, plus any moved virtual rows.
+      const observer = new MutationObserver((mutations) => {
+        for (const { target, addedNodes, attributeName } of mutations) {
+          if (!(target instanceof Element)) continue;
+          const row = target.closest(ROW_SELECTOR);
+          if (row) dirty.add(row);
+          if (row?.matches(VIRTUAL_ROW) || attributeName === "data-item-key") {
+            for (const nested of (row ?? target).querySelectorAll(MESSAGE_ROW)) dirty.add(nested);
+          }
+          for (const node of addedNodes) {
+            if (!(node instanceof Element) || node.hasAttribute(OVERLAY_ATTR)) continue;
+            dirty.add(node);
+            for (const nested of node.querySelectorAll(`[${ROW_ATTR}]`)) dirty.add(nested);
+          }
+        }
+        scheduleScan();
+      });
       if (document.body) {
-        observer.observe(document.body, { childList: true, subtree: true });
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributeFilter: ["data-item-key", "data-ts", "data-channel-id", "href"],
+        });
       }
       scheduleScan();
     } catch {

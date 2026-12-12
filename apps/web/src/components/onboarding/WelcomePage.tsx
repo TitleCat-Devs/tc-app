@@ -45,6 +45,8 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
+import { DEFAULT_LOCALE } from "../../i18n/locales";
+import { AGENT_PROJECT_SETUP_LABEL } from "../../panther/connections/accountSearch";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
@@ -139,6 +141,7 @@ export function WelcomePage({
 }) {
   const { environments } = useEnvironments();
   const gt = useGT();
+  const locale = useLocale();
   const label =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
     gt`this computer`;
@@ -291,7 +294,7 @@ export function WelcomePage({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              <T>Welcome to T3 Code</T>
+              {locale === DEFAULT_LOCALE ? AGENT_PROJECT_SETUP_LABEL : <T>Welcome to T3 Code</T>}
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
               <T>
@@ -448,7 +451,7 @@ interface AgentTerminalSession {
 }
 
 // Shared by the page (to enable Start) and the agents section, so both agree on what is ready.
-function useWelcomeAgents(environmentId: EnvironmentId) {
+export function useWelcomeAgents(environmentId: EnvironmentId) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const managedPolicy = serverConfig?.managedPolicy;
@@ -468,7 +471,7 @@ const revealOnMount = (node: HTMLElement | null) => node?.scrollIntoView({ block
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-function AgentsSection({
+export function AgentsSection({
   environmentId,
   label,
   isPrimary,

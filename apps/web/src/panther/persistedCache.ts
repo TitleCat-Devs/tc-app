@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 import { expiredKeys, overCap, retentionRule } from "./cacheRetention";
-import { isTitlecatSignedIn } from "./titlecat/titlecatAdmin";
-import { onTitlecatSessionReset } from "./titlecat/titlecatSession";
+import { titlecatSessionId } from "./titlecat/titlecatAdmin";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 
 /**
  * Panther's last-known remote data, in memory and mirrored to IndexedDB so sections open at once
@@ -13,13 +13,15 @@ import { onTitlecatSessionReset } from "./titlecat/titlecatSession";
 interface Entry {
   readonly value: unknown;
   readonly savedAt: number;
+  readonly sessionId: string;
 }
 
 const STORE = "entries";
 // Bump whenever the shape of any cached value changes: opening the database at a newer version
 // drops every entry an older build wrote, so readers never see a shape they don't expect.
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 const entries = new Map<string, Entry>();
+const discardedWhileLoading = new Set<string>();
 const listeners = new Set<() => void>();
 let loaded = false;
 
@@ -56,7 +58,9 @@ function persist(run: (store: IDBObjectStore) => void) {
 export const cacheReady: Promise<void> = database
   .then(async (db) => {
     if (db === null) return;
-    if (!isTitlecatSignedIn()) {
+    const sessionId = titlecatSessionId();
+    const epoch = titlecatSessionEpoch();
+    if (!sessionId) {
       persist((store) => store.clear());
       return;
     }
@@ -65,9 +69,20 @@ export const cacheReady: Promise<void> = database
       result(store.getAllKeys()),
       result(store.getAll() as IDBRequest<Entry[]>),
     ]);
+    if (epoch !== titlecatSessionEpoch() || sessionId !== titlecatSessionId()) return;
     const stored = new Map(keys.map((key, index) => [String(key), values[index]!]));
     const expired = expiredKeys(stored, Date.now());
-    if (expired.length > 0) persist((writable) => expired.forEach((key) => writable.delete(key)));
+    for (const [key, entry] of stored) {
+      if (
+        entry.sessionId !== sessionId ||
+        [...discardedWhileLoading].some((prefix) => key.startsWith(prefix))
+      )
+        expired.push(key);
+    }
+    if (expired.length > 0)
+      persist((writable) => {
+        for (const key of expired) if (!entries.has(key)) writable.delete(key);
+      });
     for (const key of expired) stored.delete(key);
     for (const [key, entry] of stored) {
       // A write made while loading is newer than what was stored.
@@ -76,6 +91,7 @@ export const cacheReady: Promise<void> = database
   })
   .catch(() => undefined)
   .finally(() => {
+    discardedWhileLoading.clear();
     loaded = true;
     notify();
   });
@@ -100,14 +116,15 @@ export function readCache<A>(key: string): A | undefined {
 /** Stores `value` in memory and `stored` (a trimmed copy, by default the same) on disk. */
 export function writeCache(key: string, value: unknown, stored: unknown = value) {
   // A response that lands after sign-out must not outlive the session.
-  if (!isTitlecatSignedIn()) return;
+  const sessionId = titlecatSessionId();
+  if (sessionId === null) return;
   const savedAt = Date.now();
-  entries.set(key, { value, savedAt });
+  entries.set(key, { value, savedAt, sessionId });
   const evicted = overCap(retentionRule(key), entries);
   for (const old of evicted) entries.delete(old);
   notify();
   persist((store) => {
-    store.put({ value: stored, savedAt } satisfies Entry, key);
+    store.put({ value: stored, savedAt, sessionId } satisfies Entry, key);
     for (const old of evicted) store.delete(old);
   });
 }
@@ -128,6 +145,7 @@ function clearCache() {
 
 /** Drops the entries whose keys start with `prefix`, leaving other sections' data. */
 export function clearCacheKeys(prefix: string) {
+  if (!loaded) discardedWhileLoading.add(prefix);
   const keys = [...entries.keys()].filter((key) => key.startsWith(prefix));
   if (keys.length === 0) return;
   for (const key of keys) entries.delete(key);

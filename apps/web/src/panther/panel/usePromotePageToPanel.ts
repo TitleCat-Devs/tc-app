@@ -1,23 +1,20 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { readEnvironment } from "../../state/environments";
 import {
   activeTitlecatPageUrl,
   openTitlecatBrowserTab,
 } from "../titlecat-site/openTitlecatBrowser";
-import { parsePantherHref } from "./pantherSurface";
+import { PANTHER_SECTIONS, parsePantherHref } from "./pantherSurface";
 
 const NON_THREAD_PREFIXES = new Set([
-  "home",
-  "crm",
-  "mail",
-  "calendar",
-  "slack",
+  ...PANTHER_SECTIONS,
   "titlecat",
   "settings",
   "usage",
@@ -35,32 +32,49 @@ function resolveThreadRefFromPathname(pathname: string): ScopedThreadRef | null 
   const parts = pathname.replace(/\/+$/, "").split("/").filter(Boolean);
   if (parts.length !== 2) return null;
   const [first, second] = parts as [string, string];
-  if (first === "draft") {
-    const draftId = decodeURIComponent(second) as DraftId;
-    const session = useComposerDraftStore.getState().getDraftSession(draftId);
-    if (!session) return null;
-    return scopeThreadRef(session.environmentId, session.threadId);
-  }
   if (NON_THREAD_PREFIXES.has(first)) return null;
   try {
+    if (first === "draft") {
+      const draftId = decodeURIComponent(second) as DraftId;
+      const drafts = useComposerDraftStore.getState();
+      const session = drafts.getDraftSession(draftId);
+      if (!session) return drafts.getPromotedDraftRedirect(draftId);
+      return session.promotedTo ?? scopeThreadRef(session.environmentId, session.threadId);
+    }
     const environmentId = decodeURIComponent(first) as EnvironmentId;
     const threadId = decodeURIComponent(second) as ThreadId;
     if (!environmentId || !threadId) return null;
-    if (readEnvironment(environmentId) === undefined) return null;
+    if (readEnvironment(environmentId) === null) return null;
     return scopeThreadRef(environmentId, threadId);
   } catch {
     return null;
   }
 }
 
+/** Choosing a chat must reveal it even when the workspace covered the previous chat. */
+export function revealPantherThread(ref: ScopedThreadRef) {
+  const store = useRightPanelStore.getState();
+  const panel = selectThreadRightPanelState(store.byThreadKey, ref);
+  if (!panel.isOpen || !panel.activeSurfaceId?.startsWith("panther:")) return;
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
+  ) {
+    // At sheet widths, leaving maximize still covers the composer.
+    store.close(ref);
+  } else if (panel.maximized) {
+    store.setMaximized(ref, false);
+  }
+}
+
 export function usePromotePageToPanel() {
   const router = useRouter();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to router navigations to preserve Panther workspace tabs in the opened or newly created thread's right panel
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- promote standalone pages only after the router commits a thread navigation
   useEffect(() => {
-    return router.subscribe("onBeforeNavigate", ({ fromLocation, toLocation }) => {
-      if (!fromLocation || !toLocation) return;
-      if (fromLocation.href === toLocation.href) return;
+    return router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
+      if (!fromLocation || fromLocation.pathname === toLocation.pathname) return;
+      if (toLocation.state.reopenedViewId) return;
       const toThreadRef = resolveThreadRefFromPathname(toLocation.pathname);
       if (toThreadRef === null) return;
 
@@ -75,12 +89,14 @@ export function usePromotePageToPanel() {
       const pantherSource = parsePantherHref(fromLocation.href);
       if (pantherSource !== null) {
         useRightPanelStore.getState().openPanther(toThreadRef, pantherSource);
+        revealPantherThread(toThreadRef);
         return;
       }
 
       const fromThreadRef = resolveThreadRefFromPathname(fromLocation.pathname);
-      if (fromThreadRef === null) return;
-      useRightPanelStore.getState().carryPantherSurfaces(fromThreadRef, toThreadRef);
+      if (fromThreadRef && scopedThreadKey(fromThreadRef) !== scopedThreadKey(toThreadRef)) {
+        revealPantherThread(toThreadRef);
+      }
     });
   }, [router]);
 }

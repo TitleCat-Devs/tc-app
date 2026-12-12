@@ -26,6 +26,7 @@ import {
   invalidateMailSync,
   loadMoreThreads,
   loadThreadBody,
+  mailboxSignal,
   refreshMailView,
   watchMailView,
 } from "./mailSync";
@@ -152,12 +153,15 @@ export function useMailbox({
     patchCachedThread(myEmail, action.threadId, change);
     adjustCounts(unreadCountDelta(before, after));
     const settle = addPendingChange(action.threadId, change);
+    const signal = mailboxSignal();
     const settled = action.run().then(
       () => {
+        if (signal.aborted) return false;
         settle();
         return true;
       },
       () => {
+        if (signal.aborted) return false;
         settle();
         invalidateMailSync();
         patchCachedThread(myEmail, action.threadId, invertChange(change));

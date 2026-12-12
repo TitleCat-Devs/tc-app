@@ -57,11 +57,12 @@ function WelcomeRouteView() {
         setDismissed(true);
         if (projectRef !== undefined) {
           await openNewThread(projectRef, { replace: true }).catch(() =>
-            navigate({ to: "/", replace: true }),
+            navigate({ to: "/home", replace: true }),
           );
           return;
         }
-        await navigate({ to: "/", replace: true });
+        // Panther: the T3 index could open a repository the user didn't pick.
+        await navigate({ to: "/home", replace: true });
       }}
     />
   );

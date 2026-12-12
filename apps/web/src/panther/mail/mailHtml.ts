@@ -1,13 +1,18 @@
 import DOMPurify, { type Config, type DOMPurify as Purifier } from "dompurify";
 
+import { htmlMessageRecords } from "../records/messageRecords";
+import type { RecordLocator } from "../records/recordLinks";
+
 interface MailHtmlOptions {
   readonly showRemoteImages: boolean;
+  readonly inspectRecords?: boolean;
   /** `cid:` references resolved to data URLs. */
   readonly inlineImages: ReadonlyMap<string, string>;
 }
 
 export interface PreparedMailHtml {
   readonly srcDoc: string;
+  readonly records: ReadonlyArray<RecordLocator>;
   readonly remoteImageCount: number;
   /** False when the sender set no colors, so the reader can render it in the app's own theme. */
   readonly styled: boolean;
@@ -168,5 +173,6 @@ export function prepareMailHtml(html: string, options: MailHtmlOptions): Prepare
     ? "html{color-scheme:light;background:#fff;color:#202124}body{padding:12px 16px}"
     : "html{color-scheme:light dark;background:transparent}";
   const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>${BASE_CSS}${themeCss}</style>${styles}</head><body>${body.innerHTML}</body></html>`;
-  return { srcDoc, remoteImageCount, styled };
+  const records = options.inspectRecords && /titlecat/i.test(html) ? htmlMessageRecords(body) : [];
+  return { srcDoc, remoteImageCount, styled, records };
 }

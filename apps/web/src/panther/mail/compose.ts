@@ -195,6 +195,35 @@ function htmlToText(html: string): string {
     .trim();
 }
 
+export function replyEnvelope(
+  original: Pick<ParsedMessage, "from" | "to" | "cc" | "replyTo" | "subject">,
+  mode: Exclude<ReplyMode, "forward">,
+  myEmails: readonly string[],
+) {
+  const fromMe =
+    original.from !== null && myEmails.some((email) => sameEmail(email, original.from!.email));
+  const primary = fromMe
+    ? original.to
+    : original.replyTo.length > 0
+      ? original.replyTo
+      : original.from
+        ? [original.from]
+        : [];
+  const to = uniqueAddresses(primary, fromMe ? [] : myEmails);
+  const cc =
+    mode === "replyAll"
+      ? uniqueAddresses(fromMe ? original.cc : [...original.to, ...original.cc], [
+          ...myEmails,
+          ...to.map((address) => address.email),
+        ])
+      : [];
+  return {
+    to: to.length > 0 ? to : primary,
+    cc,
+    subject: prefixedSubject(original.subject, "Re"),
+  };
+}
+
 /**
  * Seeds a reply, reply-all or forward the way Gmail does: replying to your own message goes back
  * to its recipients, reply-all drops your own addresses, and threading headers chain the
@@ -206,8 +235,6 @@ export function deriveReply(
   myEmails: readonly string[],
   timeZone?: string,
 ): ComposeSeed {
-  const fromMe =
-    original.from !== null && myEmails.some((email) => sameEmail(email, original.from!.email));
   const threading = {
     threadId: original.threadId,
     ...(original.messageId ? { inReplyTo: original.messageId } : {}),
@@ -239,29 +266,12 @@ export function deriveReply(
     };
   }
 
-  const primary = fromMe
-    ? original.to
-    : original.replyTo.length > 0
-      ? original.replyTo
-      : original.from
-        ? [original.from]
-        : [];
-  const to = uniqueAddresses(primary, fromMe ? [] : myEmails);
-  const cc =
-    mode === "replyAll"
-      ? uniqueAddresses(fromMe ? original.cc : [...original.to, ...original.cc], [
-          ...myEmails,
-          ...to.map((address) => address.email),
-        ])
-      : [];
   const quoted = messageText(original)
     .split(/\r?\n/)
     .map((line) => (line.startsWith(">") ? `>${line}` : `> ${line}`))
     .join("\n");
   return {
-    to: to.length > 0 ? to : primary,
-    cc,
-    subject: prefixedSubject(original.subject, "Re"),
+    ...replyEnvelope(original, mode, myEmails),
     text: `\n\nOn ${formatMailDate(original.date, timeZone)}, ${fromLabel} wrote:\n${quoted}`,
     ...threading,
   };

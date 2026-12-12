@@ -4,8 +4,13 @@ import type { CrmIssue, CrmTeamOptions } from "./crmApi";
 import {
   draftPlaceholders,
   fillPlaceholder,
+  issueViewSelections,
+  issueViewState,
+  parseCrmCompanySearch,
+  parseCrmIssueSearch,
   patchIssue,
   splitPlaceholders,
+  timelineFilters,
   transitionOutcome,
   viewFilters,
 } from "./crmModel";
@@ -52,6 +57,90 @@ describe("viewFilters", () => {
       excludeAssignees: ["me@t.co"],
     });
   });
+
+  it("keeps a personal view scoped to its assignee when the status changes, and rolls the due window forward", () => {
+    const viewer = "lee@example.test";
+    const search = parseCrmIssueSearch({
+      issueState: "active",
+      priority: "top",
+      due: "overdue",
+      issueSort: "due",
+      q: 1042,
+    });
+    const saved = issueViewState(search, undefined, viewer);
+    expect(issueViewSelections(saved, viewer)).toEqual({
+      state: "active",
+      owner: "me",
+      priority: "top",
+      due: "overdue",
+      sort: "due",
+    });
+    expect(viewFilters(saved, viewer, now)).toEqual({
+      stateTypes: ["triage", "unstarted", "started"],
+      assignees: [viewer],
+      priorities: [1, 2],
+      search: "1042",
+      hasDueDate: true,
+      sort: "due",
+      dueBefore: "2026-12-05",
+    });
+    const reopened = issueViewState({}, saved, viewer);
+    expect(viewFilters(reopened, viewer, new Date(2027, 0, 1))).toMatchObject({
+      assignees: [viewer],
+      dueBefore: "2026-12-31",
+    });
+  });
+
+  it("keeps a saved assignee list intersected with My issues when changing the status tab", () => {
+    const viewer = "lee@example.test";
+    const saved = { tab: "mine", filters: "assignee:is:other@example.test" };
+    const active = issueViewState({ issueState: "active" }, saved, viewer);
+    expect(viewFilters(active, viewer, now)).toMatchObject({
+      assignees: [viewer],
+      excludeAssignees: [viewer],
+    });
+    const mine = issueViewState({ issueState: "active", owner: "me" }, saved, viewer);
+    expect(viewFilters(mine, viewer, now)).not.toHaveProperty("excludeAssignees");
+  });
+
+  it("changes only selected filters and preserves an existing CRM view's hidden exclusions", () => {
+    const viewer = "lee@example.test";
+    const saved = {
+      tab: "all",
+      team: "ops",
+      search: "Before",
+      filters:
+        "priority:not:1;assignee:not:alex@example.test;label:not:l1;project:is:p1;due:is:week",
+      display: { ordering: "title", showSubIssues: false, grouping: "project" },
+    };
+    const edited = issueViewState({ clear: 1, due: "all", priority: "low" }, saved, viewer);
+    expect(edited.display?.grouping).toBe("project");
+    expect(viewFilters(edited, viewer, now)).toEqual({
+      sort: "title",
+      topLevelOnly: true,
+      teamId: "ops",
+      excludeAssignees: ["alex@example.test"],
+      excludeLabelIds: ["l1"],
+      projectIds: ["p1"],
+      priorities: [4],
+    });
+    expect(parseCrmIssueSearch({ owner: "me@example.test;priority:is:1" }).owner).toBeUndefined();
+  });
+});
+
+it("keeps history queries scoped to history and maps upcoming to the CRM's forward window", () => {
+  const search = parseCrmCompanySearch({
+    tab: "history",
+    kind: "upcoming",
+    page: "2",
+    q: "  Renewal ",
+  });
+  expect(search.page).toBe(2);
+  expect(timelineFilters(search)).toEqual({ when: "upcoming", q: "Renewal" });
+  expect(parseCrmCompanySearch({ ...search, tab: "files" })).toEqual({ tab: "files" });
+  expect(
+    parseCrmCompanySearch({ tab: "history", page: "1001", kind: "constructor" }).page,
+  ).toBeUndefined();
 });
 
 describe("issue edits", () => {

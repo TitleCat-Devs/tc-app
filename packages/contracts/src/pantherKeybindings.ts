@@ -6,6 +6,8 @@ export const PANTHER_KEYBINDING_COMMANDS = [
   "panther.go.mail",
   "panther.go.calendar",
   "panther.go.slack",
+  "panther.go.granola",
+  "panther.go.sessions",
   "panther.go.titlecat",
   "panther.mail.next",
   "panther.mail.previous",

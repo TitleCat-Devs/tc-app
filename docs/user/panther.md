@@ -1,0 +1,76 @@
+# Work in Panther
+
+Sign in with TitleCat to open your team workspace. You can read customer records, shared mail
+and team requests before connecting an AI agent. Return to **Settings → Accounts** whenever
+you want to change a connection or reopen setup.
+
+## Set up the work you do
+
+- **For everyday work**, keep the default folder. Threads in **General** get their own folders.
+  Connect Google for your mailbox and agenda. Connect Slack for conversations.
+- **For code**, choose a project if your agent needs that checkout and its instructions. Pick
+  an existing project, open a folder on desktop or clone TitleCat where available. To return to
+  General, choose **Use default folder**. Your checkout stays where it is. Some computers require
+  you to choose a project.
+- **For agent help**, connect an agent. To let that agent look up company information itself,
+  authorize **TitleCat tools for agents** on the computer where it runs.
+
+The desktop windows for Google, Slack and TitleCat can have their own browser sign-ins.
+If you’re switching people on a shared device, check those windows and the agent’s tool access
+as well as your Panther sign-in.
+
+## Start with the customer
+
+Open **Home → Needs you** to review questions, handovers, drafts and Support cases. Check
+**Running** for work already underway and **Automations** to see where Kit needs help. Check
+**Waiting** for follow-ups. A new customer reply can bring a case back for review.
+
+Press **⌘K** on Mac or **Ctrl+K** elsewhere. Try `customers: Harborlight`, `issues: invoice`,
+`support: missing exhibit` or `archive: county index`. A regular search stays local until you
+choose **Search TitleCat**. Paste a TitleCat link or enter `commitment:8421` to open a record.
+Use **Choose fields** when your agent only needs part of it.
+
+Open a company in **CRM** to see its people, conversations, issues, investigations and files.
+Select a contact’s email address to write from your own mailbox. **All CRM mail** is read-only.
+Reading a teammate’s CRM-labelled mail leaves their Gmail read state alone.
+
+For a Support reply, claim the case and review the conversation. **Draft with my agent**
+prepares a prompt with the conversation. Send the prompt when you’re ready. Once the agent
+finishes, use **Review agent reply** and **Insert into reply** to edit the suggestion. Check
+the sender and recipients before sending. You can resume a saved reply from the conversation.
+If delivery is uncertain, check the attempt before sending again.
+
+## Bring a meeting into a thread
+
+In Panther desktop, open **Granola** and connect a personal key with **Personal notes**
+access from **Granola → Connect → Personal API keys**. Panther encrypts it on this device
+for your TitleCat sign-in. Disconnecting removes the local key. To revoke it everywhere,
+use Granola.
+
+Browse notes or search transcripts. Granola lists meetings once a summary is ready.
+From **Home → Today**, use **Find notes** after a meeting to narrow the list to that date.
+Check the meeting title and time before attaching it.
+
+Use **Add full transcript to thread** for the whole conversation, including passages outside a
+search result. You can also add a summary or selected passages. Private notes stay separate.
+Open the attachment in the draft to check what will go to the agent. Large sources travel as
+text files when you send. If a draft says **Reattach**, remove the expired chip and add the
+source again. Unsent source text stays in memory and can expire after a restart or account change.
+
+## Pick up someone else’s work
+
+**Team sessions → Panther** shows checkpoints teammates chose to share. A checkpoint and
+its history are visible to everyone at TitleCat. Keep private details out. Sharing a checkpoint
+can also show live status. **New handover** lets you write a separate summary without linking a
+thread. Questions to the owner are private between the two of you and disappear on transfer
+or when sharing stops.
+
+Reading a checkpoint or an archived transcript runs no model. **Accept only** transfers
+responsibility. **Accept and open draft** also opens a private draft with the checkpoint and a
+link. The sender’s prompt cache stays with them. Review the fresh-input estimate and check
+outstanding actions before continuing. Acceptance does not stop a running agent.
+
+**Team sessions → Archive** retains access to the existing redacted archive. **Continue in new
+thread** starts with a short, editable exchange. You can substitute your own summary or choose
+one excerpt. Stopping a Panther share leaves the separate archive and any existing copies in
+other threads alone.

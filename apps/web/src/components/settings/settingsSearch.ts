@@ -14,6 +14,10 @@ import { mFallback, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
+import {
+  ACCOUNT_SEARCH_ITEMS,
+  AGENT_PROJECT_SETUP_LABEL,
+} from "../../panther/connections/accountSearch";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -275,6 +279,7 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 const SETTINGS_SEARCH_ITEMS = [
+  ...ACCOUNT_SEARCH_ITEMS,
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -1054,10 +1059,14 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "welcome-page",
-    title: msg("Welcome page"),
+    // Panther: reserve setup for the company onboarding flow.
+    title: AGENT_PROJECT_SETUP_LABEL,
     to: "/settings/about",
     primaryEnvironmentOnly: true,
-    searchTerms: [msg("onboarding setup first run getting started agents import projects")],
+    searchTerms: [
+      msg("Welcome page"),
+      msg("onboarding setup first run getting started agents import projects"),
+    ],
   },
   {
     id: "privacy-policy",

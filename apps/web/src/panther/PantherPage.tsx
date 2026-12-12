@@ -199,13 +199,18 @@ export function RefreshButton({ onClick }: { readonly onClick: () => void }) {
  * Starts TitleCat sign-in and comes back to the current page. On desktop the sign-in page opens
  * in the system browser, so the button says where to continue.
  */
-function TitlecatSignInButton() {
+export function TitlecatSignInButton({
+  variant = "default",
+}: {
+  readonly variant?: "default" | "outline";
+}) {
   const returnTo = useLocation({ select: (location) => location.href });
   const [status, setStatus] = useState<"idle" | "starting" | "external" | "failed">("idle");
   return (
     <div className="flex flex-col items-center gap-2">
       <Button
         size="sm"
+        variant={variant}
         disabled={status === "starting"}
         onClick={() => {
           setStatus("starting");

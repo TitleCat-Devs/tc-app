@@ -17,6 +17,8 @@ import type { ReactElement } from "react";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
+import { WORK_OBJECT_KIND } from "~/panther/objects/workObject";
+import { PantherDraftContextChip } from "~/panther/objects/WorkObjectChip";
 import type {
   ComposerDraftContextRecord,
   ComposerDraftContextRecords,
@@ -93,6 +95,16 @@ export function CollapsedComposerPromptPreview(props: {
           />
         );
       case "context-reference": {
+        if (segment.kind === WORK_OBJECT_KIND) {
+          return (
+            <PantherDraftContextChip
+              key={key}
+              contextId={segment.contextId}
+              label={segment.label}
+              collapsed
+            />
+          );
+        }
         const entry = resolvedContextRecord(props.contextRecords, segment.kind, segment.contextId);
         return entry ? (
           <ContextChipShell

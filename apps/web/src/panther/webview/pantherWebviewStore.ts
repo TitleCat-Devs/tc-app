@@ -229,6 +229,26 @@ export function activatePantherWebview(id: PantherWebviewId, initialUrl?: string
   usePantherWebviewStore.getState().activate(id, initialUrl);
 }
 
+/** A local sign-out must also unmount the persistent guest and discard its queued navigation. */
+export function forgetPantherWebview(id: PantherWebviewId): void {
+  elements.delete(id);
+  pendingUrls.delete(id);
+  if (id === "slack") latestSlackPresence = {};
+  usePantherWebviewStore.setState((state) => {
+    const activated = { ...state.activated };
+    const domReady = { ...state.domReady };
+    delete activated[id];
+    delete domReady[id];
+    return {
+      activated,
+      domReady,
+      ...(id === "slack"
+        ? { slackContext: { teamId: null, channelId: null }, slackVisibleKeys: [] }
+        : {}),
+    };
+  });
+}
+
 export function pantherWebviewGoBack(id: PantherWebviewId): void {
   const webview = elements.get(id);
   if (webview?.canGoBack()) webview.goBack();

@@ -6,8 +6,8 @@ import {
   subscribeTitlecatAuth,
 } from "./titlecat/titlecatAdmin";
 import { errorMessage } from "./errorMessage";
-import { cacheKeys, cacheReady, readCache, writeCache } from "./persistedCache";
-import { onTitlecatSessionReset } from "./titlecat/titlecatSession";
+import { cacheKeys, cacheReady, clearCacheKeys, readCache, writeCache } from "./persistedCache";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 
 /** The one TitleCat session shared by the sidebar account menu and every Panther page. */
 export function useTitlecatSignedIn() {
@@ -37,7 +37,8 @@ export function useTitlecatQuery<A>(
 ): TitlecatQueryState<A> & { readonly reload: () => void } {
   const [generation, setGeneration] = useState(0);
   const signedIn = useTitlecatSignedIn();
-  const requestKey = `${key}#${generation}#${signedIn}`;
+  const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
+  const requestKey = `${epoch}#${generation}#${key}`;
   const [loaded, setLoaded] = useState<{
     readonly key: string;
     readonly state: TitlecatQueryState<A>;
@@ -47,22 +48,30 @@ export function useTitlecatQuery<A>(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches remote TitleCat/Google/Slack data for the current key
   useEffect(() => {
+    if (!signedIn) return;
     const controller = new AbortController();
     loadLatest(controller.signal)
-      .then((data) => setLoaded({ key: requestKey, state: { status: "ready", data } }))
+      .then((data) => {
+        if (!controller.signal.aborted)
+          setLoaded({ key: requestKey, state: { status: "ready", data } });
+      })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setLoaded({ key: requestKey, state: failedState(error) });
       });
     return () => controller.abort();
-  }, [requestKey]);
+  }, [requestKey, signedIn]);
 
-  const state: TitlecatQueryState<A> =
-    loaded?.key === requestKey ? loaded.state : { status: "loading" };
+  const state: TitlecatQueryState<A> = !signedIn
+    ? { status: "signed-out" }
+    : loaded?.key === requestKey
+      ? loaded.state
+      : { status: "loading" };
   return { ...state, reload: () => setGeneration((value) => value + 1) };
 }
 
 interface SharedEntry {
-  readonly requestKey: string;
+  readonly generation: number;
+  readonly epoch: number;
   readonly controller: AbortController;
   readonly state: TitlecatQueryState<unknown>;
   readonly loadedAt: number;
@@ -85,10 +94,8 @@ function notifyShared() {
 
 // The next session refetches every query instead of showing the last one's results.
 onTitlecatSessionReset(() => {
-  for (const [key, entry] of sharedEntries) {
-    entry.controller.abort();
-    sharedGenerations.set(key, (sharedGenerations.get(key) ?? 0) + 1);
-  }
+  for (const entry of sharedEntries.values()) entry.controller.abort();
+  sharedGenerations.clear();
   sharedEntries.clear();
   notifyShared();
 });
@@ -100,26 +107,34 @@ function subscribeShared(listener: () => void) {
 
 function startShared(
   key: string,
-  requestKey: string,
+  generation: number,
   load: (signal: AbortSignal) => Promise<unknown>,
 ) {
   const previous = sharedEntries.get(key);
-  if (previous?.requestKey === requestKey) return;
+  const epoch = titlecatSessionEpoch();
+  if (previous?.epoch === epoch && previous.generation === generation) return;
   previous?.controller.abort();
   // A refetch keeps showing the last result, unless the session changed underneath it.
-  const sameSession = previous?.requestKey.split("#")[1] === requestKey.split("#")[1];
   const entry: SharedEntry = {
-    requestKey,
+    generation,
+    epoch,
     controller: new AbortController(),
-    state: sameSession && previous?.state.status === "ready" ? previous.state : LOADING,
+    state:
+      previous?.epoch === epoch && previous.state.status === "ready" ? previous.state : LOADING,
     loadedAt: previous?.loadedAt ?? 0,
     inFlight: true,
   };
   sharedEntries.set(key, entry);
   const settle = (state: TitlecatQueryState<unknown>) => {
-    if (sharedEntries.get(key)?.requestKey !== requestKey) return;
+    if (
+      entry.controller.signal.aborted ||
+      sharedEntries.get(key)?.controller !== entry.controller ||
+      titlecatSessionEpoch() !== epoch
+    )
+      return;
     sharedEntries.set(key, { ...entry, state, loadedAt: Date.now(), inFlight: false });
-    if (state.status === "ready") writeCache(`${PERSISTED_PREFIX}${key}`, state.data);
+    if (state.status === "ready" && !key.startsWith("volatile:"))
+      writeCache(`${PERSISTED_PREFIX}${key}`, state.data);
     notifyShared();
   };
   load(entry.controller.signal).then(
@@ -135,6 +150,7 @@ function startShared(
 void cacheReady.then(() => {
   for (const cacheKey of cacheKeys(PERSISTED_PREFIX)) {
     const key = cacheKey.slice(PERSISTED_PREFIX.length);
+    if (key.startsWith("volatile:")) continue;
     const current = sharedEntries.get(key);
     if (current !== undefined && current.state.status !== "loading") continue;
     const state = { status: "ready", data: readCache(cacheKey) } as const;
@@ -142,7 +158,8 @@ void cacheReady.then(() => {
       key,
       current === undefined
         ? {
-            requestKey: `${sharedGenerations.get(key) ?? 0}#true`,
+            generation: sharedGenerations.get(key) ?? 0,
+            epoch: titlecatSessionEpoch(),
             controller: new AbortController(),
             state,
             loadedAt: 0,
@@ -162,7 +179,7 @@ export function refreshSharedTitlecatQuery<A>(
   if (!isTitlecatSignedIn()) return;
   const generation = (sharedGenerations.get(key) ?? 0) + 1;
   sharedGenerations.set(key, generation);
-  startShared(key, `${generation}#true`, load);
+  startShared(key, generation, load);
 }
 
 /** A shared query's last result, without fetching it. */
@@ -170,6 +187,14 @@ export function useSharedTitlecatData<A>(key: string): A | undefined {
   const signedIn = useTitlecatSignedIn();
   const state = useSyncExternalStore(subscribeShared, () => sharedEntries.get(key)?.state);
   return signedIn && state?.status === "ready" ? (state.data as A) : undefined;
+}
+
+/** Drop a disconnected account's data immediately, including requests queued before disconnection. */
+export function forgetSharedTitlecatQuery(key: string) {
+  sharedEntries.get(key)?.controller.abort();
+  sharedEntries.delete(key);
+  clearCacheKeys(PERSISTED_PREFIX + key);
+  reloadSharedTitlecatQueries(key);
 }
 
 /** Refetches shared queries; every view reading them updates together. */
@@ -180,7 +205,7 @@ export function reloadSharedTitlecatQueries(...keys: ReadonlyArray<string>) {
 
 /**
  * Like `useTitlecatQuery`, but every view using the same `key` shares one request and result,
- * so a page and its sidebar nav never fetch the same data twice. Results persist across restarts.
+ * so a page and its sidebar nav never fetch the same data twice. Use a `volatile:` key to keep sensitive results in memory only.
  */
 export function useSharedTitlecatQuery<A>(
   key: string,
@@ -189,14 +214,16 @@ export function useSharedTitlecatQuery<A>(
   const signedIn = useTitlecatSignedIn();
   const generation = useSyncExternalStore(subscribeShared, () => sharedGenerations.get(key) ?? 0);
   const entry = useSyncExternalStore(subscribeShared, () => sharedEntries.get(key));
-  const requestKey = `${generation}#${signedIn}`;
+  const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
   const loadLatest = useEffectEvent(load);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches remote TitleCat/Google data into the shared cache
   useEffect(() => {
+    if (!signedIn || epoch !== titlecatSessionEpoch()) return;
     const current = sharedEntries.get(key);
     if (
-      current?.requestKey === requestKey &&
+      current?.epoch === epoch &&
+      current.generation === generation &&
       current.state.status !== "loading" &&
       !current.inFlight &&
       Date.now() - current.loadedAt > SHARED_STALE_MS
@@ -204,12 +231,12 @@ export function useSharedTitlecatQuery<A>(
       reloadSharedTitlecatQueries(key);
       return;
     }
-    startShared(key, requestKey, (signal) => loadLatest(signal));
-  }, [key, requestKey]);
+    startShared(key, generation, (signal) => loadLatest(signal));
+  }, [key, generation, epoch, signedIn]);
 
   // Every view passes the same `load` for a key, so its entry holds an A.
   const state = (
-    entry?.requestKey.endsWith(`#${signedIn}`) ? entry.state : LOADING
+    !signedIn ? { status: "signed-out" } : entry?.epoch === epoch ? entry.state : LOADING
   ) as TitlecatQueryState<A>;
   return { ...state, reload: () => reloadSharedTitlecatQueries(key) };
 }

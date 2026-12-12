@@ -52,6 +52,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
+import { AsyncResult } from "effect/reactivity";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -144,7 +145,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   clearPantherDraftContexts,
-  readPantherDraftContextRecords,
+  preparePantherDraftSend,
 } from "../../panther/panel/pantherComposerContextStore";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -694,12 +695,17 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
+      using pantherDraft = preparePantherDraftSend(
+        composerDraftTarget,
+        snapshot.messageText,
+        environmentId,
+      );
+      if (pantherDraft === null) return;
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
         clearComposerDraftContent(composerDraftTarget);
-        clearPantherDraftContexts(composerDraftTarget);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = "";
           composerRef.current?.resetCursorState();
@@ -712,16 +718,19 @@ export function useComposerSend(input: ComposerSendInput) {
           attachments: snapshot.attachments,
           usesAttachmentUploads: capabilities.supportsAttachmentUploads,
           draftTarget: composerDraftTarget,
-        });
+        }).then(pantherDraft.withFiles);
         // `onSideChat` forks the thread on screen, which may have changed during the upload.
-        if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
+        if (!isCurrentRouteThread() || !pantherDraft.isCurrent()) return false;
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
         return onSideChat({
+          canSend: pantherDraft.isCurrent,
+          onSent: pantherDraft.acknowledge,
           attachments,
           ...withMessageContext({
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
+              extraRecords: pantherDraft.records,
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -742,6 +751,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
       }
       if (sendsDraft) {
+        if (startedOk) pantherDraft.release();
         if (startedOk && capabilities.supportsAttachmentUploads) {
           releaseDraftAttachments(snapshot.attachments);
         }
@@ -1146,10 +1156,12 @@ export function useComposerSend(input: ComposerSendInput) {
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
-    const pantherContextRecordsSnapshot = readPantherDraftContextRecords(
+    using pantherDraft = preparePantherDraftSend(
       composerDraftTarget,
       messageTextForSend,
+      environmentId,
     );
+    if (pantherDraft === null) return;
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
       buildMessageContext({
         terminalContexts: composerTerminalContextsSnapshot,
@@ -1162,7 +1174,7 @@ export function useComposerSend(input: ComposerSendInput) {
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,
         })),
-        extraRecords: pantherContextRecordsSnapshot,
+        extraRecords: pantherDraft.records,
       });
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
@@ -1208,6 +1220,7 @@ export function useComposerSend(input: ComposerSendInput) {
       .getState()
       .getComposerDraft(composerDraftTarget);
     const draftChangedDuringPreparation = () => {
+      if (!pantherDraft.isCurrent()) return true;
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -1477,10 +1490,11 @@ export function useComposerSend(input: ComposerSendInput) {
         targets: multipleTargets,
         sendSnapshot,
         createdAt: messageCreatedAt,
-        attachmentsPromise: turnAttachmentsPromise,
+        attachmentsPromise: turnAttachmentsPromise.then(pantherDraft.withFiles),
         usesAttachmentUploads: turnUsesAttachmentUploads,
         readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
         buildOutgoingMessageContext,
+        pantherDraft,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
       });
@@ -1537,7 +1551,6 @@ export function useComposerSend(input: ComposerSendInput) {
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     clearComposerDraftContent(composerDraftTarget);
-    clearPantherDraftContexts(composerDraftTarget);
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       promptRef.current = "";
@@ -1569,7 +1582,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     const turnAttachmentsResult = await settlePromise(async () => {
-      const turnAttachments = await turnAttachmentsPromise;
+      const turnAttachments = await turnAttachmentsPromise.then(pantherDraft.withFiles);
       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
       if (liveFileBlockReason !== null) {
         throw new Error(liveFileBlockReason);
@@ -1602,6 +1615,11 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
+    if (failure === null && !pantherDraft.isCurrent()) {
+      failure = AsyncResult.fail(
+        new Error(m(msg("Draft changed while preparing this message. Review it and send again."))),
+      );
+    }
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
@@ -1700,6 +1718,8 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        pantherDraft.acknowledge(scopeThreadRef(environmentId, threadIdForSend));
+        pantherDraft.release();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

@@ -2,8 +2,17 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { toastManager } from "../../components/ui/toast";
+import { isPrivateMarker } from "../capture/capturePrivacy";
 import type { LiveEvent } from "../liveEvents";
-import { isTitlecatSignedIn, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { isPrivateWorkItem } from "../objects/workObject";
+import { onCheckpointChange } from "../team-sessions/teamSessionsApi";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import {
+  isTitlecatSignedIn,
+  titlecatErrorStatus,
+  titlecatSessionId,
+} from "../titlecat/titlecatAdmin";
 import type { ItemRef } from "./itemRef";
 import {
   deleteItemSession,
@@ -22,7 +31,7 @@ import {
 // kept here too, so the reporter and the session panel share one copy of what the server holds.
 
 const QUERY_DELAY_MS = 300;
-const KEPT_RESULTS = 500;
+const PRESENCE_TTL = 180_000;
 const EMPTY: ReadonlyArray<ItemSession> = [];
 
 const listeners = new Set<() => void>();
@@ -41,6 +50,7 @@ let unavailable = false;
 function noteFailure(error: unknown) {
   if (titlecatErrorStatus(error) !== 404 || unavailable) return;
   unavailable = true;
+  results.clear();
   notify();
 }
 
@@ -49,284 +59,606 @@ const held = new Map<string, number>();
 const due = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running: Promise<void> = Promise.resolve();
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+let lastRefresh = 0;
+
+function isCurrent(epoch: number) {
+  return epoch === titlecatSessionEpoch() && isTitlecatSignedIn();
+}
+
+// A teammate can close Panther without sending idle. Recheck only visible items as their
+// last heartbeat expires, and drop expired activity locally even if the request fails.
+function expireActivity(recheck = false) {
+  if (expiryTimer !== null) clearTimeout(expiryTimer);
+  const now = Date.now();
+  let next = Infinity;
+  const expired: string[] = [];
+  for (const [id, sessions] of results) {
+    let stale = false;
+    const updated = sessions.map((session) => {
+      if (session.status === "idle") return session;
+      const expiresAt = Date.parse(session.updatedAt) + PRESENCE_TTL;
+      if (expiresAt > now) {
+        next = Math.min(next, expiresAt);
+        return session;
+      }
+      stale = true;
+      return { ...session, status: "idle" };
+    });
+    if (stale) {
+      results.set(id, updated);
+      expired.push(id);
+    }
+  }
+  expiryTimer =
+    next === Infinity
+      ? null
+      : setTimeout(() => expireActivity(true), Math.min(PRESENCE_TTL, next - now));
+  if (recheck && expired.length > 0) {
+    refetch(expired);
+    notify();
+  }
+}
 
 function schedule() {
   if (timer !== null || due.size === 0) return;
+  const epoch = titlecatSessionEpoch();
   timer = setTimeout(() => {
     timer = null;
-    running = running.then(runQueries);
+    running = running.then(() => {
+      if (isCurrent(epoch)) return runQueries(epoch);
+    });
   }, QUERY_DELAY_MS);
 }
 
-async function runQueries() {
+function ownKey(session: ItemSession) {
+  const { mine, environmentId, threadId } = session;
+  return mine && environmentId && threadId
+    ? scopedThreadKey(sessionRef({ environmentId, threadId }))
+    : null;
+}
+
+async function runQueries(epoch: number) {
   const ids = [...due].filter((id) => held.has(id));
   due.clear();
   if (ids.length === 0 || unavailable || !isTitlecatSignedIn()) return;
   for (let start = 0; start < ids.length; start += MAX_QUERY_IDS) {
-    const chunk = ids.slice(start, start + MAX_QUERY_IDS);
+    const chunk = ids
+      .slice(start, start + MAX_QUERY_IDS)
+      .filter((id) => held.has(id) && !due.has(id));
+    if (!chunk.length) continue;
     try {
       const sessions = await queryItemSessions(chunk);
-      for (const id of chunk) {
-        const linked = sessions.filter((session) => session.items.some((item) => item.id === id));
+      if (!isCurrent(epoch) || unavailable) return;
+      const byId = new Map<string, ItemSession[]>(chunk.map((id) => [id, []]));
+      for (const session of sessions) {
+        const key = ownKey(session);
+        const local = key ? mine.get(key) : undefined;
+        if (session.private || local?.private) continue;
+        const pending = key && writes.has(key);
+        for (const { id } of session.items) {
+          if (pending && !local?.items.some((item) => item.id === id)) continue;
+          byId.get(id)?.push(session);
+        }
+      }
+      for (const [id, linked] of byId) {
+        // A newer notice during this read can be a revocation. The queued read owns the result.
+        if (!held.has(id) || due.has(id)) continue;
         results.set(id, linked.length === 0 ? EMPTY : linked);
       }
     } catch (error) {
+      if (!isCurrent(epoch)) return;
+      // Do not retain a checkpoint when we cannot verify the viewer's access.
+      if (titlecatErrorStatus(error) === 403) results.clear();
+      else for (const id of ids.slice(start)) results.delete(id);
+      lastRefresh = 0;
       noteFailure(error);
-      return;
+      break;
     }
   }
-  pruneResults();
+  expireActivity();
   notify();
-}
-
-function pruneResults() {
-  for (const id of results.keys()) {
-    if (results.size <= KEPT_RESULTS) return;
-    if (!held.has(id)) results.delete(id);
-  }
 }
 
 function refetch(ids: Iterable<string>) {
   for (const id of ids) {
     if (held.has(id)) due.add(id);
-    // A cached answer for an item off screen is out of date; the next view asks again.
-    else results.delete(id);
   }
   schedule();
 }
 
-function holdItem(id: string) {
+function refreshVisible() {
+  lastRefresh = Date.now();
+  refetch(held.keys());
+}
+
+onCheckpointChange((checkpointId) => {
+  if (checkpointId) {
+    for (const [id, rows] of results) {
+      const visible = rows.filter((row) => row.sharedSessionId !== checkpointId);
+      if (visible.length !== rows.length) results.set(id, visible.length ? visible : EMPTY);
+    }
+    notify();
+  }
+  refreshVisible();
+});
+
+export function holdItem(id: string) {
+  if (!held.size) lastRefresh = Date.now();
   held.set(id, (held.get(id) ?? 0) + 1);
-  if (!results.has(id)) {
+  if (held.get(id) === 1) {
     due.add(id);
     schedule();
   }
   return () => {
     const count = (held.get(id) ?? 1) - 1;
     if (count > 0) held.set(id, count);
-    else held.delete(id);
+    else {
+      held.delete(id);
+      due.delete(id);
+      results.delete(id);
+    }
   };
+}
+
+export function readItemSessions(id: string | null): ReadonlyArray<ItemSession> {
+  return id === null || unavailable ? EMPTY : (results.get(id) ?? EMPTY);
 }
 
 /** Every session linked to the item, newest first; empty while unknown or unavailable. */
 export function useItemSessions(id: string | null): ReadonlyArray<ItemSession> {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the item with the batched presence query while it is on screen
   useEffect(() => (id === null ? undefined : holdItem(id)), [id]);
-  return useSyncExternalStore(subscribe, () =>
-    id === null || unavailable ? EMPTY : (results.get(id) ?? EMPTY),
-  );
+  return useSyncExternalStore(subscribe, () => readItemSessions(id));
 }
 
-/** What the server holds for one of this employee's sessions. */
-export interface MySession extends SessionReport {
-  /** The last push failed; the next reporter pass sends it again. */
-  readonly unsent?: boolean;
-}
-
+export type MySession = SessionReport;
 let mine: ReadonlyMap<string, MySession> = new Map();
+let liveStatuses: ReadonlyMap<string, SessionStatus> = new Map();
+let deletedThreads: ReadonlySet<string> = new Set();
 let loadingMine: Promise<void> | null = null;
+let refreshAfterLoad = false;
+let touchedDuringLoad = new Set<string>();
 
 export const sessionRef = (session: {
   readonly environmentId: string;
   readonly threadId: string;
 }) => scopeThreadRef(EnvironmentId.make(session.environmentId), ThreadId.make(session.threadId));
 
+export function isPrivateItemSession(ref: ScopedThreadRef) {
+  return mine.get(scopedThreadKey(ref))?.private === true;
+}
+
+export function readMySessions() {
+  return mine;
+}
+
 export function useMySessions(): ReadonlyMap<string, MySession> {
-  return useSyncExternalStore(subscribe, () => mine);
-}
-
-function setMine(next: ReadonlyMap<string, MySession>) {
-  mine = next;
-  notify();
-}
-
-/** Loads this employee's sessions from the server, keeping any change not yet sent. */
-export function loadMySessions(): Promise<void> {
-  if (unavailable || !isTitlecatSignedIn()) return Promise.resolve();
-  loadingMine ??= fetchMySessions()
-    .then((sessions) => {
-      const next = new Map<string, MySession>();
-      for (const session of sessions) {
-        if (session.environmentId === null || session.threadId === null) continue;
-        const { environmentId, threadId } = session;
-        next.set(scopedThreadKey(sessionRef({ environmentId, threadId })), {
-          environmentId,
-          threadId,
-          title: session.title ?? "",
-          private: session.private,
-          status: asStatus(session.status),
-          items: session.items,
-        });
-      }
-      for (const [key, session] of mine) {
-        if (session.unsent || sending.has(key)) next.set(key, session);
-      }
-      setMine(next);
-    }, noteFailure)
-    .finally(() => {
-      loadingMine = null;
-    });
-  return loadingMine;
+  return useSyncExternalStore(subscribe, readMySessions);
 }
 
 const asStatus = (status: string): SessionStatus =>
   status === "working" || status === "needs-you" ? status : "idle";
 
-// One push at a time per session, always sending the newest state, so pushes never land out of order.
-const sending = new Map<string, { again: boolean; changed: Set<string> }>();
-// Sessions whose item set changed here since it was last sent. Other pushes leave items out, so
-// items an agent linked through the TitleCat tools in the meantime are kept.
-const itemsChanged = new Set<string>();
+const privateMarker = (ref: ScopedThreadRef): MySession => ({
+  environmentId: ref.environmentId,
+  threadId: ref.threadId,
+  title: "Private thread",
+  status: "idle",
+  private: true,
+  items: [],
+});
 
-/**
- * Sends the session's current state, or removes it when it is gone. `changed` names items whose
- * presence the push alters; they are refetched once it lands.
- */
-function push(
-  key: string,
-  target: { readonly environmentId: string; readonly threadId: string },
-  changed: ReadonlyArray<string> = [],
-) {
-  const current = sending.get(key);
-  if (current !== undefined) {
-    current.again = true;
-    for (const id of changed) current.changed.add(id);
+const RETRY_MS = [1_000, 4_000, 15_000] as const;
+interface Write {
+  readonly epoch: number;
+  readonly ref: ScopedThreadRef;
+  action: "edit" | "private" | "delete";
+  readonly changes: Map<string, { readonly item: ItemRef | null }>;
+  base: MySession | undefined;
+  request: AbortController | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  retries: number;
+}
+
+const writes = new Map<string, Write>();
+
+function stopWrite(key: string) {
+  const write = writes.get(key);
+  if (!write) return;
+  writes.delete(key);
+  if (write.timer !== null) clearTimeout(write.timer);
+  write.request?.abort();
+}
+
+/** Only the pending withdrawal identifiers survive a restart, scoped to this login. */
+const PRIVATE_PREFIX = "panther:pending-private:";
+const pendingPrivate = new Map<string, { ref: ScopedThreadRef; storageKey: string }>();
+
+function rememberPrivate(ref: ScopedThreadRef) {
+  const login = titlecatSessionId();
+  if (!login) return;
+  const storageKey = PRIVATE_PREFIX + JSON.stringify([login, ref.environmentId, ref.threadId]);
+  pendingPrivate.set(scopedThreadKey(ref), { ref, storageKey });
+  try {
+    localStorage.setItem(storageKey, "1");
+  } catch {
+    // When storage is blocked, reconnects in this window still retry the withdrawal.
+  }
+}
+
+function clearPrivateRetry(key: string) {
+  const entry = pendingPrivate.get(key);
+  if (!entry) return;
+  pendingPrivate.delete(key);
+  try {
+    localStorage.removeItem(entry.storageKey);
+  } catch {
+    // A duplicate withdrawal is harmless.
+  }
+}
+
+function restorePrivate(storageKey: string) {
+  if (!storageKey.startsWith(PRIVATE_PREFIX)) return;
+  try {
+    const ids: unknown = JSON.parse(storageKey.slice(PRIVATE_PREFIX.length));
+    if (
+      !Array.isArray(ids) ||
+      !ids[0] ||
+      ids[0] !== titlecatSessionId() ||
+      typeof ids[1] !== "string" ||
+      typeof ids[2] !== "string"
+    )
+      return;
+    const ref = sessionRef({ environmentId: ids[1], threadId: ids[2] });
+    const key = scopedThreadKey(ref);
+    if (pendingPrivate.has(key)) return;
+    stopWrite(key);
+    pendingPrivate.set(key, { ref, storageKey });
+    setLocal(ref, privateMarker(ref));
+  } catch {
+    // Ignore malformed local storage from an older client.
+  }
+}
+
+function restorePrivateMarkers() {
+  try {
+    for (const key of Object.keys(localStorage)) restorePrivate(key);
+  } catch {
+    // Storage is optional.
+  }
+}
+
+// A query can finish before /mine, so a private marker can arrive without a prior
+// local item list. Remove even those cached rows we hadn't seen on this device.
+function hidePrivateRows() {
+  for (const [id, rows] of results) {
+    const visible = rows.filter((row) => {
+      const key = ownKey(row);
+      return !key || !mine.get(key)?.private;
+    });
+    if (visible.length !== rows.length) results.set(id, visible.length ? visible : EMPTY);
+  }
+}
+
+function sameSession(previous: MySession | undefined, session: MySession | undefined) {
+  return (
+    previous === session ||
+    (previous &&
+      session &&
+      previous.private === session.private &&
+      previous.status === session.status &&
+      previous.items.length === session.items.length &&
+      previous.items.every((item, index) => {
+        const next = session.items[index];
+        return (
+          item.id === next?.id &&
+          item.kind === next.kind &&
+          item.title === next.title &&
+          item.url === next.url
+        );
+      }))
+  );
+}
+
+function setLocal(ref: ScopedThreadRef, session: MySession | undefined) {
+  const key = scopedThreadKey(ref);
+  if (loadingMine) touchedDuringLoad.add(key);
+  const previous = mine.get(key) ?? writes.get(key)?.base;
+  if (sameSession(previous, session)) return;
+  const next = new Map(mine);
+  if (session) next.set(key, session);
+  else next.delete(key);
+  mine = next;
+  if (session?.private) hidePrivateRows();
+  let activated = false;
+  for (const { id } of previous?.items ?? []) {
+    const current = results.get(id);
+    if (!current) continue;
+    const updated = current.flatMap((row) => {
+      if (!row.mine || row.threadId !== ref.threadId || row.environmentId !== ref.environmentId)
+        return [row];
+      if (!session?.items.some((item) => item.id === id)) return [];
+      const active = row.status === "idle" && session.status !== "idle";
+      if (active) activated = true;
+      return [
+        {
+          ...row,
+          title: session.title,
+          status: session.status,
+          items: session.items,
+          updatedAt: active ? new Date().toISOString() : row.updatedAt,
+        },
+      ];
+    });
+    results.set(id, updated.length ? updated : EMPTY);
+  }
+  if (activated) expireActivity();
+  notify();
+}
+
+/** Refresh agent-created links without letting a read started before an edit undo its receipt. */
+export function loadMySessions(): Promise<void> {
+  if (unavailable || !isTitlecatSignedIn()) return Promise.resolve();
+  if (loadingMine) return loadingMine;
+  const epoch = titlecatSessionEpoch();
+  touchedDuringLoad = new Set(writes.keys());
+  loadingMine = fetchMySessions()
+    .then(
+      (sessions) => {
+        if (!isCurrent(epoch)) return;
+        const next = new Map<string, MySession>();
+        for (const session of sessions) {
+          if (session.environmentId === null || session.threadId === null) continue;
+          const { environmentId, threadId } = session;
+          const ref = sessionRef({ environmentId, threadId });
+          const key = scopedThreadKey(ref);
+          if (session.private) {
+            stopWrite(key);
+            clearPrivateRetry(key);
+            next.set(key, privateMarker(ref));
+          } else if (session.items.length) {
+            next.set(key, {
+              environmentId,
+              threadId,
+              title: "Linked thread",
+              private: false,
+              status: asStatus(session.status),
+              items: session.items,
+            });
+          }
+        }
+        for (const key of touchedDuringLoad) {
+          if (next.get(key)?.private) continue;
+          const local = mine.get(key);
+          if (local) next.set(key, local);
+          else next.delete(key);
+        }
+        for (const [key, session] of mine) {
+          if (session.private) next.set(key, session);
+        }
+        mine = next;
+        hidePrivateRows();
+        notify();
+        reportLiveSessions(liveStatuses, deletedThreads);
+      },
+      (error: unknown) => {
+        if (isCurrent(epoch)) noteFailure(error);
+      },
+    )
+    .finally(() => {
+      if (epoch !== titlecatSessionEpoch()) return;
+      loadingMine = null;
+      if (refreshAfterLoad) {
+        refreshAfterLoad = false;
+        reloadMineSoon();
+      }
+    });
+  return loadingMine;
+}
+
+function begin(
+  ref: ScopedThreadRef,
+  action: Write["action"],
+  base = mine.get(scopedThreadKey(ref)),
+): Write {
+  const key = scopedThreadKey(ref);
+  stopWrite(key);
+  const write: Write = {
+    epoch: titlecatSessionEpoch(),
+    ref,
+    action,
+    base,
+    changes: new Map(),
+    request: null,
+    timer: null,
+    retries: 0,
+  };
+  writes.set(key, write);
+  return write;
+}
+
+function publicSession(
+  write: Write,
+  items: ReadonlyArray<ItemRef>,
+  status: SessionStatus,
+): MySession | undefined {
+  if (items.length === 0) return undefined;
+  return {
+    environmentId: write.ref.environmentId,
+    threadId: write.ref.threadId,
+    title: "Linked thread",
+    private: false,
+    status,
+    items,
+  };
+}
+
+function showPending(write: Write) {
+  const key = scopedThreadKey(write.ref);
+  const items = new Map(write.base?.items.map((item) => [item.id, item]));
+  for (const [id, { item }] of write.changes) {
+    if (item) items.set(id, item);
+    else items.delete(id);
+  }
+  setLocal(write.ref, publicSession(write, [...items.values()], liveStatuses.get(key) ?? "idle"));
+}
+
+function failed(write: Write) {
+  const key = scopedThreadKey(write.ref);
+  if (write.action === "edit" && write.changes.size === 0) {
+    writes.delete(key);
     return;
   }
-  const state = { again: false, changed: new Set(changed) };
-  sending.set(key, state);
+  const delay = RETRY_MS[write.retries++];
+  if (delay !== undefined) {
+    write.timer = setTimeout(() => {
+      write.timer = null;
+      send(write);
+    }, delay);
+    return;
+  }
+  writes.delete(key);
+  if (write.action === "edit") {
+    setLocal(write.ref, write.base);
+    reloadMineSoon();
+  }
+  toastManager.add({
+    type: "error",
+    title:
+      write.action === "private" ? "Couldn’t confirm thread privacy" : "Couldn’t save linked items",
+    description:
+      write.action === "private"
+        ? "Panther will retry when you reconnect. Previously shared checkpoints may still be visible."
+        : "Refresh the workspace and try again.",
+  });
+}
+
+function send(write: Write) {
+  const key = scopedThreadKey(write.ref);
+  const current = () => writes.get(key) === write && isCurrent(write.epoch);
+  if (write.request || write.timer !== null || !current()) return;
+  const controller = new AbortController();
+  write.request = controller;
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+  const status = liveStatuses.get(key) ?? "idle";
+  const action = write.action;
+  const changes = [...write.changes];
+  const batch = [
+    ...changes.filter(([, change]) => !change.item).slice(0, MAX_SESSION_ITEMS),
+    ...changes.filter(([, change]) => change.item).slice(0, MAX_SESSION_ITEMS),
+  ];
+  const affected = new Set(write.base?.items.map((item) => item.id));
+  for (const [id] of batch) affected.add(id);
   void (async () => {
-    do {
-      state.again = false;
-      const session = mine.get(key);
-      try {
-        if (session === undefined) {
-          await deleteItemSession(target.environmentId, target.threadId);
-        } else {
-          const withItems = itemsChanged.delete(key);
-          try {
-            await putItemSession(reportOf(session), withItems);
-          } catch (error) {
-            if (withItems) itemsChanged.add(key);
-            throw error;
-          }
-          markSent(key, session);
+    try {
+      if (action === "delete") {
+        await deleteItemSession(write.ref.environmentId, write.ref.threadId, signal);
+        if (!current()) return;
+        writes.delete(key);
+        refetch(affected);
+        return;
+      }
+      const result = await putItemSession(
+        { ...write.ref, status, private: action === "private" },
+        batch.flatMap(([, { item }]) => (item ? [item] : [])),
+        batch.flatMap(([id, { item }]) => (item ? [] : [id])),
+        signal,
+      );
+      if (!current()) return;
+      write.request = null;
+      write.retries = 0;
+      if (result.private) {
+        writes.delete(key);
+        clearPrivateRetry(key);
+        setLocal(write.ref, privateMarker(write.ref));
+      } else if (write.action === "delete") {
+        send(write);
+      } else {
+        // A click can reverse an edit in flight. Drop only the exact changes that landed.
+        for (const [id, change] of batch) {
+          if (write.changes.get(id) === change) write.changes.delete(id);
         }
-      } catch (error) {
-        noteFailure(error);
-        const latest = mine.get(key);
-        if (latest !== undefined && !latest.unsent) {
-          setMine(new Map(mine).set(key, { ...latest, unsent: true }));
+        for (const item of result.items) affected.add(item.id);
+        write.base = publicSession(write, result.items, status);
+        const live = liveStatuses.get(key);
+        if (write.changes.size || (write.base && live !== undefined && live !== status)) {
+          showPending(write);
+          send(write);
+        } else {
+          writes.delete(key);
+          setLocal(write.ref, write.base);
         }
       }
-    } while (state.again && !unavailable);
-    sending.delete(key);
-    // The feed tells every Panther, but this one shouldn't wait on the round trip.
-    refetch(state.changed);
+      if (batch.length || result.private) refetch(affected);
+    } catch {
+      if (!current()) return;
+      write.request = null;
+      if (action !== "delete" && write.action === "delete") send(write);
+      else failed(write);
+    }
   })();
 }
 
-const reportOf = ({ unsent: _unsent, ...report }: MySession): SessionReport => report;
-
-function markSent(key: string, sent: MySession) {
-  const latest = mine.get(key);
-  if (latest?.unsent && latest === sent) {
-    const { unsent: _unsent, ...rest } = latest;
-    setMine(new Map(mine).set(key, rest));
-  }
-}
-
-function patchResultsForSession(
-  target: { readonly environmentId: string; readonly threadId: string },
-  next: MySession | undefined,
-  affectedIds: Iterable<string>,
+function edit(
+  ref: ScopedThreadRef,
+  changes: ReadonlyMap<string, ItemRef | null>,
+  base?: MySession,
 ) {
-  const nextIds = new Set(next?.items.map((item) => item.id) ?? []);
-  for (const id of affectedIds) {
-    const current = results.get(id);
-    if (current === undefined) continue;
-    const without = current.filter(
-      (session) =>
-        !(
-          session.mine &&
-          session.environmentId === target.environmentId &&
-          session.threadId === target.threadId
-        ),
-    );
-    if (!nextIds.has(id) || next === undefined) {
-      if (without.length !== current.length) {
-        results.set(id, without.length === 0 ? EMPTY : without);
-      }
-      continue;
-    }
-    const existingEntry = current.find(
-      (session) =>
-        session.mine &&
-        session.environmentId === target.environmentId &&
-        session.threadId === target.threadId,
-    );
-    if (existingEntry !== undefined) {
-      results.set(id, [
-        {
-          ...existingEntry,
-          title: next.title,
-          status: next.status,
-          items: next.items,
-        },
-        ...without,
-      ]);
-    }
-  }
+  const key = scopedThreadKey(ref);
+  if (!isTitlecatSignedIn() || isPrivateItemSession(ref) || deletedThreads.has(key)) return;
+  const write = writes.get(key) ?? begin(ref, "edit", base);
+  if (write.action !== "edit") return;
+  for (const [id, item] of changes) write.changes.set(id, { item });
+  if (write.timer !== null) clearTimeout(write.timer);
+  write.timer = null;
+  write.retries = 0;
+  showPending(write);
+  send(write);
 }
 
-function update(key: string, next: MySession | undefined) {
-  const before = mine.get(key);
-  const target = next ?? before;
-  if (target === undefined) return;
-  const affectedIds = [...(before?.items ?? []), ...(next?.items ?? [])].map((item) => item.id);
-  patchResultsForSession(target, next, affectedIds);
-  const map = new Map(mine);
-  if (next === undefined) map.delete(key);
-  else map.set(key, next);
-  setMine(map);
-  if (next !== undefined && next.items !== before?.items) itemsChanged.add(key);
-  push(key, target, affectedIds);
-}
-
-function mergeItems(existing: ReadonlyArray<ItemRef>, added: ReadonlyArray<ItemRef>) {
-  const byId = new Map(existing.map((item) => [item.id, item]));
-  for (const item of added) byId.set(item.id, item);
-  return [...byId.values()].slice(-MAX_SESSION_ITEMS);
-}
-
-/** Links `items` to the session, creating its record on the first link. */
 export function linkItemsToSession(
   ref: ScopedThreadRef,
   items: ReadonlyArray<ItemRef>,
   defaults: { readonly title: string; readonly status: SessionStatus },
 ) {
-  if (items.length === 0 || unavailable) return;
-  const key = scopedThreadKey(ref);
-  const existing = mine.get(key);
-  update(key, {
-    environmentId: ref.environmentId,
-    threadId: ref.threadId,
-    title: existing?.title || defaults.title,
-    private: existing?.private ?? false,
-    status: existing?.status ?? defaults.status,
-    items: mergeItems(existing?.items ?? [], items),
-  });
+  if (!isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
+  if (
+    isPrivateMarker(defaults.title) ||
+    items.some(
+      (item) =>
+        isPrivateWorkItem(item) ||
+        isPrivateMarker(item.title) ||
+        isPrivateMarker(item.snippet ?? ""),
+    )
+  ) {
+    makeItemSessionPrivate(ref);
+    return;
+  }
+  if (items.length) edit(ref, new Map(items.map((item) => [item.id, item])));
 }
 
-/** Removes `itemIds` from the session, dropping its record when no linked items remain. */
+export function makeItemSessionPrivate(ref: ScopedThreadRef) {
+  if (isPrivateItemSession(ref) || !isTitlecatSignedIn()) return;
+  rememberPrivate(ref);
+  const write = begin(ref, "private");
+  setLocal(ref, privateMarker(ref));
+  send(write);
+}
+
+export function retryPrivateMarkers() {
+  if (!isTitlecatSignedIn()) return;
+  for (const [key, { ref }] of pendingPrivate) {
+    if (!writes.has(key)) send(begin(ref, "private"));
+  }
+}
+
 export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyArray<string>) {
-  if (itemIds.length === 0 || unavailable) return;
-  const key = scopedThreadKey(ref);
-  let existing = mine.get(key);
-  if (existing === undefined) {
-    // Fallback to presence query cache in case `loadMySessions()` hasn't synced a server-linked session yet.
+  if (!itemIds.length || !isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
+  let base = mine.get(scopedThreadKey(ref));
+  if (!base) {
     for (const id of itemIds) {
-      const cached = results
+      const row = results
         .get(id)
         ?.find(
           (session) =>
@@ -334,72 +666,65 @@ export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyAr
             session.environmentId === ref.environmentId &&
             session.threadId === ref.threadId,
         );
-      if (cached !== undefined) {
-        existing = {
-          environmentId: ref.environmentId,
-          threadId: ref.threadId,
-          title: cached.title ?? "",
-          private: cached.private,
-          status: asStatus(cached.status),
-          items: cached.items,
+      if (row && !row.private) {
+        base = {
+          ...ref,
+          title: "Linked thread",
+          private: false,
+          status: asStatus(row.status),
+          items: row.items,
         };
         break;
       }
     }
   }
-  if (existing === undefined) return;
-  const drop = new Set(itemIds);
-  const remaining = existing.items.filter((item) => !drop.has(item.id));
-  if (remaining.length === existing.items.length) return;
-  if (remaining.length === 0) {
-    patchResultsForSession(
-      existing,
-      undefined,
-      existing.items.map((item) => item.id),
-    );
-    const map = new Map(mine);
-    map.delete(key);
-    setMine(map);
-    push(
-      key,
-      existing,
-      existing.items.map((item) => item.id),
-    );
-    return;
-  }
-  update(key, { ...existing, items: remaining });
+  edit(ref, new Map(itemIds.map((id) => [id, null])), base);
 }
 
-/** Sends a session's new title or status; a no-op when the server already has them. */
-export function reportSessionState(
-  key: string,
-  state: { readonly title: string; readonly status: SessionStatus },
+export function reportLiveSessions(
+  visible: ReadonlyMap<string, SessionStatus>,
+  deleted: ReadonlySet<string> = new Set(),
 ) {
-  const existing = mine.get(key);
-  if (existing === undefined) return;
-  const title = state.title || existing.title;
-  if (existing.title === title && existing.status === state.status) {
-    if (existing.unsent && !sending.has(key)) push(key, existing);
+  liveStatuses = visible;
+  deletedThreads = deleted;
+  if (!isTitlecatSignedIn()) return;
+  for (const key of deleted) forgetSession(key);
+  for (const [key, session] of mine) {
+    const status = visible.get(key);
+    if (status === undefined || session.private || session.status === status) continue;
+    const write = writes.get(key) ?? begin(sessionRef(session), "edit");
+    if (write.action !== "edit") continue;
+    showPending(write);
+    send(write);
+  }
+}
+
+export function forgetSession(key: string) {
+  const pending = writes.get(key);
+  const session = mine.get(key) ?? pending?.base;
+  if (!session || session.private || !isTitlecatSignedIn()) return;
+  const ref = sessionRef(session);
+  if (pending?.action === "delete") return;
+  // Let any in-flight addition land first so it cannot recreate the deleted thread.
+  if (pending?.request) {
+    pending.action = "delete";
+    pending.changes.clear();
+    setLocal(ref, undefined);
     return;
   }
-  const next = { ...existing, title, status: state.status };
-  setMine(new Map(mine).set(key, next));
-  push(
-    key,
-    next,
-    next.items.map((item) => item.id),
-  );
+  const write = begin(ref, "delete");
+  setLocal(ref, undefined);
+  send(write);
 }
 
-/** The session ended here (archived or deleted), so it stops showing on its items. */
-export function forgetSession(key: string) {
-  if (mine.has(key)) update(key, undefined);
-}
-
-/** Re-sends sessions at work, so viewers don't see them go idle. */
 export function sendHeartbeats() {
+  if (!isTitlecatSignedIn()) return;
+  // Idle links get no heartbeats. Recheck only visible items if a notice was missed or the feed is down.
+  if (held.size && !unavailable && Date.now() - lastRefresh >= PRESENCE_TTL) refreshVisible();
   for (const [key, session] of mine) {
-    if (session.status !== "idle") push(key, session);
+    const status = liveStatuses.get(key);
+    if (!status || status === "idle" || session.private || writes.has(key)) continue;
+    send(begin(sessionRef(session), "edit"));
   }
 }
 
@@ -407,13 +732,15 @@ const MINE_REFRESH_MS = 2_000;
 let mineTimer: ReturnType<typeof setTimeout> | null = null;
 let mineLoadedAt = 0;
 
-// A notice names items, not sessions, so any one may be an agent linking items to a session of
-// this employee through the TitleCat tools; this employee's own sessions are reloaded to see it.
 function reloadMineSoon() {
   if (mineTimer !== null) return;
   mineTimer = setTimeout(
     () => {
       mineTimer = null;
+      if (loadingMine) {
+        refreshAfterLoad = true;
+        return;
+      }
       mineLoadedAt = Date.now();
       void loadMySessions();
     },
@@ -421,13 +748,16 @@ function reloadMineSoon() {
   );
 }
 
-/** Refetches items the feed names, and everything after a reconnect or resync. */
 export function routePresenceEvent(event: LiveEvent) {
   if (event.kind === "resync") {
     refreshPresence();
     return;
   }
   if (event.notice.source !== "presence") return;
+  if (event.notice.items.length === 0) {
+    refreshVisible();
+    return;
+  }
   refetch(event.notice.items);
   reloadMineSoon();
 }
@@ -437,6 +767,39 @@ export function refreshPresence() {
     unavailable = false;
     notify();
   }
-  refetch([...results.keys(), ...held.keys()]);
+  refreshVisible();
+  retryPrivateMarkers();
   void loadMySessions();
+}
+
+onTitlecatSessionReset(() => {
+  if (timer !== null) clearTimeout(timer);
+  if (mineTimer !== null) clearTimeout(mineTimer);
+  if (expiryTimer !== null) clearTimeout(expiryTimer);
+  timer = null;
+  expiryTimer = null;
+  mineTimer = null;
+  lastRefresh = 0;
+  mineLoadedAt = 0;
+  loadingMine = null;
+  refreshAfterLoad = false;
+  running = Promise.resolve();
+  unavailable = false;
+  results.clear();
+  for (const key of writes.keys()) stopWrite(key);
+  for (const key of pendingPrivate.keys()) clearPrivateRetry(key);
+  due.clear();
+  touchedDuringLoad.clear();
+  liveStatuses = new Map();
+  deletedThreads = new Set();
+  mine = new Map();
+  restorePrivateMarkers();
+  notify();
+});
+
+if (typeof window !== "undefined") {
+  restorePrivateMarkers();
+  window.addEventListener("storage", (event) => {
+    if (event.key && event.newValue === "1") restorePrivate(event.key);
+  });
 }

@@ -17,6 +17,9 @@ const ItemRefSchema = Schema.Struct({
 const ItemSessionSchema = Schema.Struct({
   owner: Schema.String,
   ownerName: Schema.NullOr(Schema.String),
+  sharedSessionId: Schema.optionalKey(Schema.String),
+  checkpointTitle: Schema.optionalKey(Schema.String),
+  transferred: Schema.optionalKey(Schema.Boolean),
   mine: Schema.Boolean,
   private: Schema.Boolean,
   status: Schema.String,
@@ -27,7 +30,7 @@ const ItemSessionSchema = Schema.Struct({
   items: Schema.Array(ItemRefSchema),
 });
 
-/** A session linked to work items, as a teammate sees it; another's private one has no title or thread. */
+/** A linked session as the viewer can see it. Private markers appear only in the owner's list. */
 export type ItemSession = typeof ItemSessionSchema.Type;
 
 const SessionList = Schema.Struct({ sessions: Schema.Array(ItemSessionSchema) });
@@ -44,21 +47,57 @@ export interface SessionReport {
 export const MAX_QUERY_IDS = 200;
 export const MAX_SESSION_ITEMS = 50;
 
-/** Without `withItems` only title, privacy and status change; the server keeps the links it has. */
-export async function putItemSession(report: SessionReport, withItems: boolean): Promise<void> {
-  const { items, ...state } = report;
-  await requestTitlecat("/api/item-sessions", {
+const decodeDelta = Schema.decodeUnknownSync(
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    delta: Schema.Literal(true),
+    private: Schema.Boolean,
+    items: Schema.Array(ItemRefSchema),
+  }),
+);
+
+export async function putItemSession(
+  report: Pick<SessionReport, "environmentId" | "threadId" | "private" | "status">,
+  addItems: ReadonlyArray<ItemRef>,
+  removeIds: ReadonlyArray<string>,
+  signal: AbortSignal,
+) {
+  // A full replacement could erase an agent's concurrent link. Require an explicit delta
+  // acknowledgement even for heartbeats, so an older server can't silently lose an edit.
+  const result = await requestTitlecat<unknown>("/api/item-sessions", {
     method: "PUT",
-    body: withItems ? { ...state, items: items.slice(0, MAX_SESSION_ITEMS) } : state,
-    read: true,
+    body: {
+      environmentId: report.environmentId,
+      threadId: report.threadId,
+      private: report.private,
+      title: report.private ? "Private thread" : "Linked thread",
+      status: report.private ? "idle" : report.status,
+      addItems: report.private
+        ? []
+        : addItems.map(({ id, kind, title, url }) => ({
+            id,
+            kind,
+            title,
+            ...(url ? { url } : {}),
+          })),
+      removeIds: report.private ? [] : removeIds,
+    },
+    signal,
   });
+  const receipt = decodeDelta(result);
+  if (report.private && !receipt.private) throw new Error("Thread privacy was not confirmed.");
+  return receipt;
 }
 
-export async function deleteItemSession(environmentId: string, threadId: string): Promise<void> {
+export async function deleteItemSession(
+  environmentId: string,
+  threadId: string,
+  signal: AbortSignal,
+) {
   await requestTitlecat("/api/item-sessions", {
     method: "DELETE",
     body: { environmentId, threadId },
-    read: true,
+    signal,
   });
 }
 
@@ -69,31 +108,14 @@ export async function queryItemSessions(
     method: "POST",
     body: { items: ids.slice(0, MAX_QUERY_IDS) },
     read: true,
+    signal: AbortSignal.timeout(30_000),
   });
   return decodeTitlecatResponse(SessionList, response, "Item sessions").sessions;
 }
 
 export async function fetchMySessions(): Promise<ReadonlyArray<ItemSession>> {
-  const response = await requestTitlecat<unknown>("/api/item-sessions/mine");
-  return decodeTitlecatResponse(SessionList, response, "Your item sessions").sessions;
-}
-
-const MAX_HANDOFF_PROMPT = 4_000;
-
-/** Records that the employee started a session from these items with this prompt. */
-export async function postHandoff(handoff: {
-  readonly environmentId: string;
-  readonly threadId: string;
-  readonly prompt: string;
-  readonly items: ReadonlyArray<ItemRef>;
-}): Promise<void> {
-  await requestTitlecat("/api/handoffs", {
-    method: "POST",
-    body: {
-      ...handoff,
-      prompt: handoff.prompt.slice(0, MAX_HANDOFF_PROMPT),
-      items: handoff.items.slice(0, MAX_SESSION_ITEMS),
-    },
-    read: true,
+  const response = await requestTitlecat<unknown>("/api/item-sessions/mine", {
+    signal: AbortSignal.timeout(30_000),
   });
+  return decodeTitlecatResponse(SessionList, response, "Your item sessions").sessions;
 }

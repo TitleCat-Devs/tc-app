@@ -1,7 +1,7 @@
 import {
-  BotIcon,
   Building2Icon,
   CheckIcon,
+  HistoryIcon,
   CircleUserIcon,
   EllipsisIcon,
   ExternalLinkIcon,
@@ -19,7 +19,6 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Kbd } from "../../components/ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
-import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { ItemAsk } from "../ai/ItemAsk";
@@ -28,7 +27,9 @@ import { HomeSection } from "../home/HomeSection";
 import { registerPageCommands, usePageShortcutLabel } from "../pageShortcuts";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { useStartPantherSession } from "../sessions/startSession";
+import { MessageRecordLinks } from "../records/MessageRecordLinks";
+import { reloadHomeAttention } from "../home/homeData";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -44,6 +45,7 @@ import {
   type CrmTaskDraft,
 } from "./crmApi";
 import { fetchLinkedCompanies, loadTeamOptions, reloadCrmLists } from "./crmData";
+import { ActivityDisclosure } from "./CrmHistory";
 import { IssueActivity, IssueComments } from "./CrmIssueDiscussion";
 import { DueDateButton, PropertyMenu, WaitingButton } from "./CrmIssueFields";
 import {
@@ -71,16 +73,29 @@ interface IssueBundle {
   readonly issue: CrmIssue;
   readonly people: ReadonlyArray<CrmPerson>;
   readonly drafts: ReadonlyArray<CrmTaskDraft>;
+  readonly threadId: string | null;
+  readonly sourceActivityId: string | null;
   readonly companies: ReadonlyArray<CrmCompany>;
 }
 
 async function fetchIssue(issueId: string, signal: AbortSignal): Promise<IssueBundle> {
+  // The issue route accepts a human identifier, but the task endpoint requires its UUID.
+  const linkRequest = getIssueLinks(issueId, signal);
   const [task, links] = await Promise.all([
-    getTask(issueId, signal),
-    getIssueLinks(issueId, signal),
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(issueId)
+      ? getTask(issueId, signal)
+      : linkRequest.then(({ issue }) => getTask(issue.id, signal)),
+    linkRequest,
   ]);
   const companies = await fetchLinkedCompanies(links.companyIds, signal);
-  return { issue: task.issue, people: task.people, drafts: task.drafts, companies };
+  return {
+    issue: task.issue,
+    people: task.people,
+    drafts: task.drafts,
+    companies,
+    threadId: task.threadId ?? null,
+    sourceActivityId: task.sourceActivityId ?? null,
+  };
 }
 
 /** `/crm/issues/$issueId`. */
@@ -123,14 +138,6 @@ function issueDescription(issue: CrmIssue) {
   return issue.description?.trim() ? issue.description : null;
 }
 
-function handoffRules(identifier: string) {
-  return [
-    "Work this issue with the TitleCat tools: read_ticket and read_issue_comments for its latest state, company_info and ask_kit for company context.",
-    `Post your progress and findings as a comment on ${identifier} with the TitleCat post_issue_comment tool, so the team can follow along in the CRM.`,
-    "Never send email, and never change CRM records (status, assignee, due date, drafts) without asking me first.",
-  ];
-}
-
 function IssueDetail({
   data,
   reload,
@@ -140,6 +147,7 @@ function IssueDetail({
 }) {
   const [edited, setEdited] = useState<CrmIssue | null>(null);
   const [saving, setSaving] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   // A save shows at once; a newer revision from a reload replaces it.
   const issue = edited !== null && edited.version >= data.issue.version ? edited : data.issue;
   const options = useTitlecatQuery(`crm-team:${issue.teamId}`, () => loadTeamOptions(issue.teamId));
@@ -154,24 +162,28 @@ function IssueDetail({
     optimistic: CrmIssue,
     request: () => Promise<{ readonly issue: CrmIssue }>,
   ): Promise<boolean> => {
+    if (saving) return false;
+    const epoch = titlecatSessionEpoch();
     setSaving(true);
     setEdited(optimistic);
     const result = await request().then(
       (response) => ({ ok: true as const, issue: response.issue }),
       (error: unknown) => ({ ok: false as const, error }),
     );
+    if (epoch !== titlecatSessionEpoch()) return false;
     setSaving(false);
     if (result.ok) {
       setEdited(result.issue);
       reloadCrmLists();
+      reloadHomeAttention();
       return true;
     }
-    setEdited(null);
+    setEdited(issue);
     if (titlecatErrorCode(result.error) === "conflict") {
       toastManager.add({
         type: "warning",
         title: "This issue changed",
-        description: "Someone else edited it. Showing the latest version; try your change again.",
+        description: "Review the latest version and try your change again.",
       });
       reload();
       return false;
@@ -220,12 +232,11 @@ function IssueDetail({
     <>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-          <h2 className="min-w-56 flex-1 text-balance font-semibold text-xl tracking-tight">
+          <h2 className="min-w-[min(100%,14rem)] flex-1 text-balance wrap-anywhere font-semibold text-xl tracking-tight">
             {issue.title}
           </h2>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <HandToAgentButton issue={issue} companies={data.companies} />
-            <WaitingButton issue={issue} disabled={saving || closed} onSave={setWaiting} />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {closed ? null : <WaitingButton issue={issue} disabled={saving} onSave={setWaiting} />}
             {closed ? (
               <Button
                 size="sm"
@@ -336,15 +347,36 @@ function IssueDetail({
         loadObjects={async () => [await loadCrmIssueObject(issue, data.companies)]}
       />
 
+      <MessageRecordLinks source="issue" text={description} />
       {description ? (
         <ChatMarkdown text={description} cwd={undefined} parseRawHtml={false} />
-      ) : (
-        <p className="text-muted-foreground text-sm">No description.</p>
-      )}
+      ) : null}
 
       <LinkedRecords data={data} />
-      <IssueActivity issueId={issue.id} />
-      <IssueComments issueId={issue.id} />
+      <IssueComments
+        issueId={issue.id}
+        saving={saving}
+        setSaving={setSaving}
+        onPosted={(previousVersion, nextVersion) => {
+          if (previousVersion === issue.version && nextVersion !== undefined) {
+            setEdited({ ...issue, version: nextVersion, staffWide: false });
+          } else if (nextVersion !== issue.version) {
+            reload();
+          }
+        }}
+      />
+      <div>
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={showHistory}
+          onClick={() => setShowHistory((shown) => !shown)}
+        >
+          <HistoryIcon />
+          {showHistory ? "Hide change history" : "Show change history"}
+        </Button>
+      </div>
+      {showHistory ? <IssueActivity key={issue.version} issueId={issue.id} /> : null}
     </>
   );
 }
@@ -389,7 +421,15 @@ function IssueMeta({
       {issue.project || labels.length > 0 ? (
         <span className="flex flex-wrap items-center gap-1">
           {issue.project ? (
-            <Badge variant="outline">
+            <Badge
+              variant="outline"
+              render={
+                <PantherLink
+                  to="/crm/projects/$projectId"
+                  params={{ projectId: issue.project.id }}
+                />
+              }
+            >
               <FolderKanbanIcon />
               {issue.project.name ?? "Project"}
             </Badge>
@@ -405,44 +445,35 @@ function IssueMeta({
   );
 }
 
-/** Starts an agent thread that works the issue and reports back as an issue comment. */
-function HandToAgentButton({
-  issue,
-  companies,
-}: {
-  readonly issue: CrmIssue;
-  readonly companies: ReadonlyArray<CrmCompany>;
-}) {
-  const startSession = useStartPantherSession();
-  const [starting, setStarting] = useState(false);
-
-  const handOff = async () => {
-    if (starting) return;
-    setStarting(true);
-    const object = await loadCrmIssueObject(issue, companies);
-    await startSession({
-      prompt: `Work on ${issue.identifier}: ${issue.title}`,
-      rules: handoffRules(issue.identifier),
-      title: `${issue.identifier} ${issue.title}`,
-      links: presentRefs([crmIssueItemRef(issue, companies)]),
-      objects: [object],
-    });
-    setStarting(false);
-  };
-
-  return (
-    <Button size="sm" variant="outline" disabled={starting} onClick={() => void handOff()}>
-      {starting ? <Spinner size="sm" tone="muted" /> : <BotIcon />}
-      Hand to agent
-    </Button>
-  );
-}
-
 function LinkedRecords({ data }: { readonly data: IssueBundle }) {
-  if (data.people.length === 0 && data.drafts.length === 0) return null;
+  if (
+    !data.threadId &&
+    !data.sourceActivityId &&
+    data.people.length === 0 &&
+    data.drafts.length === 0
+  )
+    return null;
   return (
-    <HomeSection title="Linked">
+    <HomeSection title="Linked records">
       <CrmList>
+        {data.threadId ? (
+          <li>
+            <PantherLink
+              to="/crm/threads/$threadId"
+              params={{ threadId: data.threadId }}
+              className={CRM_ROW_CLASS}
+            >
+              <MailIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="text-sm">Original conversation</span>
+            </PantherLink>
+          </li>
+        ) : data.sourceActivityId ? (
+          <li>
+            <ActivityDisclosure activityId={data.sourceActivityId} allowIssue={false}>
+              <span className="flex-1 text-sm">Original activity</span>
+            </ActivityDisclosure>
+          </li>
+        ) : null}
         {data.people.map((person) => (
           <li key={person.id}>
             <PantherLink
@@ -453,7 +484,9 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
               <UserIcon className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-sm">{person.name || person.email}</span>
               {person.title ? (
-                <span className="shrink-0 text-muted-foreground text-xs">{person.title}</span>
+                <span className="max-w-1/2 truncate text-muted-foreground text-xs">
+                  {person.title}
+                </span>
               ) : null}
             </PantherLink>
           </li>
@@ -474,7 +507,11 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
                   </span>
                 ) : null}
               </span>
-              {draft.placeholderCount ? (
+              {draft.status && draft.status.toLowerCase() !== "draft" ? (
+                <Badge variant="secondary">
+                  {draft.status.slice(0, 1).toUpperCase() + draft.status.slice(1).toLowerCase()}
+                </Badge>
+              ) : draft.placeholderCount ? (
                 <Badge variant="warning">Needs input</Badge>
               ) : (
                 <Badge variant="info">Review draft</Badge>

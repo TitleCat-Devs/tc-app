@@ -1,11 +1,12 @@
-import { SearchIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, LayersIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import { PantherLink, usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
+import { PropertyMenu } from "./CrmIssueFields";
+import { crmDisplayName } from "./crmModel";
 import { listCompanies, listPeople } from "./crmApi";
 import { reloadCrmLists, useCrmProjects } from "./crmData";
 import {
@@ -14,6 +15,8 @@ import {
   CrmEmpty,
   CrmList,
   CrmPage,
+  CrmSearchForm,
+  CrmPagination,
   formatDay,
   PersonRow,
 } from "./CrmParts";
@@ -63,51 +66,14 @@ export function CrmProjectsPage() {
   );
 }
 
-/** Searches on submit, so typing doesn't send a request per keystroke. */
-function SearchForm({
-  initial,
-  label,
-  onSearch,
-}: {
-  readonly initial: string;
-  readonly label: string;
-  readonly onSearch: (query: string) => void;
-}) {
-  return (
-    <form
-      role="search"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSearch(new FormData(event.currentTarget).get("q")?.toString().trim() ?? "");
-      }}
-    >
-      <InputGroup>
-        <InputGroupAddon>
-          <SearchIcon />
-        </InputGroupAddon>
-        <InputGroupInput
-          key={initial}
-          name="q"
-          type="search"
-          defaultValue={initial}
-          placeholder={label}
-          aria-label={label}
-        />
-      </InputGroup>
-    </form>
-  );
-}
-
 export function CrmCompaniesPage() {
   const navigate = usePantherNavigate();
   const { searchParams } = usePantherLocation();
   const q = searchParams.get("q") ?? "";
-  const companies = useTitlecatQuery(`crm-companies:${q}`, (signal) =>
-    listCompanies(q, signal).then((response) => response.companies),
-  );
+  const companies = useTitlecatQuery(`crm-companies:${q}`, (signal) => listCompanies(q, signal));
   return (
     <CrmPage title="Companies" actions={<RefreshButton onClick={companies.reload} />}>
-      <SearchForm
+      <CrmSearchForm
         initial={q}
         label="Search companies"
         onSearch={(next) =>
@@ -115,35 +81,149 @@ export function CrmCompaniesPage() {
         }
       />
       <TitlecatQueryView state={companies} reason={CRM_REASON}>
-        {(data) =>
-          data.length === 0 ? (
-            <CrmEmpty>{q ? `No companies match “${q}”.` : "No companies yet."}</CrmEmpty>
-          ) : (
-            <CrmList>
-              {data.map((company) => (
-                <li key={company.id}>
-                  <PantherLink
-                    to="/crm/companies/$companyId"
-                    params={{ companyId: company.id }}
-                    className={CRM_ROW_CLASS}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">{company.name}</span>
-                      <span className="block truncate text-muted-foreground text-xs">
-                        {[company.stage, company.domains?.[0]].filter(Boolean).join(" · ")}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                      {formatDay(company.lastActivityAt)}
-                    </span>
-                  </PantherLink>
-                </li>
-              ))}
-            </CrmList>
-          )
-        }
+        {(data) => <CompanyResults directory={data} query={q} />}
       </TitlecatQueryView>
     </CrmPage>
+  );
+}
+
+const COMPANY_PAGE_SIZE = 50;
+const COMPANY_SORTS = [
+  { value: "recent", label: "Last activity" },
+  { value: "name", label: "Company name" },
+];
+
+function CompanyResults({
+  directory,
+  query,
+}: {
+  readonly directory: Awaited<ReturnType<typeof listCompanies>>;
+  readonly query: string;
+}) {
+  const [sort, setSort] = useState("recent");
+  const [stage, setStage] = useState("");
+  const [mine, setMine] = useState(false);
+  const [limit, setLimit] = useState(COMPANY_PAGE_SIZE);
+  const stages = [
+    { value: "", label: "All stages" },
+    ...(directory.stages ?? []).map(({ key, label }) => ({ value: key, label })),
+  ];
+  const matches = directory.companies.filter(
+    (company) =>
+      (!stage || company.stage === stage) &&
+      (!mine || company.ownerId?.toLowerCase() === directory.viewerId?.toLowerCase()),
+  );
+  const sorted =
+    sort === "recent"
+      ? matches.toSorted(
+          (a, b) =>
+            (b.lastActivityAt ? Date.parse(b.lastActivityAt) : 0) -
+            (a.lastActivityAt ? Date.parse(a.lastActivityAt) : 0),
+        )
+      : matches;
+  const stageLabel = stages.find((item) => item.value === stage)?.label;
+  const sortLabel = COMPANY_SORTS.find((item) => item.value === sort)?.label;
+  return (
+    <>
+      <div
+        role="group"
+        aria-label="Company filters"
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        {stages.length > 1 ? (
+          <PropertyMenu
+            disabled={false}
+            label={`Stage · ${stageLabel}`}
+            trigger={
+              <>
+                <LayersIcon />
+                {stageLabel}
+              </>
+            }
+            options={stages}
+            value={stage}
+            onSelect={(next) => {
+              setStage(next);
+              setLimit(COMPANY_PAGE_SIZE);
+            }}
+          />
+        ) : null}
+        <PropertyMenu
+          disabled={false}
+          label={`Sort by · ${sortLabel}`}
+          trigger={
+            <>
+              <ArrowDownWideNarrowIcon />
+              {sortLabel}
+            </>
+          }
+          options={COMPANY_SORTS}
+          value={sort}
+          onSelect={setSort}
+        />
+        {directory.viewerId ? (
+          <Button
+            size="xs"
+            variant={mine ? "secondary" : "ghost-muted"}
+            aria-pressed={mine}
+            onClick={() => {
+              setMine(!mine);
+              setLimit(COMPANY_PAGE_SIZE);
+            }}
+          >
+            My companies
+          </Button>
+        ) : null}
+        <span className="ms-auto text-muted-foreground text-xs tabular-nums">
+          {matches.length.toLocaleString()} {matches.length === 1 ? "company" : "companies"}
+        </span>
+      </div>
+      {sorted.length ? (
+        <CrmList>
+          {sorted.slice(0, limit).map((company) => (
+            <li key={company.id}>
+              <PantherLink
+                to="/crm/companies/$companyId"
+                params={{ companyId: company.id }}
+                className={CRM_ROW_CLASS}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm">{company.name}</span>
+                  <span className="block truncate text-muted-foreground text-xs">
+                    {[company.stage && crmDisplayName(company.stage), company.domains?.[0]]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </span>
+                {company.ownerId ? (
+                  <span className="hidden max-w-48 truncate text-muted-foreground text-xs @xl/list:block">
+                    {company.ownerId}
+                  </span>
+                ) : null}
+                <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
+                  {formatDay(company.lastActivityAt)}
+                </span>
+              </PantherLink>
+            </li>
+          ))}
+        </CrmList>
+      ) : (
+        <CrmEmpty>
+          {stage || mine
+            ? "No companies match these filters."
+            : query
+              ? `No companies match “${query}”.`
+              : "No companies yet."}
+        </CrmEmpty>
+      )}
+      {limit < sorted.length ? (
+        <div className="flex justify-center">
+          <Button variant="outline" size="sm" onClick={() => setLimit(limit + COMPANY_PAGE_SIZE)}>
+            Show more companies
+          </Button>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -158,7 +238,7 @@ export function CrmPeoplePage() {
   );
   return (
     <CrmPage title="People" actions={<RefreshButton onClick={people.reload} />}>
-      <SearchForm
+      <CrmSearchForm
         initial={q}
         label="Search people"
         onSearch={(next) => void navigate({ to: "/crm/people", search: next ? { q: next } : {} })}
@@ -175,27 +255,11 @@ export function CrmPeoplePage() {
                 ))}
               </CrmList>
             )}
-            {current > 1 || data.peoplePagination.hasMore ? (
-              <div className="flex items-center justify-center gap-2">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={current <= 1}
-                  onClick={() => setPage({ q, page: current - 1 })}
-                >
-                  Previous
-                </Button>
-                <span className="text-muted-foreground text-xs tabular-nums">Page {current}</span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={!data.peoplePagination.hasMore}
-                  onClick={() => setPage({ q, page: current + 1 })}
-                >
-                  Next
-                </Button>
-              </div>
-            ) : null}
+            <CrmPagination
+              page={current}
+              hasMore={data.peoplePagination.hasMore}
+              onPage={(next) => setPage({ q, page: next })}
+            />
           </>
         )}
       </TitlecatQueryView>

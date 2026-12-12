@@ -9,6 +9,8 @@ import { toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
 import { HomeSection } from "../home/HomeSection";
 import { TitlecatQueryView } from "../PantherPage";
+import { MessageRecordLinks } from "../records/MessageRecordLinks";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { addIssueComment, getIssueDetail, listIssueComments, type CrmIssueEvent } from "./crmApi";
 
@@ -26,15 +28,49 @@ function formatTime(value: string | null) {
   return value ? timeFormat.format(new Date(value)) : null;
 }
 
-export function IssueComments({ issueId }: { readonly issueId: string }) {
-  const comments = useTitlecatQuery(`crm-issue-comments:${issueId}`, (signal) =>
-    listIssueComments(issueId, signal),
+type CommentPosted = (previousVersion: number | undefined, nextVersion: number | undefined) => void;
+
+interface CommentEditorProps {
+  readonly issueId: string;
+  readonly onPosted: CommentPosted;
+  readonly saving: boolean;
+  readonly setSaving: (value: boolean) => void;
+}
+
+export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentEditorProps) {
+  const [history, setHistory] = useState<string[]>([]);
+  const after = history.at(-1);
+  const comments = useTitlecatQuery(`crm-issue-comments:${issueId}:${after ?? ""}`, (signal) =>
+    listIssueComments(issueId, signal, after),
   );
   return (
     <HomeSection title="Comments">
       <TitlecatQueryView state={comments} reason={CRM_REASON}>
         {(page) => (
           <div className="flex flex-col gap-3">
+            {page.pageInfo.hasNextPage || after ? (
+              <div className="flex items-center gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!page.pageInfo.hasNextPage || !page.pageInfo.endCursor}
+                  onClick={() => {
+                    const cursor = page.pageInfo.endCursor;
+                    if (cursor) setHistory([...history, cursor]);
+                  }}
+                >
+                  Older comments
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!after}
+                  onClick={() => setHistory(history.slice(0, -1))}
+                >
+                  Newer comments
+                </Button>
+              </div>
+            ) : null}
             {page.nodes.length === 0 ? (
               <p className="text-muted-foreground text-sm">No comments yet.</p>
             ) : (
@@ -51,17 +87,33 @@ export function IssueComments({ issueId }: { readonly issueId: string }) {
                       </span>{" "}
                       {formatTime(comment.createdAt)}
                     </p>
+                    <MessageRecordLinks source="comment" text={comment.body} />
                     <ChatMarkdown text={comment.body} cwd={undefined} parseRawHtml={false} />
                   </li>
                 ))}
               </ol>
             )}
-            {page.canComment === false ? null : (
-              <CommentComposer issueId={issueId} onPosted={comments.reload} />
-            )}
           </div>
         )}
       </TitlecatQueryView>
+      {comments.status === "error" ? (
+        <div>
+          <Button size="xs" variant="outline" onClick={comments.reload}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      <CommentComposer
+        issueId={issueId}
+        visible={comments.status === "ready" && comments.data.canComment !== false}
+        saving={saving}
+        setSaving={setSaving}
+        onPosted={(previous, next) => {
+          onPosted(previous, next);
+          if (after) setHistory([]);
+          else comments.reload();
+        }}
+      />
     </HomeSection>
   );
 }
@@ -69,10 +121,10 @@ export function IssueComments({ issueId }: { readonly issueId: string }) {
 function CommentComposer({
   issueId,
   onPosted,
-}: {
-  readonly issueId: string;
-  readonly onPosted: () => void;
-}) {
+  saving,
+  setSaving,
+  visible,
+}: CommentEditorProps & { readonly visible: boolean }) {
   const [body, setBody] = useState("");
   // Kept across a failed post so retrying can't add the comment twice.
   const [commentId, setCommentId] = useState(() => randomUUID());
@@ -80,26 +132,31 @@ function CommentComposer({
 
   const post = async () => {
     const text = body.trim();
-    if (text.length === 0 || posting) return;
+    if (text.length === 0 || saving) return;
+    const epoch = titlecatSessionEpoch();
+    setSaving(true);
     setPosting(true);
-    const error = await addIssueComment(issueId, commentId, text).then(
-      () => null,
-      (failure: unknown) => failure,
+    const result = await addIssueComment(issueId, commentId, text).then(
+      (response) => ({ response }),
+      (error: unknown) => ({ error }),
     );
+    if (epoch !== titlecatSessionEpoch()) return;
     setPosting(false);
-    if (error !== null) {
+    setSaving(false);
+    if ("error" in result) {
       toastManager.add({
         type: "error",
         title: "Couldn’t post the comment",
-        description: errorMessage(error),
+        description: errorMessage(result.error),
       });
       return;
     }
     setBody("");
     setCommentId(randomUUID());
-    onPosted();
+    onPosted(result.response.previousIssueVersion, result.response.issueVersion);
   };
 
+  if (!visible) return null;
   return (
     <form
       className="flex flex-col gap-2"
@@ -110,7 +167,8 @@ function CommentComposer({
     >
       <Textarea
         aria-label="Add a comment"
-        placeholder="Add a comment…"
+        placeholder="Comment on this issue…"
+        maxLength={65536}
         value={body}
         disabled={posting}
         onChange={(event) => setBody(event.target.value)}
@@ -121,13 +179,16 @@ function CommentComposer({
           }
         }}
       />
-      <div className="flex items-center justify-end gap-2">
-        <span className="text-muted-foreground text-xs">
-          <Kbd>{SUBMIT_SHORTCUT}</Kbd> to send
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="me-auto text-muted-foreground text-xs">
+          Visible to everyone with access to this issue.
         </span>
-        <Button type="submit" size="sm" disabled={posting || body.trim().length === 0}>
+        <span className="hidden text-muted-foreground text-xs @lg/crm:inline">
+          <Kbd>{SUBMIT_SHORTCUT}</Kbd>
+        </span>
+        <Button type="submit" size="sm" disabled={saving || body.trim().length === 0}>
           {posting ? <Spinner size="sm" /> : null}
-          Comment
+          Post comment
         </Button>
       </div>
     </form>

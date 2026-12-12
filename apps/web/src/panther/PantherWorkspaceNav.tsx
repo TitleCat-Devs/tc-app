@@ -1,4 +1,3 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BriefcaseBusinessIcon,
@@ -7,6 +6,8 @@ import {
   HashIcon,
   HouseIcon,
   MailIcon,
+  NotebookTextIcon,
+  UsersRoundIcon,
   SquarePenIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,21 +21,21 @@ import {
 } from "../components/ui/sidebar";
 import { SidebarUtilityMenu } from "../components/sidebar/SidebarChrome";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { useScratchProject } from "../hooks/useScratchProject";
 import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "../lib/utils";
 import { useThreadPreviewState } from "../previewStateStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+import { dispatchMenuAction } from "../shortcuts/dispatcher";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
+import { usePantherSessionCapture } from "./capture/usePantherSessionCapture";
 import { useHomeUnseen } from "./home/homeData";
 import { useItemSessionReporter } from "./links/useItemSessionReporter";
 import { useMailUnseen } from "./mail/mailStore";
+import { parseHrefParts } from "./panel/pantherRouter";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useActiveThreadRef } from "./panel/useActiveThreadRef";
 import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
-import { useSessionProject } from "./sessions/sessionProject";
 import {
   isTitlecatPreviewSession,
   openTitlecatBrowserTab,
@@ -85,6 +86,20 @@ export const WORKSPACE_PAGES = [
     terms: ["messages", "channels", "dms"],
   },
   {
+    to: "/granola",
+    label: "Granola",
+    Icon: NotebookTextIcon,
+    command: "panther.go.granola",
+    terms: ["meeting notes", "transcripts", "interviews"],
+  },
+  {
+    to: "/sessions",
+    label: "Team sessions",
+    Icon: UsersRoundIcon,
+    command: "panther.go.sessions",
+    terms: ["archive", "handovers", "teammates", "shared threads"],
+  },
+  {
     to: "/titlecat",
     label: "TitleCat",
     Icon: CatIcon,
@@ -104,54 +119,28 @@ const UNSEEN_LABELS: Partial<Record<WorkspacePagePath, string>> = {
   "/mail": "new mail",
 };
 
-/** Sections with something the user hasn't seen. Being on a section marks it seen. */
-function useUnseenSections(pathname: string): Partial<Record<WorkspacePagePath, boolean>> {
+function showingNeeds(href: string) {
+  const { pathname, searchParams } = parseHrefParts(href);
+  const view = searchParams.get("view");
+  return pathname === "/home" && (!view || view === "needs") && !searchParams.get("q")?.trim();
+}
+
+function useUnseenSections(
+  pathname: string,
+  panelHref: string | undefined,
+): Partial<Record<WorkspacePagePath, boolean>> {
+  const home = useLocation({ select: (location) => showingNeeds(location.href) });
   return {
-    "/home": useHomeUnseen(isAt(pathname, "/home")),
+    "/home": useHomeUnseen(panelHref === undefined ? home : showingNeeds(panelHref)),
     "/mail": useMailUnseen(isAt(pathname, "/mail")),
   };
 }
 
-function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | "horizontal" }) {
+function useGoToWorkspace() {
   const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
   const activeThreadRef = useActiveThreadRef();
-  const activeRightPanelSurface = useRightPanelStore((state) =>
-    activeThreadRef === null
-      ? null
-      : selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
-  );
-  const activePreviewState = useThreadPreviewState(activeThreadRef);
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const { defaultProjectRef, handleNewThread } = useHandleNewThread();
-  const { openScratchProject, scratchEnvironmentId } = useScratchProject();
-  const sessionProject = useSessionProject();
-  const unseen = useUnseenSections(pathname);
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const newThreadShortcut = shortcutLabelForCommand(keybindings, "chat.new");
-  const vertical = orientation === "vertical";
-
-  const startNewThread = async () => {
-    if (isMobile) setOpenMobile(false);
-    const project = await sessionProject();
-    let projectRef =
-      project !== null ? scopeProjectRef(project.environmentId, project.id) : defaultProjectRef;
-    if (projectRef === null) {
-      const environmentId = scratchEnvironmentId(activeThreadRef?.environmentId ?? null);
-      if (environmentId === null) return;
-      const scratch = await openScratchProject(environmentId);
-      if (scratch === null) return;
-      projectRef = scopeProjectRef(scratch.environmentId, scratch.id);
-    }
-    const opened = await handleNewThread(projectRef);
-    if (opened !== null) {
-      useRightPanelStore
-        .getState()
-        .setMaximized(scopeThreadRef(projectRef.environmentId, opened.threadId), false);
-    }
-  };
-
-  const go = (to: WorkspacePagePath) => {
+  return (to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
     if (activeThreadRef !== null) {
       if (to === "/titlecat") {
@@ -168,11 +157,31 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
     }
     void navigate({ to });
   };
+}
+
+function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | "horizontal" }) {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const activeThreadRef = useActiveThreadRef();
+  const activeRightPanelSurface = useRightPanelStore((state) =>
+    activeThreadRef === null
+      ? null
+      : selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
+  );
+  const activePreviewState = useThreadPreviewState(activeThreadRef);
+  const unseen = useUnseenSections(
+    pathname,
+    activeRightPanelSurface?.kind === "panther" ? activeRightPanelSurface.href : undefined,
+  );
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const newThreadShortcut = shortcutLabelForCommand(keybindings, "chat.new");
+  const vertical = orientation === "vertical";
+
+  const go = useGoToWorkspace();
 
   return (
     <SidebarMenu
       aria-label="Workspace"
-      className={cn(vertical ? "items-center" : "mb-1 flex-row items-center justify-between")}
+      className={vertical ? "items-center" : "mb-1 grid grid-cols-4 items-center"}
     >
       {vertical ? (
         <>
@@ -184,7 +193,7 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
                 <SidebarMenuButton
                   aria-label="New thread"
                   size="icon"
-                  onClick={() => void startNewThread()}
+                  onClick={() => dispatchMenuAction("chat.new")}
                 >
                   <SquarePenIcon />
                 </SidebarMenuButton>
@@ -208,7 +217,7 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
                 activeRightPanelSurface.section === panelTarget?.section
             : isAt(pathname, to);
         const shortcut = workspaceShortcutLabel(keybindings, command);
-        const dot = !active && unseen[to] === true;
+        const dot = (!active || to === "/home") && unseen[to] === true;
         return (
           <SidebarMenuItem key={to} className={vertical ? "shrink-0" : "flex-1"}>
             <SharedTooltipTrigger
@@ -250,27 +259,11 @@ export function PantherWorkspaceRail() {
   // Always mounted inside the workspace shell so background sync, presence, and panel promotion stay live.
   useWorkspaceBackgroundSync();
   useItemSessionReporter();
+  usePantherSessionCapture();
   usePromotePageToPanel();
-  const navigate = useNavigate();
-  const activeThreadRef = useActiveThreadRef();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
-  const goFromShortcut = useEffectEvent((to: WorkspacePagePath) => {
-    if (isMobile) setOpenMobile(false);
-    if (activeThreadRef !== null) {
-      if (to === "/titlecat") {
-        openTitlecatBrowserTab(activeThreadRef, { reuseExisting: true });
-        return;
-      }
-      const target = parsePantherHref(to);
-      if (target !== null) {
-        useRightPanelStore
-          .getState()
-          .openPanther(activeThreadRef, target, { preserveExistingHref: true });
-        return;
-      }
-    }
-    void navigate({ to });
-  });
+  const { isMobile } = useSidebarMobile();
+  const goToWorkspace = useGoToWorkspace();
+  const goFromShortcut = useEffectEvent(goToWorkspace);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the "g then letter" jumps listen on the window
   useEffect(() => registerWorkspaceShortcuts(WORKSPACE_PAGES, (tab) => goFromShortcut(tab.to)), []);
@@ -291,7 +284,7 @@ export function PantherWorkspaceRail() {
           "[[data-sidebar-drag-state=collapsed]_&]:border-b [[data-sidebar-drag-state=collapsed]_&]:border-border [[data-sidebar-drag-state=collapsed]_&]:bg-background [[data-sidebar-drag-state=collapsed]_&]:bg-none",
         )}
       />
-      <div className="flex min-h-0 flex-1 flex-col items-center border-r border-sidebar-border bg-sidebar surface-grain py-2">
+      <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto scrollbar-gutter-both border-r border-sidebar-border bg-sidebar surface-grain py-2">
         <WorkspaceButtons orientation="vertical" />
         {!isMobile ? (
           <div className="mt-auto pt-2">

@@ -11,6 +11,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useNavigate } from "@tanstack/react-router";
+import type { PantherDraftSend } from "../../panther/panel/pantherComposerContextStore";
 import { newMessageId } from "~/lib/utils";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import {
@@ -101,6 +102,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     usesAttachmentUploads,
     readFileBlockReason,
     buildOutgoingMessageContext,
+    pantherDraft,
     isCurrentSend,
     draftChangedDuringPreparation,
   }: {
@@ -114,6 +116,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly attachmentsPromise: ReturnType<typeof prepareTurnAttachments>;
     readonly usesAttachmentUploads: boolean;
     readonly readFileBlockReason: () => string | null;
+    readonly pantherDraft: PantherDraftSend;
     readonly buildOutgoingMessageContext: (
       attachmentIds: ReadonlyArray<string>,
     ) => ReturnType<typeof buildMessageContext>;
@@ -131,7 +134,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     // fails every selection; the draft restore below still runs.
     const sendResult = await settlePromise(async () => {
       const attachments = await attachmentsPromise;
-      if (draftChangedDuringPreparation())
+      if (draftChangedDuringPreparation() || !pantherDraft.isCurrent(environmentId))
         throw new Error(
           m(msg("Draft changed while preparing this message. Review it and send again.")),
         );
@@ -171,8 +174,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             ]),
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
-            start: (targetThreadId) => {
-              return startThreadTurn({
+            start: async (targetThreadId) => {
+              const result = await startThreadTurn({
                 environmentId,
                 input: {
                   threadId: targetThreadId,
@@ -212,6 +215,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   createdAt: createdAt,
                 },
               });
+              if (result._tag === "Success")
+                pantherDraft.acknowledge(scopeThreadRef(environmentId, targetThreadId));
+              return result;
             },
             openThread: (threadId) =>
               void navigate({
@@ -243,6 +249,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           }),
         );
       }
+      if (failedSelections.length === 0) pantherDraft.release();
       if (failedSelections.length === 0 && usesAttachmentUploads) {
         releaseDraftAttachments(attachmentsSnapshot);
       }

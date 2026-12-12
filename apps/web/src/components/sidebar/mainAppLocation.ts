@@ -1,3 +1,4 @@
+import { TITLECAT_CALLBACK_PATH } from "@t3tools/shared/forkBrand";
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
@@ -61,6 +62,12 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       if (key) appModalEntryKeys.push(key);
       return;
     }
+    // Panther: preserve the page under Accounts through setup and one-time sign-in callbacks.
+    if (
+      pathname === TITLECAT_CALLBACK_PATH ||
+      (pathname === "/setup" && router.state.location.hash === "accounts")
+    )
+      return;
     if (SHELL_LESS_PATHS.has(pathname)) return;
     appModalEntryKeys = [];
     const href = withoutAssistantCitationHash(router.state.location.href);
@@ -103,7 +110,8 @@ export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();
   return () => {
-    const href = appModalReturnHref ?? mainAppHref ?? "/";
+    // Panther: a direct link or reload has no return page. The T3 index opens a draft in a repository.
+    const href = appModalReturnHref ?? mainAppHref ?? "/home";
     const returnIndex = appModalReturnHistoryIndex ?? Number.NaN;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Written as a negated comparison so a missing (NaN) history index also falls back to

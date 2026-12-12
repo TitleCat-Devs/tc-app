@@ -1,13 +1,14 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, OrchestrationMessageContext, ThreadId } from "@t3tools/contracts";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { OrchestrationMessageContext } from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { fitWorkObject, sessionMessage, workObject } from "./workObject";
+import { fitWorkObject, workObjectRecord, workObject } from "./workObject";
 
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
-const session = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 
 const message = workObject({
   kind: "slack-message",
@@ -26,19 +27,56 @@ const message = workObject({
   },
 });
 
-describe("sessionMessage", () => {
-  it("survives decoding, and the agent reads the item and the session's instructions", () => {
-    const { text, context } = sessionMessage("what is this about?", [message, message], session);
-    // Records that fail to decode are dropped silently, taking the item with them.
-    const decoded = decodeContext(context);
-    expect(decoded.records).toHaveLength(2);
-    expect(text.startsWith("what is this about?\n\n[Kit: Shipped a fix")).toBe(true);
+describe("workObjectRecord", () => {
+  it("keeps two excerpts independent and out of old JSON and plain-text archives", () => {
+    const records = [
+      workObjectRecord(message),
+      workObjectRecord({ ...message, body: "A second excerpt" }),
+    ];
+    expect(records[0]!.contextId).not.toEqual(records[1]!.contextId);
+    const text = records.map(formatComposerContextReference).join(" ");
+    expect(text).not.toContain("Landmark");
+    const context = decodeContext({ version: 1, records });
+    expect(context.records).toHaveLength(2);
+    const projected = projectComposerContextForProvider({ text, records: context.records });
+    expect(projected).toContain("Nice, which county?");
+    expect(projected).toContain("A second excerpt");
+    expect(projected.match(/archive="\[private\]"/g)).toHaveLength(2);
+  });
 
-    const provider = projectComposerContextForProvider({ text, records: decoded.records });
-    expect(provider).toContain('kind="panther-item"');
-    expect(provider).toContain("Nice, which county?");
-    expect(provider).toContain("This session is env-1/thread-1.");
-    expect(provider).toContain("link_session_items");
+  it("preserves the end of a complete source for draft preview and file delivery", () => {
+    const body = "very long meeting ".repeat(9000) + "last statement";
+    const draft = workObjectRecord({ ...message, kind: "granola-note", complete: true, body });
+    expect(draft).toMatchObject({ payload: { archive: "[private]", complete: true, body } });
+    expect(formatComposerContextReference(draft)).not.toContain("last statement");
+  });
+
+  it("preserves staff-wide CRM metadata and honors explicit privacy even in clipped text", () => {
+    for (const staffWide of [false, undefined]) {
+      const record = workObjectRecord({ ...message, kind: "crm-issue", staffWide });
+      expect(JSON.stringify(record)).toContain("[private]");
+    }
+    const record = workObjectRecord({ ...message, kind: "crm-issue", staffWide: true });
+    expect(JSON.stringify(record)).not.toContain("[private]");
+    const marked = workObjectRecord({
+      ...message,
+      kind: "crm-issue",
+      staffWide: true,
+      body: "x".repeat(90_000) + "[private]",
+    });
+    expect(JSON.stringify(marked)).toContain("[private]");
+    expect(decodeContext({ version: 1, records: [marked] }).records).toHaveLength(1);
+  });
+
+  it("bounds oversized metadata, escaped fields and large per-item payloads", () => {
+    const large = {
+      ...message,
+      fields: [{ label: "Notes", value: "…".repeat(90_000) }],
+      body: "\u0000".repeat(60_000),
+    };
+    const record = workObjectRecord(large);
+    expect(decodeContext({ version: 1, records: [record] }).records).toHaveLength(1);
+    expect(JSON.stringify(fitWorkObject(large, 2_000)).length).toBeLessThanOrEqual(2_000);
   });
 });
 

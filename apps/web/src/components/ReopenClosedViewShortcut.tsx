@@ -160,7 +160,14 @@ export function ReopenClosedViewShortcut() {
     const panelsByThread = useRightPanelStore.getState().byThreadKey;
     const entries = useClosedViewStore
       .getState()
-      .entries.filter((entry) => requested.has(entry.id));
+      .entries.filter((entry) => requested.has(entry.id))
+      .map((entry) =>
+        entry.kind === "panel-tab" &&
+        entry.surface.kind === "panther" &&
+        threadRef?.environmentId === entry.threadRef.environmentId
+          ? { ...entry, threadRef }
+          : entry,
+      );
     return planNextReopen(entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);

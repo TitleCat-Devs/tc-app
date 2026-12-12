@@ -1,13 +1,15 @@
 import DOMPurify from "dompurify";
-import { CalendarClockIcon, MessageSquarePlusIcon, NotebookPenIcon, VideoIcon } from "lucide-react";
-import { useState } from "react";
+import { CalendarClockIcon, VideoIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
-import { Spinner } from "../../components/ui/spinner";
+import { cn } from "../../lib/utils";
+import { findAgendaNotes } from "../granola/agendaNotes";
+import { hasGranolaBridge } from "../granola/granola";
 import { calendarEventRef, presentRefs } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
-import { usePantherPanelHost } from "../panel/pantherRouter";
-import { useStartPantherSession } from "../sessions/startSession";
+import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
+import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { AddToThreadButton, HomeList } from "./HomeParts";
 import { HomeSection } from "./HomeSection";
 import { dayLabel, startsIn, type TodayEvent } from "./homeLogic";
 
@@ -19,16 +21,13 @@ const longDateFormat = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
-const PREP_REQUEST =
-  "Help me prepare for this meeting. Pull in relevant context from my email, CRM, tickets and recent sessions, then give me a short brief: who is attending and their context, what is likely to come up, open questions and follow-ups I owe, and a suggested agenda.";
-
 const HTML_TAG = /<\/?[a-z][\s\S]*?>/i;
 
 function descriptionText(description: string) {
   if (!HTML_TAG.test(description)) return description.trim();
   const html = description.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h\d)>/gi, "\n");
-  const parsed = new DOMParser().parseFromString(DOMPurify.sanitize(html), "text/html");
-  return (parsed.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+  const parsed = DOMPurify.sanitize(html, { ALLOWED_TAGS: [], RETURN_DOM_FRAGMENT: true });
+  return (parsed.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function formatOrganizer(organizer: NonNullable<TodayEvent["organizer"]>) {
@@ -39,7 +38,9 @@ function formatOrganizer(organizer: NonNullable<TodayEvent["organizer"]>) {
 }
 
 function buildMeetingPrep(event: TodayEvent, start: Date) {
-  const when = `${longDateFormat.format(start)}, ${timeFormat.format(start)}${event.end ? `–${timeFormat.format(event.end)}` : ""}`;
+  const when = event.allDay
+    ? `${longDateFormat.format(start)} (all day)`
+    : `${longDateFormat.format(start)}, ${timeFormat.format(start)}${event.end ? `–${timeFormat.format(event.end)}` : ""}`;
   const ref = calendarEventRef({
     id: event.id,
     ...(event.iCalUID ? { iCalUID: event.iCalUID } : {}),
@@ -78,71 +79,130 @@ function buildMeetingPrep(event: TodayEvent, start: Date) {
   return { object, ref };
 }
 
-/** The meeting in progress or coming next; Prep starts a meeting-prep session with your agent. */
-export function NextUpCard({ event, now }: { readonly event: TodayEvent; readonly now: Date }) {
-  const panelHost = usePantherPanelHost();
-  const startSession = useStartPantherSession();
-  const [starting, setStarting] = useState(false);
-  const start = event.start ?? now;
-  const countdown = startsIn(start, now);
-  const meta = [
-    `${dayLabel(start, now)} · ${timeFormat.format(start)}${event.end ? `–${timeFormat.format(event.end)}` : ""}`,
-    event.attendees > 1 ? `${event.attendees} people` : null,
-  ].filter((part) => part !== null);
-
-  const onPrep = () => {
-    const { object, ref } = buildMeetingPrep(event, start);
-    if (panelHost !== null) {
-      panelHost.attachToThread({ objects: [object], links: presentRefs([ref]) });
-      return;
-    }
-    setStarting(true);
-    void startSession({
-      prompt: PREP_REQUEST,
-      title: `Prep: ${event.title}`,
-      links: presentRefs([ref]),
-      objects: [object],
-    }).finally(() => setStarting(false));
-  };
-
+export function MeetingList({
+  events,
+  now,
+  preview = false,
+}: {
+  readonly events: ReadonlyArray<TodayEvent>;
+  readonly now: Date;
+  readonly preview?: boolean;
+}) {
+  const addToThread = useAddItemsToThread();
+  const navigate = usePantherNavigate();
   return (
-    <HomeSection title="Next up">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border bg-card px-4 py-3 shadow-xs/5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
-          <CalendarClockIcon className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-sm">{event.title}</p>
-          <p className="truncate text-muted-foreground text-xs tabular-nums">
-            {meta.join(" · ")}
-            <span className={countdown === "now" ? "text-foreground" : undefined}>
-              {` · ${countdown === "now" ? "Happening now" : countdown}`}
-            </span>
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {event.joinUrl ? (
-            <Button
-              size="sm"
-              variant="outline"
-              render={<a href={event.joinUrl} target="_blank" rel="noreferrer" />}
-            >
-              <VideoIcon />
-              Join
-            </Button>
-          ) : null}
-          <Button size="sm" variant="outline" disabled={starting} onClick={onPrep}>
-            {starting ? (
-              <Spinner />
-            ) : panelHost !== null ? (
-              <MessageSquarePlusIcon />
+    <HomeList>
+      {events.map((event) => {
+        const start = event.start ?? now;
+        const ended = !event.allDay && (event.end ?? start) <= now;
+        const current = !event.allDay && start <= now && !ended;
+        const when = event.allDay
+          ? "All day"
+          : `${timeFormat.format(start)}${event.end ? `–${timeFormat.format(event.end)}` : ""}`;
+        const meta = [
+          preview && dayLabel(start, now),
+          when,
+          current ? "In progress" : preview && startsIn(start, now),
+          event.attendees > 1 && `${event.attendees} people`,
+        ].filter(Boolean);
+        return (
+          <li
+            key={event.id}
+            className="@container/event flex items-center gap-2 px-3 py-3 @md:px-4"
+          >
+            <CalendarClockIcon
+              aria-hidden
+              className="me-1 hidden size-4 shrink-0 text-muted-foreground @sm/event:block"
+            />
+            <div className="min-w-0 flex-1">
+              <p
+                className={cn(
+                  "line-clamp-2 font-medium text-sm text-pretty wrap-anywhere",
+                  ended && "text-muted-foreground",
+                )}
+              >
+                {event.url ? (
+                  <a
+                    href={event.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-home-row=""
+                    className="rounded-sm outline-ring hover:underline"
+                  >
+                    {event.title}
+                  </a>
+                ) : (
+                  event.title
+                )}
+              </p>
+              <p
+                className={cn(
+                  "mt-0.5 text-xs tabular-nums",
+                  current ? "text-info-foreground" : "text-muted-foreground",
+                )}
+              >
+                {meta.join(" · ")}
+              </p>
+            </div>
+            {event.joinUrl && !ended ? (
+              <Button
+                size="sm"
+                variant={current ? "default" : "outline"}
+                render={<a href={event.joinUrl} target="_blank" rel="noreferrer" />}
+              >
+                <VideoIcon />
+                Join
+              </Button>
+            ) : null}
+            {ended && hasGranolaBridge() ? (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`Find notes for ${event.title}`}
+                onClick={() => {
+                  void navigate({ to: "/granola", search: { agenda: findAgendaNotes(event.id) } });
+                }}
+              >
+                Find notes
+              </Button>
+            ) : null}
+            <AddToThreadButton
+              label="Add invitation to thread"
+              title={`invitation for ${event.title}`}
+              onClick={() => {
+                const { object, ref } = buildMeetingPrep(event, start);
+                void addToThread({ objects: [object], links: presentRefs([ref]) });
+              }}
+            />
+          </li>
+        );
+      })}
+    </HomeList>
+  );
+}
+
+export function NextUpCard({ event, now }: { readonly event: TodayEvent; readonly now: Date }) {
+  const today = event.start?.toDateString() === now.toDateString();
+  return (
+    <HomeSection
+      title="Next meeting"
+      action={
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          render={
+            today ? (
+              <PantherLink to="/home" search={{ view: "today" }} />
             ) : (
-              <NotebookPenIcon />
-            )}
-            {panelHost !== null ? "Add to thread" : "Prep"}
-          </Button>
-        </div>
-      </div>
+              <PantherLink to="/calendar" />
+            )
+          }
+        >
+          {today ? "View today" : "Open calendar"}
+        </Button>
+      }
+    >
+      <MeetingList events={[event]} now={now} preview />
     </HomeSection>
   );
 }

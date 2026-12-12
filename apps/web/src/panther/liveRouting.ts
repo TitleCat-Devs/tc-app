@@ -6,6 +6,7 @@ export interface LiveActions {
   /** `historyId` is null when the sync must ask Gmail for it. */
   readonly syncMail: (historyId: string | null) => Promise<unknown>;
   readonly syncCalendar: () => Promise<unknown>;
+  readonly syncTeamInbox: (changedAt: number) => void | Promise<unknown>;
   readonly onSlackNotice?: (
     channel: string,
     notices: ReadonlyArray<SlackNotice>,
@@ -22,6 +23,7 @@ interface Timing {
 // Each Mail sync reads several lists and the folder counts, so bursts of Gmail changes share one.
 const MAIL: Timing = { delayMs: 1_000, minGapMs: 10_000 };
 const CALENDAR: Timing = { delayMs: 1_000, minGapMs: 5_000 };
+const TEAM_INBOX: Timing = { delayMs: 200, minGapMs: 0 };
 const SLACK_CONVERSATION: Timing = { delayMs: 300, minGapMs: 0 };
 
 /**
@@ -37,7 +39,7 @@ export function createLiveRouter(actions: LiveActions, now: () => number = Date.
     key: string,
     timing: Timing,
     notice: LiveNotice | null,
-    run: (notices: ReadonlyArray<LiveNotice | null>) => Promise<unknown>,
+    run: (notices: ReadonlyArray<LiveNotice | null>) => void | Promise<unknown>,
   ) => {
     const batch = batches.get(key);
     if (batch !== undefined) {
@@ -73,11 +75,17 @@ export function createLiveRouter(actions: LiveActions, now: () => number = Date.
     });
   const calendar = (notice: LiveNotice | null) =>
     queue("calendar", CALENDAR, notice, () => actions.syncCalendar());
+  let inboxChangedAt = 0;
+  const teamInbox = () => {
+    inboxChangedAt = now();
+    queue("team-inbox", TEAM_INBOX, null, () => actions.syncTeamInbox(inboxChangedAt));
+  };
 
   return (event: LiveEvent) => {
     if (event.kind === "resync") {
       mail(null);
       calendar(null);
+      teamInbox();
       return;
     }
     const { notice } = event;
@@ -86,6 +94,8 @@ export function createLiveRouter(actions: LiveActions, now: () => number = Date.
         return mail(notice);
       case "calendar":
         return calendar(notice);
+      case "team-inbox":
+        return teamInbox();
       case "slack":
         if (actions.onSlackNotice === undefined) return;
         queue(`slack:${notice.channel}`, SLACK_CONVERSATION, notice, (notices) =>

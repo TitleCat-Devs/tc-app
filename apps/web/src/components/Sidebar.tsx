@@ -269,6 +269,12 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { PantherWorkspaceNav } from "../panther/PantherWorkspaceNav";
+import { revealPantherThread } from "../panther/panel/usePromotePageToPanel";
+import {
+  isStandaloneWorkspace,
+  useOpenPantherDraft,
+  workspaceOwnsNewThread,
+} from "../panther/sessions/newThread";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1033,6 +1039,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
+  const openPantherDraft = useOpenPantherDraft();
+  const onWorkspacePage = useMatches({
+    select: (matches) => isStandaloneWorkspace(matches.at(-1)?.pathname ?? ""),
+  });
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -1577,6 +1587,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   })();
 
   const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+    if (readRouteThreadKey(router) === scopedThreadKey(threadRef)) revealPantherThread(threadRef);
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -1625,6 +1636,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const navigateToDraft = (draftId: DraftId) => {
+    const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+    if (target?.kind === "draft" && target.draftId === draftId) {
+      const session = useComposerDraftStore.getState().getDraftSession(draftId);
+      if (session) revealPantherThread(scopeThreadRef(session.environmentId, session.threadId));
+    }
     clearSelection();
     if (isMobile) {
       setOpenMobile(false);
@@ -3212,6 +3228,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : null;
 
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
+    if (!event?.shiftKey && workspaceOwnsNewThread(router)) {
+      if (isMobile) setOpenMobile(false);
+      void openPantherDraft();
+      return;
+    }
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       // The folder sidebar's header button always opens the picker.
@@ -3505,7 +3526,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 </Combobox>
               }
               onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
+              newThreadDisabled={projects.length === 0 && !onWorkspacePage}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={

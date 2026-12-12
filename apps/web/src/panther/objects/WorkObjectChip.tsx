@@ -6,18 +6,26 @@ import {
   BugIcon,
   Building2Icon,
   CalendarIcon,
+  CircleDashedIcon,
   ExternalLinkIcon,
   FileTextIcon,
   HashIcon,
   Link2Icon,
   MailIcon,
+  FileSearchIcon,
+  NotebookTextIcon,
+  UsersRoundIcon,
   TicketIcon,
   Unlink2Icon,
   UserIcon,
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
-import { ContextChipPopover, UnresolvedChip } from "~/components/contextChipParts";
+import {
+  ContextChipPopover,
+  ContextChipShell,
+  UnresolvedChip,
+} from "~/components/contextChipParts";
 import { Button } from "~/components/ui/button";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
@@ -32,6 +40,8 @@ import { usePantherDraftContextRecord } from "../panel/pantherComposerContextSto
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import {
+  estimateWorkObjectInput,
+  isPrivateWorkItem,
   readWorkObject,
   SESSION_NOTE_KIND,
   WORK_OBJECT_KIND,
@@ -53,20 +63,39 @@ export function renderPantherContextReference(
   return object === undefined ? undefined : <WorkObjectChip object={object} />;
 }
 
-/** Renders a draft `panther-item` chip inside TipTap's composer from Panther's draft context store. */
+/** The collapsed mobile composer is itself a button, so its chips must be inert. */
 export function PantherDraftContextChip({
   contextId,
   label,
+  collapsed = false,
 }: {
   readonly contextId: string;
   readonly label: string;
+  readonly collapsed?: boolean;
 }) {
   const record = usePantherDraftContextRecord(contextId);
-  if (record !== undefined && "payload" in record) {
-    const object = Option.getOrUndefined(readWorkObject(record.payload));
-    if (object !== undefined) return <WorkObjectChip object={object} />;
+  const object =
+    record && "payload" in record
+      ? Option.getOrUndefined(readWorkObject(record.payload))
+      : undefined;
+  if (collapsed) {
+    return object ? (
+      <ContextChipShell
+        kind="file"
+        icon={<WorkObjectIcon kind={object.kind} />}
+        label={chipTitle(object)}
+      />
+    ) : (
+      <ContextChipShell state="unresolved" icon={<CircleDashedIcon />} label={label} />
+    );
   }
-  return <UnresolvedChip label={label} tooltip="Panther work item" />;
+  if (object) return <WorkObjectChip object={object} draft />;
+  return (
+    <UnresolvedChip
+      label={`${label} · Reattach`}
+      tooltip="This attachment expired. Remove the chip and add the item again from your current account."
+    />
+  );
 }
 
 function WorkObjectIcon({ kind, className }: { kind: ItemKind; className?: string }) {
@@ -74,6 +103,13 @@ function WorkObjectIcon({ kind, className }: { kind: ItemKind; className?: strin
     case "slack-message":
     case "slack-conversation":
       return <HashIcon className={className} />;
+    case "granola-note":
+      return <NotebookTextIcon className={className} />;
+    case "team-session":
+      return <UsersRoundIcon className={className} />;
+    case "titlecat-record":
+      return <FileSearchIcon className={className} />;
+    case "shared-mail":
     case "email":
       return <MailIcon className={className} />;
     case "calendar-event":
@@ -91,28 +127,39 @@ function WorkObjectIcon({ kind, className }: { kind: ItemKind; className?: strin
   }
 }
 
-function WorkObjectChip({ object }: { object: WorkObject }) {
+function chipTitle(object: WorkObject) {
+  const meeting =
+    object.kind === "granola-note" && object.fields?.find((field) => field.label === "Meeting");
+  return meeting ? `${object.title} · ${meeting.value}` : object.title;
+}
+
+function WorkObjectChip({ object, draft = false }: { object: WorkObject; draft?: boolean }) {
   return (
     <ContextChipPopover
       kind="file"
       icon={<WorkObjectIcon kind={object.kind} />}
-      label={object.title}
-      accessibleLabel={`${itemKindNoun(object.kind)}: ${object.title}`}
+      label={chipTitle(object)}
+      accessibleLabel={`${itemKindNoun(object.kind)}: ${chipTitle(object)}`}
     >
-      <WorkObjectCard object={object} />
+      <WorkObjectCard object={object} draft={draft} />
     </ContextChipPopover>
   );
 }
 
 /** The item as its page would show it: where it's from, who wrote it, and its thread. */
-function WorkObjectCard({ object }: { object: WorkObject }) {
+function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean }) {
   const navigate = useNavigate();
   const activeThreadRef = useActiveThreadRef();
   const mySessions = useMySessions();
   const ref = workObjectRef(object);
   const href = ref === null ? null : itemHref(ref);
-  const external = (ref === null ? null : externalItemUrl(ref)) ?? object.link ?? null;
+  const link = (ref === null ? null : externalItemUrl(ref)) ?? object.link;
+  const external = link && /^https?:\/\//i.test(link) ? link : null;
   const thread = object.thread ?? [];
+  const preview =
+    draft && (object.complete || object.kind === "team-session")
+      ? estimateWorkObjectInput(object)
+      : null;
   const activeSession =
     activeThreadRef !== null ? mySessions.get(scopedThreadKey(activeThreadRef)) : undefined;
   const isLinked =
@@ -137,14 +184,32 @@ function WorkObjectCard({ object }: { object: WorkObject }) {
   };
   return (
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
+      {draft ? (
+        <p className="text-xs text-muted-foreground">
+          {isPrivateWorkItem(object)
+            ? "Only in this draft until you send it to your agent. Excluded from the team archive."
+            : "Only in this draft until you send. Teammates can then see activity on this item."}
+        </p>
+      ) : null}
+      {preview ? (
+        <p className="text-xs tabular-nums text-muted-foreground">
+          {preview.file
+            ? `${preview.size.toLocaleString()} characters · Attached as a text file when you send.`
+            : `About ${preview.tokens.toLocaleString()} fresh input tokens if included inline.`}
+        </p>
+      ) : null}
       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
         <WorkObjectIcon kind={object.kind} className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">{object.source}</span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {ref !== null && activeThreadRef !== null ? (
+          {!draft &&
+          !activeSession?.private &&
+          !isPrivateWorkItem(object) &&
+          ref !== null &&
+          activeThreadRef !== null ? (
             <Button size="xs" variant="ghost" onClick={toggleLink}>
               {isLinked ? <Unlink2Icon /> : <Link2Icon />}
-              {isLinked ? "Unlink" : "Link"}
+              {isLinked ? "Unlink" : "Show activity"}
             </Button>
           ) : null}
           {href !== null ? (
@@ -204,6 +269,7 @@ function threadHeading(kind: ItemKind, count: number) {
       return plural("comment", "comments");
     case "crm-company":
       return "Recent activity";
+    case "shared-mail":
     case "email":
       return plural("earlier message", "earlier messages");
     default:

@@ -1,8 +1,90 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { buildAgentDraftPrompt } from "./agentPrompt";
+import { MAIL_DRAFT_PROMPT, mailThreadObject } from "./agentPrompt";
 import { buildMimeMessage, deriveReply, encodeHeaderText, encodeRawMessage } from "./compose";
+import { getAttachment } from "./gmailApi";
 import { base64UrlToBytes, decodeEncodedWords, type ParsedMessage } from "./mime";
+import { supportRecipients, type SupportReply } from "./sharedMail";
+import { supportDelivery, supportSave } from "./supportDraft";
+
+vi.mock(import("./gmailApi"), () => ({ getAttachment: vi.fn() }));
+
+describe("Support drafts", () => {
+  const sender = "support@example.com";
+  const reply: SupportReply = {
+    threadId: "thread",
+    latestId: "newest",
+    mode: "replyAll",
+    message: {
+      id: "original",
+      from: "Notifications <noreply@example.com>",
+      reply_to: "Customer <customer@example.org>",
+      to: sender,
+      cc: "Customer@example.org, Support@example.com, info@example.org",
+      subject: "Re: County",
+      snippet: "",
+      date: 0,
+    },
+  };
+  const fields = { ...supportRecipients(sender, reply), body: "A & B\n<hello>" };
+
+  it("uses Reply-To, omits Support and duplicates, and distinguishes the reply target from the latest message", async () => {
+    const file = new File(["abc"], "note.txt");
+    const created = await supportSave(fields, null, reply, [file], "req");
+    expect(created).toEqual({
+      requestId: "req",
+      to: "customer@example.org",
+      cc: "info@example.org",
+      bcc: "",
+      subject: "Re: County",
+      body: "<div>A &amp; B<br>&lt;hello&gt;</div>",
+      files: [{ name: "note.txt", data: "YWJj" }],
+      sourceActivityId: "original",
+      contextActivityId: "newest",
+    });
+  });
+
+  it("edits only the plain body and keeps attachment identities even for duplicate names", async () => {
+    const attachments = ["a", "b"].map((id) => ({ id, name: "report", size: null }));
+    const saved = {
+      ...fields,
+      id: "draft",
+      revision: "7",
+      editable: true,
+      reply_to: "original",
+      thread_id: "thread",
+      html: "<div>Original</div><div data-titlecat-signature>Signature</div>",
+      files: ["report", "report"],
+      attachments,
+      pending_attempt: null,
+    };
+    const edit = await supportSave(fields, saved, null, [], "req", attachments.slice(1));
+    expect(edit).toEqual({
+      requestId: "req",
+      to: fields.to,
+      cc: fields.cc,
+      bcc: "",
+      subject: fields.subject,
+      version: 7,
+      bodyText: fields.body,
+      retainedAttachmentIds: ["b"],
+    });
+    await expect(
+      supportSave(fields, { ...saved, pending_attempt: "busy" }, null, [], "req"),
+    ).rejects.toThrow();
+  });
+
+  it("reconciles an overlapping send with the server's pending attempt and never trusts a contradictory receipt", () => {
+    const attempt = { version: 3, attemptId: "mine" };
+    expect(
+      supportDelivery({ state: "unconfirmed", sent: false, pending_attempt: "other" }, attempt),
+    ).toMatchObject({ state: "pending", attempt: { version: 3, attemptId: "other" } });
+    expect(supportDelivery({ state: "sent", sent: false }, attempt)).toMatchObject({
+      state: "pending",
+      attempt,
+    });
+  });
+});
 
 function message(overrides: Partial<ParsedMessage> = {}): ParsedMessage {
   return {
@@ -129,27 +211,70 @@ describe("deriveReply", () => {
   });
 });
 
-describe("buildAgentDraftPrompt", () => {
-  it("keeps the newest message whole and drops older ones to fit the link limit", () => {
-    const older = Array.from({ length: 6 }, (_, index) =>
-      message({
-        id: `m${index}`,
-        content: { text: "x".repeat(3000), html: null, attachments: [], pendingBodies: [] },
-      }),
-    );
+describe("email context", () => {
+  it("keeps the original question, forwarded text and latest reply intact and excludes drafts from the conversation", async () => {
+    const body = "Original question " + "x".repeat(75_000) + " last line";
+    const original = message({
+      id: "original",
+      content: { text: body, html: null, attachments: [], pendingBodies: [] },
+    });
+    const text = "Final question?\n\nOn Mon, A wrote:\n> unique forwarded details";
     const latest = message({
-      id: "last",
+      id: "latest",
+      content: { text, html: null, attachments: [], pendingBodies: [] },
+    });
+    const draft = message({ id: "draft", labelIds: ["DRAFT"] });
+    const object = await mailThreadObject(
+      { messages: [original, latest, draft], myEmail: "sam@titlecat.com", ref: null },
+      new AbortController().signal,
+    );
+    expect(object.complete).toBe(true);
+    expect(object.thread).toHaveLength(1);
+    expect(object.thread?.[0]?.body).toContain(body);
+    expect(object.body).toBe(text);
+    expect(MAIL_DRAFT_PROMPT).toContain("Do not send anything.");
+    await expect(
+      mailThreadObject(
+        { messages: [draft], myEmail: undefined, ref: null },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("no sent or received messages");
+  });
+
+  it("hydrates a large Gmail text part without fetching private attachments or exposing Bcc", async () => {
+    const text = "Full original message";
+    vi.mocked(getAttachment).mockResolvedValueOnce(btoa(text));
+    const signal = new AbortController().signal;
+    const pending = message({
+      bcc: [{ name: "", email: "private@example.org" }],
       content: {
-        text: "Final question?\n\nOn Mon, A wrote:\n> old",
+        text: null,
         html: null,
-        attachments: [],
-        pendingBodies: [],
+        pendingBodies: [
+          { mimeType: "text/html", attachmentId: "html-copy", charset: undefined },
+          { mimeType: "text/plain", attachmentId: "full-text", charset: "utf-8" },
+        ],
+        attachments: [
+          {
+            partId: "1",
+            inline: false,
+            size: 2,
+            mimeType: "text/plain",
+            filename: "note.txt",
+            attachmentId: "secret-id",
+          },
+        ],
       },
     });
-    const prompt = buildAgentDraftPrompt([...older, latest], "sam@titlecat.com", 4000);
-    expect(prompt.length).toBeLessThanOrEqual(4000);
-    expect(prompt).toContain("Final question?");
-    expect(prompt).not.toContain("> old");
-    expect(prompt).toContain("Do not send anything.");
+    const object = await mailThreadObject(
+      { messages: [pending], myEmail: undefined, ref: null },
+      signal,
+    );
+    expect(object.body).toBe(text);
+    expect(getAttachment).toHaveBeenCalledExactlyOnceWith(pending.id, "full-text", signal);
+    const asJson = JSON.stringify(object);
+    expect(asJson).toContain("note.txt");
+    expect(asJson).not.toContain("private@example.org");
+    expect(asJson).not.toContain("secret-id");
   });
 });

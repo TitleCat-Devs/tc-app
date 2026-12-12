@@ -1,4 +1,5 @@
 import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { FORK_SETUP_PATH } from "@t3tools/shared/forkBrand";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
@@ -19,6 +20,7 @@ import {
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
+import { openPantherDraft, workspaceOwnsNewThread } from "../panther/sessions/newThread";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -32,7 +34,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
-import { type CommandHandler, registerCommands } from "./dispatcher";
+import { type CommandHandler, registerCommands, registerMenuAction } from "./dispatcher";
 
 const CHAT_ROUTE_ID = "/_chat";
 
@@ -113,12 +115,30 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     event.stopPropagation();
   };
 
-  const startNewLocal: CommandHandler = (event) => {
-    claim(event);
+  const startNewLocal = () => {
     // With no current or open project, such as when every project is archived, pick one.
     void startNewThreadFromContext(readThreadContext()).then((started) => {
       if (!started) openCommandPalette({ open: "new-thread-in" });
     });
+  };
+
+  const startNewThread = () => {
+    if (workspaceOwnsNewThread(router)) {
+      void openPantherDraft(scratch, handleNewThread);
+      return;
+    }
+    const groups = readProjectGroups();
+    if (
+      !shouldCreateNewThreadInCurrentProject(
+        false,
+        groups.filter((group) => !group.archived).length,
+        groups.length,
+      )
+    ) {
+      openCommandPalette({ open: "new-thread-in" });
+      return;
+    }
+    startNewLocal();
   };
 
   const previewCommand =
@@ -136,9 +156,14 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       previewCommand(action)(event);
     };
 
-  return registerCommands(
+  // Panther: the workspace rail invokes the same action as the user's New thread shortcut.
+  const removeNewThread = registerMenuAction("chat.new", startNewThread);
+  const removeCommands = registerCommands(
     {
-      "chat.newLocal": startNewLocal,
+      "chat.newLocal": (event) => {
+        claim(event);
+        startNewLocal();
+      },
       "chat.newWithoutProject": (event) => {
         const { activeThread, activeDraftThread } = readThreadContext();
         const environmentId = scratch.scratchEnvironmentId(
@@ -149,19 +174,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
-        const groups = readProjectGroups();
-        if (
-          !shouldCreateNewThreadInCurrentProject(
-            false,
-            groups.filter((group) => !group.archived).length,
-            groups.length,
-          )
-        ) {
-          claim(event);
-          openCommandPalette({ open: "new-thread-in" });
-          return;
-        }
-        startNewLocal(event);
+        claim(event);
+        startNewThread();
       },
       "preview.toggle": (event) => {
         claim(event);
@@ -197,7 +211,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     {
       when: () =>
         router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
-        !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
+        !router.state.matches.some(
+          (match) => match.pathname === FORK_SETUP_PATH || isAppModalPage(match.pathname),
+        ) &&
         !isCommandPaletteOpen(),
       context: () => {
         const threadRef = readRouteThreadRef();
@@ -221,4 +237,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
     },
   );
+  return () => {
+    removeNewThread();
+    removeCommands();
+  };
 }

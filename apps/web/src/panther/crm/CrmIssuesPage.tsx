@@ -1,65 +1,268 @@
-import { usePantherLocation } from "../panel/pantherRouter";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { useTitlecatQuery } from "../useTitlecatQuery";
-import type { CrmIssueView } from "./crmApi";
-import { fetchViewIssues, MY_ISSUES, reloadCrmLists, useCrmMyIssues, useCrmViews } from "./crmData";
-import { CRM_REASON, CrmEmpty, CrmPage, IssueList } from "./CrmParts";
+import {
+  ArrowDownWideNarrowIcon,
+  CalendarIcon,
+  CircleDotIcon,
+  CircleUserIcon,
+  SignalHighIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { useState } from "react";
 
-/** `/crm`: one issue view, chosen in the sidebar. */
+import { Button } from "../../components/ui/button";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { PantherLink, usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
+import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import type { CrmIssueView } from "./crmApi";
+import { MY_ISSUES, reloadCrmLists, useCrmStaff, useCrmViews } from "./crmData";
+import { PropertyMenu } from "./CrmIssueFields";
+import { CrmIssueResults } from "./CrmIssueResults";
+import {
+  ISSUE_DATES,
+  ISSUE_PRIORITIES,
+  ISSUE_SORTS,
+  ISSUE_STATES,
+  issueViewSelections,
+  issueViewState,
+  parseCrmIssueSearch,
+  viewFilters,
+  type CrmIssueSearch,
+} from "./crmModel";
+import { CRM_REASON, CrmEmpty, CrmPage, CrmSearchForm } from "./CrmParts";
+import { CrmViewActions } from "./CrmViewActions";
+import { NewIssueButton } from "./NewIssueButton";
+
 export function CrmIssuesPage() {
   const { searchParams } = usePantherLocation();
-  const viewId = searchParams.get("view") || MY_ISSUES;
+  const search = parseCrmIssueSearch(Object.fromEntries(searchParams));
+  const viewId = search.view ?? MY_ISSUES;
+  const builtin = viewId === MY_ISSUES || viewId === "all";
   const views = useCrmViews();
+  const staff = useCrmStaff();
+  const [revision, setRevision] = useState(0);
   const saved =
-    viewId === MY_ISSUES || views.status !== "ready"
-      ? undefined
-      : views.data.find((view) => view.id === viewId);
-  const title = viewId === MY_ISSUES ? "My issues" : (saved?.name ?? "Issues");
-
+    views.status === "ready" ? views.data.find((item) => item.id === viewId) : undefined;
+  const title =
+    viewId === MY_ISSUES
+      ? "My issues"
+      : viewId === "all"
+        ? "All issues"
+        : (saved?.name ?? "Issues");
   return (
-    <CrmPage title={title} actions={<RefreshButton onClick={reloadCrmLists} />}>
-      {viewId === MY_ISSUES ? (
-        <MyIssues />
-      ) : (
+    <CrmPage
+      title={title}
+      actions={
+        <>
+          {staff.status === "ready" ? <NewIssueButton /> : null}
+          <RefreshButton
+            onClick={() => {
+              reloadCrmLists();
+              setRevision((value) => value + 1);
+            }}
+          />
+        </>
+      }
+    >
+      {!builtin && views.status !== "ready" ? (
         <TitlecatQueryView state={views} reason={CRM_REASON}>
-          {() =>
-            saved ? (
-              <SavedViewIssues key={saved.id} view={saved} />
-            ) : (
-              <CrmEmpty>This view was removed or isn’t shared with you.</CrmEmpty>
-            )
-          }
+          {() => null}
+        </TitlecatQueryView>
+      ) : !builtin && !saved ? (
+        <CrmEmpty>
+          This view was removed or isn’t shared with you.{" "}
+          <PantherLink to="/crm" className="underline">
+            My issues
+          </PantherLink>
+        </CrmEmpty>
+      ) : (
+        <TitlecatQueryView state={staff} reason={CRM_REASON}>
+          {({ viewer, people }) => (
+            <IssueBrowser
+              key={viewId}
+              viewer={viewer}
+              people={people}
+              saved={saved}
+              search={search}
+              revision={revision}
+            />
+          )}
         </TitlecatQueryView>
       )}
     </CrmPage>
   );
 }
 
-function MyIssues() {
-  const issues = useCrmMyIssues();
+function IssueBrowser({
+  viewer,
+  people,
+  saved,
+  search,
+  revision,
+}: {
+  readonly viewer: string;
+  readonly people: ReadonlyArray<{ readonly email: string; readonly name: string | null }>;
+  readonly saved: CrmIssueView | undefined;
+  readonly search: CrmIssueSearch;
+  readonly revision: number;
+}) {
+  const navigate = usePantherNavigate();
+  const state = issueViewState(search, saved?.state, viewer);
+  const selected = issueViewSelections(state, viewer);
+  const filters = viewFilters(state, viewer, new Date(`${useNowMinute()}Z`));
+  const scope = [
+    filters.teamId && "team",
+    (filters.labelIds || filters.excludeLabelIds) && "labels",
+    (filters.projectIds || filters.excludeProjectIds) && "projects",
+    (filters.stateIds || filters.excludeStateIds) && "workflow states",
+    filters.topLevelOnly && "top-level issues",
+    filters.includeArchived && "archived issues included",
+    filters.createdAfter && `created since ${filters.createdAfter}`,
+    filters.updatedSince && `updated since ${filters.updatedSince}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const dirty = Object.entries(search).some(
+    ([key, value]) => key !== "view" && value !== undefined,
+  );
+  const owners = {
+    any: "Anyone",
+    me: "Assigned to me",
+    none: "Unassigned",
+    ...Object.fromEntries(
+      people
+        .filter((user) => user.email !== viewer)
+        .map((person) => [person.email, person.name || person.email]),
+    ),
+  };
+  const update = (patch: Record<string, unknown>) => {
+    const next = parseCrmIssueSearch({ ...search, ...patch });
+    void navigate({ to: "/crm", search: { ...next }, replace: true });
+  };
+  const baseline = saved?.state.search?.trim();
+  const submitSearch = (q: string) => {
+    update({ q: q || undefined, clear: !q && baseline ? 1 : undefined });
+  };
+  const empty =
+    !dirty && !saved && search.view !== "all"
+      ? "No open issues are assigned to you."
+      : "No issues match this view.";
+
   return (
-    <TitlecatQueryView state={issues} reason={CRM_REASON}>
-      {(data) => <IssueList issues={data.items} empty="No open issues are assigned to you." />}
-    </TitlecatQueryView>
+    <>
+      <div className="flex min-w-0 flex-col gap-3">
+        {saved && (saved.shared || scope) ? (
+          <span className="text-muted-foreground text-xs">
+            {[saved.shared && `Shared by ${saved.owner}`, scope && `Saved filters · ${scope}`]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <CrmSearchForm
+            initial={state.search ?? ""}
+            label="Search issues"
+            maxLength={240}
+            onSearch={submitSearch}
+          />
+          <CrmViewActions saved={saved} state={state} dirty={dirty} />
+        </div>
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Issue filters"
+        >
+          <FilterMenu
+            label="Status"
+            icon={CircleDotIcon}
+            value={selected.state}
+            labels={ISSUE_STATES}
+            onChange={(value) => update({ issueState: value })}
+          />
+          <FilterMenu
+            label="Assignee"
+            icon={CircleUserIcon}
+            value={selected.owner}
+            labels={owners}
+            onChange={(value) =>
+              update({
+                owner: value,
+                ...(!saved && search.view !== "all" && value !== "me" ? { view: "all" } : {}),
+              })
+            }
+          />
+          <FilterMenu
+            label="Priority"
+            icon={SignalHighIcon}
+            value={selected.priority}
+            labels={ISSUE_PRIORITIES}
+            onChange={(value) => update({ priority: value })}
+          />
+          <FilterMenu
+            label="Due date"
+            icon={CalendarIcon}
+            value={selected.due}
+            labels={ISSUE_DATES}
+            onChange={(value) => update({ due: value })}
+          />
+          <FilterMenu
+            label="Sort by"
+            icon={ArrowDownWideNarrowIcon}
+            value={selected.sort}
+            labels={ISSUE_SORTS}
+            onChange={(value) => update({ issueSort: value })}
+          />
+          {dirty ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() =>
+                void navigate({
+                  to: "/crm",
+                  search: { view: search.view },
+                  replace: true,
+                })
+              }
+            >
+              Reset
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      <CrmIssueResults
+        key={`${revision}:${JSON.stringify(filters)}`}
+        filters={filters}
+        empty={empty}
+      />
+    </>
   );
 }
 
-function SavedViewIssues({ view }: { readonly view: CrmIssueView }) {
-  const issues = useTitlecatQuery(`crm-view:${view.id}:${JSON.stringify(view.state)}`, (signal) =>
-    fetchViewIssues(view, signal),
-  );
+function FilterMenu({
+  label,
+  icon: Icon,
+  value,
+  labels,
+  onChange,
+}: {
+  readonly label: string;
+  readonly icon: LucideIcon;
+  readonly value: string;
+  readonly labels: Readonly<Record<string, string>>;
+  readonly onChange: (value: string) => void;
+}) {
+  const selected = Object.hasOwn(labels, value) ? labels[value] : "Custom";
   return (
-    <TitlecatQueryView state={issues} reason={CRM_REASON}>
-      {(page) => (
+    <PropertyMenu
+      disabled={false}
+      label={`${label} · ${selected}`}
+      value={value}
+      trigger={
         <>
-          <IssueList issues={page.nodes} empty="No issues match this view." />
-          {page.pageInfo.hasNextPage ? (
-            <p className="text-center text-muted-foreground text-xs">
-              Showing the first {page.nodes.length} issues.
-            </p>
-          ) : null}
+          <Icon />
+          <span className="max-w-40 truncate">{selected}</span>
         </>
-      )}
-    </TitlecatQueryView>
+      }
+      options={Object.entries(labels).map(([id, name]) => ({ value: id, label: name }))}
+      onSelect={onChange}
+    />
   );
 }

@@ -5,29 +5,40 @@ import {
   ExternalLinkIcon,
   HourglassIcon,
   MailIcon,
-  MessageSquarePlusIcon,
+  MessageCircleQuestionMarkIcon,
+  PlayIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
+import { toastManager } from "../../components/ui/toast";
+import { cn } from "../../lib/utils";
+import { checkpointTask } from "../crm/crmApi";
+import { reloadCrmLists } from "../crm/crmData";
+import { errorMessage } from "../errorMessage";
 import { crmIssueRef, presentRefs } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
 import { PantherLink } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import type { AttentionItem } from "../titlecat/workspaceApi";
+import { AddToThreadButton, QueueRows } from "./HomeParts";
+import { HomeSection } from "./HomeSection";
+import { SupportCaseRow } from "./HomeSupport";
+import type { SupportRow } from "./workApi";
 import {
   attentionChip,
   attentionPrompt,
   attentionSource,
   attentionTarget,
+  webLink,
   type AttentionGroup,
   type AttentionSource,
   type AttentionTarget,
 } from "./homeLogic";
-
-const ROWS_PER_GROUP = 6;
+import { workTime } from "./workLogic";
 
 const SOURCE_ICONS: Record<AttentionSource, typeof MailIcon> = {
   draft: MailIcon,
@@ -39,89 +50,70 @@ const SOURCE_ICONS: Record<AttentionSource, typeof MailIcon> = {
 export function AttentionGroups({
   groups,
   now,
+  compact = false,
+  linkedSupport,
+  onReload,
 }: {
   readonly groups: ReadonlyArray<AttentionGroup>;
   readonly now: Date;
+  readonly compact?: boolean;
+  readonly linkedSupport?: {
+    readonly byIssue: ReadonlyMap<string, ReadonlyArray<SupportRow>>;
+    readonly onChanged: () => void;
+  };
+  readonly onReload: () => void;
 }) {
-  if (groups.length === 0) return <NothingNeedsYou />;
-  return (
-    <div className="flex flex-col gap-5">
-      {groups.map((group) => (
-        <div key={group.id} className="flex flex-col gap-2">
-          <h4 className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <PantherLink
-              to="/home"
-              search={{ view: group.id }}
-              className="rounded-sm font-medium text-foreground outline-ring hover:underline"
-            >
-              {group.title}
-            </PantherLink>
-            <span className="tabular-nums">{group.items.length}</span>
-          </h4>
-          <AttentionList group={group} now={now} limit={ROWS_PER_GROUP} />
-        </div>
-      ))}
-    </div>
-  );
+  const addToThread = useAddItemsToThread();
+  return groups.map((group) => (
+    <HomeSection key={group.id} title={group.title} description={group.items.length}>
+      <QueueRows
+        items={group.items}
+        limit={compact ? 5 : undefined}
+        renderRow={(item) => (
+          <li key={item.id} className="@container/issue">
+            <AttentionRow item={item} now={now} onReload={onReload} addToThread={addToThread} />
+            {linkedSupport?.byIssue.get(item.id)?.map((row) => (
+              <SupportCaseRow
+                key={row.id}
+                item={row}
+                linkedTo={item}
+                now={now}
+                onChanged={linkedSupport.onChanged}
+              />
+            ))}
+          </li>
+        )}
+      />
+    </HomeSection>
+  ));
 }
 
-/** One group's rows; `limit` shows the first few and links to the rest. */
-export function AttentionList({
-  group,
-  now,
-  limit,
-}: {
-  readonly group: AttentionGroup | undefined;
-  readonly now: Date;
-  readonly limit?: number;
-}) {
-  if (group === undefined || group.items.length === 0) return <NothingNeedsYou />;
-  const shown = limit === undefined ? group.items : group.items.slice(0, limit);
-  return (
-    <ul className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5">
-      {shown.map((item) => (
-        <AttentionRow key={item.id} item={item} now={now} />
-      ))}
-      {group.items.length > shown.length ? (
-        <li>
-          <PantherLink
-            to="/home"
-            search={{ view: group.id }}
-            className="flex px-4 py-2 text-muted-foreground text-xs outline-ring hover:bg-accent/40 hover:text-foreground"
-          >
-            Show {group.items.length - shown.length} more
-          </PantherLink>
-        </li>
-      ) : null}
-    </ul>
-  );
-}
-
-function NothingNeedsYou() {
-  return (
-    <p className="rounded-xl border bg-card px-4 py-6 text-center text-muted-foreground text-sm">
-      Nothing needs you right now.
-    </p>
-  );
-}
-
-// Items often carry their title again as next_action; a detail that repeats it is dropped.
 function attentionDetail(item: AttentionItem) {
   const companies = item.companies?.map((company) => company.name).join(", ");
+  const draft = item.drafts?.[0];
   const detail = item.waiting
     ? item.waiting_for
-    : item.input_question || item.next_action || item.why_you;
-  const distinct = detail?.trim().toLowerCase() === item.title.trim().toLowerCase() ? null : detail;
-  return [companies, distinct].filter(Boolean).join(" · ");
+    : [
+        item.input_question,
+        draft?.to && `To ${draft.to}`,
+        item.next_action,
+        item.context_summary,
+      ].find(
+        (text) => text?.trim() && text.trim().toLowerCase() !== item.title.trim().toLowerCase(),
+      );
+  return [companies, detail].filter(Boolean).join(" · ");
 }
+
+const rowClass =
+  "flex min-w-0 flex-1 items-start gap-3 py-3 ps-3 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2 @md/issue:ps-4";
 
 function TargetLink({
   target,
-  className,
+  source,
   children,
 }: {
   readonly target: AttentionTarget | null;
-  readonly className: string;
+  readonly source: string | null;
   readonly children: ReactNode;
 }) {
   if (target?.kind === "draft") {
@@ -129,7 +121,8 @@ function TargetLink({
       <PantherLink
         to="/crm/drafts/$draftId"
         params={{ draftId: target.draftId }}
-        className={className}
+        data-home-row=""
+        className={rowClass}
       >
         {children}
       </PantherLink>
@@ -140,100 +133,240 @@ function TargetLink({
       <PantherLink
         to="/crm/issues/$issueId"
         params={{ issueId: target.issueId }}
-        className={className}
+        data-home-row=""
+        className={rowClass}
       >
         {children}
       </PantherLink>
     );
   }
-  return <div className={className}>{children}</div>;
+  if (source) {
+    return (
+      <a href={source} data-home-row="" target="_blank" rel="noreferrer" className={rowClass}>
+        {children}
+      </a>
+    );
+  }
+  return <div className={rowClass}>{children}</div>;
 }
 
-function AttentionRow({ item, now }: { readonly item: AttentionItem; readonly now: Date }) {
-  const addToThread = useAddItemsToThread();
-  const Icon = SOURCE_ICONS[attentionSource(item)];
+function AttentionRow({
+  item,
+  now,
+  onReload,
+  addToThread,
+}: {
+  readonly item: AttentionItem;
+  readonly now: Date;
+  readonly onReload: () => void;
+  readonly addToThread: ReturnType<typeof useAddItemsToThread>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const Icon =
+    !item.waiting && item.input_question
+      ? MessageCircleQuestionMarkIcon
+      : SOURCE_ICONS[attentionSource(item)];
   const chip = attentionChip(item, now);
-  const source = item.sources?.[0]?.url;
+  const source = webLink(item.sources?.[0]?.url);
   const detail = attentionDetail(item);
   const target = attentionTarget(item);
-  // When the row opens a draft, its issue is one menu item away.
-  const issue = target?.kind === "draft" ? attentionTarget({ ...item, drafts: [] }) : null;
+  const issue = attentionTarget({ ...item, drafts: [] });
   const issueId = issue?.kind === "issue" ? issue.issueId : null;
+  const version = item.issue_version;
+  const alternateDrafts =
+    item.drafts?.flatMap((draft) => {
+      const link = attentionTarget({ ...item, drafts: [draft] });
+      return link?.kind === "draft" && target?.kind === "draft" && link.draftId !== target.draftId
+        ? [{ draftId: link.draftId, title: draft.subject || draft.to || "Review draft" }]
+        : [];
+    }) ?? [];
+  const companyId = item.companies?.length === 1 ? item.companies[0]?.id : null;
+  const canResume = Boolean(item.waiting && issueId && version != null && item.review_at);
+  const hasMenu = Boolean(
+    (target && source) ||
+    (target?.kind === "draft" && issueId) ||
+    alternateDrafts.length ||
+    companyId ||
+    canResume,
+  );
+
+  const resume = async () => {
+    if (!issueId || version == null || saving) return;
+    const epoch = titlecatSessionEpoch();
+    setSaving(true);
+    const error = await checkpointTask(issueId, version, {
+      checkpointAt: null,
+      waitingFor: null,
+    }).then(
+      () => null,
+      (failure: unknown) => failure,
+    );
+    if (epoch !== titlecatSessionEpoch()) return;
+    setSaving(false);
+    if (error !== null) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn’t resume this task",
+        description:
+          titlecatErrorStatus(error) === 409
+            ? "This task has changed. Check its current status before trying again."
+            : errorMessage(error),
+      });
+    }
+    reloadCrmLists();
+    onReload();
+  };
+
+  const add = () => {
+    const title = item.identifier ? `${item.identifier} ${item.title}` : item.title;
+    const ref = issueId ? crmIssueRef(issueId, title, { snippet: detail }) : null;
+    const object = workObject({
+      kind: "crm-issue",
+      title,
+      ref,
+      body: attentionPrompt(item),
+      details: { source: "CRM", link: source ?? undefined },
+    });
+    void addToThread({ objects: [object], links: presentRefs([ref]) });
+  };
+
   return (
-    <li className="group flex items-center gap-3 pe-4 hover:bg-accent/40">
-      <TargetLink
-        target={target}
-        className="flex min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2"
-      >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
-          <Icon className="size-3.5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-sm">
-            {item.identifier ? (
-              <span className="me-1.5 font-normal text-muted-foreground tabular-nums">
-                {item.identifier}
-              </span>
+    <div className="flex items-center gap-1 pe-2 hover:bg-accent/40">
+      <TargetLink target={target} source={source}>
+        <Icon
+          aria-hidden
+          className="mt-0.5 hidden size-4 shrink-0 text-muted-foreground @sm/issue:block"
+        />
+        <div className="min-w-0 flex-1 @xl/issue:flex @xl/issue:items-center @xl/issue:gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-2 font-medium text-sm text-pretty wrap-anywhere">
+              {item.identifier ? (
+                <span className="me-1.5 font-normal text-muted-foreground tabular-nums">
+                  {item.identifier}
+                </span>
+              ) : null}
+              {item.title}
+            </p>
+            {detail ? (
+              <p className="mt-0.5 line-clamp-4 text-muted-foreground text-xs leading-relaxed wrap-anywhere @xl/issue:line-clamp-2">
+                {detail}
+              </p>
             ) : null}
-            {item.title}
-          </p>
-          {detail ? <p className="truncate text-muted-foreground text-xs">{detail}</p> : null}
+          </div>
+          {chip || target?.kind === "draft" ? (
+            <p className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs @xl/issue:mt-0 @xl/issue:shrink-0 @xl/issue:flex-col @xl/issue:items-end">
+              {target?.kind === "draft" ? (
+                <span className="font-medium text-info-foreground">
+                  {alternateDrafts.length ? `${alternateDrafts.length + 1} drafts` : "Review draft"}
+                </span>
+              ) : null}
+              {chip ? (
+                <span
+                  className={cn(
+                    "tabular-nums",
+                    chip.tone === "error"
+                      ? "font-medium text-destructive-foreground"
+                      : chip.tone === "warning"
+                        ? "font-medium text-warning-foreground"
+                        : "text-muted-foreground",
+                  )}
+                >
+                  {chip.label}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
         </div>
       </TargetLink>
-      <div className="flex shrink-0 items-center gap-1">
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          onClick={() => {
-            const title = item.identifier ? `${item.identifier} ${item.title}` : item.title;
-            const ref = crmIssueRef(item.id, title, {
-              snippet: detail ?? undefined,
-            });
-            const object = workObject({
-              kind: "crm-issue",
-              title,
-              ref,
-              body: attentionPrompt(item),
-              details: {
-                source: "Attention",
-                link: source,
-              },
-            });
-            void addToThread({ objects: [object], links: presentRefs([ref]) });
-          }}
-        >
-          <MessageSquarePlusIcon />
-          Add to thread
-        </Button>
-        {source || issueId ? (
-          <Menu>
-            <MenuTrigger
-              render={<Button size="icon-xs" variant="ghost-muted" aria-label="More actions" />}
-            >
-              <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {issueId ? (
-                <MenuItem render={<PantherLink to="/crm/issues/$issueId" params={{ issueId }} />}>
-                  <CircleDotIcon />
-                  Open issue
-                </MenuItem>
-              ) : null}
-              {source ? (
-                <MenuItem render={<a href={source} target="_blank" rel="noreferrer" />}>
-                  <ExternalLinkIcon />
-                  Open in TitleCat
-                </MenuItem>
-              ) : null}
-            </MenuPopup>
-          </Menu>
-        ) : null}
-      </div>
-      {chip ? (
-        <Badge variant={chip.tone} className="shrink-0">
-          {chip.label}
-        </Badge>
+      <AddToThreadButton title={item.title} onClick={add} />
+      {hasMenu ? (
+        <Menu>
+          <MenuTrigger
+            disabled={saving}
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={`More actions for ${item.title}`}
+              />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {canResume ? (
+              <MenuItem onClick={() => void resume()}>
+                <PlayIcon />
+                Stop waiting
+              </MenuItem>
+            ) : null}
+            {target?.kind === "draft" && issueId ? (
+              <MenuItem render={<PantherLink to="/crm/issues/$issueId" params={{ issueId }} />}>
+                <CircleDotIcon />
+                Open issue
+              </MenuItem>
+            ) : null}
+            {alternateDrafts.map(({ draftId, title }) => (
+              <MenuItem
+                key={draftId}
+                render={<PantherLink to="/crm/drafts/$draftId" params={{ draftId }} />}
+              >
+                <MailIcon />
+                <span className="max-w-60 truncate">{title}</span>
+              </MenuItem>
+            ))}
+            {companyId ? (
+              <MenuItem
+                render={<PantherLink to="/crm/companies/$companyId" params={{ companyId }} />}
+              >
+                <Building2Icon />
+                Open company
+              </MenuItem>
+            ) : null}
+            {target && source ? (
+              <MenuItem render={<a href={source} target="_blank" rel="noreferrer" />}>
+                <ExternalLinkIcon />
+                Open source
+              </MenuItem>
+            ) : null}
+          </MenuPopup>
+        </Menu>
       ) : null}
-    </li>
+    </div>
+  );
+}
+
+export function ResolvedIssues({
+  items,
+  now,
+}: {
+  readonly items: ReadonlyArray<AttentionItem>;
+  readonly now: Date;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <HomeSection title="Recently closed in CRM" description={items.length}>
+      <QueueRows
+        items={items}
+        limit={5}
+        renderRow={(item) => (
+          <li key={item.id} className="@container/issue flex items-center pe-3 hover:bg-accent/40">
+            <TargetLink
+              target={attentionTarget({ ...item, drafts: [] })}
+              source={webLink(item.sources?.[0]?.url)}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="line-clamp-2 font-medium text-sm wrap-anywhere">{item.title}</p>
+                <p className="mt-0.5 text-muted-foreground text-xs tabular-nums">
+                  {[item.identifier, item.status, workTime(item.updated_at, now)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+            </TargetLink>
+          </li>
+        )}
+      />
+    </HomeSection>
   );
 }

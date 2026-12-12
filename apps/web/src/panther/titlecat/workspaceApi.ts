@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { decodeTitlecatResponse, requestTitlecat } from "./titlecatAdmin";
@@ -88,12 +89,18 @@ const AttentionItem = Schema.Struct({
   id: Schema.String,
   kind: Schema.String,
   identifier: nullableString,
+  issue_version: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  priority: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  priority_group: nullableString,
+  context_summary: nullableString,
   title: Schema.String,
   status: nullableString,
   due_date: nullableString,
   next_action: nullableString,
   why_you: nullableString,
-  companies: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))),
+  companies: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: nullableString, name: Schema.String })),
+  ),
   sources: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -127,8 +134,10 @@ const AttentionPage = Schema.Struct({
   items: Schema.Array(AttentionItem),
   next_cursor: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   filter_counts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  complete: Schema.optionalKey(Schema.Boolean),
 });
 export type AttentionPage = typeof AttentionPage.Type;
+const decodeAttentionPage = Schema.decodeUnknownOption(AttentionPage);
 
 export async function fetchAttention(
   query: { readonly filterBy?: string; readonly cursor?: number; readonly limit?: number } = {},
@@ -143,5 +152,9 @@ export async function fetchAttention(
     },
     ...(signal === undefined ? {} : { signal }),
   });
-  return decodeTitlecatResponse(AttentionPage, response, "TitleCat attention");
+  // Home persists this page. Strip extra CRM people, history and draft fields before caching.
+  return Option.getOrThrowWith(
+    decodeAttentionPage(response),
+    () => new Error("TitleCat attention sent a response Panther can't read."),
+  );
 }

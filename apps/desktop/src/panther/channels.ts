@@ -1,8 +1,10 @@
 /** IPC channels Panther adds; kept out of ipc/channels.ts so upstream merges don't touch it. */
 export const PANTHER_OPEN_MEETING_CHANNEL = "panther:open-meeting";
+export const PANTHER_GRANOLA_CHANNEL = "panther:granola";
 export const PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL = "panther:get-slack-webview-config";
 export const PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL = "panther:web-app-sign-in-status";
 export const PANTHER_WEB_APP_SIGN_IN_CHANNEL = "panther:web-app-sign-in";
+export const PANTHER_WEB_APP_SIGN_OUT_CHANNEL = "panther:web-app-sign-out";
 export const PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL = "panther:web-app-import-cookies";
 
 /** Overlay bridge channels between Slack's guest preload and the host renderer's `<webview>`. */

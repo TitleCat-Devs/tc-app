@@ -1,13 +1,20 @@
 import { escapeHtml } from "../escapeHtml";
 import type {
-  CrmAddress,
+  CrmActivity,
   CrmIssue,
   CrmIssueFields,
   CrmIssueFilters,
   CrmIssueView,
   CrmStateType,
   CrmTeamOptions,
+  CrmTimelineFilters,
 } from "./crmApi";
+
+export function crmDisplayName(value: string) {
+  return /^[A-Z0-9_]+$/.test(value)
+    ? value.slice(0, 1) + value.slice(1).toLowerCase().replaceAll("_", " ")
+    : value;
+}
 
 export const PRIORITY_NAMES = ["No priority", "Urgent", "High", "Normal", "Low"] as const;
 /** Menu order: urgent first, "No priority" last. */
@@ -41,9 +48,10 @@ export function transitionOutcome(type: CrmStateType | null | undefined) {
   return null;
 }
 
-export function addressText(address: CrmAddress | string | null | undefined) {
+export function addressText(address: CrmActivity["data"]["from"]): string | null {
   if (!address) return null;
   if (typeof address === "string") return address;
+  if ("length" in address) return address.map(addressText).filter(Boolean).join(", ") || null;
   return address.name || address.email || null;
 }
 
@@ -75,6 +83,227 @@ export function parseCrmListSearch(raw: Record<string, unknown>): {
 } {
   const q = typeof raw.q === "string" || typeof raw.q === "number" ? String(raw.q).trim() : "";
   return { q: q.length > 0 && q.length <= 160 ? q : undefined };
+}
+
+export const COMPANY_TABS = {
+  overview: "Overview",
+  history: "History",
+  issues: "Issues",
+  investigations: "Investigations",
+  files: "Files",
+  people: "People",
+  work: "Support",
+} as const;
+export const HISTORY_KINDS = {
+  all: "All",
+  email: "Email",
+  meeting: "Meetings",
+  note: "Notes",
+  upcoming: "Upcoming",
+} as const;
+
+function optionKey<T extends string>(labels: Readonly<Record<T, string>>, value: unknown) {
+  return typeof value === "string" && Object.hasOwn(labels, value) ? (value as T) : undefined;
+}
+
+export interface CrmCompanySearch {
+  readonly tab?: keyof typeof COMPANY_TABS | undefined;
+  readonly kind?: keyof typeof HISTORY_KINDS | undefined;
+  readonly q?: string | undefined;
+  readonly page?: number | undefined;
+}
+
+export function parseCrmCompanySearch(raw: Record<string, unknown>): CrmCompanySearch {
+  const tab = optionKey(COMPANY_TABS, raw.tab);
+  const page = typeof raw.page === "string" || typeof raw.page === "number" ? Number(raw.page) : 1;
+  return {
+    tab,
+    ...(tab === "history" ? { kind: optionKey(HISTORY_KINDS, raw.kind) } : {}),
+    ...(tab === "history" || tab === "people" ? parseCrmListSearch(raw) : {}),
+    ...(tab === "history" && Number.isInteger(page) && page > 1 && page <= 1000 ? { page } : {}),
+  };
+}
+
+export function timelineFilters({ kind, q }: CrmCompanySearch): CrmTimelineFilters {
+  return {
+    ...(kind === "upcoming" ? { when: "upcoming" } : kind && kind !== "all" ? { kind } : {}),
+    ...(q ? { q } : {}),
+  };
+}
+
+/** Keep the latest message per conversation on the overview. History still shows each message. */
+export function recentConversations(activities: ReadonlyArray<CrmActivity>, limit: number) {
+  const seen = new Set<string>();
+  const rows: CrmActivity[] = [];
+  for (const activity of activities) {
+    if (activity.kind === "email" && activity.threadId) {
+      if (seen.has(activity.threadId)) continue;
+      seen.add(activity.threadId);
+    }
+    rows.push(activity);
+    if (rows.length === limit) break;
+  }
+  return rows;
+}
+
+export const ISSUE_STATES = {
+  open: "Open",
+  active: "Active",
+  backlog: "Backlog",
+  all: "All statuses",
+} as const;
+export const ISSUE_PRIORITIES = {
+  all: "Any priority",
+  top: "Urgent or high",
+  urgent: "Urgent",
+  high: "High",
+  normal: "Normal",
+  low: "Low",
+  none: "No priority",
+} as const;
+const PRIORITY_FILTERS = {
+  all: "",
+  top: "1,2",
+  urgent: "1",
+  high: "2",
+  normal: "3",
+  low: "4",
+  none: "0",
+} as const;
+export const ISSUE_DATES = {
+  all: "Any date",
+  overdue: "Overdue",
+  today: "Due today",
+  week: "Due within a week",
+  any: "Has a due date",
+  none: "No due date",
+} as const;
+export const ISSUE_SORTS = {
+  priority: "Priority",
+  updated: "Last updated",
+  due: "Due date",
+  newest: "Newest",
+  created: "Oldest",
+  title: "Title",
+} as const;
+
+export interface CrmIssueSearch {
+  readonly view?: string | undefined;
+  readonly q?: string | undefined;
+  readonly clear?: 1 | undefined;
+  readonly issueState?: keyof typeof ISSUE_STATES | undefined;
+  readonly owner?: string | undefined;
+  readonly priority?: keyof typeof ISSUE_PRIORITIES | undefined;
+  readonly due?: keyof typeof ISSUE_DATES | undefined;
+  readonly issueSort?: keyof typeof ISSUE_SORTS | undefined;
+}
+
+export function parseCrmIssueSearch(raw: Record<string, unknown>): CrmIssueSearch {
+  const { view, owner } = raw;
+  const query = typeof raw.q === "number" || typeof raw.q === "string" ? String(raw.q).trim() : "";
+  const q = query && query.length <= 240 ? query : undefined;
+  return {
+    view:
+      typeof view === "string" &&
+      /^(?:mine|all|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(view)
+        ? view
+        : undefined,
+    q,
+    clear: !q && (raw.clear === 1 || raw.clear === "1") ? 1 : undefined,
+    issueState: optionKey(ISSUE_STATES, raw.issueState),
+    owner:
+      typeof owner === "string" &&
+      owner.length <= 254 &&
+      /^(?:me|any|none|[^@\s;,:]+@[^@\s;,:]+)$/.test(owner)
+        ? owner
+        : undefined,
+    priority: optionKey(ISSUE_PRIORITIES, raw.priority),
+    due: optionKey(ISSUE_DATES, raw.due),
+    issueSort: optionKey(ISSUE_SORTS, raw.issueSort),
+  };
+}
+
+/** Edit only the fields Panther controls. Keep the CRM's team, labels, projects and exclusions. */
+export function issueViewState(
+  changes: CrmIssueSearch,
+  saved: CrmIssueView["state"] | undefined,
+  viewer: string,
+): CrmIssueView["state"] {
+  const base: CrmIssueView["state"] = saved ?? {
+    tab: changes.view === "all" ? "all" : "mine",
+    display: { showClosed: false, showSubIssues: true },
+  };
+  const filters = (base.filters ?? "").split(";").filter(Boolean);
+  const state = changes.issueState ?? issueStatus(base);
+  const mine = changes.owner ? changes.owner === "me" : base.tab === "mine";
+  const tab = state === "active" || state === "backlog" ? state : mine ? "mine" : "all";
+  const explicitMine = mine && tab !== "mine";
+  const next = filters.filter((part) => {
+    if (changes.priority && part.startsWith("priority:")) return false;
+    if (changes.due && part.startsWith("due:")) return false;
+    if (changes.owner && part.startsWith("assignee:")) return false;
+    if (explicitMine && part.startsWith("assignee:is:")) return false;
+    return true;
+  });
+  if (changes.priority && changes.priority !== "all") {
+    next.push(`priority:is:${PRIORITY_FILTERS[changes.priority]}`);
+  }
+  if (changes.due && changes.due !== "all") next.push(`due:is:${changes.due}`);
+  if (explicitMine) {
+    // Switching out of the "mine" tab must keep its intersection with a saved assignee list.
+    next.push(`assignee:is:${viewer}`);
+    if (
+      !changes.owner &&
+      filters.some(
+        (part) =>
+          part.startsWith("assignee:is:") &&
+          !part.slice("assignee:is:".length).split(",").includes(viewer),
+      )
+    ) {
+      next.push(`assignee:not:${viewer}`);
+    }
+  }
+  if (changes.owner && !mine && changes.owner !== "any") next.push(`assignee:is:${changes.owner}`);
+
+  return {
+    ...base,
+    tab,
+    search: changes.q ?? (changes.clear ? "" : (base.search ?? "")),
+    filters: next.join(";"),
+    display: {
+      ...base.display,
+      ordering: changes.issueSort ?? optionKey(ISSUE_SORTS, base.display?.ordering) ?? "priority",
+      showClosed: state === "all",
+    },
+  };
+}
+
+function issueStatus(state: CrmIssueView["state"]) {
+  if (state.tab === "active" || state.tab === "backlog") return state.tab;
+  return state.display?.showClosed === false ? "open" : "all";
+}
+
+/** A CRM view can include multiple assignees or exclusions that won't fit a single menu choice. */
+export function issueViewSelections(state: CrmIssueView["state"], viewer: string) {
+  const filters = (state.filters ?? "").split(";").filter(Boolean);
+  const value = (field: string, defaultValue: string) => {
+    const parts = filters.filter((part) => part.startsWith(`${field}:`));
+    if (parts.length === 0) return defaultValue;
+    if (parts.length !== 1 || !parts[0]?.startsWith(`${field}:is:`)) return "custom";
+    return parts[0].slice(field.length + 4);
+  };
+  const priority = value("priority", "");
+  const owner = state.tab === "mine" ? "me" : value("assignee", "any");
+  return {
+    state: issueStatus(state),
+    priority:
+      Object.keys(PRIORITY_FILTERS).find(
+        (key) => PRIORITY_FILTERS[key as keyof typeof PRIORITY_FILTERS] === priority,
+      ) ?? "custom",
+    due: optionKey(ISSUE_DATES, value("due", "all")) ?? "custom",
+    owner: owner === viewer ? "me" : owner,
+    sort: optionKey(ISSUE_SORTS, state.display?.ordering) ?? "priority",
+  };
 }
 
 /** The local calendar day `offsetDays` after `now`, as `YYYY-MM-DD`. */
@@ -126,9 +355,7 @@ export function viewFilters(
     updatedSince?: string;
   } = {};
   const filters: CrmIssueFilters = {
-    ...(typeof display.ordering === "string"
-      ? { sort: display.ordering as NonNullable<CrmIssueFilters["sort"]> }
-      : { sort: "priority" }),
+    sort: optionKey(ISSUE_SORTS, display.ordering) ?? "priority",
     ...(state.team ? { teamId: state.team } : {}),
     ...(state.search?.trim() ? { search: state.search.trim() } : {}),
     ...(tab === "active" ? { stateTypes: ["triage", "unstarted", "started"] } : {}),
@@ -146,7 +373,7 @@ export function viewFilters(
     const values = rawValues.split(",").filter(Boolean);
     if (values.length === 0) continue;
     const exclude = op === "not";
-    const params = FILTER_PARAMS[field];
+    const params = Object.hasOwn(FILTER_PARAMS, field) ? FILTER_PARAMS[field] : null;
     if (params) {
       const key = exclude ? params[1] : params[0];
       if (tab === "mine" && key === "assignees" && viewer) {

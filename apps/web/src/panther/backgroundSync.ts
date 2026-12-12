@@ -1,5 +1,6 @@
 import { useBackgroundRefresh } from "./backgroundRefresh";
 import { refreshHomeCalendar, refreshHomeInBackground } from "./home/homeData";
+import { reloadTeamInbox } from "./home/workData";
 import { refreshPresence, routePresenceEvent } from "./links/itemSessionsStore";
 import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvents";
 import { createLiveRouter } from "./liveRouting";
@@ -21,6 +22,7 @@ function syncCalendar() {
 const routeLiveEvent = createLiveRouter({
   syncMail: (historyId) => syncMailInBackground(historyId ?? undefined),
   syncCalendar,
+  syncTeamInbox: reloadTeamInbox,
 });
 
 function routeEvent(event: LiveEvent) {
@@ -28,8 +30,10 @@ function routeEvent(event: LiveEvent) {
   routePresenceEvent(event);
 }
 
-function onFeedConnected() {
+function onFeedConnected(reconnected: boolean) {
   refreshPresence();
+  // The rail already loads the inbox on sign-in. Only catch up after a gap in the stream.
+  if (reconnected) routeLiveEvent({ kind: "change", notice: { source: "team-inbox" } });
 }
 
 /**

@@ -8,6 +8,45 @@ import {
   type ThreadSummary,
   unreadBadge,
 } from "./mailModel";
+import { mergeMailPages, sharedAttachmentUrl, sharedMailbox, sharedThreadRef } from "./sharedMail";
+
+describe("shared mail visibility", () => {
+  const accounts = { accounts: ["lee@example.com"], support: null };
+  const target = (mailbox: string) =>
+    new URLSearchParams({ mailbox, q: "private query", label: "SENT" });
+
+  it("uses only approved sources and makes a teammate link resolvable even by the mailbox owner", () => {
+    expect(sharedMailbox(accounts, target("other@example.com"))).toBeNull();
+    expect(sharedMailbox(accounts, target("support"))).toBeNull();
+    const teammate = sharedMailbox(accounts, target("LEE@example.com"))!;
+    expect(teammate).toMatchObject({ mailbox: "lee@example.com", folder: "all", support: false });
+    const ref = sharedThreadRef(teammate, "conversation");
+    expect(ref).toEqual({
+      kind: "shared-mail",
+      id: "shared-mail:conversation",
+      title: "CRM conversation",
+      url: "/mail?mailbox=crm&thread=conversation",
+    });
+    const support = sharedMailbox({ ...accounts, support: "desk@example.com" }, target("support"))!;
+    expect(support).toMatchObject({ mailbox: "desk@example.com", folder: "sent", support: true });
+    expect(sharedThreadRef(support, "conversation").url).toBe(
+      "/mail?mailbox=support&thread=conversation",
+    );
+  });
+
+  it("keeps overlapping cursor pages in order without dropping other senders of the same subject", () => {
+    const rows = ["a", "b", "c"].map((id) => ({ id, subject: "Re: Question" }));
+    expect(mergeMailPages(rows.slice(0, 2), rows.slice(1))).toEqual(rows);
+  });
+
+  it("allows attachments only at the authenticated TitleCat origin", () => {
+    const url = "https://app.titlecat.com/crm/files/attachment";
+    expect(sharedAttachmentUrl(url)).toBe(url);
+    expect(sharedAttachmentUrl("https://app.titlecat.com.bad.example/file")).toBeNull();
+    expect(sharedAttachmentUrl("https://app.titlecat.com@example.com/file")).toBeNull();
+    expect(sharedAttachmentUrl("javascript:alert(1)")).toBeNull();
+  });
+});
 
 describe("unreadBadge", () => {
   it("shows exact counts, caps at 99+ and hides zero", () => {

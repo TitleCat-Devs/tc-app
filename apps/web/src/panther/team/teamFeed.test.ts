@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { CrmIssue } from "../crm/crmApi";
-import { applyFilters, DEFAULT_FEED_FILTERS, type FeedRow, issueRow, mergeFeed } from "./teamFeed";
+import {
+  activityRow,
+  applyFilters,
+  DEFAULT_FEED_FILTERS,
+  extendFeed,
+  type FeedRow,
+  issueRow,
+  mergeFeed,
+} from "./teamFeed";
 
 const row = (key: string, at: string): FeedRow => ({
   key,
@@ -12,7 +20,6 @@ const row = (key: string, at: string): FeedRow => ({
   issue: null,
   labels: [],
   assignee: null,
-  presenceId: null,
   target: null,
 });
 
@@ -34,6 +41,27 @@ const issue = (labels: ReadonlyArray<string>): CrmIssue => ({
 });
 
 describe("mergeFeed", () => {
+  it("requests only the limiting stream and keeps older rows from other streams for later", async () => {
+    const issuePage = { rows: [row("a", "2026-03-05T00:00:00Z")], complete: false, next: "cursor" };
+    const mailPage = { rows: [row("b", "2026-03-04T00:00:00Z")], complete: false, next: 2 };
+    const first = mergeFeed([issuePage, mailPage]);
+    expect(first.rows.map((item) => item.key)).toEqual(["a"]);
+    const issues = await extendFeed(issuePage, first.horizon, async (after) => {
+      expect(after).toBe("cursor");
+      return { rows: [row("c", "2026-03-01T00:00:00Z")], next: null };
+    });
+    const mail = await extendFeed(mailPage, first.horizon, async () => {
+      throw new Error("The current mail page already covers this period");
+    });
+    const second = mergeFeed([issues, mail]);
+    expect(second.rows.map((item) => item.key)).toEqual(["a", "b"]);
+    const last = await extendFeed(mail, second.horizon, async (page) => {
+      expect(page).toBe(2);
+      return { rows: [], next: null };
+    });
+    expect(mergeFeed([issues, last]).rows.map((item) => item.key)).toEqual(["a", "b", "c"]);
+  });
+
   it("stops at the oldest row of a source that has more, so its older gap isn't shown as quiet", () => {
     const feed = mergeFeed([
       {
@@ -63,5 +91,30 @@ describe("applyFilters", () => {
         DEFAULT_FEED_FILTERS,
       ).map((entry) => entry.key),
     ).toEqual(["2"]);
+  });
+});
+
+it("distinguishes private and restricted mail and routes Support through the permissioned inbox", () => {
+  const message = {
+    id: "activity",
+    kind: "email",
+    source: "gmail",
+    subject: "Order",
+    threadId: "thread",
+    rootMessageId: "sensitive@example.test",
+    occurredAt: "2026-12-01T10:00:00Z",
+    data: {},
+  };
+  expect(activityRow({ ...message, visibility: "private" })).toMatchObject({
+    change: "Private · Email",
+    target: { kind: "thread", id: "thread" },
+  });
+  expect(activityRow({ ...message, visibility: "metadata" })).toMatchObject({
+    title: "Shared metadata only",
+    target: null,
+  });
+  expect(activityRow({ ...message, visibility: "support" })).toMatchObject({
+    change: "Support · Email",
+    target: { kind: "support", id: "thread" },
   });
 });

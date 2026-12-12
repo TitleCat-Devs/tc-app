@@ -1,5 +1,12 @@
-import type { ComposerContextRecord, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type ChatAttachment,
+  type ComposerContextRecord,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import { useSyncExternalStore } from "react";
 
 import {
@@ -8,20 +15,40 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { readThreadShell } from "../../state/entities";
+import { isPrivateMarker } from "../capture/capturePrivacy";
+import { onAccountChange } from "../connections/accountChanges";
 import type { ItemRef } from "../links/itemRef";
-import { linkItemsToSession } from "../links/itemSessionsStore";
-import { workObjectRecord, WORK_OBJECT_KIND, type WorkObject } from "../objects/workObject";
+import { linkItemsToSession, makeItemSessionPrivate } from "../links/itemSessionsStore";
+import {
+  isPrivateWorkItem,
+  readWorkObject,
+  workObjectPayload,
+  workObjectRecord,
+  WORK_OBJECT_KIND,
+  type WorkObject,
+} from "../objects/workObject";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { planWorkItemFiles, workItemFileNames, workItemUploads } from "./workItemFiles";
 
-// Draft `panther-item` context records attached from Panther's right-panel workspace tabs into the
-// left thread's T3 composer. Kept in a Panther-owned store so upstream composerDraftStore needs
-// only minimal hooks.
+interface DraftItem {
+  readonly targetKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly record: ComposerContextRecord;
+  readonly links: ReadonlyArray<ItemRef>;
+}
 
-const byTargetKey = new Map<string, Map<string, ComposerContextRecord>>();
-const byContextId = new Map<string, ComposerContextRecord>();
+const attachments = new Map<string, DraftItem>();
+// An earlier submission may still be recoverable from a failed-send toast.
+const submitted = new WeakSet<ComposerContextRecord>();
 const listeners = new Set<() => void>();
+let stopWatchingDrafts: (() => void) | undefined;
 
 function notify() {
+  if (attachments.size) stopWatchingDrafts ??= useComposerDraftStore.subscribe(syncDrafts);
+  else {
+    stopWatchingDrafts?.();
+    stopWatchingDrafts = undefined;
+  }
   for (const listener of listeners) listener();
 }
 
@@ -30,98 +57,337 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-/** Looks up a draft `panther-item` record by contextId so TipTap chips render rich WorkObjectCards. */
+onTitlecatSessionReset(() => {
+  attachments.clear();
+  notify();
+});
+
+const kindsByAccount = {
+  granola: ["granola-note"],
+  google: ["email", "calendar-event"],
+  slack: ["slack-message", "slack-conversation"],
+};
+
+onAccountChange((source) => {
+  let changed = false;
+  for (const [id, { record }] of attachments) {
+    if (!("payload" in record)) continue;
+    const item = Option.getOrUndefined(readWorkObject(record.payload));
+    if (item && kindsByAccount[source].includes(item.kind)) {
+      attachments.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) notify();
+});
+
+// Promotion can move a newer prompt while the first turn is awaiting acknowledgement.
+// Only that prompt moves. Pending sends still own their records until confirmed or retried.
+const syncDrafts: Parameters<typeof useComposerDraftStore.subscribe>[0] = (state, previous) => {
+  if (!attachments.size || state.draftThreadsByThreadKey === previous.draftThreadsByThreadKey)
+    return;
+  let changed = false;
+  for (const [id, item] of attachments) {
+    const draft = previous.draftThreadsByThreadKey[item.targetKey];
+    if (!draft) continue;
+    const current = state.draftThreadsByThreadKey[item.targetKey];
+    if (current) {
+      if (current.environmentId !== draft.environmentId) changed = true;
+      continue;
+    }
+    const promoted = draft.promotedTo;
+    if (
+      promoted &&
+      promoted === state.promotedDraftRedirects[item.targetKey] &&
+      promoted.environmentId === item.environmentId
+    ) {
+      const targetKey = composerTargetKey(promoted);
+      if (state.draftsByThreadKey[targetKey]?.prompt.includes(id))
+        attachments.set(id, { ...item, targetKey });
+    } else {
+      attachments.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) notify();
+};
+
 export function usePantherDraftContextRecord(contextId: string): ComposerContextRecord | undefined {
   return useSyncExternalStore(
     subscribe,
-    () => byContextId.get(contextId),
-    () => byContextId.get(contextId),
+    () => attachments.get(contextId)?.record,
+    () => undefined,
   );
 }
 
-/**
- * Attaches one or more `WorkObject`s as real inline `panther-item` chips in the target thread's
- * composer and links any shared `ItemRef`s to that thread for teammate presence.
- */
+/** Keep the body on this client until the employee sends the draft. No presence or prompt report. */
 export function attachWorkObjectsToComposer(input: {
   readonly target: ComposerThreadTarget;
   readonly threadRef: ScopedThreadRef;
   readonly objects: ReadonlyArray<WorkObject>;
   readonly links?: ReadonlyArray<ItemRef> | undefined;
 }) {
-  const { target, threadRef, objects, links } = input;
+  const { target, objects, links = [] } = input;
   if (objects.length === 0) return;
-
-  const key = composerTargetKey(target);
-  const bucket = byTargetKey.get(key) ?? new Map<string, ComposerContextRecord>();
-  byTargetKey.set(key, bucket);
-
-  const records = objects.map((object) => workObjectRecord(object));
-  for (const record of records) {
-    bucket.set(record.contextId, record);
-    byContextId.set(record.contextId, record);
+  const targetKey = composerTargetKey(target);
+  const store = useComposerDraftStore.getState();
+  const referenced = referencedItems(store.getComposerDraft(target)?.prompt ?? "");
+  const payloads: unknown[] = [];
+  for (const id of referenced) {
+    const item = attachments.get(id);
+    if (
+      item?.targetKey === targetKey &&
+      item.environmentId === input.threadRef.environmentId &&
+      "payload" in item.record
+    )
+      payloads.push(item.record.payload);
+  }
+  const records: ComposerContextRecord[] = [];
+  for (const object of objects) {
+    const record = workObjectRecord(object);
+    if ("payload" in record) {
+      // A repeated click on a whole transcript should not double the input. Different excerpts still belong together.
+      if (payloads.some((value) => Equal.equals(value, record.payload))) continue;
+      payloads.push(record.payload);
+    }
+    const related = links.filter(
+      (item) => !isPrivateWorkItem(item) && (objects.length === 1 || item.id === object.id),
+    );
+    attachments.set(record.contextId, {
+      targetKey,
+      environmentId: input.threadRef.environmentId,
+      record,
+      links: related,
+    });
+    records.push(record);
+  }
+  if (!records.length) {
+    toastManager.add(stackedThreadToast({ type: "info", title: "Already in this draft" }));
+    return;
   }
   notify();
-
-  useComposerDraftStore.getState().insertInlineReferences(
+  store.insertInlineReferences(
     target,
-    records.map((record) => ({
-      kind: record.kind,
-      contextId: record.contextId,
-      label: record.label,
-    })),
+    records.map(({ kind, contextId, label }) => ({ kind, contextId, label })),
   );
-
-  if (links && links.length > 0) {
-    const title = readThreadShell(threadRef)?.title || objects[0]?.title || "Thread";
-    linkItemsToSession(threadRef, links, { title, status: "idle" });
-  }
-
   toastManager.add(
     stackedThreadToast({
       type: "success",
-      title:
-        objects.length === 1
-          ? `Added "${objects[0]!.title}" to thread`
-          : `Added ${objects.length} items to thread`,
+      title: records.length === 1 ? "Added to draft" : `Added ${records.length} items to draft`,
     }),
   );
 }
 
-/** Returns every `panther-item` draft record still referenced in `prompt` when sending a turn. */
+/** Existing queued chips came from the server. They already have a link, if any. */
+export function restoreQueuedPantherContexts(
+  target: ComposerThreadTarget,
+  environmentId: EnvironmentId,
+  records: ReadonlyArray<ComposerContextRecord>,
+) {
+  clearPantherDraftContexts(target);
+  const targetKey = composerTargetKey(target);
+  let changed = false;
+  for (const record of records) {
+    if (
+      record.kind !== WORK_OBJECT_KIND ||
+      !("payload" in record) ||
+      attachments.has(record.contextId)
+    )
+      continue;
+    const object = Option.getOrUndefined(readWorkObject(record.payload));
+    if (!object) continue;
+    // Older private records can predate the archive marker. Keep it even when the item is clipped.
+    const normalized =
+      (object.complete || isPrivateWorkItem(object)) &&
+      !isPrivateMarker(JSON.stringify(record.payload))
+        ? {
+            ...record,
+            payload: object.complete
+              ? { ...object, archive: "[private]" }
+              : workObjectPayload(object),
+          }
+        : record;
+    attachments.set(record.contextId, { targetKey, environmentId, record: normalized, links: [] });
+    changed = true;
+  }
+  if (changed) notify();
+}
+
+/** When T3 recovers an interrupted queue edit into an empty composer, move only its live chips. */
+export function recoverPantherDraftContexts(
+  from: ComposerThreadTarget,
+  to: ComposerThreadTarget | null,
+) {
+  if (attachments.size === 0) return;
+  const source = composerTargetKey(from);
+  const prompt =
+    to === null ? "" : (useComposerDraftStore.getState().getComposerDraft(to)?.prompt ?? "");
+  const referenced = referencedItems(prompt);
+  let changed = false;
+  for (const [id, item] of attachments) {
+    if (item.targetKey !== source) continue;
+    if (to !== null && referenced.has(id))
+      attachments.set(id, { ...item, targetKey: composerTargetKey(to) });
+    else attachments.delete(id);
+    changed = true;
+  }
+  if (changed) notify();
+}
+
+export function hasPantherDraftContext(prompt: string | undefined) {
+  return !!prompt?.includes(WORK_OBJECT_KIND) && referencedItems(prompt).size > 0;
+}
+
+export function useHasPantherDraftContext(target: ComposerThreadTarget | null) {
+  return useComposerDraftStore(
+    (state) => target !== null && hasPantherDraftContext(state.getComposerDraft(target)?.prompt),
+  );
+}
+
+// A draft id survives a change of machine. Keep the original environment on each record.
+function draftEnvironment(target: ComposerThreadTarget) {
+  return typeof target === "string"
+    ? useComposerDraftStore.getState().getDraftSession(target)?.environmentId
+    : target.environmentId;
+}
+
+function referencedItems(prompt: string) {
+  return new Set<string>(
+    collectComposerContextReferences(prompt)
+      .filter(({ kind }) => kind === WORK_OBJECT_KIND)
+      .map(({ contextId }) => contextId),
+  );
+}
+
+function unavailable(title: string, description: string) {
+  toastManager.add(stackedThreadToast({ type: "warning", title, description }));
+  return null;
+}
+
+/** Missing context must never silently turn a request into an ungrounded agent action. */
 export function readPantherDraftContextRecords(
   target: ComposerThreadTarget,
   prompt: string,
-): ReadonlyArray<ComposerContextRecord> {
-  const bucket = byTargetKey.get(composerTargetKey(target));
-  const referenced = collectComposerContextReferences(prompt).filter(
-    (occurrence) => occurrence.kind === WORK_OBJECT_KIND,
-  );
-  if (referenced.length === 0) return [];
-
-  const seen = new Set<string>();
+  destination?: EnvironmentId,
+): ReadonlyArray<ComposerContextRecord> | null {
+  if (!prompt.includes(WORK_OBJECT_KIND)) return [];
+  const targetKey = composerTargetKey(target);
+  const environmentId = draftEnvironment(target);
+  const ids = referencedItems(prompt);
+  if (ids.size === 0) return [];
   const records: ComposerContextRecord[] = [];
-  for (const occurrence of referenced) {
-    if (seen.has(occurrence.contextId)) continue;
-    seen.add(occurrence.contextId);
-    const record = bucket?.get(occurrence.contextId) ?? byContextId.get(occurrence.contextId);
-    if (record !== undefined) records.push(record);
+  for (const id of ids) {
+    const item = attachments.get(id);
+    if (!item || item.targetKey !== targetKey || !("payload" in item.record)) {
+      return unavailable(
+        "An attachment is no longer available",
+        "Remove its chip and add the item again from your current account.",
+      );
+    }
+    if (
+      (destination && item.environmentId !== destination) ||
+      (environmentId && item.environmentId !== environmentId)
+    ) {
+      return unavailable(
+        "An attachment belongs to another machine",
+        "Switch back to its original machine or remove the item and add it again here.",
+      );
+    }
+    records.push(item.record);
   }
   return records;
 }
 
-/** Clears stored draft records for `target` after its message is sent or cleared. */
-export function clearPantherDraftContexts(target: ComposerThreadTarget) {
+export function clearPantherDraftContexts(
+  target: ComposerThreadTarget,
+  records?: ReadonlyArray<ComposerContextRecord>,
+) {
+  if (attachments.size === 0) return;
   const key = composerTargetKey(target);
-  const removed = byTargetKey.get(key);
-  if (!removed) return;
-  byTargetKey.delete(key);
-  const stillReferenced = new Set<string>();
-  for (const bucket of byTargetKey.values()) {
-    for (const id of bucket.keys()) stillReferenced.add(id);
+  const ids = records ? new Set<string>(records.map((record) => record.contextId)) : null;
+  let changed = false;
+  for (const [id, item] of attachments) {
+    if (item.targetKey === key && (ids === null || ids.has(id))) {
+      attachments.delete(id);
+      changed = true;
+    }
   }
-  for (const id of removed.keys()) {
-    if (!stillReferenced.has(id)) byContextId.delete(id);
-  }
-  notify();
+  if (changed) notify();
 }
+
+/** A fanout can have several acknowledgements and still need every chip for a failed target. */
+export function preparePantherDraftSend(
+  target: ComposerThreadTarget,
+  text: string,
+  environmentId: EnvironmentId,
+  existing: ReadonlyArray<ChatAttachment> = [],
+) {
+  const originals = readPantherDraftContextRecords(target, text, environmentId);
+  if (!originals) return null;
+  for (const name of workItemFileNames(originals)) {
+    if (!existing.some((attachment) => attachment.type === "file" && attachment.name === name))
+      return unavailable(
+        "A complete text file is missing",
+        "Remove the chip and attach the original item again.",
+      );
+  }
+  const plan = planWorkItemFiles(originals, text);
+  if (!plan)
+    return unavailable("Too much context for one message", "Send these items in smaller groups.");
+  const { records, files } = plan;
+  const releasable = [...records];
+  if (attachments.size) {
+    const key = composerTargetKey(target);
+    const ids = new Set(records.map((record) => record.contextId));
+    for (const item of attachments.values()) {
+      if (item.targetKey !== key) continue;
+      if (ids.has(item.record.contextId)) submitted.add(item.record);
+      else if (!submitted.has(item.record)) releasable.push(item.record);
+    }
+  }
+  const epoch = titlecatSessionEpoch();
+  const isPrivate =
+    isPrivateMarker(text) ||
+    records.some(
+      (record) =>
+        isPrivateMarker(record.label) ||
+        ("payload" in record && isPrivateMarker(JSON.stringify(record.payload))),
+    );
+  const links = isPrivate
+    ? []
+    : records.flatMap((record) => attachments.get(record.contextId)?.links ?? []);
+  const sameSession = () => epoch === titlecatSessionEpoch();
+  const isCurrent = (destination = environmentId) => {
+    if (!records.length) return !isPrivate || sameSession();
+    return (
+      sameSession() &&
+      environmentId === destination &&
+      (draftEnvironment(target) ?? environmentId) === destination &&
+      records.every(
+        ({ contextId }) => attachments.get(contextId)?.targetKey === composerTargetKey(target),
+      )
+    );
+  };
+  return {
+    ...workItemUploads(files, environmentId, isCurrent, subscribe),
+    records,
+    isCurrent,
+    acknowledge(ref: ScopedThreadRef) {
+      if (!sameSession() || ref.environmentId !== environmentId) return;
+      if (isPrivate) makeItemSessionPrivate(ref);
+      else if (links.length > 0)
+        linkItemsToSession(ref, links, { title: "Linked thread", status: "working" });
+    },
+    release() {
+      if (!releasable.length || !sameSession()) return;
+      const current = useComposerDraftStore.getState().getComposerDraft(target);
+      const retained = referencedItems(current?.prompt ?? "");
+      clearPantherDraftContexts(
+        target,
+        releasable.filter((record) => !retained.has(record.contextId)),
+      );
+    },
+  };
+}
+
+export type PantherDraftSend = NonNullable<ReturnType<typeof preparePantherDraftSend>>;

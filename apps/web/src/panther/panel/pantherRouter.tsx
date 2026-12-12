@@ -25,7 +25,7 @@ export interface PantherPanelHost {
   readonly navigateHref: (href: string) => void;
   /** Updates the right-panel tab's title (e.g. "TIT-36545" or email subject). */
   readonly setTitle: (title: string | undefined) => void;
-  /** Attaches work items as inline `panther-item` chips in the left thread's composer and links them. */
+  /** Attaches work items as inline `panther-item` chips in the left thread's composer for review. */
   readonly attachToThread: (input: {
     readonly objects: ReadonlyArray<WorkObject>;
     readonly links?: ReadonlyArray<ItemRef> | undefined;

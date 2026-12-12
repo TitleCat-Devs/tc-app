@@ -1,4 +1,9 @@
-import { BrowserImportFailureReason, type BrowserImportSource } from "@t3tools/contracts";
+import {
+  BrowserImportFailureReason,
+  type BrowserImportSource,
+  type DesktopWebApp as WebApp,
+  type DesktopWebAppSignInStatus,
+} from "@t3tools/contracts";
 import { TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { CalendarIcon, CircleCheckIcon, DownloadIcon, HashIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -8,7 +13,7 @@ import {
   type WizardTarget,
 } from "../../components/settings/BrowserImportWizard";
 import type { ImportOutcome } from "../../components/settings/browserImportWizard.logic";
-import { SettingsRow } from "../../components/settings/settingsLayout";
+import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import {
   Menu,
@@ -20,15 +25,13 @@ import {
 } from "../../components/ui/menu";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
-import { isElectron } from "../../env";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { readLocalApi } from "../../localApi";
+import { titlecatSessionId } from "../titlecat/titlecatAdmin";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { forgetPantherWebview } from "../webview/pantherWebviewStore";
 
-interface WebAppSignInStatus {
-  readonly slack: boolean;
-  readonly google: boolean;
-}
-
-type WebApp = "google" | "slack";
+type LoginAction = { readonly app: WebApp; readonly kind: "sign-in" | "sign-out" };
 type WebAppImportTarget = "both" | "google" | "slack";
 
 const IMPORT_TARGETS = [
@@ -50,14 +53,13 @@ const ROW_COPY: Readonly<
 > = {
   google: {
     title: "Calendar & Google Meet",
-    description:
-      "Signs in to your Google account inside Panther once, shared by Calendar and Google Meet windows.",
+    description: "One Google sign-in for the Calendar and Meet windows.",
     icon: <CalendarIcon className="size-4 text-muted-foreground" />,
     buttonLabel: "Sign in to Google",
   },
   slack: {
     title: "Slack app",
-    description: `Signs in to ${TITLECAT_SLACK_HOSTNAME} inside Panther for live Slack, huddles and session overlays.`,
+    description: `Open ${TITLECAT_SLACK_HOSTNAME} and join huddles inside Panther.`,
     icon: <HashIcon className="size-4 text-muted-foreground" />,
     buttonLabel: "Sign in to Slack",
   },
@@ -89,17 +91,17 @@ function toImportTarget(target: WizardTarget): WebAppImportTarget {
 }
 
 function AppSignInRow({
-  mode,
   app,
   signedIn,
-  signingIn,
+  busy,
   onSignIn,
+  onSignOut,
 }: {
-  readonly mode: "setup" | "settings";
   readonly app: WebApp;
-  readonly signedIn: boolean | undefined;
-  readonly signingIn: boolean;
+  readonly signedIn: boolean;
+  readonly busy: LoginAction | null;
   readonly onSignIn: () => void;
+  readonly onSignOut: (() => void) | null;
 }) {
   const copy = ROW_COPY[app];
   return (
@@ -112,34 +114,38 @@ function AppSignInRow({
       }
       description={copy.description}
       status={
-        signedIn === undefined ? (
-          <span className="inline-flex items-center gap-1.5">
-            <Spinner className="size-3" />
-            Checking…
-          </span>
-        ) : signedIn ? (
+        signedIn ? (
           <span className="inline-flex items-center gap-1.5">
             <CircleCheckIcon className="size-3.5 text-success" />
-            Signed in
+            Signed in on this device
           </span>
-        ) : (
-          <span>Not signed in</span>
-        )
+        ) : null
       }
       control={
-        signedIn === undefined ? null : signedIn ? (
-          mode === "settings" ? (
-            <Button size="sm" variant="outline" disabled={signingIn} onClick={onSignIn}>
-              {signingIn ? <Spinner /> : null}
-              Sign in again
-            </Button>
-          ) : null
-        ) : (
-          <Button size="sm" disabled={signingIn} onClick={onSignIn}>
-            {signingIn ? <Spinner /> : null}
-            {copy.buttonLabel}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            aria-label={signedIn ? `${copy.buttonLabel} again` : copy.buttonLabel}
+            onClick={onSignIn}
+          >
+            {busy?.app === app && busy.kind === "sign-in" ? <Spinner /> : null}
+            {signedIn ? "Sign in again" : copy.buttonLabel}
           </Button>
-        )
+          {signedIn && onSignOut ? (
+            <Button
+              size="sm"
+              variant="ghost-destructive"
+              disabled={busy !== null}
+              aria-label={`Sign out of ${copy.title} on this device`}
+              onClick={onSignOut}
+            >
+              {busy?.app === app && busy.kind === "sign-out" ? <Spinner /> : null}
+              Sign out
+            </Button>
+          ) : null}
+        </div>
       }
     />
   );
@@ -150,12 +156,15 @@ function AppSignInRow({
  * Calendar/Meet (`panther-meetings`) and TitleCat Slack (`panther-slack`) browser sessions.
  */
 export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings" }) {
-  const [status, setStatus] = useState<WebAppSignInStatus | null>(null);
-  const [signingIn, setSigningIn] = useState<WebApp | null>(null);
+  const [loginState, setStatus] = useState<DesktopWebAppSignInStatus | "loading" | "failed">(
+    "loading",
+  );
+  const status = typeof loginState === "string" ? null : loginState;
+  const checkFailed = loginState === "failed";
+  const [busy, setBusy] = useState<LoginAction | null>(null);
   const [sources, setSources] = useState<ReadonlyArray<BrowserImportSource> | null>(null);
   const [importSource, setImportSource] = useState<BrowserImportSource | null>(null);
   const supported =
-    isElectron &&
     window.desktopBridge?.getWebAppSignInStatus !== undefined &&
     window.desktopBridge?.signInWebApp !== undefined;
   const previewBridge = window.desktopBridge?.preview;
@@ -166,7 +175,7 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads cookie sign-in status from Electron browser partitions on mount
   useEffect(() => {
-    if (!supported) return;
+    if (!supported || loginState !== "loading") return;
     let cancelled = false;
     void window.desktopBridge
       ?.getWebAppSignInStatus?.()
@@ -174,25 +183,72 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
         if (!cancelled) setStatus(next);
       })
       .catch(() => {
-        if (!cancelled) setStatus({ slack: false, google: false });
+        if (!cancelled) setStatus("failed");
       });
     return () => {
       cancelled = true;
     };
-  }, [supported]);
+  }, [supported, loginState]);
 
   if (!supported) return null;
 
   const signIn = (app: WebApp) => {
-    if (signingIn !== null) return;
-    setSigningIn(app);
+    if (busy !== null) return;
+    setBusy({ app, kind: "sign-in" });
     void window.desktopBridge
       ?.signInWebApp?.(app)
       .then((next) => {
         if (next) setStatus(next);
       })
-      .catch(() => undefined)
-      .finally(() => setSigningIn(null));
+      .catch(() => {
+        toastManager.add({
+          type: "error",
+          title: `Couldn't open ${ROW_COPY[app].title}. Try again.`,
+        });
+      })
+      .finally(() => setBusy(null));
+  };
+
+  const signOut = async (app: WebApp, loginId: string) => {
+    const clear = window.desktopBridge?.signOutWebApp;
+    if (busy || !clear) return;
+    const sessionId = titlecatSessionId();
+    const epoch = titlecatSessionEpoch();
+    const title = ROW_COPY[app].title;
+    const consequence =
+      app === "google"
+        ? "This closes Calendar and ends any Meet calls in Panther."
+        : "This closes Slack and ends any huddles in Panther.";
+    setBusy({ app, kind: "sign-out" });
+    try {
+      const confirmed = await requestConfirmDialog(
+        `Sign out of ${title} on this device? ${consequence} Your workspace connections, other apps and browser logins stay unchanged.`,
+        { variant: "destructive" },
+      );
+      if (!confirmed || epoch !== titlecatSessionEpoch() || sessionId !== titlecatSessionId()) {
+        setBusy(null);
+        return;
+      }
+      const cleared = await clear({ app, loginId });
+      if (cleared) {
+        forgetPantherWebview(app === "google" ? "calendar" : "slack");
+      } else {
+        toastManager.add({
+          type: "warning",
+          title: "The login changed. Check the account and try again.",
+        });
+      }
+      setStatus("loading");
+    } catch {
+      // The desktop may have closed a guest before failing to clear its storage.
+      forgetPantherWebview(app === "google" ? "calendar" : "slack");
+      setStatus("loading");
+      toastManager.add({
+        type: "error",
+        title: `Couldn't finish signing out of ${title}. Try again.`,
+      });
+    }
+    setBusy(null);
   };
 
   const loadSources = () => {
@@ -251,30 +307,57 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
     (source) =>
       source.unavailable !== "notInstalled" && source.unavailable !== "unsupportedPlatform",
   );
+  const setup = mode === "setup";
   const showImportRow =
-    importSupported && (mode === "settings" || status === null || !status.google || !status.slack);
+    importSupported && status !== null && (!setup || !status.google || !status.slack);
+  if (setup && !showImportRow && !importSource) return null;
+  const missingApp =
+    status && status.google !== status.slack ? (status.google ? "slack" : "google") : null;
 
   return (
-    <>
+    <SettingsSection
+      id="desktop-apps"
+      title="Desktop apps"
+      hideTitle={setup}
+      description="These logins open Calendar, Meet and Slack inside Panther on this device. They’re separate from the permissions you grant to your workspace."
+    >
+      {status === null ? (
+        <SettingsRow
+          title={checkFailed ? "Couldn't check desktop logins" : "Checking desktop logins…"}
+          control={
+            checkFailed ? (
+              <Button size="sm" variant="outline" onClick={() => setStatus("loading")}>
+                Check again
+              </Button>
+            ) : (
+              <Spinner />
+            )
+          }
+        />
+      ) : null}
       {showImportRow ? (
         <SettingsRow
           title={
             <span className="inline-flex items-center gap-2">
               <DownloadIcon className="size-4 text-muted-foreground" />
-              Import browser logins
+              {setup ? "Desktop apps" : "Browser logins"}
             </span>
           }
-          description="Copy your existing Google and Slack sessions from Chrome, Arc, Safari, or another browser. Skips re-signing in and works with passkey-only accounts."
+          description={
+            setup
+              ? missingApp
+                ? `Use your browser login for ${ROW_COPY[missingApp].title} inside Panther, or sign in later.`
+                : "Use your browser logins for Calendar, Meet and Slack inside Panther, or sign in later."
+              : "Copy existing logins from a browser on this device, including accounts that use passkeys."
+          }
           control={
             <Menu onOpenChange={(open) => open && loadSources()}>
-              <MenuTrigger
-                render={<Button size="sm" variant="outline" disabled={signingIn !== null} />}
-              >
+              <MenuTrigger render={<Button size="sm" variant="outline" disabled={busy !== null} />}>
                 Import from browser
               </MenuTrigger>
               <MenuPopup align="end">
                 <MenuGroup>
-                  <MenuGroupLabel>Copy Google &amp; Slack cookies from</MenuGroupLabel>
+                  <MenuGroupLabel>Copy login cookies from</MenuGroupLabel>
                   {sources === null ? (
                     <MenuItem disabled>Looking for browsers…</MenuItem>
                   ) : importableSources.length === 0 ? (
@@ -292,25 +375,34 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
           }
         />
       ) : null}
-      <AppSignInRow
-        mode={mode}
-        app="google"
-        signedIn={status?.google}
-        signingIn={signingIn === "google"}
-        onSignIn={() => signIn("google")}
-      />
-      <AppSignInRow
-        mode={mode}
-        app="slack"
-        signedIn={status?.slack}
-        signingIn={signingIn === "slack"}
-        onSignIn={() => signIn("slack")}
-      />
+      {!setup && status
+        ? (["google", "slack"] as const).map((app) => {
+            const loginId = status.loginIds?.[app];
+            return (
+              <AppSignInRow
+                key={app}
+                app={app}
+                signedIn={status[app]}
+                busy={busy}
+                onSignIn={() => signIn(app)}
+                onSignOut={
+                  loginId && window.desktopBridge?.signOutWebApp
+                    ? () => void signOut(app, loginId)
+                    : null
+                }
+              />
+            );
+          })
+        : null}
       {importSource ? (
         <BrowserImportWizard
           source={importSource}
           destinationEnvironmentName="Panther"
-          targetProfiles={IMPORT_TARGETS}
+          targetProfiles={
+            setup && missingApp
+              ? IMPORT_TARGETS.filter((target) => target.id === missingApp)
+              : IMPORT_TARGETS
+          }
           canCreateProfile={false}
           onImport={(input) => runBrowserImport(importSource, input)}
           onRefreshSource={() => refreshImportSource(importSource.id)}
@@ -333,6 +425,6 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
           onClose={() => setImportSource(null)}
         />
       ) : null}
-    </>
+    </SettingsSection>
   );
 }

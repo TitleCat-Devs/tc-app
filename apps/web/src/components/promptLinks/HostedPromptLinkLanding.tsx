@@ -10,6 +10,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { scratchLabel } from "../../panther/project/scratchLabel";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -84,7 +85,7 @@ function summarize(
       details: [
         repository
           ? resolve(msg`Repository ${{ repository: `${repository.owner}/${repository.name}` }}`)
-          : resolve(msg("No project")),
+          : scratchLabel(resolve(msg("No project"))),
         ...(provider
           ? [resolve(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
           : []),

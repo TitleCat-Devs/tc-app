@@ -11,6 +11,7 @@ import {
   useClientSettingsHydrationStatus,
 } from "../../hooks/useSettings";
 import { completeOnboarding } from "../../onboarding/firstRun";
+import { setupNeeded } from "../../panther/connections/setupState";
 import {
   isFirstRunWorkspaceProvenanceAuthoritative,
   isFreshFirstRunWorkspace,
@@ -79,6 +80,9 @@ export function FirstRunGate({
   const hydrationStatus = useClientSettingsHydrationStatus();
   const hydrated = hydrationStatus === "ready";
   const onboardingCompletedAt = useClientSettings((settings) => settings.onboardingCompletedAt);
+  // Panther: the gate remounts on leaving setup. A skip also completes first run.
+  const [pantherSetupPending] = useState(setupNeeded);
+  const completed = !pantherSetupPending || onboardingCompletedAt !== null;
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const { isReady: environmentCatalogReady } = useEnvironments();
   const projects = useProjects();
@@ -89,10 +93,7 @@ export function FirstRunGate({
   const primaryShellLive = useAtomValue(primaryShellLiveAtom);
   const workspaceEvidenceLive = useAtomValue(workspaceEvidenceLiveAtom);
   const [gateState, setGateState] = useState<FirstRunGateState>(() => ({
-    decision:
-      (!enabled && !hostedStatic) || (hydrated && onboardingCompletedAt !== null)
-        ? "app"
-        : "pending",
+    decision: (!enabled && !hostedStatic) || (hydrated && completed) ? "app" : "pending",
     stalled: false,
   }));
   const { decision, stalled } = gateState;
@@ -118,7 +119,7 @@ export function FirstRunGate({
     : resolveFirstRunDecision({
         enabled,
         hydrated,
-        completed: onboardingCompletedAt !== null,
+        completed,
         bootstrapped,
         authoritative: primaryShellLive,
         workspaceAuthoritative: workspaceEvidenceLive,
@@ -162,10 +163,10 @@ export function FirstRunGate({
   // Setup opens by itself only from the home route. A direct link, such as
   // Settings, opens as asked so setup can never lock a user out of the app.
   const wizardOwnsRoute = pathname === "/";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates from the home route to /welcome when the gate decides on the wizard
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates from the home route to setup when the gate decides on the wizard
   useEffect(() => {
     if (decision === "wizard" && wizardOwnsRoute) {
-      void navigate({ to: "/welcome", replace: true });
+      void navigate({ to: "/setup", replace: true });
     }
   }, [decision, navigate, wizardOwnsRoute]);
 

@@ -1,0 +1,284 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  EnvironmentId,
+  OrchestrationMessageContext,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
+import * as Schema from "effect/Schema";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { accountChanged } from "../connections/accountChanges";
+import { linkItemsToSession, makeItemSessionPrivate } from "../links/itemSessionsStore";
+import { estimateWorkObjectInput, workObjectRecord } from "../objects/workObject";
+import { planWorkItemFiles } from "./workItemFiles";
+import {
+  attachWorkObjectsToComposer,
+  hasPantherDraftContext,
+  preparePantherDraftSend,
+  readPantherDraftContextRecords,
+} from "./pantherComposerContextStore";
+
+vi.mock("../../components/ui/toast", () => ({
+  stackedThreadToast: (input: unknown) => input,
+  toastManager: { add: vi.fn() },
+}));
+vi.mock("../links/itemSessionsStore", () => ({
+  linkItemsToSession: vi.fn(),
+  makeItemSessionPrivate: vi.fn(),
+}));
+const session = vi.hoisted(() => {
+  const resets = new Set<() => void>();
+  let epoch = 0;
+  return {
+    onTitlecatSessionReset(reset: () => void) {
+      resets.add(reset);
+      return () => resets.delete(reset);
+    },
+    titlecatSessionEpoch: () => epoch,
+    signOut() {
+      epoch++;
+      for (const reset of resets) reset();
+    },
+  };
+});
+vi.mock("../titlecat/titlecatSession", () => session);
+
+const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
+const local = EnvironmentId.make("local");
+const remote = EnvironmentId.make("remote");
+const source = scopeThreadRef(local, ThreadId.make("source"));
+const first = scopeThreadRef(local, ThreadId.make("first"));
+const second = scopeThreadRef(local, ThreadId.make("second"));
+const company = { kind: "crm-company", id: "company:17", title: "Test company" };
+const mail = { kind: "email", id: "email:18", title: "Test message" };
+
+function setup() {
+  session.signOut();
+  vi.clearAllMocks();
+  const target = DraftId.make("draft");
+  const store = useComposerDraftStore.getState();
+  const projectId = ProjectId.make("project");
+  store.setProjectDraftThreadId(scopeProjectRef(local, projectId), target, {
+    threadId: source.threadId,
+  });
+  store.clearComposerContent(target);
+  const attach = (item = company) => {
+    attachWorkObjectsToComposer({
+      target,
+      threadRef: source,
+      objects: [{ ...item, source: "Test", body: "Synthetic evidence" }],
+      links: [item],
+    });
+    return store.getComposerDraft(target)!.prompt;
+  };
+  return { target, store, projectId, attach };
+}
+
+describe("Panther draft context", () => {
+  it("drops only the changed account’s unsent evidence, including pending sends", () => {
+    const { attach, target } = setup();
+    const crm = attach(company);
+    const shared = attach({ ...mail, kind: "shared-mail" });
+    const withMeeting = attach({ ...mail, kind: "granola-note" });
+    const withPersonal = attach(mail);
+    const send = preparePantherDraftSend(target, withPersonal, local)!;
+    accountChanged("slack");
+    expect(send.isCurrent()).toBe(true);
+    accountChanged("google");
+    expect(send.isCurrent()).toBe(false);
+    expect(preparePantherDraftSend(target, withPersonal, local)).toBeNull();
+    expect(preparePantherDraftSend(target, withMeeting, local)?.records).toHaveLength(3);
+    accountChanged("granola", "rejected");
+    expect(preparePantherDraftSend(target, withMeeting, local)).toBeNull();
+    expect(preparePantherDraftSend(target, shared, local)?.records).toHaveLength(2);
+    expect(preparePantherDraftSend(target, crm, local)?.records).toHaveLength(1);
+  });
+
+  it("pins evidence to the source draft and machine even when the draft is rerouted in place", () => {
+    const { attach, target, store, projectId } = setup();
+    const text = attach();
+    expect(hasPantherDraftContext(text)).toBe(true);
+    expect(hasPantherDraftContext("Explain panther-item")).toBe(false);
+    expect(preparePantherDraftSend(first, text, local)).toBeNull();
+    expect(preparePantherDraftSend(target, text, remote)).toBeNull();
+    const pending = preparePantherDraftSend(target, text, local)!;
+    expect(pending.isCurrent(remote)).toBe(false);
+    store.setDraftThreadContext(target, { projectRef: scopeProjectRef(remote, projectId) });
+    expect(store.getDraftSession(target)?.environmentId).toBe(remote);
+    expect(pending.isCurrent()).toBe(false);
+    expect(preparePantherDraftSend(target, text, remote)).toBeNull();
+    expect(readPantherDraftContextRecords(target, text)).toBeNull();
+    pending.acknowledge(scopeThreadRef(remote, first.threadId));
+    expect(linkItemsToSession).not.toHaveBeenCalled();
+  });
+
+  it("links only confirmed destinations and keeps failed targets retryable without clearing newer work", () => {
+    const { attach, target, store } = setup();
+    const text = attach();
+    const send = preparePantherDraftSend(target, text, local)!;
+    store.clearComposerContent(target);
+    expect(linkItemsToSession).not.toHaveBeenCalled();
+    send.acknowledge(first);
+    expect(linkItemsToSession).toHaveBeenCalledExactlyOnceWith(first, [company], expect.anything());
+    const removed = attach(mail);
+    store.clearComposerContent(target);
+    const next = preparePantherDraftSend(target, "An unrelated prompt", local)!;
+    next.acknowledge(source);
+    next.release();
+    expect(preparePantherDraftSend(target, removed, local)).toBeNull();
+    const retry = preparePantherDraftSend(target, text, local)!;
+    expect(retry.records).toEqual(send.records);
+    const newer = attach(mail);
+    retry.acknowledge(second);
+    retry.release();
+    expect(linkItemsToSession).toHaveBeenLastCalledWith(second, [company], expect.anything());
+    expect(preparePantherDraftSend(target, text, local)).toBeNull();
+    const privateSend = preparePantherDraftSend(target, newer, local)!;
+    expect(privateSend.records).toMatchObject([{ payload: { archive: "[private]" } }]);
+    expect(makeItemSessionPrivate).not.toHaveBeenCalled();
+    privateSend.acknowledge(first);
+    privateSend.acknowledge(second);
+    expect(vi.mocked(makeItemSessionPrivate).mock.calls).toEqual([[first], [second]]);
+    expect(linkItemsToSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves only the newer draft into a promoted thread and drops evidence when a draft is discarded", () => {
+    const { attach, target, store } = setup();
+    const firstText = attach();
+    const pending = preparePantherDraftSend(target, firstText, local)!;
+    store.markDraftThreadPromoting(target, source);
+    store.clearComposerContent(target);
+    const nextText = attach(mail);
+    store.finalizePromotedDraftThread(target);
+    pending.acknowledge(source);
+    pending.release();
+    expect(readPantherDraftContextRecords(source, nextText)).toMatchObject([
+      { payload: { title: mail.title } },
+    ]);
+    expect(readPantherDraftContextRecords(source, firstText)).toBeNull();
+    expect(readPantherDraftContextRecords(target, nextText)).toBeNull();
+
+    const discarded = setup();
+    const discardedText = discarded.attach();
+    discarded.store.clearDraftThread(discarded.target);
+    expect(readPantherDraftContextRecords(discarded.target, discardedText)).toBeNull();
+  });
+
+  it("keeps one copy per draft of an unchanged transcript while allowing excerpts and deliberate reattachment", () => {
+    const { target, store } = setup();
+    const meeting = {
+      kind: "granola-note",
+      source: "Granola",
+      title: "Workshop",
+      complete: true,
+      body: "talk ".repeat(13000),
+    };
+    const excerpt = { ...meeting, body: "A question" };
+    expect(estimateWorkObjectInput(meeting)).toMatchObject({
+      file: true,
+      size: meeting.body.length,
+    });
+    expect(estimateWorkObjectInput(excerpt).file).toBe(false);
+    const add = (...objects: (typeof meeting)[]) => {
+      attachWorkObjectsToComposer({ target, threadRef: source, objects });
+      return store.getComposerDraft(target)!.prompt;
+    };
+    const original = add(meeting);
+    expect(add({ ...meeting })).toBe(original);
+    const combined = add(meeting, excerpt, { ...excerpt });
+    expect(readPantherDraftContextRecords(target, combined)).toHaveLength(2);
+    store.clearComposerContent(target);
+    const fresh = add(meeting);
+    expect(fresh).not.toBe(original);
+    expect(readPantherDraftContextRecords(target, fresh)).toHaveLength(1);
+  });
+
+  it("keeps smaller transcripts inline, moving only whole sources that exceed the combined budget", async () => {
+    const source = {
+      kind: "granola-note",
+      source: "Granola",
+      title: "Private meeting",
+      complete: true,
+    };
+    const first = workObjectRecord({
+      ...source,
+      body: "one ".repeat(13000) + "First closing line",
+    });
+    const second = workObjectRecord({
+      ...source,
+      body: "two ".repeat(12000) + "Second closing line",
+    });
+    const small = workObjectRecord({ ...source, body: "short transcript" });
+    const plan = (records: (typeof first)[]) => {
+      const text = records.map(formatComposerContextReference).join(" ");
+      const result = planWorkItemFiles(records, text)!;
+      const decoded = decodeContext({
+        version: 1,
+        records: result.records,
+      });
+      return {
+        ...result,
+        projected: projectComposerContextForProvider({ text, records: decoded.records }),
+      };
+    };
+    const inline = plan([first, small]);
+    expect(inline.files).toHaveLength(0);
+    expect(inline.records).toEqual([first, small]);
+    const combined = plan([first, second, small]);
+    expect(combined.files).toHaveLength(1);
+    expect(combined.files[0]!.name).toContain(first.contextId);
+    expect((await combined.files[0]!.file!.text()).endsWith("First closing line")).toBe(true);
+    expect(combined.projected).toContain(combined.files[0]!.name);
+    expect(combined.projected).toContain("Second closing line");
+    expect(combined.projected).toContain("short transcript");
+    expect(combined.projected.length).toBeLessThan(120000);
+  });
+
+  it("writes every message in chronological order with authors, dates and an intact final line", async () => {
+    const first = { author: "A", at: "2026-02-01", body: "earliest ".repeat(14000) };
+    const item = {
+      ...mail,
+      source: "Support",
+      complete: true,
+      thread: [first],
+      author: "B",
+      at: "2026-02-02",
+      body: "Last line 🐆",
+    };
+    const records = [
+      workObjectRecord(item),
+      workObjectRecord({ ...item, body: "Second file ends here" }),
+    ];
+    const plan = planWorkItemFiles(records, "Review these threads")!;
+    expect(plan.files).toHaveLength(2);
+    expect(plan.files[0]!.name).not.toEqual(plan.files[1]!.name);
+    for (const [index, record] of records.entries()) {
+      const file = plan.files.find((candidate) => candidate.name.includes(record.contextId))!.file!;
+      const body = index === 0 ? item.body : "Second file ends here";
+      expect(await file.text()).toBe(
+        `${mail.title}\nSupport\n\n2026-02-01 · A\n${first.body}\n\n2026-02-02 · B\n${body}`,
+      );
+    }
+  });
+
+  it("discards local evidence and ignores acknowledgements across a sign-out", () => {
+    const { attach, target } = setup();
+    const text = attach();
+    const send = preparePantherDraftSend(target, text, local)!;
+    const privateSend = preparePantherDraftSend(target, "[PRIVATE] No attachment", local)!;
+    session.signOut();
+    expect(send.isCurrent()).toBe(false);
+    expect(privateSend.isCurrent()).toBe(false);
+    expect(preparePantherDraftSend(target, text, local)).toBeNull();
+    send.acknowledge(first);
+    privateSend.acknowledge(second);
+    expect(makeItemSessionPrivate).not.toHaveBeenCalled();
+    expect(linkItemsToSession).not.toHaveBeenCalled();
+  });
+});

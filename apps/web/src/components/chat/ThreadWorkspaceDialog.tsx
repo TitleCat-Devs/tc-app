@@ -8,6 +8,7 @@ import { FolderXIcon } from "lucide-react";
 import { useState } from "react";
 
 import { m } from "../../i18n/messages";
+import { generalProjectTitle } from "../../panther/project/scratchLabel";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import {
@@ -205,7 +206,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                   <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
                     <Radio value="scratch" />
                     <span className="text-sm font-medium">
-                      <T>No project</T>
+                      {generalProjectTitle() ?? <T>No project</T>}
                     </span>
                   </label>
                 ) : null}

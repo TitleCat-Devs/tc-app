@@ -1,5 +1,5 @@
-import { useNavigate } from "@tanstack/react-router";
-import { HashIcon, LockIcon, MessageSquareIcon } from "lucide-react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { HashIcon, LockIcon, MessageSquareIcon, SquarePenIcon } from "lucide-react";
 
 import {
   ADDON_ICON_CLASS,
@@ -9,8 +9,10 @@ import {
 } from "../components/CommandPalette.logic";
 import { useRightPanelStore } from "../rightPanelStore";
 import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
+import { workspaceSearchMenu, useWorkspaceDestinations } from "./paletteSearch";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useActiveThreadRef } from "./panel/useActiveThreadRef";
+import { useOpenPantherDraft, workspaceOwnsNewThread } from "./sessions/newThread";
 import type { SlackConversation } from "./slack/slackApi";
 import { conversationTitle, userDisplayName } from "./slack/slackLogic";
 import { useSlackState, type SlackDirectory } from "./slack/slackStore";
@@ -69,6 +71,8 @@ export function useWorkspacePaletteItems(
   navigate: (to: WorkspacePagePath) => Promise<void>,
 ): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   const navigateTo = useNavigate();
+  const router = useRouter();
+  const openDraft = useOpenPantherDraft();
   const activeThreadRef = useActiveThreadRef();
   const directory = useSlackState((state) => state.directory);
   const pages: CommandPaletteActionItem[] = WORKSPACE_PAGES.map(
@@ -96,7 +100,22 @@ export function useWorkspacePaletteItems(
       },
     }),
   );
-  if (directory.status !== "ready") return pages;
+  if (workspaceOwnsNewThread(router)) {
+    pages.unshift({
+      kind: "action",
+      value: "action:panther-new-thread",
+      title: "New thread",
+      searchTerms: ["workspace", "new thread", "new session", "draft", "chat"],
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.new",
+      run: async () => {
+        await openDraft();
+      },
+    });
+  }
+  const destinations = useWorkspaceDestinations();
+  const items = [workspaceSearchMenu("titlecat"), ...pages, ...destinations];
+  if (directory.status !== "ready") return items;
   const conversations = slackConversationItems(directory.directory, async (channel) => {
     if (activeThreadRef !== null) {
       useRightPanelStore
@@ -107,7 +126,7 @@ export function useWorkspacePaletteItems(
     await navigateTo({ to: "/slack", search: { c: channel } });
   });
   return [
-    ...pages,
+    ...items,
     {
       kind: "submenu",
       value: "action:slack-conversations",

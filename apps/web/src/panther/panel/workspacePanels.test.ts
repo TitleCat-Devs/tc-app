@@ -1,0 +1,268 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
+
+import { useClosedViewStore } from "../../closedViewStore";
+import { createMemoryStorage } from "../../lib/storage";
+import {
+  migratePersistedRightPanelState,
+  pullRequestSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
+
+const refA = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
+const refB = scopeThreadRef(refA.environmentId, ThreadId.make("thread-B"));
+
+beforeEach(() => {
+  useClosedViewStore.setState({ entries: [] });
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+});
+
+async function reloadRightPanelStore({ migrate = false } = {}) {
+  const { storage, name, version } = useRightPanelStore.persist.getOptions();
+  const persisted = await storage!.getItem(name!);
+  expect(persisted).not.toBeNull();
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  await storage!.setItem(name!, migrate ? { ...persisted!, version: version! - 1 } : persisted!);
+  await useRightPanelStore.persist.rehydrate();
+  expect(useRightPanelStore.persist.hasHydrated()).toBe(true);
+}
+
+const panel = (ref: typeof refA) =>
+  selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;
+
+it("shares one live workspace across drafts and threads without moving their tools", async () => {
+  const store = useRightPanelStore.getState();
+  const draft = scopeThreadRef(refA.environmentId, ThreadId.make("draft"));
+  const elsewhere = scopeThreadRef(EnvironmentId.make("other"), refA.threadId);
+  store.openTerminal(refA, "shell");
+  store.reconcileTerminalSurfaces(refA, ["shell"], "server");
+  store.openBrowser(refA, "page");
+  store.openFile(refB, "src/app.ts");
+  store.openPanther(draft, { section: "mail", href: "/mail" });
+  store.openPanther(draft, { section: "crm", href: "/crm" });
+  store.moveSurface(refA, "panther:crm", 0);
+  store.updatePantherSurface(refB, "panther:mail", {
+    href: "/mail?thread=new",
+    title: "Customer",
+  });
+  store.openPanther(refA, { section: "mail", href: "/mail" }, { preserveExistingHref: true });
+  store.removeThread(draft);
+  await reloadRightPanelStore({ migrate: true });
+
+  const inA = panel(refA);
+  expect(inA).toBe(panel(refA));
+  expect(inA.surfaces.map((surface) => surface.id)).toEqual([
+    "panther:crm",
+    "panther:mail",
+    "terminal:shell",
+    "browser:page",
+  ]);
+  expect(panel(refB).surfaces.map((surface) => surface.id)).toEqual([
+    "panther:crm",
+    "panther:mail",
+    "file:src/app.ts",
+  ]);
+  expect(panel(refB).surfaces[1]).toBe(inA.surfaces[1]);
+  expect(inA.surfaces[1]).toMatchObject({ href: "/mail?thread=new", title: "Customer" });
+  expect(panel(elsewhere).surfaces).toEqual([]);
+
+  store.openPanther(refB, { section: "mail", href: "/mail?thread=other" });
+  expect(panel(refA).surfaces[1]).toEqual({
+    id: "panther:mail",
+    kind: "panther",
+    section: "mail",
+    href: "/mail?thread=other",
+  });
+  store.reconcileTerminalSurfaces(refA, [], "server");
+  store.closeSurface(refB, "panther:mail");
+  expect(panel(refA).surfaces.map((surface) => surface.id)).toEqual([
+    "panther:crm",
+    "browser:page",
+  ]);
+  store.closeAllSurfaces(refA);
+  expect(panel(refB).surfaces.map((surface) => surface.id)).toEqual(["file:src/app.ts"]);
+  expect(panel(draft).surfaces).toEqual([]);
+});
+
+it("remembers a maximized workspace independently of per-thread tools and background updates", async () => {
+  const store = useRightPanelStore.getState();
+  store.openPanther(refA, { section: "crm", href: "/crm/people/1" });
+  store.setMaximized(refA, true);
+  expect(panel(refB).maximized).toBe(true);
+  store.open(refB, "diff");
+  expect(panel(refB).maximized).toBeUndefined();
+  store.activateSurface(refB, "panther:crm");
+  expect(panel(refB).maximized).toBe(true);
+  store.close(refB);
+  expect(panel(refA).isOpen).toBe(false);
+  store.show(refA);
+  expect(panel(refB)).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "panther:crm",
+    maximized: true,
+  });
+  expect(store.openProactive(refB, completedDiff, store.getUserActionRevision(refB))).toBe(false);
+  const pr = pullRequestSurface({ projectId: "project", repository: "repo", number: 42 });
+  expect(store.openProactive(refB, pr, store.getUserActionRevision(refB))).toBe(false);
+  store.reconcileBrowserSurfaces(refB, ["new"]);
+  store.closeSurface(refB, "panther:crm");
+  expect(panel(refB).maximized).toBeUndefined();
+  await reloadRightPanelStore();
+
+  store.openPanther(refA, { section: "crm", href: "/crm" });
+  expect(panel(refB).maximized).toBe(true);
+  store.setMaximized(refB, false);
+  expect(panel(refA).maximized).toBeUndefined();
+  expect(useClosedViewStore.getState().entries).toMatchObject([
+    { kind: "panel-tab", surface: { id: "panther:crm", href: "/crm/people/1" } },
+  ]);
+});
+
+it("migrates one v17 snapshot per environment and retains the terminal baseline", async () => {
+  const mail = { kind: "panther", id: "panther:mail", section: "mail", href: "/mail" } as const;
+  const crm = { kind: "panther", id: "panther:crm", section: "crm", href: "/crm" } as const;
+  const { storage, name } = useRightPanelStore.persist.getOptions();
+  await storage!.setItem(name!, {
+    version: 17,
+    state: {
+      terminalObservationsByThreadKey: {
+        "env-1:thread-A": { snapshotId: "server", ids: ["shell"] },
+      },
+      threadPanelVisibilityByThreadKey: {},
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: mail.id,
+          surfaces: [
+            mail,
+            crm,
+            { kind: "diff", id: "diff" },
+            {
+              kind: "terminal",
+              id: "terminal:shell",
+              activeTerminalId: "shell",
+              resourceId: "shell",
+              terminalIds: ["shell"],
+            },
+          ],
+        },
+        "env-1:thread-B": {
+          isOpen: true,
+          maximized: true,
+          activeSurfaceId: crm.id,
+          surfaces: [{ ...crm, href: "/crm/people/1", title: "Previous employee's customer" }],
+        },
+        "env-2:thread-A": { isOpen: true, activeSurfaceId: mail.id, surfaces: [mail] },
+      },
+    },
+  });
+  await useRightPanelStore.persist.rehydrate();
+  expect(panel(refA).surfaces.at(-1)?.id).toBe("terminal:shell");
+  useRightPanelStore.getState().reconcileTerminalSurfaces(refA, [], "server");
+  expect(panel(refA)).toMatchObject({
+    activeSurfaceId: crm.id,
+    maximized: true,
+    surfaces: [crm, { kind: "diff", id: "diff" }],
+  });
+  expect(panel(refB).surfaces).toEqual([crm]);
+  expect(panel(scopeThreadRef(EnvironmentId.make("env-2"), refA.threadId)).surfaces).toEqual([
+    mail,
+  ]);
+});
+
+it("restores only the same TitleCat login’s workspace and closed tabs after a restart", async () => {
+  const storage = createMemoryStorage();
+  const app = async (sessionId: string) => {
+    const mock = Object.assign(new EventTarget(), { localStorage: storage });
+    vi.stubGlobal("window", mock);
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("sessionStorage", createMemoryStorage());
+    storage.setItem(
+      "panther:titlecat-auth",
+      JSON.stringify({ clientId: "test", accessToken: "test", sessionId }),
+    );
+    storage.setItem("panther:titlecat-employee", sessionId + "@example.test");
+    vi.resetModules();
+    const right = await import("../../rightPanelStore");
+    const closed = await import("../../closedViewStore");
+    const active = () =>
+      right.selectThreadRightPanelState(right.useRightPanelStore.getState().byThreadKey, refA);
+    const history = () => closed.useClosedViewStore.getState().entries;
+    return { active, history, store: right.useRightPanelStore.getState() };
+  };
+  try {
+    const first = await app("first");
+    first.store.open(refA, "diff");
+    first.store.openPanther(refA, { section: "crm", href: "/crm/people/private" });
+    first.store.openPanther(refA, { section: "mail", href: "/mail?thread=private" });
+    first.store.closeSurface(refA, "panther:mail");
+    expect(first.history()).toHaveLength(1);
+    const same = await app("first");
+    expect(same.history()).toHaveLength(1);
+    expect(same.active().surfaces).toMatchObject([{ href: "/crm/people/private" }, { id: "diff" }]);
+    const other = await app("second");
+    expect(other.active().surfaces).toMatchObject([{ id: "diff" }]);
+    expect(other.history()).toEqual([]);
+    expect(storage.getItem("t3code:right-panel-state:v2")).not.toContain("private");
+    expect(storage.getItem("t3code:closed-views:v2")).not.toContain("private");
+    other.store.openPanther(refA, { section: "crm", href: "/crm/people/other" });
+    const { signOutOfTitlecat } = await import("../titlecat/titlecatAdmin");
+    signOutOfTitlecat();
+    expect(other.active().surfaces).toMatchObject([{ id: "diff" }]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
+
+it("keeps background tool cleanup from switching or reopening another thread’s workspace", () => {
+  const store = useRightPanelStore.getState();
+  store.openPanther(refB, { section: "crm", href: "/crm" });
+  store.openPanther(refB, { section: "mail", href: "/mail?thread=latest" });
+  store.activateSurface(refB, "panther:crm");
+  store.openTerminal(refA, "shell");
+  store.reconcileTerminalSurfaces(refA, ["shell"], "server");
+  const workspace = panel(refB);
+  expect(workspace.activeSurfaceId).toBe("panther:crm");
+  store.reconcileTerminalSurfaces(refA, [], "server");
+  expect(panel(refB)).toBe(workspace);
+  expect(panel(refA).surfaces).toEqual(workspace.surfaces);
+
+  store.close(refB);
+  store.openBrowser(refA, "page");
+  expect(panel(refB).isOpen).toBe(false);
+  store.reconcileBrowserSurfaces(refA, []);
+  expect(panel(refB).isOpen).toBe(false);
+});
+
+it("uses the current desktop route for v17 tabs, including a thread with no workspace tabs", () => {
+  const byThreadKey = {
+    "env-1:thread-A": {
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff", kind: "diff" }],
+    },
+    "env-1:thread-B": {
+      isOpen: true,
+      activeSurfaceId: "panther:crm",
+      surfaces: [{ id: "panther:crm", kind: "panther", section: "crm", href: "/crm" }],
+    },
+  };
+  vi.stubGlobal("window", {
+    desktopBridge: {},
+    location: { pathname: "/", hash: "#/env-1/thread-A?diff=1" },
+  });
+  vi.stubGlobal("localStorage", createMemoryStorage());
+  try {
+    const migrated = migratePersistedRightPanelState({ byThreadKey });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual(
+      byThreadKey["env-1:thread-A"],
+    );
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refB).surfaces).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

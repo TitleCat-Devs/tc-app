@@ -1,6 +1,5 @@
 import {
   ArchiveIcon,
-  CheckIcon,
   MailIcon,
   MailOpenIcon,
   MessageSquarePlusIcon,
@@ -17,6 +16,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Skeleton } from "../../components/ui/skeleton";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
+import { usePantherPanelHost } from "../panel/pantherRouter";
 import type { GmailLabel } from "./gmailApi";
 import { formatListDate, isUnread, type MailView, type ThreadSummary } from "./mailModel";
 
@@ -79,7 +79,9 @@ export function MailThreadList({
   readonly onArchive: (thread: ThreadSummary) => void;
   readonly onTrash: (thread: ThreadSummary) => void;
   readonly onToggleRead: (thread: ThreadSummary) => void;
-  readonly onAddToThread?: ((thread: ThreadSummary) => void) | undefined;
+  readonly onAddToThread?:
+    | ((thread: ThreadSummary, signal: AbortSignal) => Promise<void>)
+    | undefined;
 }) {
   if (threads.length === 0) {
     const copy = emptyCopy(view);
@@ -126,26 +128,26 @@ function AddEmailToThreadButton({
   onClick,
 }: {
   readonly unread: boolean;
-  readonly onClick: () => void;
+  readonly onClick: (signal: AbortSignal) => Promise<void>;
 }) {
-  const [added, setAdded] = useState(false);
-  const timerRef = useRef<number | null>(null);
+  const panel = usePantherPanelHost();
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the brief confirmation timer if the row unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel a pending Gmail read when its row goes away
   useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
+    if (panel?.active === false) return;
+    return () => request.current?.abort();
+  }, [panel?.active]);
 
-  const handleClick = () => {
-    onClick();
-    setAdded(true);
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setAdded(false);
-    }, 1100);
+  const handleClick = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    await onClick(controller.signal);
+    request.current = null;
+    setBusy(false);
   };
 
   return (
@@ -155,28 +157,28 @@ function AddEmailToThreadButton({
           aria-hidden
           className={cn(
             "pointer-events-none size-1.5 rounded-full bg-primary transition-opacity duration-100",
-            added ? "opacity-0" : "group-focus-within:opacity-0 group-hover:opacity-0",
+            busy ? "opacity-0" : "group-focus-within:opacity-0 group-hover:opacity-0",
           )}
         />
       ) : null}
       <SharedTooltipTrigger
-        label={added ? "Added to thread" : "Add to thread"}
+        label={busy ? "Loading conversation…" : "Add conversation to thread"}
         side="right"
         render={
           <button
             type="button"
-            aria-label="Add email to thread"
-            data-added={added ? "true" : undefined}
-            onClick={handleClick}
+            aria-label="Add conversation to thread"
+            disabled={busy}
+            onClick={() => void handleClick()}
             className={cn(
               "absolute inset-0 inline-flex items-center justify-center rounded-md border shadow-xs transition-[opacity,background-color,border-color,color] duration-100 outline-none focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-info",
-              added
-                ? "pointer-events-auto border-success/45 bg-success/15 text-success-foreground opacity-100"
+              busy
+                ? "border-foreground/18 bg-background text-info opacity-100"
                 : "pointer-events-none border-foreground/18 bg-background text-info opacity-0 hover:border-info/45 hover:bg-info/15 hover:text-info-foreground group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100",
             )}
           >
-            {added ? (
-              <CheckIcon className="size-3.5 shrink-0" />
+            {busy ? (
+              <Spinner size="sm" tone="muted" />
             ) : (
               <MessageSquarePlusIcon className="size-3.5 shrink-0" />
             )}
@@ -208,7 +210,9 @@ function ThreadRow({
   readonly onArchive: (thread: ThreadSummary) => void;
   readonly onTrash: (thread: ThreadSummary) => void;
   readonly onToggleRead: (thread: ThreadSummary) => void;
-  readonly onAddToThread?: ((thread: ThreadSummary) => void) | undefined;
+  readonly onAddToThread?:
+    | ((thread: ThreadSummary, signal: AbortSignal) => Promise<void>)
+    | undefined;
 }) {
   const unread = isUnread(thread.labelIds);
   const starred = thread.labelIds.includes("STARRED");
@@ -244,7 +248,10 @@ function ThreadRow({
           />
         </Button>
         {onAddToThread ? (
-          <AddEmailToThreadButton unread={unread} onClick={() => onAddToThread(thread)} />
+          <AddEmailToThreadButton
+            unread={unread}
+            onClick={(signal) => onAddToThread(thread, signal)}
+          />
         ) : (
           <span
             aria-hidden

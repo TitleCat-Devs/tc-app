@@ -14,6 +14,7 @@ import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "re
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
@@ -22,6 +23,12 @@ import { act, render } from "../../../test/render";
 import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { threadContextReference } from "../../lib/composerContextRecords";
+import { workObjectRecord } from "../../panther/objects/workObject";
+import { planWorkItemFiles } from "../../panther/panel/workItemFiles";
+import {
+  attachWorkObjectsToComposer,
+  readPantherDraftContextRecords,
+} from "../../panther/panel/pantherComposerContextStore";
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
@@ -575,6 +582,98 @@ describe("useQueuedRunEdit", () => {
         }),
       }),
     );
+  });
+
+  it("rebuilds Panther evidence from the edited chips and keeps it available after a failed save", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun
+      .mockResolvedValueOnce({ _tag: "Failure" })
+      .mockResolvedValueOnce({ _tag: "Success" });
+    const messageId = MessageId.make("message-1");
+    const company = {
+      kind: "crm-company",
+      source: "CRM",
+      title: "Test",
+      body: "Synthetic evidence",
+    };
+    const kept = workObjectRecord(company);
+    const removed = workObjectRecord({ ...company, title: "Removed" });
+    const text = [kept, removed].map(formatComposerContextReference).join(" ");
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [
+        { id: messageId, text, context: { version: 1, records: [kept, removed] } },
+      ]),
+    );
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    const target = requireHook(hook).draftTarget;
+    const store = useComposerDraftStore.getState();
+    expect(readPantherDraftContextRecords(target, text)).toEqual([kept, removed]);
+    await act(() => {
+      store.setPrompt(target, formatComposerContextReference(kept));
+      attachWorkObjectsToComposer({
+        target,
+        threadRef: THREAD_A,
+        objects: [{ ...company, kind: "email", title: "New mail" }],
+      });
+    });
+    const edited = store.getComposerDraft(target)!.prompt;
+    const records = readPantherDraftContextRecords(target, edited);
+    expect(records).toMatchObject([kept, { payload: { title: "New mail", archive: "[private]" } }]);
+    const save = () => requireHook(hook).saveEdit(savedContent(edited), () => {});
+    await act(save);
+    expect(requireHook(hook).isEditing).toBe(true);
+    expect(readPantherDraftContextRecords(target, edited)).toEqual(records);
+    await act(save);
+    expect(mocks.editQueuedRun).toHaveBeenCalledTimes(2);
+    expect(mocks.editQueuedRun).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          edit: expect.objectContaining({ context: { version: 1, records } }),
+        }),
+      }),
+    );
+    expect(requireHook(hook).isEditing).toBe(false);
+    expect(readPantherDraftContextRecords(target, edited)).toBeNull();
+  });
+
+  it("keeps a queued transcript and its private file together when editing the chip", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const messageId = MessageId.make("message-1");
+    const transcript = workObjectRecord({
+      kind: "granola-note",
+      source: "Granola",
+      title: "Test",
+      complete: true,
+      body: "speech ".repeat(20_000),
+    });
+    const text = formatComposerContextReference(transcript);
+    const { records, files } = planWorkItemFiles([transcript], text)!;
+    const { file: _body, ...attachment } = files[0]!;
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [{ id: messageId, text, context: { version: 1, records } }]),
+    );
+    for (const keep of [true, false]) {
+      await act(() =>
+        requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [attachment] }),
+      );
+      expect(requireHook(hook).editingAttachments).toEqual([]);
+      const prompt = keep ? `Summarize ${text}` : "Use no attachment";
+      await act(() =>
+        useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, prompt),
+      );
+      await act(() => requireHook(hook).saveEdit(savedContent(prompt), () => {}));
+      expect(mocks.editQueuedRun).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            edit: expect.objectContaining({
+              attachments: keep ? [attachment] : [],
+              context: { version: 1, records: keep ? records : [] },
+            }),
+          }),
+        }),
+      );
+    }
   });
 
   it("keeps an open edit when the user leaves the thread and comes back", async () => {

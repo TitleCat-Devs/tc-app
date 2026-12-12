@@ -1,15 +1,16 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import { isTitlecatSignInRequired, openTitlecatStream } from "./titlecat/titlecatAdmin";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 
-// The admin server's change feed: Gmail, Calendar, Slack and session presence push notices over server-sent events,
-// so sections refresh when something changes instead of waiting for their timers.
+// The admin server's change feed lets sections refresh without waiting for their timers.
 
 export type SlackNoticeType = "message" | "message_changed" | "message_deleted" | "reaction";
 
 export type LiveNotice =
   | { readonly source: "gmail"; readonly historyId: string | null }
   | { readonly source: "calendar"; readonly calendarId: string | null }
+  | { readonly source: "team-inbox" }
   | {
       readonly source: "slack";
       readonly type: SlackNoticeType;
@@ -91,6 +92,8 @@ export function readLiveEvent({ event, data }: SseMessage): LiveEvent | null {
       return { kind: "change", notice: { source: "gmail", historyId: text(raw.historyId) } };
     case "calendar":
       return { kind: "change", notice: { source: "calendar", calendarId: text(raw.calendarId) } };
+    case "team-inbox":
+      return { kind: "change", notice: { source: "team-inbox" } };
     case "slack": {
       const channel = text(raw.channel);
       const ts = text(raw.ts);
@@ -109,6 +112,8 @@ export function readLiveEvent({ event, data }: SseMessage): LiveEvent | null {
       };
     }
     case "presence": {
+      if (raw.refresh === true)
+        return { kind: "change", notice: { source: "presence", items: [] } };
       if (!Array.isArray(raw.items)) return null;
       const items = raw.items.filter(
         (item): item is string => typeof item === "string" && item !== "",
@@ -202,7 +207,7 @@ async function runFeed(
   signal: AbortSignal,
   wake: EventTarget,
   onEvent: (event: LiveEvent) => void,
-  onConnected: () => void,
+  onConnected: (reconnected: boolean) => void,
 ) {
   let failures = 0;
   while (!signal.aborted) {
@@ -216,7 +221,7 @@ async function runFeed(
       }
       connectedAt = Date.now();
       setStatus("connected");
-      onConnected();
+      onConnected(failures > 0);
       await readStream(
         response.body,
         (message) => {
@@ -243,13 +248,14 @@ async function runFeed(
 export function useLiveEvents(
   enabled: boolean,
   onEvent: (event: LiveEvent) => void,
-  onConnected: () => void,
+  onConnected: (reconnected: boolean) => void,
 ) {
+  const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
   const handleEvent = useEffectEvent(onEvent);
   const handleConnected = useEffectEvent(onConnected);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the admin server's event stream open while signed in
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || epoch !== titlecatSessionEpoch()) return;
     const controller = new AbortController();
     const wake = new EventTarget();
     const retryNow = () => {
@@ -262,7 +268,7 @@ export function useLiveEvents(
       controller.signal,
       wake,
       (event) => handleEvent(event),
-      () => handleConnected(),
+      (reconnected) => handleConnected(reconnected),
     ).finally(() => {
       if (controller.signal.aborted) return;
       setStatus("off");
@@ -273,5 +279,5 @@ export function useLiveEvents(
       window.removeEventListener("online", retryNow);
       setStatus("off");
     };
-  }, [enabled]);
+  }, [enabled, epoch]);
 }

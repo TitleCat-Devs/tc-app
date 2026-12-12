@@ -11,6 +11,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { decodePantherSurface } from "./panther/panel/pantherSurface";
+import { onWorkspaceReset, workspaceSessionTag } from "./panther/panel/workspacePanels";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
@@ -34,6 +35,13 @@ interface ClosedViewStoreState {
 }
 
 const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
+  if (entry.kind === "panel-tab" && entry.surface.kind === "panther") {
+    return (
+      view.kind === "panel-tab" &&
+      entry.threadRef.environmentId === view.threadRef.environmentId &&
+      entry.surface.id === view.surface.id
+    );
+  }
   if (
     entry.kind !== view.kind ||
     scopedThreadKey(entry.threadRef) !== scopedThreadKey(view.threadRef)
@@ -139,9 +147,11 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       entries: [],
       remember: (view) => {
         const id = randomUUID();
+        const owner =
+          view.kind === "panel-tab" && view.surface.kind === "panther" ? workspaceSessionTag() : {};
         set((state) => ({
           entries: [
-            { ...view, id },
+            { ...view, id, ...owner },
             ...state.entries.filter((entry) => !sameTarget(entry, view)),
           ].slice(0, 20),
         }));
@@ -181,3 +191,11 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
     },
   ),
 );
+
+onWorkspaceReset((stale) => {
+  const { entries } = useClosedViewStore.getState();
+  const remaining = entries.filter(
+    (entry) => entry.kind !== "panel-tab" || entry.surface.kind !== "panther" || !stale(entry),
+  );
+  if (remaining.length !== entries.length) useClosedViewStore.setState({ entries: remaining });
+});

@@ -1,4 +1,4 @@
-import { EllipsisIcon, PaperclipIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { EllipsisIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -21,237 +21,546 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../components/ui/select";
-import { Textarea } from "../../components/ui/textarea";
 import { toastManager } from "../../components/ui/toast";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { randomUUID } from "../../lib/utils";
-import { reloadHome } from "../home/homeData";
+import { connectAccount, reloadConnections, useConnections } from "../connections/connections";
+import { reloadHomeAttention } from "../home/homeData";
 import { HomeSection } from "../home/HomeSection";
-import { MailHtmlFrame } from "../mail/MailHtmlFrame";
-import { prepareMailHtml } from "../mail/mailHtml";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   discardDraft,
   getDraft,
+  reconcileDraftSend,
   saveDraft,
   sendDraft,
-  type CrmCompany,
   type CrmDraft,
-  type CrmIssue,
 } from "./crmApi";
 import { reloadCrmLists } from "./crmData";
+import { CrmDraftBody } from "./CrmDraftBody";
+import { CrmDraftChanges } from "./CrmDraftChanges";
 import {
   draftPlaceholders,
   fillPlaceholder,
-  splitPlaceholders,
+  isClosedState,
   type DraftPlaceholder,
 } from "./crmModel";
-import { CRM_REASON, CrmPage, Fact } from "./CrmParts";
+import { CRM_REASON, CrmPage } from "./CrmParts";
 import { errorMessage } from "../errorMessage";
 
 /** `/crm/drafts/$draftId`: review, fill and send an email Kit or a teammate drafted. */
 export function CrmDraftPage() {
   const draftId = usePantherPathParam("/crm/drafts/");
   const detail = useTitlecatQuery(`crm-draft:${draftId}`, (signal) => getDraft(draftId, signal));
+  if (detail.status === "ready") {
+    return <DraftReview key={detail.data.draft.id} initial={detail.data} reload={detail.reload} />;
+  }
   return (
     <CrmPage title="Review draft" actions={<RefreshButton onClick={detail.reload} />}>
       <TitlecatQueryView state={detail} reason={CRM_REASON}>
-        {(data) => (
-          <DraftReview
-            key={data.draft.id}
-            draft={data.draft}
-            issue={data.issue}
-            company={data.company}
-            reload={detail.reload}
-          />
-        )}
+        {() => null}
       </TitlecatQueryView>
     </CrmPage>
   );
 }
 
-type Confirm = "send" | "discard" | null;
+type Confirm = "send" | "discard" | "refresh" | null;
+type DraftDetail = Awaited<ReturnType<typeof getDraft>>;
+
+function pendingAttempt(draft: CrmDraft) {
+  const attempt = draft.sendAttempt;
+  return attempt && ["claimed", "submitting", "unknown", "accepted"].includes(attempt.state)
+    ? attempt
+    : null;
+}
 
 function DraftReview({
-  draft,
-  issue,
-  company,
+  initial,
   reload,
 }: {
-  readonly draft: CrmDraft;
-  readonly issue: CrmIssue | null;
-  readonly company: CrmCompany | null;
+  readonly initial: DraftDetail;
   readonly reload: () => void;
 }) {
-  const html = draft.bodyHtml !== null;
-  const savedBody = draft.bodyHtml ?? draft.bodyText ?? "";
-  const savedSubject = draft.subject ?? "";
-  const [subject, setSubject] = useState(savedSubject);
-  const [body, setBody] = useState(savedBody);
+  const { issue, company, workItem, writesEnabled, sendDriver } = initial;
+  const connections = useConnections();
+  const employee = connections.status === "ready" ? connections.data.employee.toLowerCase() : null;
+  const google = connections.status === "ready" ? connections.data.google : null;
+  const now = Date.parse(`${useNowMinute()}Z`);
+  const [draft, setDraft] = useState(initial.draft);
+  const [newer, setNewer] = useState<CrmDraft | null>(null);
+  const [unknown, setUnknown] = useState(false);
+  const [changes, setChanges] = useState<readonly string[]>([]);
+  const [reviewed, setReviewed] = useState(false);
+  const attempt = pendingAttempt(draft);
+  const uncertain = unknown || attempt !== null || draft.status === "sending";
+  const [subject, setSubject] = useState(draft.subject ?? "");
+  const [body, setBody] = useState(draft.bodyText ?? "");
   const [editing, setEditing] = useState(false);
   const [fromEmail, setFromEmail] = useState(draft.sender.email);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
-  // One id per send attempt; the admin server treats a repeat as a retry of the same send.
+  // One id per send attempt. A check after a transport failure must keep the original ID.
   const [requestId, setRequestId] = useState(() => randomUUID());
-
-  const dirty = subject !== savedSubject || body !== savedBody;
+  const bodyChanged = body !== (draft.bodyText ?? "");
+  const subjectChanged = subject !== (draft.subject ?? "");
+  const dirty = subjectChanged || bodyChanged;
+  const dryRun = sendDriver === "dry_run";
+  const personal =
+    dryRun ||
+    (google?.connected &&
+      !google.unavailable &&
+      (!google.email || google.email.toLowerCase() === employee));
+  // These are also checked by the server, which is authoritative for mailbox access.
   const senders = draft.senderOptions.map((sender) => ({
     value: sender.email,
     label: sender.name ? `${sender.name} <${sender.email}>` : sender.email,
+    available:
+      employee !== null &&
+      (sender.email.toLowerCase() === employee
+        ? personal
+        : sender.email === "support@titlecat.com"),
   }));
+  const senderAvailable = senders.some((sender) => sender.value === fromEmail && sender.available);
+  const connectGoogle = employee === fromEmail.toLowerCase() && !personal && !google?.unavailable;
   const placeholders = draftPlaceholders([subject, body], draft.placeholderFormat);
-  const pending = draft.sendAttempt !== null && draft.status === "sending";
-  const canSend =
-    draft.canEdit && !busy && placeholders.length === 0 && subject.trim().length > 0 && !pending;
-  const sendBlocker = !draft.canEdit
-    ? null
-    : placeholders.length > 0
-      ? `Fill ${placeholders.length === 1 ? "the highlighted field" : `the ${placeholders.length} highlighted fields`} before sending.`
-      : subject.trim().length === 0
-        ? "Add a subject before sending."
-        : null;
+  const canEdit =
+    draft.canEdit && draft.status === "draft" && writesEnabled !== false && !uncertain;
+  const blocked = busy || newer !== null;
+  let sendBlocker: string | null = null;
+  if (draft.canApproveRecipients !== true) {
+    sendBlocker = "Ask the draft author or intended sender to approve the recipients.";
+  } else if (sendDriver === "disabled") {
+    sendBlocker = "Email delivery is disabled.";
+  } else if (
+    issue?.archivedAt ||
+    isClosedState(issue?.state.type) ||
+    workItem?.state === "closed"
+  ) {
+    sendBlocker = "Reopen the issue before sending.";
+  } else if (
+    workItem?.view === "waiting" ||
+    (issue?.checkpointAt && Date.parse(issue.checkpointAt) > now)
+  ) {
+    sendBlocker = "Resume this task before sending.";
+  } else if (changes.length > 0 && !reviewed) {
+    sendBlocker = "Review the new messages before sending.";
+  } else if (placeholders.length > 0) {
+    sendBlocker = `Fill ${placeholders.length === 1 ? "the highlighted field" : `the ${placeholders.length} highlighted fields`} before sending.`;
+  } else if (!subject.trim()) {
+    sendBlocker = "Add a subject before sending.";
+  } else if (!body.trim()) {
+    sendBlocker = "Write a message before sending.";
+  } else if (!senderAvailable) {
+    sendBlocker = !employee
+      ? connections.status === "error"
+        ? "Couldn’t check your accounts."
+        : "Checking available accounts…"
+      : connectGoogle
+        ? "Connect your Google account to send."
+        : "Choose an available sending account.";
+  }
+  const canSend = canEdit && !blocked && !sendBlocker;
+  const adopt = (latest: CrmDraft, keepEdits = false) => {
+    setDraft(latest);
+    if (!keepEdits || !subjectChanged) setSubject(latest.subject ?? "");
+    if (!keepEdits || !bodyChanged) setBody(latest.bodyText ?? "");
+    if (newer) {
+      setChanges([]);
+      setReviewed(false);
+    }
+    if (newer || !latest.senderOptions.some((sender) => sender.email === fromEmail)) {
+      setFromEmail(latest.sender.email);
+    }
+    setNewer(null);
+  };
+
+  const refresh = async () => {
+    if (busy) return;
+    if (dirty) {
+      setConfirm("refresh");
+      return;
+    }
+    if (!uncertain) {
+      reload();
+      return;
+    }
+    const epoch = titlecatSessionEpoch();
+    setBusy(true);
+    const latest = await getDraft(draft.id).catch(() => null);
+    if (epoch !== titlecatSessionEpoch()) return;
+    if (!latest) {
+      setBusy(false);
+      toastManager.add({ type: "warning", title: "Couldn’t check delivery. Try again." });
+      return;
+    }
+    const current = pendingAttempt(latest.draft);
+    if (current && current.approvedBy === employee) {
+      // Reconciliation can only inspect an existing attempt. It can never submit an email.
+      const result = await reconcileDraftSend({
+        draftId: latest.draft.id,
+        companyId: latest.draft.companyId ?? "",
+        revision: current.draftRevision,
+        requestId: current.id,
+        personEmail: latest.draft.sender.email,
+        fromEmail: current.from,
+      }).catch(() => null);
+      if (epoch !== titlecatSessionEpoch()) return;
+      if (!result) {
+        setBusy(false);
+        toastManager.add({
+          type: "warning",
+          title: "Couldn’t verify delivery. Check Sent mail before trying again.",
+        });
+        return;
+      }
+    }
+    setBusy(false);
+    if (current || latest.draft.status !== "draft" || latest.draft.version !== draft.version) {
+      reloadHomeAttention();
+      reload();
+      return;
+    }
+    adopt(latest.draft);
+    setUnknown(false);
+    toastManager.add({
+      type: "info",
+      title: "Still a draft",
+      description: "Check Sent mail before trying again.",
+    });
+  };
 
   const fill = (placeholder: DraftPlaceholder, value: string) => {
     setSubject((current) => fillPlaceholder(current, placeholder.marker, value, false));
-    setBody((current) => fillPlaceholder(current, placeholder.marker, value, html));
+    setBody((current) => fillPlaceholder(current, placeholder.marker, value, false));
   };
 
-  /** Saves edits and returns the revision to send, or null when saving failed. */
   const persist = async () => {
-    if (!dirty) return draft.version;
+    if (!dirty) return draft;
+    const epoch = titlecatSessionEpoch();
+    // The CRM edits just the message text, preserving the existing signature and quoted mail.
     const result = await saveDraft(draft.id, draft.version, {
       subject,
-      body,
-      ...(draft.placeholderFormat === 1 ? { placeholderFormat: 1 as const } : {}),
+      ...(bodyChanged ? { bodyText: body } : {}),
     }).then(
-      (response) => ({ ok: true as const, version: response.draft.version }),
-      (error: unknown) => ({ ok: false as const, error }),
+      (response) => response,
+      (error: unknown) => ({ error }),
     );
-    if (result.ok) return result.version;
-    toastManager.add(
-      titlecatErrorCode(result.error) === "conflict"
-        ? {
-            type: "warning",
-            title: "This draft changed",
-            description:
-              "Someone else saved it. Your edits are still here; saving again replaces their version.",
-          }
-        : {
-            type: "error",
-            title: "Couldn’t save the draft",
-            description: errorMessage(result.error),
-          },
-    );
-    reload();
+    if (epoch !== titlecatSessionEpoch()) return null;
+    if ("draft" in result) {
+      adopt(result.draft);
+      reloadHomeAttention();
+      return result.draft;
+    }
+    if (titlecatErrorCode(result.error) === "conflict") {
+      const current = await getDraft(draft.id).catch(() => null);
+      if (epoch !== titlecatSessionEpoch()) return null;
+      if (current) {
+        setNewer(current.draft);
+        return null;
+      }
+    }
+    toastManager.add({
+      type: "error",
+      title: "Couldn’t save the draft",
+      description: errorMessage(result.error),
+    });
     return null;
   };
 
   const save = async () => {
+    if (!canEdit || blocked || !dirty) return;
     setBusy(true);
-    const version = await persist();
+    const saved = await persist();
     setBusy(false);
-    if (version === null) return;
+    if (!saved) return;
+    setEditing(false);
     toastManager.add({ type: "success", title: "Draft saved" });
-    reload();
   };
 
   const send = async () => {
     setConfirm(null);
+    if (!canSend) return;
+    const epoch = titlecatSessionEpoch();
     setBusy(true);
-    const revision = await persist();
-    if (revision === null) {
+    const saved = await persist();
+    if (epoch !== titlecatSessionEpoch()) return;
+    if (!saved) {
       setBusy(false);
       return;
     }
-    const result = await sendDraft({
-      draftId: draft.id,
-      companyId: draft.companyId ?? "",
-      revision,
-      requestId,
-      fromEmail,
-    }).catch((error: unknown) => ({ state: "failed" as const, message: errorMessage(error) }));
+    if (
+      saved.id !== draft.id ||
+      saved.canApproveRecipients !== true ||
+      saved.status !== "draft" ||
+      saved.sender.email !== draft.sender.email ||
+      !saved.senderOptions.some((sender) => sender.email === fromEmail) ||
+      !saved.canEdit ||
+      saved.to !== draft.to ||
+      saved.cc !== draft.cc ||
+      saved.bcc !== draft.bcc ||
+      saved.signatureHtml !== draft.signatureHtml ||
+      saved.attachments.length !== draft.attachments.length ||
+      saved.attachments.some(
+        (file, index) =>
+          file.id !== draft.attachments[index]?.id || file.name !== draft.attachments[index]?.name,
+      )
+    ) {
+      setBusy(false);
+      toastManager.add({ type: "warning", title: "Review the updated draft before sending." });
+      return;
+    }
+    const result = await sendDraft(
+      {
+        draftId: saved.id,
+        companyId: saved.companyId ?? "",
+        revision: saved.version,
+        requestId,
+        personEmail: saved.sender.email,
+        fromEmail,
+      },
+      reviewed ? changes.at(-1) : undefined,
+    ).catch((error: unknown) => {
+      const status = titlecatErrorStatus(error);
+      return {
+        state:
+          status !== null && status >= 400 && status < 500 && status !== 408
+            ? ("not_started" as const)
+            : ("unknown" as const),
+        message: errorMessage(error),
+      };
+    });
+    if (epoch !== titlecatSessionEpoch()) return;
     setBusy(false);
-    // A send that never started, or was refused, is safe to try again as a new attempt.
-    if (result.state === "not_started" || result.state === "rejected") {
-      setRequestId(randomUUID());
+    setEditing(false);
+    reloadHomeAttention();
+    if (result.state === "unknown" || result.state === "pending") {
+      setUnknown(true);
+      return;
+    }
+    setRequestId(randomUUID());
+    if ("newMessages" in result && result.newMessages?.length) {
+      setChanges(result.newMessages.map((message) => message.id));
+      setReviewed(false);
+      toastManager.add({ type: "warning", title: "New mail arrived. Review it before sending." });
+      return;
     }
     toastManager.add(
       result.state === "sent"
         ? { type: "success", title: "Email sent", description: result.message }
-        : result.state === "pending"
-          ? { type: "info", title: "Sending", description: result.message }
-          : { type: "error", title: "The email wasn’t sent", description: result.message },
+        : {
+            type: dryRun ? "info" : "error",
+            title: dryRun ? "Test send" : "Email wasn’t sent",
+            description: result.message,
+          },
     );
+    // Provider refusals and interrupted submissions also advance the draft revision.
     reload();
-    reloadCrmLists();
-    reloadHome();
   };
 
   const discard = async () => {
     setConfirm(null);
+    if (!canEdit || blocked) return;
+    const epoch = titlecatSessionEpoch();
     setBusy(true);
     const error = await discardDraft(draft.id, draft.version).then(
       () => null,
       (failure: unknown) => failure,
     );
+    if (epoch !== titlecatSessionEpoch()) return;
     setBusy(false);
-    toastManager.add(
-      error === null
-        ? { type: "success", title: "Draft discarded" }
-        : { type: "error", title: "Couldn’t discard the draft", description: errorMessage(error) },
-    );
+    if (error !== null) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn’t discard the draft",
+        description: errorMessage(error),
+      });
+      return;
+    }
+    toastManager.add({ type: "success", title: "Draft discarded" });
     reload();
     reloadCrmLists();
-    reloadHome();
+    reloadHomeAttention();
   };
 
   return (
-    <>
+    <CrmPage
+      title="Review draft"
+      actions={!busy ? <RefreshButton onClick={() => void refresh()} /> : null}
+    >
       <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 truncate font-semibold text-xl tracking-tight">
-            {subject || "(no subject)"}
-          </h2>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
           <Badge variant={draft.canEdit ? "info" : "secondary"}>
             {draft.canEdit ? "Draft" : draft.status}
           </Badge>
-        </div>
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <Fact label="To">{draft.to || "No recipients"}</Fact>
-          {draft.cc ? <Fact label="Cc">{draft.cc}</Fact> : null}
-          {draft.bcc ? <Fact label="Bcc">{draft.bcc}</Fact> : null}
           {company ? (
-            <Fact label="Company">
-              <PantherLink
-                to="/crm/companies/$companyId"
-                params={{ companyId: company.id }}
-                className="underline-offset-2 hover:underline"
-              >
-                {company.name}
-              </PantherLink>
-            </Fact>
+            <PantherLink
+              to="/crm/companies/$companyId"
+              params={{ companyId: company.id }}
+              className="wrap-anywhere font-medium underline-offset-2 hover:underline"
+            >
+              {company.name}
+            </PantherLink>
           ) : null}
           {issue ? (
-            <Fact label="Issue">
-              <PantherLink
-                to="/crm/issues/$issueId"
-                params={{ issueId: issue.id }}
-                className="underline-offset-2 hover:underline"
-              >
-                {issue.identifier} {issue.title}
-              </PantherLink>
-            </Fact>
+            <PantherLink
+              to="/crm/issues/$issueId"
+              params={{ issueId: issue.id }}
+              className="wrap-anywhere text-muted-foreground underline-offset-2 hover:underline"
+            >
+              {issue.identifier} {issue.title}
+            </PantherLink>
           ) : null}
+        </div>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 border-t pt-3 text-sm [&>dt]:text-muted-foreground [&>dt]:text-xs [&>dd]:wrap-anywhere">
+          <dt>From</dt>
+          <dd>
+            {canEdit ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 flex-1 max-w-md">
+                  <Select
+                    modal={false}
+                    disabled={blocked}
+                    value={fromEmail}
+                    items={senders}
+                    onValueChange={(next) => {
+                      if (typeof next === "string") setFromEmail(next);
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label="Send from">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup align="start" alignItemWithTrigger={false}>
+                      {senders.map((sender) => (
+                        <SelectItem
+                          key={sender.value}
+                          value={sender.value}
+                          disabled={!sender.available}
+                        >
+                          {sender.label}
+                          {sender.available ? "" : " · Unavailable"}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+                {connections.status === "error" || google?.unavailable ? (
+                  <Button size="sm" variant="outline" onClick={reloadConnections}>
+                    Check accounts
+                  </Button>
+                ) : null}
+                {connectGoogle && sendDriver !== "disabled" ? (
+                  <Button size="sm" variant="outline" onClick={() => void connectAccount("google")}>
+                    Connect Google
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              (draft.sendAttempt?.from ?? draft.sender.email)
+            )}
+          </dd>
+          {employee && employee !== draft.sender.email ? (
+            <>
+              <dt>Drafted for</dt>
+              <dd>{draft.sender.email}</dd>
+            </>
+          ) : null}
+          <dt>To</dt>
+          <dd>{draft.to || "No recipients"}</dd>
+          {draft.cc ? (
+            <>
+              <dt>Cc</dt>
+              <dd>{draft.cc}</dd>
+            </>
+          ) : null}
+          {draft.bcc ? (
+            <>
+              <dt>Bcc</dt>
+              <dd>{draft.bcc}</dd>
+            </>
+          ) : null}
+          <dt>Subject</dt>
+          <dd>
+            {canEdit ? (
+              <Input
+                size="sm"
+                aria-label="Subject"
+                placeholder="Subject"
+                value={subject}
+                disabled={blocked}
+                maxLength={998}
+                onChange={(event) => setSubject(event.target.value)}
+              />
+            ) : (
+              <h2 className="font-medium">{subject || "(no subject)"}</h2>
+            )}
+          </dd>
         </dl>
         {draft.sendAttempt ? (
           <p className="text-muted-foreground text-sm">{draft.sendAttempt.message}</p>
         ) : null}
       </div>
 
-      {placeholders.length > 0 && draft.canEdit ? (
+      {uncertain ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm"
+        >
+          <span className="min-w-[min(100%,14rem)] flex-1">
+            {attempt && employee && attempt.approvedBy !== employee
+              ? `${attempt.approvedBy} started this send. Ask them to verify delivery.`
+              : "Delivery is unconfirmed. Check the draft status before trying again."}
+          </span>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void refresh()}>
+            Check delivery
+          </Button>
+        </div>
+      ) : null}
+      {changes.length > 0 && !uncertain ? (
+        <CrmDraftChanges
+          disabled={blocked}
+          ids={changes}
+          threadId={draft.threadId}
+          reviewed={reviewed}
+          onReviewed={() => setReviewed(!reviewed)}
+        />
+      ) : null}
+      {newer ? (
+        <section
+          aria-label="Draft conflict"
+          className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm"
+        >
+          <p role="alert">
+            This draft changed. Your edits are still below. Review the saved version before
+            continuing.
+          </p>
+          <div className="flex flex-col gap-1 wrap-anywhere text-muted-foreground text-xs">
+            <p>
+              To {newer.to}
+              {newer.cc ? ` · Cc ${newer.cc}` : ""}
+              {newer.bcc ? ` · Bcc ${newer.bcc}` : ""}
+            </p>
+            <p className="font-medium text-foreground">{newer.subject}</p>
+          </div>
+          <p className="max-h-52 overflow-auto whitespace-pre-wrap wrap-anywhere">
+            {newer.bodyText}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={reload}>
+              Use saved version
+            </Button>
+            {newer.canEdit ? (
+              <Button size="sm" onClick={() => adopt(newer, true)}>
+                Keep my edits
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+      {placeholders.length > 0 && canEdit && !blocked ? (
         <HomeSection
           title="Needs your input"
           description="Sending stays blocked until these are filled"
@@ -264,72 +573,25 @@ function DraftReview({
         </HomeSection>
       ) : null}
 
-      <div className="flex flex-col gap-3">
-        <Input
-          size="sm"
-          aria-label="Subject"
-          placeholder="Subject"
-          value={subject}
-          disabled={!draft.canEdit || busy}
-          onChange={(event) => setSubject(event.target.value)}
-        />
-        {editing && !html ? (
-          <Textarea
-            aria-label="Body"
-            rows={14}
-            value={body}
-            disabled={busy}
-            onChange={(event) => setBody(event.target.value)}
-          />
-        ) : (
-          <DraftBody body={body} html={html} placeholderFormat={draft.placeholderFormat} />
-        )}
-        {draft.attachments.length > 0 ? (
-          <ul className="flex flex-wrap gap-1.5">
-            {draft.attachments.map((file) => (
-              <li key={file.id}>
-                <Badge variant="outline" size="lg">
-                  <PaperclipIcon />
-                  {file.name}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
+      <CrmDraftBody
+        draft={draft}
+        body={body}
+        editing={editing && canEdit}
+        disabled={busy}
+        onChange={setBody}
+      />
 
-      {draft.canEdit ? (
+      {canEdit ? (
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          <Select
-            modal={false}
-            value={fromEmail}
-            items={senders}
-            onValueChange={(next) => {
-              if (typeof next === "string") setFromEmail(next);
-            }}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => setEditing((value) => !value)}
           >
-            <SelectTrigger size="sm" aria-label="Send from">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup align="start" alignItemWithTrigger={false}>
-              {senders.map((sender) => (
-                <SelectItem key={sender.value} value={sender.value}>
-                  {sender.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          {html ? null : (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setEditing((value) => !value)}
-            >
-              <PencilIcon />
-              {editing ? "Preview" : "Edit text"}
-            </Button>
-          )}
+            <PencilIcon />
+            {editing ? "Preview" : "Edit text"}
+          </Button>
           <Menu>
             <MenuTrigger
               render={<Button size="icon-sm" variant="ghost" aria-label="More draft actions" />}
@@ -337,23 +599,38 @@ function DraftReview({
               <EllipsisIcon />
             </MenuTrigger>
             <MenuPopup align="start">
-              <MenuItem variant="destructive" disabled={busy} onClick={() => setConfirm("discard")}>
+              <MenuItem
+                variant="destructive"
+                disabled={blocked}
+                onClick={() => setConfirm("discard")}
+              >
                 <Trash2Icon />
                 Discard draft
               </MenuItem>
             </MenuPopup>
           </Menu>
-          <div className="min-w-0 flex-1" />
           {sendBlocker ? (
-            <span className="text-muted-foreground text-xs">{sendBlocker}</span>
+            <span
+              role="status"
+              className="order-last w-full text-muted-foreground text-xs @2xl/crm:order-none @2xl/crm:w-auto @2xl/crm:flex-1 @2xl/crm:text-end"
+            >
+              {sendBlocker}
+            </span>
           ) : null}
-          <Button size="sm" variant="outline" disabled={!dirty || busy} onClick={() => void save()}>
-            Save
-          </Button>
-          <Button size="sm" disabled={!canSend} onClick={() => setConfirm("send")}>
-            <SendIcon />
-            Send…
-          </Button>
+          <div className="ms-auto flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!dirty || blocked}
+              onClick={() => void save()}
+            >
+              Save
+            </Button>
+            <Button size="sm" disabled={!canSend} onClick={() => setConfirm("send")}>
+              <SendIcon />
+              {dryRun ? "Test send…" : "Send…"}
+            </Button>
+          </div>
         </div>
       ) : null}
 
@@ -361,12 +638,29 @@ function DraftReview({
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirm === "discard" ? "Discard this draft?" : "Send this email?"}
+              {confirm === "discard"
+                ? "Discard this draft?"
+                : confirm === "refresh"
+                  ? "Discard unsaved edits?"
+                  : dryRun
+                    ? "Test email delivery?"
+                    : "Send this email?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm === "discard"
-                ? "It won’t be sent, and Kit won’t suggest it again."
-                : `“${subject}” goes to ${draft.to}${draft.cc ? `, cc ${draft.cc}` : ""} from ${fromEmail}.${dirty ? " Your edits are saved first." : ""}`}
+              <span className="block max-h-[42dvh] overflow-auto wrap-anywhere">
+                {confirm === "discard"
+                  ? "The draft and your edits will be discarded."
+                  : confirm === "refresh"
+                    ? "Refresh replaces your edits with the latest saved version."
+                    : `${dryRun ? "This is a test. No email will be delivered. " : ""}“${subject}” from ${fromEmail} to ${draft.to}${draft.cc ? `, Cc ${draft.cc}` : ""}${draft.bcc ? `, Bcc ${draft.bcc}` : ""}.${dirty ? " Your edits are saved first." : ""}`}
+                {confirm === "send" && draft.attachments.length
+                  ? ` Attachments include ${draft.attachments.map((file) => file.name).join(", ")}.`
+                  : null}
+                {confirm === "send" && draft.signatureHtml && fromEmail !== draft.sender.email
+                  ? " The original signature stays in the message."
+                  : null}
+                {confirm === "send" && reviewed ? " You’ve reviewed the new mail." : null}
+              </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -375,13 +669,17 @@ function DraftReview({
               <Button variant="destructive" onClick={() => void discard()}>
                 Discard
               </Button>
+            ) : confirm === "refresh" ? (
+              <Button onClick={reload}>Refresh draft</Button>
             ) : (
-              <Button onClick={() => void send()}>Send email</Button>
+              <Button disabled={!canSend} onClick={() => void send()}>
+                {dryRun ? "Test send" : "Send email"}
+              </Button>
             )}
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
-    </>
+    </CrmPage>
   );
 }
 
@@ -395,13 +693,13 @@ function PlaceholderField({
   const [value, setValue] = useState("");
   return (
     <form
-      className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3"
+      className="flex flex-col gap-1.5 @lg/crm:flex-row @lg/crm:items-center @lg/crm:gap-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (value.trim()) onFill(placeholder, value.trim());
       }}
     >
-      <mark className="rounded-sm bg-warning/16 px-1 text-sm text-warning-foreground sm:w-56 sm:shrink-0 sm:truncate">
+      <mark className="rounded-sm bg-warning/16 px-1 text-sm text-warning-foreground @lg/crm:w-56 @lg/crm:shrink-0 wrap-anywhere">
         {placeholder.prompt}
       </mark>
       <div className="flex min-w-0 flex-1 gap-2">
@@ -416,44 +714,5 @@ function PlaceholderField({
         </Button>
       </div>
     </form>
-  );
-}
-
-const SHOW_IMAGES = { showRemoteImages: true, inlineImages: new Map<string, string>() } as const;
-
-function DraftBody({
-  body,
-  html,
-  placeholderFormat,
-}: {
-  readonly body: string;
-  readonly html: boolean;
-  readonly placeholderFormat: number;
-}) {
-  const parts = splitPlaceholders(body, placeholderFormat);
-  if (html) {
-    const marked = parts
-      .map((part) => (part.placeholder ? `<mark>${part.text}</mark>` : part.text))
-      .join("");
-    return (
-      <div className="overflow-hidden rounded-xl border bg-card p-4">
-        <MailHtmlFrame prepared={prepareMailHtml(marked, SHOW_IMAGES)} />
-      </div>
-    );
-  }
-  return (
-    <div className="whitespace-pre-wrap break-words rounded-xl border bg-card p-4 text-sm">
-      {parts.map((part, index) =>
-        part.placeholder ? (
-          // oxlint-disable-next-line react/no-array-index-key -- parts are positional and rebuilt from the text
-          <mark key={index} className="rounded-sm bg-warning/16 px-0.5 text-warning-foreground">
-            {part.text}
-          </mark>
-        ) : (
-          // oxlint-disable-next-line react/no-array-index-key -- parts are positional and rebuilt from the text
-          <span key={index}>{part.text}</span>
-        ),
-      )}
-    </div>
   );
 }

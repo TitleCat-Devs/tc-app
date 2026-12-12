@@ -11,7 +11,11 @@ export type KnownItemKind =
   | "crm-company"
   | "crm-person"
   | "calendar-event"
-  | "sentry-issue";
+  | "sentry-issue"
+  | "shared-mail"
+  | "granola-note"
+  | "team-session"
+  | "titlecat-record";
 
 /** Kinds Panther doesn't know yet arrive from newer clients and pass through unchanged. */
 export type ItemKind = KnownItemKind | (string & {});
@@ -19,6 +23,7 @@ export type ItemKind = KnownItemKind | (string & {});
 export interface ItemRef {
   readonly id: string;
   readonly kind: ItemKind;
+  readonly staffWide?: boolean;
   readonly title: string;
   /** An http(s) link, or an in-app path for kinds whose page can't be derived from the id. */
   readonly url?: string;
@@ -68,10 +73,6 @@ function itemRef(
   };
 }
 
-export const domainGroup = (email: string | null | undefined) => {
-  const domain = email?.split("@")[1]?.trim().toLowerCase();
-  return domain ? `domain:${domain}` : null;
-};
 export const companyGroup = (companyId: string | null | undefined) =>
   companyId ? `company:${companyId}` : null;
 const channelGroup = (channel: string) => `channel:${channel}`;
@@ -94,7 +95,6 @@ export function rootMessageId(
   return root ? bare(root) || null : null;
 }
 
-/** `details.group` is usually `domainGroup` of the sender outside the company. */
 export function emailItemRef(
   messages: Parameters<typeof rootMessageId>[0],
   gmailThreadId: string,
@@ -177,6 +177,10 @@ const KIND_NOUNS: Partial<Record<ItemKind, string>> = {
   "crm-person": "person",
   "calendar-event": "meeting",
   "sentry-issue": "Sentry issue",
+  "shared-mail": "email",
+  "granola-note": "meeting",
+  "team-session": "session",
+  "titlecat-record": "record",
 };
 
 /** How copy names an item of this kind, such as "Sentry issue". */

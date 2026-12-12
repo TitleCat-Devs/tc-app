@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { errorMessage } from "../errorMessage";
 import { mapLimit } from "../mapLimit";
-import { cacheReady, readCache, writeCache } from "../persistedCache";
+import { cacheReady, clearCacheKeys, readCache, writeCache } from "../persistedCache";
 import { isTitlecatSignedIn, titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import {
@@ -71,7 +71,7 @@ export function readSlackDirectory(): SlackDirectory | null {
   return state.directory.status === "ready" ? state.directory.directory : null;
 }
 
-const needsSlackConnection = (error: unknown) => {
+export const needsSlackConnection = (error: unknown) => {
   const code = titlecatErrorCode(error);
   return code === "not_connected" || code === "reconnect_required";
 };
@@ -196,28 +196,55 @@ void cacheReady.then(() => {
   setDirectory(buildDirectory(stored.identity, users, stored.conversations, null));
 });
 
+let directoryLifetime = new AbortController();
 let fullLoadStarted = false;
 let directoryRequest: Promise<void> | null = null;
 
+/** A Slack OAuth reconnect can replace the account without changing the TitleCat login. */
+export function slackAccountSignal() {
+  return directoryLifetime.signal;
+}
+
+export async function requireSlackDirectory(signal: AbortSignal) {
+  signal.throwIfAborted();
+  ensureSlackDirectory();
+  await directoryRequest;
+  signal.throwIfAborted();
+  if (state.directory.status === "ready") return state.directory.directory;
+  if (state.directory.status === "error" && state.directory.needsConnection)
+    throw new Error("Connect Slack to add a conversation to your draft.");
+  throw new Error("Couldn’t load your Slack workspace. Check the connection and try again.");
+}
+
+export function requestSlackReconnect() {
+  clearSlackWorkspace();
+  setState(() => ({
+    directory: { status: "error", message: "Connect Slack to continue.", needsConnection: true },
+  }));
+}
+
 /** Loads identity, users, and conversations once per session when Slack is opened. */
 export function ensureSlackDirectory() {
+  if (!isTitlecatSignedIn()) return;
   const { status } = state.directory;
   if (status !== "idle" && !(status === "ready" && !fullLoadStarted)) return;
   fullLoadStarted = true;
-  directoryRequest ??= loadFullDirectory().finally(() => {
-    directoryRequest = null;
+  const { signal } = directoryLifetime;
+  directoryRequest ??= loadFullDirectory(signal).finally(() => {
+    if (!signal.aborted) directoryRequest = null;
   });
 }
 
-async function loadFullDirectory() {
+async function loadFullDirectory(signal: AbortSignal) {
   const previous = readSlackDirectory();
   if (previous === null) setState((current) => ({ ...current, directory: { status: "loading" } }));
   try {
     const [identity, users, conversations] = await Promise.all([
-      fetchIdentity(),
-      fetchUsers(),
-      fetchMyConversations(),
+      fetchIdentity(signal),
+      fetchUsers(signal),
+      fetchMyConversations(signal),
     ]);
+    if (signal.aborted) return;
     const directory = buildDirectory(
       identity,
       new Map(users.map((user) => [user.id, user])),
@@ -232,6 +259,7 @@ async function loadFullDirectory() {
     ]);
     deferredUsers.clear();
   } catch (error) {
+    if (signal.aborted) return;
     const needsConnection = needsSlackConnection(error);
     if (!needsConnection && previous !== null && previous.users.size > 0) return;
     setState((current) => ({
@@ -253,8 +281,13 @@ export async function ensureUsers(ids: Iterable<string | undefined>) {
   }
   const missing = unresolvedUserIds(ids, directory.users).filter((id) => !requestedUsers.has(id));
   if (missing.length === 0) return;
-  for (const id of missing) requestedUsers.add(id);
-  const fetched = await mapLimit(missing.slice(0, 40), 4, (id) => fetchUser(id).catch(() => null));
+  const { signal } = directoryLifetime;
+  const batch = missing.slice(0, 40);
+  for (const id of batch) requestedUsers.add(id);
+  const fetched = await mapLimit(batch, 4, async (id) =>
+    signal.aborted ? null : fetchUser(id, signal).catch(() => null),
+  );
+  if (signal.aborted) return;
   const users = fetched.filter((user): user is SlackUser => user !== null);
   if (users.length === 0) return;
   updateDirectory((current) => ({
@@ -282,8 +315,13 @@ export async function ensureBots(messages: ReadonlyArray<SlackMessage>) {
     ),
   ];
   if (missing.length === 0) return;
-  for (const id of missing) requestedBots.add(id);
-  const fetched = await mapLimit(missing.slice(0, 20), 4, (id) => fetchBot(id).catch(() => null));
+  const { signal } = directoryLifetime;
+  const batch = missing.slice(0, 20);
+  for (const id of batch) requestedBots.add(id);
+  const fetched = await mapLimit(batch, 4, async (id) =>
+    signal.aborted ? null : fetchBot(id, signal).catch(() => null),
+  );
+  if (signal.aborted) return;
   const bots = fetched.filter((bot): bot is SlackBot => bot !== null);
   if (bots.length === 0) return;
   updateDirectory((current) => ({
@@ -303,16 +341,20 @@ export async function ensureConversation(channel: string) {
   ) {
     return;
   }
+  const { signal } = directoryLifetime;
   requestedConversations.add(channel);
-  const conversation = await fetchConversation(channel).catch(() => null);
-  if (conversation === null) return;
+  const conversation = await fetchConversation(channel, signal).catch(() => null);
+  if (signal.aborted || conversation === null) return;
   updateDirectory((current) => ({
     ...current,
     conversationsById: new Map(current.conversationsById).set(conversation.id, conversation),
   }));
 }
 
-onTitlecatSessionReset(() => {
+export function clearSlackWorkspace() {
+  directoryLifetime.abort();
+  directoryLifetime = new AbortController();
+  clearCacheKeys("slack:");
   state = INITIAL_STATE;
   fullLoadStarted = false;
   directoryRequest = null;
@@ -320,4 +362,6 @@ onTitlecatSessionReset(() => {
     seen.clear();
   }
   for (const listener of listeners) listener();
-});
+}
+
+onTitlecatSessionReset(clearSlackWorkspace);

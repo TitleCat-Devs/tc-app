@@ -1,7 +1,15 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { cacheReady, readCache, subscribeCache, writeCache } from "../persistedCache";
+import {
+  cacheReady,
+  clearCacheKeys,
+  readCache,
+  subscribeCache,
+  writeCache,
+} from "../persistedCache";
 import { fetchUsers } from "../slack/slackApi";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
 
 /**
  * Names and photos for email addresses, so Mail and Calendar can show people the way Gmail does.
@@ -22,14 +30,27 @@ const KEY = "people:directory";
 const MAX_AGE_MS = 12 * 3_600_000;
 let inFlight: Promise<void> | null = null;
 let failedAt = 0;
+let lifetime = new AbortController();
 
-async function refreshPeople() {
+export function forgetPeople() {
+  lifetime.abort();
+  lifetime = new AbortController();
+  failedAt = 0;
+  inFlight = null;
+  clearCacheKeys(KEY);
+}
+
+onTitlecatSessionReset(forgetPeople);
+
+async function refreshPeople(signal: AbortSignal) {
   await cacheReady;
+  if (signal.aborted || !isTitlecatSignedIn()) return;
   const current = readCache<People>(KEY);
   const now = Date.now();
   if ((current && now - current.fetchedAt < MAX_AGE_MS) || now - failedAt < MAX_AGE_MS) return;
   try {
-    const users = await fetchUsers();
+    const users = await fetchUsers(signal);
+    if (signal.aborted) return;
     const byEmail = new Map<string, Person>();
     for (const user of users) {
       const email = user.profile?.email?.toLowerCase();
@@ -43,13 +64,14 @@ async function refreshPeople() {
     writeCache(KEY, { fetchedAt: Date.now(), byEmail } satisfies People);
   } catch {
     // Slack isn't connected or the request failed; initials stay, and we retry later.
-    failedAt = Date.now();
+    if (!signal.aborted) failedAt = Date.now();
   }
 }
 
 function ensurePeople() {
-  inFlight ??= refreshPeople().finally(() => {
-    inFlight = null;
+  const { signal } = lifetime;
+  inFlight ??= refreshPeople(signal).finally(() => {
+    if (!signal.aborted) inFlight = null;
   });
 }
 

@@ -35,7 +35,11 @@ const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorag
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
   "text" | "attachments" | "context"
-> & { readonly titleSeed: string };
+> & {
+  readonly titleSeed: string;
+  readonly canSend?: (destination: ScopedThreadRef["environmentId"]) => boolean;
+  readonly onSent?: (destination: ScopedThreadRef) => void;
+};
 
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
@@ -138,7 +142,11 @@ export function useSideChat(input: {
     }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
-      const { titleSeed, ...content } = message;
+      const { titleSeed, canSend, onSent, ...content } = message;
+      if (canSend && !canSend(targetRef.environmentId)) {
+        discard();
+        return false;
+      }
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
@@ -159,6 +167,7 @@ export function useSideChat(input: {
         discard();
         return false;
       }
+      onSent?.(targetRef);
     } else if (modelSelection !== undefined) {
       useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
     }

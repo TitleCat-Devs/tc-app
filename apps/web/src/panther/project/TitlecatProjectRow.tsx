@@ -1,5 +1,7 @@
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef, scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
@@ -8,28 +10,51 @@ import {
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
+  isScratchProject,
 } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { CircleAlertIcon, CircleCheckIcon, FolderGit2Icon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { AuthOrchestrationOperateScope, type ScopedProjectRef } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import {
+  ChevronDownIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  FolderGit2Icon,
+  FolderOpenIcon,
+  GitForkIcon,
+} from "lucide-react";
+import { Fragment, type ReactNode, useState } from "react";
 
+import { openCommandPalette } from "../../commandPaletteBus";
 import { SettingsRow } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSearchInput,
+  MenuTrigger,
+} from "../../components/ui/menu";
 import { Spinner } from "../../components/ui/spinner";
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
 import { newProjectId } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
-import { readProjects } from "../../state/entities";
+import { readProjects, useProjects } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { expectsPrimaryEnvironment } from "../../state/shell";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { setTitlecatProject, TITLECAT_REMOTE_URL, useTitlecatProject } from "./titlecatProject";
+import { resolveProjectPickerTarget } from "../../wslPaths";
+import { TITLECAT_REMOTE_URL, useTitlecatProject } from "./titlecatProject";
 
 type Failure = Parameters<typeof isAtomCommandInterrupted>[0] &
   Parameters<typeof squashAtomCommandFailure>[0];
@@ -39,15 +64,46 @@ const failureText = (failure: Failure) =>
     ? null
     : (thrownErrorMessage(squashAtomCommandFailure(failure), m) ?? "Something went wrong.");
 
-/**
- * The TitleCat checkout Panther sessions start in, so agents can read the code and the
- * repository's instructions. Chosen once: an existing folder, or a clone Panther makes.
- */
-export function TitlecatProjectRow({ mode }: { readonly mode: "setup" | "settings" }) {
+const NO_PERMISSION = Atom.make(false);
+
+/** Selecting a checkout changes where future sessions run. Clearing it never touches the files. */
+export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setup" }) {
   const environmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
-  const { ref, project } = useTitlecatProject();
+  const writable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
+  const connected = environments.filter(
+    (entry) => entry.connection.phase === "connected" && writable.has(entry.environmentId),
+  );
+  const primary = connected.find((entry) => entry.environmentId === environmentId);
+  const { ref, project, setProject } = useTitlecatProject();
+  const selectedHost = connected.find((entry) => entry.environmentId === ref?.environmentId);
   const clone = useProjectClone(ref);
+  const canClone = useAtomValue(
+    environmentId === null
+      ? NO_PERMISSION
+      : sourceControlEnvironment.startProjectClone.permissionAtom(environmentId),
+  );
+  const canRetry = useAtomValue(
+    ref === null
+      ? NO_PERMISSION
+      : sourceControlEnvironment.retryProjectClone.permissionAtom(ref.environmentId),
+  );
+  const projects = useProjects();
+  const existing = connected.flatMap((host) =>
+    projects
+      .filter(
+        (candidate) =>
+          candidate.environmentId === host.environmentId &&
+          candidate.archivedAt == null &&
+          !isScratchProject(candidate, host.serverConfig?.scratchWorkspaceRoot),
+      )
+      .map((candidate) => ({
+        ref: scopeProjectRef(host.environmentId, candidate.id),
+        path: candidate.workspaceRoot,
+        title: candidate.title,
+        host: host.label,
+      })),
+  );
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const startClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
@@ -58,29 +114,49 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "setup" | "setting
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const save = (next: ScopedProjectRef | null) =>
+    setProject(next) ? null : "Couldn't save the choice on this device. Check your storage.";
+
   const run = (action: () => Promise<string | null>) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     void action()
-      .then(setError, () => setError("Something went wrong."))
+      .then(setError, () => setError("Couldn't open the project. Try again."))
       .finally(() => setBusy(false));
   };
 
+  const findRegistered = (path: string) =>
+    findProjectByPath(
+      readProjects().filter(
+        (candidate) => candidate.environmentId === environmentId && candidate.archivedAt == null,
+      ),
+      path,
+    );
+
   const chooseFolder = () =>
     run(async () => {
-      if (environmentId === null) return "Panther isn't connected to this machine yet.";
-      const path = await readLocalApi()?.dialogs.pickFolder();
-      if (!path) return null;
-      const existing = findProjectByPath(
-        readProjects().filter(
-          (candidate) => candidate.environmentId === environmentId && candidate.archivedAt == null,
-        ),
-        path,
+      if (environmentId === null || !primary) return "Connect this computer first.";
+      const targetEnvironmentId = resolveProjectPickerTarget({
+        browseEnvironmentId: environmentId,
+        primaryEnvironmentId: environmentId,
+        desktopInstanceId: null,
+        wslConfiguration:
+          primary.serverConfig?.environment.platform.os === "linux"
+            ? ((await window.desktopBridge?.getWslState().catch(() => null)) ?? null)
+            : null,
+      });
+      const path = await readLocalApi()?.dialogs.pickFolder(
+        targetEnvironmentId ? { targetEnvironmentId } : undefined,
       );
-      if (existing) {
-        setTitlecatProject(scopeProjectRef(environmentId, existing.id));
-        return null;
+      if (!path) return null;
+      const registered = findRegistered(path);
+      if (registered) {
+        return save(
+          isScratchProject(registered, primary.serverConfig?.scratchWorkspaceRoot)
+            ? null
+            : scopeProjectRef(environmentId, registered.id),
+        );
       }
       const projectId = newProjectId();
       const result = await createProject({
@@ -93,22 +169,26 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "setup" | "setting
           defaultModelSelection: null,
         },
       });
-      if (result._tag === "Failure") return failureText(result);
-      setTitlecatProject(scopeProjectRef(environmentId, projectId));
-      return null;
+      return result._tag === "Failure"
+        ? failureText(result)
+        : save(scopeProjectRef(environmentId, projectId));
     });
 
   const cloneTitlecat = () =>
     run(async () => {
-      const serverConfig = environments.find(
-        (entry) => entry.environmentId === environmentId,
-      )?.serverConfig;
-      const settings = serverConfig?.settings;
-      const root = serverConfig?.newProjectsRoot;
-      if (environmentId === null || !settings || !root) {
-        return "This machine can't clone yet. Choose a folder instead.";
+      const settings = primary?.serverConfig?.settings;
+      const root = primary?.serverConfig?.newProjectsRoot;
+      if (environmentId === null || !settings || !root || !canClone) {
+        return "This computer can't clone yet. Choose an existing project instead.";
       }
       const ghq = settings.ghqCloneLayout === true;
+      const destinationPath = getCloneDestinationPath(
+        ghq ? getAddProjectInitialQuery(settings.addProjectBaseDirectory) : root,
+        getCloneDirectoryPath(TITLECAT_REMOTE_URL, ghq),
+      );
+      if (findRegistered(destinationPath)) {
+        return "A project already uses this folder. Select it from the list of existing projects.";
+      }
       const result = await startClone({
         environmentId,
         input: {
@@ -116,20 +196,17 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "setup" | "setting
           title: "titlecat",
           createdAt: new Date().toISOString(),
           remoteUrl: TITLECAT_REMOTE_URL,
-          destinationPath: getCloneDestinationPath(
-            ghq ? getAddProjectInitialQuery(settings.addProjectBaseDirectory) : root,
-            getCloneDirectoryPath(TITLECAT_REMOTE_URL, ghq),
-          ),
+          destinationPath,
         },
       });
-      if (result._tag === "Failure") return failureText(result);
-      setTitlecatProject(scopeProjectRef(environmentId, result.value.projectId));
-      return null;
+      return result._tag === "Failure"
+        ? failureText(result)
+        : save(scopeProjectRef(environmentId, result.value.projectId));
     });
 
   const retry = () =>
     run(async () => {
-      if (ref === null) return null;
+      if (ref === null || !canRetry) return null;
       const result = await retryClone({
         environmentId: ref.environmentId,
         input: { projectId: ref.projectId },
@@ -137,72 +214,111 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "setup" | "setting
       return result._tag === "Failure" ? failureText(result) : null;
     });
 
-  const cloning = clone?.phase === "running";
-  const cloneFailed = clone?.phase === "failed";
+  const offerFolder = isElectron && primary !== undefined;
+  const offerClone = canClone && Boolean(primary?.serverConfig?.newProjectsRoot);
+  const projectRequired = expectsPrimaryEnvironment()
+    ? Boolean(primary?.serverConfig && !primary.serverConfig.scratchWorkspaceRoot)
+    : connected.length > 0 &&
+      connected.every((host) => host.serverConfig !== null) &&
+      connected.filter((host) => host.serverConfig?.scratchWorkspaceRoot).length !== 1;
+  const hasChoices = offerFolder || offerClone || existing.length > 0;
+  if (mode === "setup" && ref === null && !hasChoices && !projectRequired) return null;
+  const cloneFailed = clone?.phase === "failed" || clone?.phase === "cancelled";
   const status =
     error !== null ? (
       <Warn>{error}</Warn>
-    ) : project === null ? (
-      <span>
-        {ref === null
-          ? "Not set. Sessions start without a project, so agents can't read TitleCat's code."
-          : "The project was removed. Choose it again."}
-      </span>
-    ) : cloning ? (
+    ) : clone?.phase === "running" ? (
       <span className="inline-flex items-center gap-1.5">
         <Spinner />
-        Cloning into {project.workspaceRoot}
-        {clone.percent === null ? "" : ` (${clone.percent}%)`}
+        Cloning TitleCat{clone.percent === null ? "…" : ` (${clone.percent}%)`}
       </span>
     ) : cloneFailed ? (
-      <Warn>Clone failed: {clone.error ?? "unknown error"}</Warn>
+      <Warn>{clone.error ?? "The clone didn't finish."}</Warn>
+    ) : ref === null ? (
+      projectRequired ? (
+        <Warn>Choose a project to start agent threads. A default folder isn’t available.</Warn>
+      ) : hasChoices ? null : (
+        <span>Connect a computer with project access to choose a folder.</span>
+      )
+    ) : project === null || selectedHost === undefined ? (
+      <Warn>Project unavailable. Reconnect or choose a different folder.</Warn>
     ) : (
-      <span className="inline-flex min-w-0 items-center gap-1.5">
+      <span className="inline-flex max-w-full items-center gap-1.5">
         <CircleCheckIcon className="size-3.5 shrink-0 text-success" />
-        <span className="truncate">{project.workspaceRoot}</span>
+        <span className="wrap-anywhere">
+          {selectedHost.label} · {project.workspaceRoot}
+        </span>
       </span>
     );
 
   return (
     <SettingsRow
+      id="code-checkout"
       title={
         <span className="inline-flex items-center gap-2">
           <FolderGit2Icon className="size-4 text-muted-foreground" />
-          TitleCat project
+          {ref === null && !projectRequired ? "Working with code?" : "Project for new sessions"}
         </span>
       }
-      description="Sessions start in your TitleCat checkout, so agents can read the code and follow its instructions and skills."
+      description={
+        ref === null
+          ? mode === "setup" || projectRequired
+            ? undefined
+            : "Threads start in General with their own folder. Choose a project if your agent needs its files and instructions."
+          : "New sessions start in this folder. Changing the selection leaves your files in place."
+      }
       status={status}
       control={
         <div className="flex flex-wrap items-center justify-end gap-2">
           {busy ? <Spinner /> : null}
-          {cloneFailed ? (
+          {cloneFailed && canRetry ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={retry}>
-              Try again
+              Retry clone
             </Button>
           ) : null}
-          {isElectron ? (
+          {hasChoices ? (
+            <MenuPrimitive.FilterProvider filter={null}>
+              <Menu>
+                <MenuTrigger render={<Button size="sm" variant="outline" disabled={busy} />}>
+                  {ref === null ? "Choose a project" : "Change"}
+                  <ChevronDownIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <ProjectChoices projects={existing} onChoose={(next) => setError(save(next))}>
+                    {offerFolder ? (
+                      <MenuItem onClick={chooseFolder}>
+                        <FolderOpenIcon />
+                        Choose folder…
+                      </MenuItem>
+                    ) : null}
+                    {offerClone ? (
+                      <MenuItem onClick={cloneTitlecat}>
+                        <GitForkIcon />
+                        Clone TitleCat
+                      </MenuItem>
+                    ) : null}
+                  </ProjectChoices>
+                </MenuPopup>
+              </Menu>
+            </MenuPrimitive.FilterProvider>
+          ) : null}
+          {projectRequired && !offerFolder && existing.length === 0 ? (
             <Button
               size="sm"
-              variant={project === null ? "default" : "outline"}
-              disabled={busy}
-              onClick={chooseFolder}
+              variant="outline"
+              onClick={() => openCommandPalette({ open: "add-project" })}
             >
-              {project === null ? "Choose folder…" : "Change…"}
+              Add a project
             </Button>
           ) : null}
-          {project === null ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={cloneTitlecat}>
-              Clone TitleCat
-            </Button>
-          ) : mode === "settings" ? (
+          {ref !== null ? (
             <Button
               size="sm"
               variant="ghost-muted"
               disabled={busy}
-              onClick={() => setTitlecatProject(null)}
+              onClick={() => setError(save(null))}
             >
-              Remove
+              {projectRequired ? "Clear choice" : "Use default folder"}
             </Button>
           ) : null}
         </div>
@@ -211,9 +327,68 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "setup" | "setting
   );
 }
 
+function ProjectChoices({
+  projects,
+  onChoose,
+  children,
+}: {
+  readonly projects: ReadonlyArray<{
+    ref: ScopedProjectRef;
+    title: string;
+    host: string;
+    path: string;
+  }>;
+  readonly onChoose: (ref: ScopedProjectRef) => void;
+  readonly children: ReactNode;
+}) {
+  const [filter, setFilter] = useState("");
+  const query = filter.trim().toLowerCase();
+  const searchable = projects.length > 8;
+  const Items = searchable ? MenuPrimitive.List : Fragment;
+  const visible =
+    !searchable || !query
+      ? projects
+      : projects.filter(({ title, path, host }) =>
+          [title, path, host].some((value) => value.toLowerCase().includes(query)),
+        );
+  return (
+    <>
+      {searchable ? (
+        <MenuSearchInput
+          autoFocus
+          render={<MenuPrimitive.Input />}
+          value={filter}
+          onChange={(event) => setFilter(event.currentTarget.value)}
+          placeholder="Find a project"
+          aria-label="Find a project"
+        />
+      ) : null}
+      <Items>
+        {!searchable || !query ? children : null}
+        {projects.length > 0 ? (
+          <MenuGroup>
+            <MenuGroupLabel>Existing projects</MenuGroupLabel>
+            {visible.length === 0 ? <MenuItem disabled>No projects match</MenuItem> : null}
+            {visible.map((entry) => (
+              <MenuItem key={scopedProjectKey(entry.ref)} onClick={() => onChoose(entry.ref)}>
+                <span className="flex min-w-0 max-w-80 flex-col">
+                  <span className="truncate">
+                    {entry.title} · {entry.host}
+                  </span>
+                  <span className="wrap-anywhere text-xs text-muted-foreground">{entry.path}</span>
+                </span>
+              </MenuItem>
+            ))}
+          </MenuGroup>
+        ) : null}
+      </Items>
+    </>
+  );
+}
+
 function Warn({ children }: { readonly children: ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex items-center gap-1.5 wrap-anywhere">
       <CircleAlertIcon className="size-3.5 shrink-0 text-warning" />
       {children}
     </span>

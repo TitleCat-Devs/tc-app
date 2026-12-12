@@ -8,7 +8,6 @@ import {
   InboxIcon,
   MailIcon,
   MailOpenIcon,
-  MessageSquarePlusIcon,
   OctagonAlertIcon,
   PencilIcon,
   ReplyAllIcon,
@@ -32,15 +31,17 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
-import { ItemAsk } from "../ai/ItemAsk";
+import { MailAgentActions } from "./MailAgentActions";
 import { usePageShortcutLabel } from "../pageShortcuts";
+import { mailReplySource } from "./AgentReply";
 import { mailThreadObject } from "./agentPrompt";
 import type { ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
-import { MailComposer, type ComposeRequest } from "./MailComposer";
+import { MailComposer } from "./MailComposer";
+import type { ComposeRequest } from "./personalDraft";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { displayName, type ParsedMessage } from "./mime";
-import { domainGroup, emailItemRef, presentRefs, sentryIssueRef } from "../links/itemRef";
+import { emailItemRef, presentRefs, sentryIssueRef } from "../links/itemRef";
 import { isSentryMail, sentryIssueFromMail } from "./sentryIssue";
 
 export interface ThreadActions {
@@ -107,7 +108,6 @@ export function MailReader({
   onNext,
   onReply,
   onEditDraft,
-  onDraftWithAgent,
   onCloseComposer,
   onComposerSaved,
   onSent,
@@ -130,7 +130,6 @@ export function MailReader({
   /** `text` goes above the quote of an unsent reply. */
   readonly onReply: (mode: ReplyMode, message?: ParsedMessage, text?: string) => void;
   readonly onEditDraft: (message: ParsedMessage) => void;
-  readonly onDraftWithAgent: () => void;
   readonly onCloseComposer: () => void;
   readonly onComposerSaved: Parameters<typeof MailComposer>[0]["onSaved"];
   readonly onSent: () => void;
@@ -203,10 +202,7 @@ export function MailReader({
           ),
         })
       : null;
-  const threadRef = emailItemRef(sent, thread.id, subject, {
-    group: domainGroup(sender?.email),
-    snippet: lastSent?.snippet,
-  });
+  const threadRef = emailItemRef(sent, thread.id, "Gmail conversation");
   const links = presentRefs([
     threadRef,
     sentry && sentryIssueRef(sentry.groupId, sentry.title, sentry.url, sentry.project),
@@ -270,7 +266,7 @@ export function MailReader({
                     checked={labelIds.has(label.id)}
                     onCheckedChange={() => actions.toggleLabel(label.id)}
                   >
-                    {label.name}
+                    {label.name === "CRM" ? "CRM · Share with staff" : label.name}
                   </MenuCheckboxItem>
                 ))
               )}
@@ -303,26 +299,35 @@ export function MailReader({
         ) : null}
       </div>
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-3 py-6 md:px-5">
-          <div className="flex flex-wrap items-center gap-2 px-4">
-            <h2 className="min-w-0 flex-1 text-balance font-medium text-xl wrap-anywhere">
+        <div className="@container/reader mx-auto flex max-w-7xl flex-col gap-3 px-3 py-6 md:px-5">
+          <div className="flex flex-wrap items-center gap-2 @lg/reader:px-4">
+            <h2 className="min-w-0 flex-[1_1_16rem] text-balance font-medium text-xl wrap-anywhere">
               {subject}
             </h2>
             {shownLabels.map((label) => (
               <Badge key={label.id} variant="outline">
-                {label.name}
+                {label.name === "CRM" ? "CRM · Shared with staff" : label.name}
               </Badge>
             ))}
+            {lastSent && (
+              <MailAgentActions
+                key={lastSent.id}
+                links={links}
+                personal
+                reply={
+                  replyTo && !inlineComposer
+                    ? {
+                        source: mailReplySource("gmail", myEmail, thread.id, lastSent.id),
+                        open: () => onReply("reply", lastSent),
+                      }
+                    : undefined
+                }
+                load={(signal) =>
+                  mailThreadObject({ messages: sent, ref: threadRef, myEmail }, signal)
+                }
+              />
+            )}
           </div>
-          <ItemAsk
-            noun="email"
-            disabled={sent.length === 0}
-            links={links}
-            loadObjects={async () => {
-              const object = mailThreadObject({ messages, ref: threadRef, myEmail });
-              return object === null ? [] : [object];
-            }}
-          />
           {!showImages && blockedImages.size > 0 ? (
             <div className="flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">
               <ImageIcon className="size-3.5" />
@@ -358,7 +363,20 @@ export function MailReader({
                   onToggle={() => toggle(message.id)}
                   onReply={(mode) => onReply(mode, message)}
                   onBlockedImages={reportBlockedImages}
-                />
+                >
+                  {sent.length > 1 && expanded.has(message.id) && (
+                    <div className="mt-2">
+                      <MailAgentActions
+                        single
+                        personal
+                        links={presentRefs([threadRef])}
+                        load={(signal) =>
+                          mailThreadObject({ messages: [message], ref: threadRef, myEmail }, signal)
+                        }
+                      />
+                    </div>
+                  )}
+                </MailMessageView>
               ),
             )}
           </div>
@@ -388,11 +406,6 @@ export function MailReader({
                 <Button size="sm" variant="ghost" onClick={() => onReply("forward")}>
                   <ForwardIcon />
                   Forward
-                </Button>
-                <div className="flex-1" />
-                <Button size="sm" variant="outline" onClick={onDraftWithAgent}>
-                  <MessageSquarePlusIcon />
-                  Draft with my agent
                 </Button>
               </div>
             </div>

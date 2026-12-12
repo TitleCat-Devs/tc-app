@@ -25,6 +25,13 @@ import {
   type PantherSurface,
   type PantherSurfaceTarget,
 } from "./panther/panel/pantherSurface";
+import {
+  migrateWorkspacePanels,
+  resetWorkspacePanelsOnSessionChange,
+  selectPanelByKey,
+  updateWorkspaceTab,
+  writeWorkspacePanel,
+} from "./panther/panel/workspacePanels";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -220,7 +227,7 @@ interface RightPanelStoreState {
       | "panther"
     >,
   ) => void;
-  // Panther: opens or focuses a workspace tab (Mail, Slack, CRM, Calendar, Home, TitleCat).
+  // Panther: workspace tabs are shared within the current environment.
   openPanther: (
     ref: ScopedThreadRef,
     target: PantherSurfaceTarget,
@@ -231,8 +238,6 @@ interface RightPanelStoreState {
     surfaceId: string,
     patch: { readonly href?: string; readonly title?: string | undefined },
   ) => void;
-  // Panther: carries open workspace tabs from one thread to a newly created thread so they stay visible.
-  carryPantherSurfaces: (fromRef: ScopedThreadRef, toRef: ScopedThreadRef) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -523,9 +528,16 @@ const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+  scope: "panel" | "thread",
 ): Record<string, ThreadRightPanelState> => {
-  const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const next = updater(current);
+  const local = byThreadKey[threadKey];
+  const current =
+    (scope === "thread" ? local : selectPanelByKey(byThreadKey, threadKey)) ?? EMPTY_THREAD_STATE;
+  const updated = updater(current);
+  if (updated === current) return byThreadKey;
+  const panels = { ...byThreadKey };
+  const next =
+    scope === "thread" ? updated : writeWorkspacePanel(panels, threadKey, current, updated);
   if (
     !next.isOpen &&
     next.activeSurfaceId === null &&
@@ -533,12 +545,12 @@ const updateThreadStateMap = (
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined
   ) {
-    if (!(threadKey in byThreadKey)) return byThreadKey;
-    const { [threadKey]: _removed, ...rest } = byThreadKey;
-    return rest;
+    if (!local && scope === "thread") return byThreadKey;
+    delete panels[threadKey];
+  } else {
+    panels[threadKey] = next;
   }
-  if (next === current) return byThreadKey;
-  return { ...byThreadKey, [threadKey]: next };
+  return panels;
 };
 
 const updateThreadPanelVisibilityMap = (
@@ -566,10 +578,11 @@ const updateThread = (
   state: RightPanelStoreData,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+  scope: "panel" | "thread" = "panel",
 ): RightPanelStoreData => {
-  const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, updater);
-  const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  const current = selectPanelByKey(state.byThreadKey, threadKey) ?? EMPTY_THREAD_STATE;
+  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, updater, scope);
+  const next = selectPanelByKey(byThreadKey, threadKey) ?? EMPTY_THREAD_STATE;
   let threadPanelVisibilityByThreadKey = state.threadPanelVisibilityByThreadKey;
 
   if (!current.isOpen && next.isOpen) {
@@ -591,6 +604,10 @@ const updateThread = (
 
   return { byThreadKey, threadPanelVisibilityByThreadKey };
 };
+
+// Panther: a background tool disappearing must not select or reopen a shared tab in another thread.
+const reconcileThreadTools: typeof automaticUpdate = (state, threadKey, updater) =>
+  updateThread(state, threadKey, updater, "thread");
 
 const automaticUpdate = (
   state: RightPanelStoreState,
@@ -726,9 +743,14 @@ function normalizeRevealLine(line: number | undefined): number | null {
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
+  terminalObservationsByThreadKey: Record<string, PanelTerminalObservation>;
 } {
   if (!persistedState || typeof persistedState !== "object") {
-    return { byThreadKey: {}, threadPanelVisibilityByThreadKey: {} };
+    return {
+      byThreadKey: {},
+      threadPanelVisibilityByThreadKey: {},
+      terminalObservationsByThreadKey: {},
+    };
   }
   const byThreadKey =
     "byThreadKey" in persistedState &&
@@ -925,7 +947,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
           }),
         )
       : {};
-  return { byThreadKey, threadPanelVisibilityByThreadKey };
+  return {
+    ...migrateWorkspacePanels(byThreadKey, persistedState),
+    threadPanelVisibilityByThreadKey,
+  };
 }
 
 // One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
@@ -972,6 +997,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision &&
               activePanel !== "diff" &&
+              activePanel !== "panther" &&
               !pullRequestActive;
             // Record the offer even when refused, so a revisit does not retry this turn.
             return automaticUpdate(state, threadKey, (thread) => ({
@@ -980,7 +1006,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }));
           }
           if (
-            (state.userActionRevisionByThreadKey[threadKey] ?? 0) !== expectedUserActionRevision
+            (state.userActionRevisionByThreadKey[threadKey] ?? 0) !== expectedUserActionRevision ||
+            selectActiveRightPanel(state.byThreadKey, ref) === "panther"
           ) {
             return state;
           }
@@ -1269,88 +1296,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openPanther: (ref, target, options) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const candidate = pantherSurface(target);
-            if (options?.preserveExistingHref) {
-              const existing = current.surfaces.find((surface) => surface.id === candidate.id);
-              if (existing !== undefined) {
-                return { ...current, isOpen: true, activeSurfaceId: existing.id };
-              }
-            }
-            return upsertSurface(current, candidate);
+            const tab = pantherSurface(target);
+            const next = upsertSurface(current, tab);
+            return options?.preserveExistingHref ? next : updateWorkspaceTab(next, tab.id, tab);
           }),
         ),
       updatePantherSurface: (ref, surfaceId, patch) =>
         set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) => ({
-            ...current,
-            surfaces: current.surfaces.map((surface) => {
-              if (surface.id !== surfaceId || surface.kind !== "panther") return surface;
-              const nextTitle = "title" in patch ? patch.title?.trim() : surface.title;
-              return {
-                id: surface.id,
-                kind: "panther",
-                section: surface.section,
-                href: patch.href ?? surface.href,
-                ...(nextTitle ? { title: nextTitle } : {}),
-              };
-            }),
-          })),
+          automaticUpdate(state, scopedThreadKey(ref), (current) =>
+            updateWorkspaceTab(current, surfaceId, patch),
+          ),
         ),
-      carryPantherSurfaces: (fromRef, toRef) =>
-        set((state) => {
-          const fromKey = scopedThreadKey(fromRef);
-          const toKey = scopedThreadKey(toRef);
-          if (fromKey === toKey) return state;
-          const fromState = state.byThreadKey[fromKey];
-          const fromPanther = (fromState?.surfaces ?? []).filter(
-            (surface): surface is PantherSurface => surface.kind === "panther",
-          );
-          const currentTo = state.byThreadKey[toKey];
-          const toPanther = (currentTo?.surfaces ?? []).filter(
-            (surface): surface is PantherSurface => surface.kind === "panther",
-          );
-          if (fromPanther.length === 0 && toPanther.length === 0) return state;
-
-          return automaticUpdate(state, toKey, (current) => {
-            const nonPanther = current.surfaces.filter((surface) => surface.kind !== "panther");
-            // Keep Panther workspace tabs pinned in their exact live order ahead of thread-local tabs.
-            const merged = [...fromPanther, ...nonPanther];
-            const fromPantherIds = new Set<string>(fromPanther.map((surface) => surface.id));
-            const fromActiveIsPanther =
-              fromState?.isOpen === true &&
-              fromState.activeSurfaceId !== null &&
-              fromPantherIds.has(fromState.activeSurfaceId);
-
-            let nextIsOpen: boolean;
-            let nextActiveSurfaceId: string | null;
-            if (fromActiveIsPanther) {
-              nextIsOpen = true;
-              nextActiveSurfaceId = fromState.activeSurfaceId;
-            } else if (fromState?.isOpen === false && nonPanther.length === 0) {
-              nextIsOpen = false;
-              nextActiveSurfaceId = fromPanther[0]?.id ?? null;
-            } else if (
-              current.activeSurfaceId !== null &&
-              merged.some((surface) => surface.id === current.activeSurfaceId)
-            ) {
-              nextIsOpen = current.isOpen;
-              nextActiveSurfaceId = current.activeSurfaceId;
-            } else if (fromState?.isOpen && fromPanther.length > 0) {
-              nextIsOpen = true;
-              nextActiveSurfaceId = fromPanther[0]!.id;
-            } else {
-              nextIsOpen = nonPanther.length > 0 ? current.isOpen : false;
-              nextActiveSurfaceId = merged[0]?.id ?? null;
-            }
-
-            return {
-              ...current,
-              isOpen: nextIsOpen,
-              surfaces: merged,
-              activeSurfaceId: nextActiveSurfaceId,
-            };
-          });
-        }),
       splitTerminal: (ref, surfaceId, terminalId, direction = "horizontal") =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({
@@ -1491,7 +1447,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds) =>
         set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+          reconcileThreadTools(state, scopedThreadKey(ref), (current) => {
             const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
             const kept = current.surfaces.filter(
               (surface) =>
@@ -1524,7 +1480,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       reconcileFileSurfaces: (ref, workspaceAvailable) =>
         set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+          reconcileThreadTools(state, scopedThreadKey(ref), (current) => {
             if (workspaceAvailable) return current;
             const surfaces = current.surfaces.filter(
               (surface) =>
@@ -1575,7 +1531,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         const { [threadKey]: _previous, ...otherObservations } =
           state.terminalObservationsByThreadKey;
         set({
-          ...(next === current ? {} : automaticUpdate(state, threadKey, () => next)),
+          ...(next === current ? {} : reconcileThreadTools(state, threadKey, () => next)),
           terminalObservationsByThreadKey:
             observedIds.length === 0
               ? otherObservations
@@ -1679,7 +1635,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     }),
     {
       name: RIGHT_PANEL_STORAGE_KEY,
-      version: RIGHT_PANEL_STORAGE_VERSION,
+      // Panther: migrate shared tabs now and still run the next upstream version bump.
+      version: RIGHT_PANEL_STORAGE_VERSION + 1,
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
@@ -1722,14 +1679,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
   ),
 );
 
+resetWorkspacePanelsOnSessionChange(useRightPanelStore);
+
 useRightPanelStore.subscribe((next, previous) => {
   if (next.closeRevisionByThreadKey === previous.closeRevisionByThreadKey) return;
   for (const [threadKey, revision] of Object.entries(next.closeRevisionByThreadKey)) {
     if (revision === previous.closeRevisionByThreadKey[threadKey]) continue;
     const threadRef = parseScopedThreadKey(threadKey);
     if (!threadRef) continue;
-    const before = previous.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-    const after = next.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+    const before = selectThreadRightPanelState(previous.byThreadKey, threadRef);
+    const after = selectThreadRightPanelState(next.byThreadKey, threadRef);
     const removed = before.surfaces.filter(
       (surface) => !after.surfaces.some((entry) => entry.id === surface.id),
     );
@@ -1753,7 +1712,7 @@ export function selectThreadRightPanelState(
   ref: ScopedThreadRef | null | undefined,
 ): ThreadRightPanelState {
   if (!ref) return EMPTY_THREAD_STATE;
-  return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_STATE;
+  return selectPanelByKey(byThreadKey, scopedThreadKey(ref)) ?? EMPTY_THREAD_STATE;
 }
 
 export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {

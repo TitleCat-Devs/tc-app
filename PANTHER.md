@@ -1,14 +1,17 @@
 # Panther
 
-Panther is TitleCat's fork of T3 Code. It adds a company workspace (Home, CRM, Mail, Calendar, Slack,
-TitleCat, Google Meet) on top of T3 Code and merges upstream every week
+Panther is TitleCat's fork of T3 Code. It adds a [company workspace](docs/user/panther.md)
+on top of T3 Code and merges upstream every week
 (`.github/workflows/panther-upstream-sync.yml`). Every Panther change should keep that merge cheap.
 
 ## Where Panther code lives
 
-- `apps/web/src/panther/`: the workspace UI, one folder per section. Its routes are the
-  `apps/web/src/routes/_chat.{home,crm.*,mail,calendar,slack,titlecat}.tsx` files.
-- `apps/desktop/src/panther/`: Google Meet windows and the Granola companion bridge.
+- `apps/web/src/panther/` owns the workspace UI and the adapters that attach work to a thread.
+  Keep the corresponding `apps/web/src/routes/_chat.*.tsx` files thin. A page may also be a
+  right-panel tab, where the workspace URL and the active thread URL are independent.
+- `apps/desktop/src/panther/` owns embedded app profiles, Google Meet and the Granola bridge.
+  A personal Granola key belongs to a verified employee on this device. Keep it out of the
+  shared server, thread payloads and renderer storage.
 - `packages/shared/src/forkBrand.ts`: every name, ID, scheme and path that differs from T3 Code.
 
 ## Rules for changes
@@ -24,6 +27,12 @@ TitleCat, Google Meet) on top of T3 Code and merges upstream every week
   translation lint, so upstream's translation catalogs stay untouched.
 - Build on T3's own threads instead of adding server RPCs. Background threads tagged with any tag
   in `FORK_HIDDEN_THREAD_TAGS` stay hidden from thread lists on every client.
+- Treat unsent company material as device-local. A persisted chip is only a reference. A missing
+  reference must block sending rather than silently dropping the source or using another account.
+  Keep archive privacy markers in both the payload and envelope while older collectors are in use.
+- Workspace API access and the agent's tool grants are separate. The TitleCat service authorizes
+  each read and write, including a teammate's access to any linked issue. Never infer access
+  from the visibility of the surrounding checkpoint, mail conversation or company.
 
 ## Merging upstream
 

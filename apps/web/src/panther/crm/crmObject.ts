@@ -1,4 +1,5 @@
-import { companyGroup, crmCompanyRef, crmIssueRef } from "../links/itemRef";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { companyGroup, crmCompanyRef, crmIssueRef, crmPersonRef } from "../links/itemRef";
 import {
   workObject,
   type WorkObject,
@@ -7,6 +8,7 @@ import {
 } from "../objects/workObject";
 import {
   getIssueDetail,
+  getTask,
   listIssueComments,
   type CrmActivity,
   type CrmComment,
@@ -56,11 +58,13 @@ const relatedCompanies = (companies: ReadonlyArray<CrmCompanyName>) =>
     company.id ? [{ id: `crm-company:${company.id}`, title: company.name }] : [],
   );
 
-export const crmIssueItemRef = (issue: CrmIssue, companies: ReadonlyArray<CrmCompanyName> = []) =>
-  crmIssueRef(issue.id, `${issue.identifier} ${issue.title}`, {
+export function crmIssueItemRef(issue: CrmIssue, companies: ReadonlyArray<CrmCompanyName> = []) {
+  const ref = crmIssueRef(issue.id, `${issue.identifier} ${issue.title}`, {
     group: companyGroup(companies[0]?.id),
     snippet: issue.description,
   });
+  return ref === null ? null : { ...ref, staffWide: issue.staffWide === true };
+}
 
 const commentEntry = (comment: CrmComment): WorkObjectEntry => ({
   author: comment.user?.name ?? "Someone",
@@ -95,6 +99,7 @@ function crmIssueObject(
     ref: crmIssueItemRef(issue, companies),
     body: issue.description?.trim() ?? "",
     details: {
+      staffWide: issue.staffWide === true,
       source: companies.map((company) => company.name).join(", ") || "CRM issue",
       link: issue.url,
       author: creator ?? undefined,
@@ -121,6 +126,7 @@ export async function loadCrmIssueObject(
   issue: CrmIssue,
   companies: ReadonlyArray<CrmCompanyName> = [],
 ): Promise<WorkObject> {
+  const epoch = titlecatSessionEpoch();
   const [comments, activity] = await Promise.all([
     listIssueComments(issue.id).then(
       (page) => page.nodes,
@@ -131,17 +137,26 @@ export async function loadCrmIssueObject(
       () => [],
     ),
   ]);
+  // A stale public page must not label freshly fetched comments as visible to all employees.
+  if (epoch !== titlecatSessionEpoch()) throw new Error("The account changed.");
+  const { issue: current } = await getTask(issue.id);
+  if (
+    current.id !== issue.id ||
+    current.version !== issue.version ||
+    (issue.staffWide === true && current.staffWide !== true)
+  ) {
+    throw new Error("The issue changed. Refresh it before attaching.");
+  }
   const created = activity.find((event) => event.action === "created");
-  return crmIssueObject(issue, {
-    companies,
-    comments,
-    creator: created ? (created.actor.name ?? "TitleCat") : null,
-  });
+  return crmIssueObject(
+    { ...current, staffWide: issue.staffWide === true && current.staffWide === true },
+    { companies, comments, creator: created ? (created.actor.name ?? "TitleCat") : null },
+  );
 }
 
 function activityEntry(activity: CrmActivity): WorkObjectEntry {
   const kind = capitalize(activity.kind);
-  const detail = activity.data.summary ?? activity.data.text?.slice(0, ACTIVITY_TEXT_CHARS);
+  const detail = (activity.data.summary ?? activity.data.text)?.slice(0, ACTIVITY_TEXT_CHARS);
   return {
     author: addressText(activity.data.from) ?? activity.data.author ?? kind,
     at: activity.occurredAt,
@@ -151,11 +166,38 @@ function activityEntry(activity: CrmActivity): WorkObjectEntry {
   };
 }
 
-/** The latest activities, oldest first; the CRM lists them newest first. */
-const activityThread = (activities: ReadonlyArray<CrmActivity>) =>
-  activities.length === 0
+// A CRM timeline also includes the viewer's private mail, support cases and metadata-only events.
+// Attaching a company or contact should never carry those into a potentially shared thread.
+function activityThread(activities: ReadonlyArray<CrmActivity>) {
+  const shared = activities.filter((activity) => activity.visibility === "staff");
+  return shared.length === 0
     ? undefined
-    : activities.slice(0, RECENT_ACTIVITIES).toReversed().map(activityEntry);
+    : shared.slice(0, RECENT_ACTIVITIES).toReversed().map(activityEntry);
+}
+
+export function crmPersonObject(
+  person: CrmPerson,
+  company: CrmCompany | null,
+  activities: ReadonlyArray<CrmActivity>,
+) {
+  const title = person.name || person.email || "Unnamed contact";
+  return workObject({
+    kind: "crm-person",
+    title,
+    ref: crmPersonRef(person.id, title, { group: companyGroup(person.companyId) }),
+    body: person.summary?.trim() ?? "",
+    details: {
+      source: "CRM contact",
+      fields: fields([
+        ["Company", company?.name],
+        ["Title", person.title],
+        ["Email", person.email],
+      ]),
+      thread: activityThread(activities),
+      related: company ? relatedCompanies([company]) : [],
+    },
+  });
+}
 
 function peopleText(people: ReadonlyArray<CrmPerson>) {
   const shown = people.slice(0, MAX_PEOPLE).map((person) => {

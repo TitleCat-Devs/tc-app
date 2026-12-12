@@ -1,5 +1,7 @@
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { workspaceRequest } from "../titlecat/workspaceApi";
 
 // Read methods go as GET query strings because Slack ignores JSON bodies on them.
@@ -143,6 +145,7 @@ export type SlackAttachment = typeof SlackAttachment.Type;
 const SlackMessage = Schema.Struct({
   type: optionalString,
   subtype: optionalString,
+  hidden: optionalBoolean,
   ts: Schema.String,
   user: optionalString,
   bot_id: optionalString,
@@ -202,10 +205,12 @@ async function collectPages<A>(
   load: (cursor: string | undefined) => Promise<Paged & { readonly items: ReadonlyArray<A> }>,
   maxPages: number,
 ): Promise<A[]> {
+  const epoch = titlecatSessionEpoch();
   const items: A[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < maxPages; page++) {
     const result = await load(cursor);
+    if (epoch !== titlecatSessionEpoch()) throw new DOMException("Account changed", "AbortError");
     items.push(...result.items);
     cursor = nextCursor(result);
     if (cursor === undefined) break;
@@ -229,14 +234,14 @@ export function fetchUsers(signal?: AbortSignal) {
 
 const UserResponse = Schema.Struct({ user: SlackUser });
 
-export async function fetchUser(user: string) {
-  return (await slackGet("users.info", UserResponse, { user })).user;
+export async function fetchUser(user: string, signal?: AbortSignal) {
+  return (await slackGet("users.info", UserResponse, { user }, signal)).user;
 }
 
 const BotResponse = Schema.Struct({ bot: SlackBot });
 
-export async function fetchBot(bot: string) {
-  return (await slackGet("bots.info", BotResponse, { bot })).bot;
+export async function fetchBot(bot: string, signal?: AbortSignal) {
+  return (await slackGet("bots.info", BotResponse, { bot }, signal)).bot;
 }
 
 const ConversationsPage = Schema.Struct({
@@ -261,96 +266,97 @@ export function fetchMyConversations(signal?: AbortSignal) {
   }, 10);
 }
 
-export async function fetchConversation(channel: string) {
-  return (
-    await slackGet("conversations.info", ChannelResponse, {
-      channel,
-    })
-  ).channel;
+export async function fetchConversation(channel: string, signal?: AbortSignal) {
+  return (await slackGet("conversations.info", ChannelResponse, { channel }, signal)).channel;
 }
 
-const HistoryPage = Schema.Struct({
+const RepliesPage = Schema.Struct({
   ...pagedFields,
   messages: Schema.Array(SlackMessage),
   has_more: optionalBoolean,
 });
-export type HistoryPage = typeof HistoryPage.Type;
 
-function fetchHistory(
-  channel: string,
-  options: {
-    readonly cursor?: string;
-    readonly limit?: number;
-    readonly oldest?: string;
-    readonly latest?: string;
-    readonly inclusive?: boolean;
-  },
-  signal?: AbortSignal,
-) {
-  return slackGet(
-    "conversations.history",
-    HistoryPage,
-    {
-      channel,
-      limit: options.limit ?? 50,
-      include_all_metadata: true,
-      ...(options.cursor ? { cursor: options.cursor } : {}),
-      ...(options.oldest ? { oldest: options.oldest } : {}),
-      ...(options.latest ? { latest: options.latest } : {}),
-      ...(options.inclusive ? { inclusive: true } : {}),
-    },
-    signal,
-  );
+export interface SlackMessageThread {
+  readonly message: SlackMessage;
+  readonly messages: ReadonlyArray<SlackMessage>;
 }
 
-export async function fetchReplies(channel: string, ts: string, signal?: AbortSignal) {
-  return collectPages(async (cursor) => {
+export const MISSING_SLACK_MESSAGE =
+  "That message is no longer available. Open the conversation in Slack and choose a message you can still see.";
+const INCOMPLETE_THREAD =
+  "Slack didn’t return the whole thread. Refresh Slack and try adding the message again.";
+export const THREAD_TOO_LARGE =
+  "This Slack thread exceeds the file size limit. Choose a smaller thread.";
+
+/** Slack accepts a parent, a reply or an unthreaded timestamp at conversations.replies. */
+export async function fetchMessageThread(
+  channel: string,
+  ts: string,
+  threadTs: string | null,
+  signal: AbortSignal,
+): Promise<SlackMessageThread> {
+  const rows = new Map<string, SlackMessage>();
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  let bytes = 0;
+  do {
+    signal.throwIfAborted();
     const page = await slackGet(
       "conversations.replies",
-      HistoryPage,
+      RepliesPage,
       {
         channel,
-        ts,
+        ts: threadTs ?? ts,
         limit: 200,
-        include_all_metadata: true,
         ...(cursor ? { cursor } : {}),
       },
       signal,
     );
-    return { ...page, items: page.messages };
-  }, 10);
-}
+    signal.throwIfAborted();
+    bytes += new Blob([JSON.stringify(page.messages)]).size;
+    if (bytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) throw new Error(THREAD_TOO_LARGE);
+    for (const row of page.messages) {
+      if (row.hidden || row.subtype === "message_deleted" || row.subtype === "tombstone") {
+        rows.delete(row.ts);
+      } else {
+        rows.set(row.ts, row);
+      }
+    }
+    cursor = nextCursor(page);
+    if ((page.has_more && !cursor) || (cursor && cursors.has(cursor))) {
+      throw new Error(INCOMPLETE_THREAD);
+    }
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
 
-/** Fetches a single message by ID, handling both top-level channel messages and thread replies. */
-export async function fetchMessage(
-  channel: string,
-  ts: string,
-  threadTs?: string | null,
-): Promise<SlackMessage | null> {
-  if (threadTs && threadTs !== ts) {
-    const replies = await fetchReplies(channel, threadTs).catch(() => []);
-    const reply = replies.find((item) => item.ts === ts);
-    if (reply !== undefined) return reply;
+  const message = rows.get(ts);
+  if (!message) throw new Error(MISSING_SLACK_MESSAGE);
+  const rootTs = threadTs ?? message.thread_ts ?? ts;
+  const root = rows.get(rootTs);
+  const messages = [...rows.values()].toSorted((a, b) => Number(a.ts) - Number(b.ts));
+  if (
+    !root ||
+    messages[0] !== root ||
+    (root.reply_count ?? 0) > messages.length - 1 ||
+    messages.some((row) => row.thread_ts !== undefined && row.thread_ts !== rootTs)
+  ) {
+    throw new Error(INCOMPLETE_THREAD);
   }
-  const page = await fetchHistory(channel, {
-    oldest: ts,
-    latest: ts,
-    inclusive: true,
-    limit: 1,
-  }).catch(() => null);
-  const exact = page?.messages.find((item) => item.ts === ts) ?? page?.messages[0];
-  if (exact !== undefined) return exact;
-  const replies = await fetchReplies(channel, threadTs || ts).catch(() => []);
-  return replies.find((item) => item.ts === ts) ?? replies[0] ?? null;
+  return { message, messages };
 }
 
 const PermalinkResponse = Schema.Struct({ permalink: Schema.String });
 
-export async function fetchPermalink(channel: string, ts: string) {
+export async function fetchPermalink(channel: string, ts: string, signal?: AbortSignal) {
   return (
-    await slackGet("chat.getPermalink", PermalinkResponse, {
-      channel,
-      message_ts: ts,
-    })
+    await slackGet(
+      "chat.getPermalink",
+      PermalinkResponse,
+      {
+        channel,
+        message_ts: ts,
+      },
+      signal,
+    )
   ).permalink;
 }

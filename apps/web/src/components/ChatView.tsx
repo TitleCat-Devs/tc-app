@@ -211,8 +211,10 @@ import {
   type PantherLauncherSectionId,
   type PantherSurface,
 } from "../panther/panel/pantherSurface";
+import { hasPantherDraftContext } from "../panther/panel/pantherComposerContextStore";
 import { openTitlecatBrowserTab } from "../panther/titlecat-site/openTitlecatBrowser";
 import { PantherCloseThreadButton } from "../panther/panel/PantherCloseThreadButton";
+import { scratchComposerHint } from "../panther/project/scratchLabel";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import {
@@ -768,7 +770,11 @@ export default function ChatView(props: ChatViewProps) {
   });
   const composerHasAttachments = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
-    return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
+    return (
+      (draft?.images.length ?? 0) > 0 ||
+      (draft?.files.length ?? 0) > 0 ||
+      hasPantherDraftContext(draft?.prompt)
+    );
   });
   const referencedThreadContexts = useComposerDraftStore(
     useShallow((store) => {
@@ -3676,7 +3682,9 @@ export default function ChatView(props: ChatViewProps) {
     }
     useRightPanelStore
       .getState()
-      .openPanther(activeThreadRef, defaultPantherSurfaceTarget(section));
+      .openPanther(activeThreadRef, defaultPantherSurfaceTarget(section), {
+        preserveExistingHref: true,
+      });
   });
   const pantherRightPanelSurfaces = renderedRightPanelSurfaces.filter(
     (surface): surface is PantherSurface => surface.kind === "panther",
@@ -3749,6 +3757,11 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
+    // Panther: in General, show the drawer toggle once a terminal is in use.
+    showTerminalControl:
+      !activeProjectIsScratch ||
+      terminalUiState.terminalOpen ||
+      terminalUiState.terminalIds.length > 0,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
@@ -4229,6 +4242,9 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 activeThreadModelSelection={activeThread?.modelSelection}
                                 activeProjectId={activeProject?.id ?? null}
+                                defaultPlaceholder={
+                                  activeProjectIsScratch ? scratchComposerHint() : undefined
+                                }
                                 projectName={activeProject?.title}
                                 compactThreadUnavailable={compactThreadUnavailable}
                                 compactDisabled={compactDisabled}

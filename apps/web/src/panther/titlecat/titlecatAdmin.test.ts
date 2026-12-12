@@ -62,6 +62,69 @@ describe("TitleCat session", () => {
     expect(storedAuth()).toMatchObject({ accessToken: "new-access", refreshToken: "refresh-2" });
   });
 
+  it("never revives a signed-out employee on a late token response", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(expiredAuth));
+    const requested = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<Response>();
+    const fetch = vi.fn(() => {
+      requested.resolve();
+      return gate.promise;
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { requestTitlecat, signOutOfTitlecat, isTitlecatSignInRequired, isTitlecatSignedIn } =
+      await load();
+    const read = requestTitlecat("/api/a").catch((error: unknown) => error);
+    await requested.promise;
+    signOutOfTitlecat();
+    gate.resolve(Response.json({ access_token: "late", refresh_token: "replacement" }));
+    expect(isTitlecatSignInRequired(await read)).toBe(true);
+    expect(isTitlecatSignedIn()).toBe(false);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("drops queued writes and in-flight reads after an account switch", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify({ ...signedIn, sessionId: "old" }));
+    const occupied = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const paths: string[] = [];
+    vi.stubGlobal("fetch", async (url: URL) => {
+      paths.push(url.pathname);
+      if (paths.length === 6) occupied.resolve();
+      await gate.promise;
+      return Response.json({ ok: true });
+    });
+    const { requestTitlecat, isTitlecatSignInRequired } = await load();
+    const reads = Array.from({ length: 6 }, () => requestTitlecat("/api/a"));
+    await occupied.promise;
+    const queued = requestTitlecat("/api/write", { method: "POST" });
+    local.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...signedIn, sessionId: "new", accessToken: "second" }),
+    );
+    gate.resolve();
+    const results = await Promise.allSettled([...reads, queued]);
+    expect(
+      results.every(
+        (result) => result.status === "rejected" && isTitlecatSignInRequired(result.reason),
+      ),
+    ).toBe(true);
+    expect(paths).toHaveLength(6);
+    expect(await requestTitlecat("/api/b")).toEqual({ ok: true });
+    expect(paths.at(-1)).toMatch(/\/api\/b$/);
+  });
+
+  it("does not resubmit a rate-limited write", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
+    const fetch = vi.fn(async () => Response.json({ code: "rate_limited" }, { status: 429 }));
+    vi.stubGlobal("fetch", fetch);
+    const { requestTitlecat, titlecatErrorStatus } = await load();
+    const failure = await requestTitlecat("/api/support-mail/drafts/test/send", {
+      method: "POST",
+    }).catch((error: unknown) => error);
+    expect(titlecatErrorStatus(failure)).toBe(429);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("keeps the session when the refresh cannot reach the server", async () => {
     local.setItem(STORAGE_KEY, JSON.stringify(expiredAuth));
     vi.stubGlobal(
@@ -95,6 +158,94 @@ describe("TitleCat session", () => {
     expect(isTitlecatSignedIn()).toBe(false);
     expect(listener).toHaveBeenCalledOnce();
     expect(storedAuth()).toEqual({ clientId: "client", redirectUri: expiredAuth.redirectUri });
+  });
+
+  it.each([400, 408, 429, 502, 503])(
+    "keeps the employee and drafts on a transient refresh failure (%i)",
+    async (status) => {
+      local.setItem(STORAGE_KEY, JSON.stringify(expiredAuth));
+      vi.stubGlobal("fetch", async () =>
+        Response.json({ error: "temporarily_unavailable" }, { status }),
+      );
+      const { accessToken, titlecatErrorStatus } = await load();
+      const error = await accessToken().catch((cause: unknown) => cause);
+      expect(titlecatErrorStatus(error)).toBe(status);
+      expect(storedAuth()).toEqual(expiredAuth);
+    },
+  );
+
+  it("only lets the latest sign-in across windows change the employee, even after sign-out", async () => {
+    const first = sessionStorage;
+    const second = createMemoryStorage();
+    const callbacks: URLSearchParams[] = [];
+    vi.stubGlobal("window", {
+      location: { origin: "http://localhost:5733" },
+      desktopBridge: {
+        openExternal: (url: string) => {
+          callbacks.push(
+            new URLSearchParams({ state: new URL(url).searchParams.get("state")!, code: "code" }),
+          );
+        },
+      },
+    });
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith("/register")
+        ? Response.json({ client_id: "client" })
+        : Response.json({ access_token: "second" }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const auth = await load();
+    await auth.startTitlecatSignIn("/mail");
+    vi.stubGlobal("sessionStorage", second);
+    await auth.startTitlecatSignIn("/crm");
+    const result = auth.completeTitlecatSignIn(callbacks[1]!);
+    expect(auth.completeTitlecatSignIn(callbacks[1]!)).toBe(result);
+    expect(await result).toBe("/crm");
+    vi.stubGlobal("sessionStorage", first);
+    await expect(auth.completeTitlecatSignIn(callbacks[0]!)).rejects.toThrow("Start again");
+    expect(storedAuth().accessToken).toBe("second");
+    vi.stubGlobal("sessionStorage", second);
+    auth.signOutOfTitlecat();
+    vi.stubGlobal("sessionStorage", first);
+    await expect(auth.completeTitlecatSignIn(callbacks[0]!)).rejects.toThrow("Start again");
+    expect(auth.isTitlecatSignedIn()).toBe(false);
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith("/token"))).toHaveLength(1);
+  });
+
+  it("discards a registration and an exchange superseded in another window", async () => {
+    const registered = Promise.withResolvers<Response>();
+    const exchanged = Promise.withResolvers<Response>();
+    const requests: URLSearchParams[] = [];
+    vi.stubGlobal("window", {
+      location: { origin: "http://localhost:5733" },
+      desktopBridge: {
+        openExternal: (url: string) => {
+          requests.push(
+            new URLSearchParams({ state: new URL(url).searchParams.get("state")!, code: "code" }),
+          );
+        },
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockReturnValueOnce(registered.promise)
+        .mockResolvedValueOnce(Response.json({ client_id: "second" }))
+        .mockReturnValueOnce(exchanged.promise),
+    );
+    const auth = await load();
+    const old = auth.startTitlecatSignIn();
+    await auth.startTitlecatSignIn();
+    registered.resolve(Response.json({ client_id: "old" }));
+    await expect(old).rejects.toThrow("Sign in");
+    expect(requests).toHaveLength(1);
+    const response = auth.completeTitlecatSignIn(requests[0]!);
+    vi.stubGlobal("sessionStorage", createMemoryStorage());
+    auth.signOutOfTitlecat();
+    exchanged.resolve(Response.json({ access_token: "stale" }));
+    await expect(response).rejects.toThrow("Sign in");
+    expect(auth.isTitlecatSignedIn()).toBe(false);
   });
 
   it("ignores a callback this app did not start, without showing its error text", async () => {
@@ -161,7 +312,7 @@ describe("TitleCat requests", () => {
       );
 
     expect(await codeOf("/api/workspace")).toBe("not_connected");
-    expect(await codeOf("/api/crm")).toBeNull();
+    expect(await codeOf("/api/crm")).toBe("conflict");
     expect(await codeOf("/api/connections")).toBe("missing_scope");
   });
 

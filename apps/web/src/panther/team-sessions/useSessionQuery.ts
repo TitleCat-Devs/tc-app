@@ -1,0 +1,97 @@
+import { use, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
+import { usePantherPanelHost } from "../panel/pantherRouter";
+import {
+  isTitlecatSignInRequired,
+  titlecatErrorCode,
+  titlecatErrorStatus,
+} from "../titlecat/titlecatAdmin";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { useTitlecatSignedIn, type TitlecatQueryState } from "../useTitlecatQuery";
+
+export function useSessionEpoch() {
+  return useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
+}
+
+export function sameEmployee(started: number) {
+  return titlecatSessionEpoch() === started;
+}
+
+function readFailure(error: unknown): TitlecatQueryState<never> {
+  if (isTitlecatSignInRequired(error)) return { status: "signed-out" };
+  const status = titlecatErrorStatus(error);
+  const code = titlecatErrorCode(error);
+  return {
+    status: "error",
+    message:
+      code === "unavailable" || code === "private_session" || status === 403 || status === 404
+        ? "This session is unavailable or you no longer have access."
+        : status === 400
+          ? "Couldn’t load that page. Narrow the search or refresh and try again."
+          : "Couldn’t load team sessions. Check your connection and refresh.",
+  };
+}
+
+// A mounted tab may be hidden for hours. Keep its page in memory only, and refresh silently
+// while visible. A new search, failed authorization or sign-out must take old content off screen.
+export function useSessionQuery<A>(
+  key: string,
+  load: (signal: AbortSignal) => Promise<A>,
+  mode: "live" | "once" | "paused",
+) {
+  const host = usePantherPanelHost();
+  const active = !use(HiddenThreadContext) && (host?.active ?? true);
+  const signedIn = useTitlecatSignedIn();
+  const [generation, setGeneration] = useState(0);
+  const request = JSON.stringify([key, generation, signedIn]);
+  const [result, setResult] = useState<{
+    readonly request: string;
+    readonly state: TitlecatQueryState<A>;
+  }>();
+  const loadLatest = useEffectEvent(load);
+  const paused = mode === "paused" && result?.request === request;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the visible page and checks live status only in a foreground tab
+  useEffect(() => {
+    if (!active || !signedIn || paused) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
+    let running = false;
+    const run = () => {
+      if (running || signal.aborted || document.visibilityState === "hidden") return;
+      running = true;
+      window.clearTimeout(timer);
+      void loadLatest(signal)
+        .then(
+          (data) => {
+            if (!signal.aborted) setResult({ request, state: { status: "ready", data } });
+          },
+          (error: unknown) => {
+            if (!signal.aborted) setResult({ request, state: readFailure(error) });
+          },
+        )
+        .finally(() => {
+          running = false;
+          if (!signal.aborted && mode === "live") timer = window.setTimeout(run, 30_000);
+        });
+    };
+    run();
+    document.addEventListener("visibilitychange", run);
+    window.addEventListener("online", run);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", run);
+      window.removeEventListener("online", run);
+    };
+  }, [active, signedIn, mode, paused, request]);
+
+  const state: TitlecatQueryState<A> = !signedIn
+    ? { status: "signed-out" }
+    : result?.request === request
+      ? result.state
+      : { status: "loading" };
+  return { ...state, reload: () => setGeneration((current) => current + 1) };
+}

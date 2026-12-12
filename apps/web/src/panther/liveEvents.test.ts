@@ -67,6 +67,7 @@ describe("createLiveRouter", () => {
     const actions = {
       syncMail: vi.fn(() => Promise.resolve()),
       syncCalendar: vi.fn(() => Promise.resolve()),
+      syncTeamInbox: vi.fn(() => Promise.resolve()),
       onSlackNotice: vi.fn(() => Promise.resolve()),
     } satisfies LiveActions;
     return { actions, route: createLiveRouter(actions) };
@@ -77,6 +78,22 @@ describe("createLiveRouter", () => {
       kind: "change",
       notice: { source: "slack", type: "message", channel, ts, threadTs: null, user: null },
     }) as const;
+
+  it("coalesces targeted team inbox changes without refreshing other sections", async () => {
+    const { actions, route } = setup();
+    for (const message of parse([
+      'event: change\ndata: {"source":"team-in',
+      'box"}\n\nevent: change\ndata: {"source":"team-inbox"}\n\n',
+    ])) {
+      const event = readLiveEvent(message);
+      if (event) route(event);
+    }
+    await vi.advanceTimersByTimeAsync(300);
+    expect(actions.syncTeamInbox).toHaveBeenCalledOnce();
+    expect(actions.syncMail).not.toHaveBeenCalled();
+    expect(actions.syncCalendar).not.toHaveBeenCalled();
+    expect(actions.onSlackNotice).not.toHaveBeenCalled();
+  });
 
   it("batches a burst per conversation and spaces Mail syncs", async () => {
     const { actions, route } = setup();
@@ -123,5 +140,6 @@ describe("createLiveRouter", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(actions.syncMail).toHaveBeenCalledExactlyOnceWith(null);
     expect(actions.syncCalendar).toHaveBeenCalledOnce();
+    expect(actions.syncTeamInbox).toHaveBeenCalledOnce();
   });
 });

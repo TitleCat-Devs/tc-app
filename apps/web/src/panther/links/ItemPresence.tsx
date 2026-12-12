@@ -9,6 +9,9 @@ import {
   LinkIcon,
   type LucideIcon,
   MailIcon,
+  FileSearchIcon,
+  NotebookTextIcon,
+  UsersRoundIcon,
   MessageSquareIcon,
   Unlink2Icon,
   UserIcon,
@@ -16,22 +19,33 @@ import {
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { useQuietThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { usePantherNavigate } from "../panel/pantherRouter";
+import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
+import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { usePerson } from "../people/peopleDirectory";
 import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession, SessionStatus } from "./itemSessionsApi";
 import { sessionRef, unlinkItemsFromSession, useItemSessions } from "./itemSessionsStore";
-import { presenceSummary, sessionDisplay } from "./presenceDisplay";
+import {
+  presenceSummary,
+  sessionDisplay,
+  visibleItemSessions,
+  type SessionDisplay,
+} from "./presenceDisplay";
 
 const KIND_ICONS: Partial<Record<ItemKind, LucideIcon>> = {
   email: MailIcon,
+  "shared-mail": MailIcon,
+  "granola-note": NotebookTextIcon,
+  "team-session": UsersRoundIcon,
+  "titlecat-record": FileSearchIcon,
   "slack-message": MessageSquareIcon,
   "slack-conversation": HashIcon,
   "crm-issue": CircleDotIcon,
@@ -86,6 +100,7 @@ function OwnerAvatar({
   const photo = person?.photo;
   return (
     <span
+      aria-hidden
       className={cn(
         "relative flex shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground uppercase ring-2 ring-background",
         size === "sm" ? "size-4 text-3xs" : "size-6 text-xs",
@@ -190,6 +205,76 @@ export function LinkedItemRow({
   );
 }
 
+function useInvestigationDisplay(session: ItemSession) {
+  const display = sessionDisplay(session);
+  const local = useQuietThreadShell(
+    display.thread && !display.checkpointId ? sessionRef(display.thread) : null,
+  );
+  return local?.title.trim() ? { ...display, title: local.title } : display;
+}
+
+function SessionActions({
+  display,
+  currentItemId,
+  onOpen,
+}: {
+  readonly display: SessionDisplay;
+  readonly currentItemId?: string | null;
+  readonly onOpen?: (() => void) | undefined;
+}) {
+  const navigate = useNavigate();
+  const { thread, checkpointId } = display;
+  if (!thread && !checkpointId) {
+    return <span className="text-muted-foreground text-xs">No shared checkpoint</span>;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {thread ? (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            const ref = sessionRef(thread);
+            onOpen?.();
+            revealPantherThread(ref);
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(ref),
+            });
+          }}
+        >
+          <ExternalLinkIcon />
+          Open thread
+        </Button>
+      ) : null}
+      {checkpointId ? (
+        <Button
+          size="xs"
+          variant="outline"
+          render={
+            <PantherLink to="/sessions" search={{ session: checkpointId }} onClick={onOpen} />
+          }
+        >
+          <UsersRoundIcon /> View checkpoint
+        </Button>
+      ) : null}
+      {thread && currentItemId ? (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          onClick={() => {
+            unlinkItemsFromSession(sessionRef(thread), [currentItemId]);
+            onOpen?.();
+          }}
+        >
+          <Unlink2Icon />
+          Unlink
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function SessionDetails({
   session,
   currentItemId,
@@ -199,68 +284,36 @@ function SessionDetails({
   readonly currentItemId: string | null;
   readonly onClose: () => void;
 }) {
-  const navigate = useNavigate();
-  const display = sessionDisplay(session);
+  const display = useInvestigationDisplay(session);
   const thread = display.thread;
+  const related = thread ? session.items.filter((item) => item.id !== currentItemId) : [];
   return (
     <div className="flex w-64 flex-col gap-2">
       <div className="flex items-center gap-2">
         <OwnerAvatar session={session} size="md" />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-sm">{session.ownerName || session.owner}</p>
-          <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+          <PopoverTitle>
+            <span className="block truncate">{display.name}</span>
+          </PopoverTitle>
+          <p className="mt-1 flex items-center gap-1.5 text-muted-foreground text-xs">
             <StatusDot status={display.status} />
             {display.statusLabel}
           </p>
         </div>
       </div>
-      <p className={cn("text-sm", display.hidden && "text-muted-foreground")}>{display.title}</p>
-      {session.mine && thread !== null ? (
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => {
-              onClose();
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(sessionRef(thread)),
-              });
-            }}
-          >
-            <ExternalLinkIcon />
-            Open thread
-          </Button>
-          {currentItemId !== null ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => {
-                unlinkItemsFromSession(sessionRef(thread), [currentItemId]);
-                onClose();
-              }}
-            >
-              <Unlink2Icon />
-              Unlink
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {session.items.length > 0 ? (
+      <p className="wrap-anywhere text-sm">{display.title}</p>
+      <SessionActions display={display} currentItemId={currentItemId} onOpen={onClose} />
+      {thread && related.length > 0 ? (
         <div className="flex flex-col gap-0.5">
-          <p className="text-muted-foreground text-xs">Linked to</p>
+          <p className="text-muted-foreground text-xs">Also linked to</p>
           <ul className="-mx-2 flex flex-col">
-            {session.items.map((item) => (
+            {related.map((item) => (
               <LinkedItemRow
                 key={item.id}
                 item={item}
-                mine={session.mine}
+                mine
                 onOpen={onClose}
-                onUnlink={
-                  session.mine && thread !== null
-                    ? () => unlinkItemsFromSession(sessionRef(thread), [item.id])
-                    : undefined
-                }
+                onUnlink={() => unlinkItemsFromSession(sessionRef(thread), [item.id])}
               />
             ))}
           </ul>
@@ -268,6 +321,71 @@ function SessionDetails({
       ) : null}
     </div>
   );
+}
+
+const activityTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function LinkedSessionRow({
+  session,
+  currentItemId,
+  onOpen,
+}: {
+  readonly session: ItemSession;
+  readonly currentItemId: string | null;
+  readonly onOpen?: (() => void) | undefined;
+}) {
+  const display = useInvestigationDisplay(session);
+  const timestamp = Date.parse(session.updatedAt);
+  const showTitle = display.checkpointId !== null || display.thread !== null;
+  return (
+    <li className="flex items-start gap-2.5 px-4 py-3 @lg/list:items-center">
+      <OwnerAvatar session={session} size="md" />
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-2 @lg/list:flex-row @lg/list:items-center @lg/list:gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="wrap-anywhere text-sm">{showTitle ? display.title : display.name}</p>
+          <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-muted-foreground text-xs">
+            <span className="wrap-anywhere">
+              {showTitle ? `${display.name} · ` : null}
+              {display.statusLabel}
+            </span>
+            {Number.isFinite(timestamp) ? (
+              <time dateTime={session.updatedAt}>{activityTime.format(timestamp)}</time>
+            ) : null}
+          </p>
+        </div>
+        <SessionActions display={display} currentItemId={currentItemId} onOpen={onOpen} />
+      </div>
+    </li>
+  );
+}
+
+function sessionKey(session: ItemSession, index: number) {
+  if (session.sharedSessionId) return session.sharedSessionId;
+  if (session.mine && session.threadId) return `${session.environmentId}:${session.threadId}`;
+  // Unshared teammate sessions deliberately omit their thread identifier.
+  return `${session.owner}:${session.updatedAt}:${index}`;
+}
+
+export function LinkedSessionRows({
+  sessions,
+  currentItemId = null,
+  onOpen,
+}: {
+  readonly sessions: ReadonlyArray<ItemSession>;
+  readonly currentItemId?: string | null;
+  readonly onOpen?: (() => void) | undefined;
+}) {
+  return sessions.map((session, index) => (
+    <LinkedSessionRow
+      key={sessionKey(session, index)}
+      session={session}
+      currentItemId={currentItemId}
+      onOpen={onOpen}
+    />
+  ));
 }
 
 const AVATAR_BUTTON = "flex shrink-0 rounded-full outline-ring focus-visible:outline-2";
@@ -312,6 +430,44 @@ function SessionAvatar({
 
 const MAX_AVATARS = 4;
 
+function SessionOverflow({
+  sessions,
+  itemId,
+}: {
+  readonly sessions: ReadonlyArray<ItemSession>;
+  readonly itemId: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`Show all ${sessions.length} linked investigations`}
+            className="min-h-6 shrink-0 rounded px-1 text-muted-foreground text-xs outline-ring hover:bg-accent hover:text-foreground focus-visible:outline-2"
+          />
+        }
+      >
+        +{sessions.length - MAX_AVATARS}
+      </PopoverTrigger>
+      <PopoverPopup align="end" width="lg" padding="none" touchBackdrop>
+        <div className="flex items-center gap-2 border-b px-4 py-3">
+          <PopoverTitle>Linked investigations</PopoverTitle>
+          <span className="text-muted-foreground text-xs tabular-nums">{sessions.length}</span>
+        </div>
+        <ul className="@container/list max-h-[min(34rem,72dvh)] divide-y overflow-y-auto overscroll-contain">
+          <LinkedSessionRows
+            sessions={sessions}
+            currentItemId={itemId}
+            onOpen={() => setOpen(false)}
+          />
+        </ul>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 /**
  * Who has an agent session on the item: a face per session, your own opening its thread and
  * a teammate's showing what they're on. Renders nothing while nobody is.
@@ -326,24 +482,24 @@ export function ItemPresence({
   readonly compact?: boolean;
   readonly className?: string;
 }) {
-  const sessions = useItemSessions(itemId);
+  const sessions = visibleItemSessions(useItemSessions(itemId));
   if (sessions.length === 0) return null;
   const shown = sessions.slice(0, MAX_AVATARS);
-  const more = sessions.length - shown.length;
   return (
     <div className={cn("flex min-w-0 items-center gap-2", className)}>
       <div className="-space-x-1 flex items-center">
         {shown.map((session, index) => (
           <SessionAvatar
-            // Another employee's private session has no thread id to key it by.
-            key={`${session.owner}:${session.threadId ?? index}`}
+            key={sessionKey(session, index)}
             session={session}
             currentItemId={itemId}
             size={compact ? "sm" : "md"}
           />
         ))}
       </div>
-      {more > 0 ? <span className="shrink-0 text-muted-foreground text-xs">+{more}</span> : null}
+      {sessions.length > MAX_AVATARS ? (
+        <SessionOverflow sessions={sessions} itemId={itemId} />
+      ) : null}
       {compact ? null : (
         <span className="min-w-0 truncate text-muted-foreground text-xs">
           {presenceSummary(sessions)}

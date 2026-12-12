@@ -1,9 +1,18 @@
 /**
  * Panther workspace sections that can open as native T3 right-panel tabs alongside any thread.
- * Each section keeps one reusable tab per thread (`panther:<section>`) whose `href` tracks
+ * Each section keeps one reusable tab per environment (`panther:<section>`) whose `href` tracks
  * in-panel navigation (e.g. a specific Mail thread, CRM issue, or Slack channel).
  */
-export const PANTHER_SECTIONS = ["home", "crm", "mail", "calendar", "slack"] as const;
+export const PANTHER_SECTIONS = [
+  "home",
+  "crm",
+  "mail",
+  "calendar",
+  "slack",
+  "granola",
+  "sessions",
+  "records",
+] as const;
 
 export type PantherSectionId = (typeof PANTHER_SECTIONS)[number];
 
@@ -30,6 +39,9 @@ const SECTION_LABELS: Readonly<Record<PantherSectionId, string>> = {
   mail: "Mail",
   calendar: "Calendar",
   slack: "Slack",
+  granola: "Granola",
+  sessions: "Team sessions",
+  records: "TitleCat records",
 };
 
 const SECTION_DEFAULT_HREFS: Readonly<Record<PantherSectionId, string>> = {
@@ -38,6 +50,9 @@ const SECTION_DEFAULT_HREFS: Readonly<Record<PantherSectionId, string>> = {
   mail: "/mail",
   calendar: "/calendar",
   slack: "/slack",
+  granola: "/granola",
+  sessions: "/sessions",
+  records: "/records",
 };
 
 function isPantherSectionId(value: unknown): value is PantherSectionId {
@@ -77,8 +92,9 @@ export function pantherSurfaceTitle(surface: PantherSurface): string {
 
 /** Parses an app href (pathname + optional search) into a Panther workspace section, or null. */
 export function parsePantherHref(href: string): PantherSurfaceTarget | null {
-  if (!href.startsWith("/")) return null;
-  const parsed = new URL(href, "http://panther.local");
+  if (!href.startsWith("/") || href.startsWith("//")) return null;
+  const parsed = URL.parse(href, "http://panther.local");
+  if (parsed?.origin !== "http://panther.local") return null;
   const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
   const normalizedHref = `${pathname}${parsed.search}`;
   for (const section of PANTHER_SECTIONS) {
@@ -107,10 +123,10 @@ export function pantherRightPanelDefaultWidth(container: HTMLElement | null): nu
 export function decodePantherSurface(surface: object): PantherSurface | null {
   const record = surface as Record<string, unknown>;
   if (record.kind !== "panther" || !isPantherSectionId(record.section)) return null;
-  const href =
-    typeof record.href === "string" && record.href.startsWith("/")
-      ? record.href
-      : defaultPantherHref(record.section);
+  const target = typeof record.href === "string" ? parsePantherHref(record.href) : null;
+  if (target?.section !== record.section) {
+    return pantherSurface(defaultPantherSurfaceTarget(record.section));
+  }
   const title = typeof record.title === "string" ? record.title.trim() : undefined;
-  return pantherSurface({ section: record.section, href, title });
+  return pantherSurface({ ...target, title });
 }

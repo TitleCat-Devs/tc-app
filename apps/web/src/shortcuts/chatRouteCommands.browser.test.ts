@@ -66,6 +66,9 @@ describe("chat route commands", () => {
 
     navigate([...CHAT, { routeId: "/_chat/settings", pathname: "/settings" }]);
     expect(pressEscape().defaultPrevented).toBe(false);
+    navigate([...CHAT, { routeId: "/_chat/setup", pathname: "/setup" }]);
+    expect(pressEscape().defaultPrevented).toBe(false);
+    expect(pressMod("n").defaultPrevented).toBe(false);
     expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(1);
 
     navigate(CHAT);

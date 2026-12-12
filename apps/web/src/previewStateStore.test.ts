@@ -57,6 +57,18 @@ beforeEach(() => {
 });
 
 describe("previewStateStore (single-tab)", () => {
+  it("keeps a signed URL available to the loader but out of the address history", () => {
+    const url = "https://workspace.test/api/assets/opaque.signed/runsheet.html";
+    applyPreviewServerSnapshot(ref, makeSnapshot());
+    applyPreviewServerSnapshot(
+      ref,
+      makeSnapshot({ navStatus: { _tag: "Success", title: "Runsheet", url } }),
+    );
+    const state = readThreadPreviewState(ref);
+    expect(state.sessions.tab_a?.navStatus).toMatchObject({ url });
+    expect(state.recentlySeenUrls).toEqual(["http://localhost:5173/"]);
+  });
+
   it("resized event updates tab viewport without changing the active tab", () => {
     const active = makeSnapshot({ tabId: "tab_a" });
     const background = makeSnapshot({ tabId: "tab_b" });

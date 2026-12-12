@@ -12,6 +12,14 @@ import { useTitlecatSignedIn, type TitlecatQueryState } from "../useTitlecatQuer
 
 const threadQueries = new Set<() => void>();
 
+function watchVisibility(refresh: () => void) {
+  document.addEventListener("visibilitychange", refresh);
+  return () => document.removeEventListener("visibilitychange", refresh);
+}
+const isVisible = () => document.visibilityState !== "hidden";
+const alwaysVisible = () => true;
+const noSubscription = () => () => {};
+
 export function refreshTeamThreads() {
   for (const refresh of threadQueries) refresh();
 }
@@ -45,9 +53,14 @@ export function useSessionQuery<A>(
   key: string,
   load: (signal: AbortSignal) => Promise<A>,
   mode: "live" | "once" | "paused" | "off",
+  revalidateOnReturn = false,
 ) {
   const host = usePantherPanelHost();
-  const active = !use(HiddenThreadContext) && (host?.active ?? true);
+  const visible = useSyncExternalStore(
+    revalidateOnReturn ? watchVisibility : noSubscription,
+    revalidateOnReturn ? isVisible : alwaysVisible,
+  );
+  const active = visible && !use(HiddenThreadContext) && (host?.active ?? true);
   const signedIn = useTitlecatSignedIn();
   const [generation, setGeneration] = useState(0);
   const request = JSON.stringify([key, generation, signedIn]);
@@ -55,6 +68,9 @@ export function useSessionQuery<A>(
     readonly request: string;
     readonly state: TitlecatQueryState<A>;
   }>();
+  // An owner can withdraw a transcript while the panel or app is hidden. Retire that
+  // result before the next visible render, even when reauthorization takes a while.
+  if (!active && revalidateOnReturn && result) setResult(undefined);
   const loadLatest = useEffectEvent(load);
   const paused = mode === "paused" && result?.request === request;
 
@@ -100,7 +116,7 @@ export function useSessionQuery<A>(
     };
     if (mode === "live") threadQueries.add(refresh);
     run();
-    document.addEventListener("visibilitychange", run);
+    if (!revalidateOnReturn) document.addEventListener("visibilitychange", run);
     window.addEventListener("online", run);
     return () => {
       threadQueries.delete(refresh);
@@ -109,11 +125,11 @@ export function useSessionQuery<A>(
       document.removeEventListener("visibilitychange", run);
       window.removeEventListener("online", run);
     };
-  }, [active, signedIn, mode, paused, request]);
+  }, [active, signedIn, mode, paused, request, revalidateOnReturn]);
 
   const state: TitlecatQueryState<A> = !signedIn
     ? { status: "signed-out" }
-    : result?.request === request
+    : (active || !revalidateOnReturn) && result?.request === request
       ? result.state
       : { status: "loading" };
   return { ...state, reload: () => setGeneration((current) => current + 1) };

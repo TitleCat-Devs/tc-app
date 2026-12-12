@@ -11,6 +11,7 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
+import { containsPreviewGrant } from "./panther/browser/previewGrants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 export interface DesktopPreviewOverlay {
@@ -127,6 +128,7 @@ function updateThreadPreviewState(
 }
 
 const dedupeRecentUrls = (existing: string[], url: string): string[] => {
+  if (containsPreviewGrant(url)) return existing;
   const next = [url, ...existing.filter((entry) => entry !== url)];
   return next.slice(0, PREVIEW_RECENT_URL_LIMIT);
 };

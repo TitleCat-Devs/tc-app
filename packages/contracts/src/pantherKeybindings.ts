@@ -1,5 +1,7 @@
 /** Panther's Workspace page commands; defaults live in `@t3tools/shared/keybindings`. */
 export const PANTHER_KEYBINDING_COMMANDS = [
+  "panther.panel.previousTab",
+  "panther.panel.nextTab",
   "panther.go",
   "panther.go.home",
   "panther.go.crm",

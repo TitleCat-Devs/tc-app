@@ -30,9 +30,7 @@ import {
   readSessionPage,
   sameDraftSession,
   sameLatestExchange,
-  sameSessionMessage,
   sessionContext,
-  sessionExcerpt,
   sessionTitle,
 } from "./teamSessions";
 import {
@@ -105,7 +103,7 @@ async function readDraftPage(props: DraftProps, cursor: number | "latest", signa
     const status = titlecatErrorStatus(error);
     if (
       !signal?.aborted &&
-      session.source === "thread" &&
+      session.source !== "panther" &&
       (code === "private_session" ||
         code === "unavailable" ||
         status === 401 ||
@@ -124,7 +122,7 @@ export function TranscriptContinuation(props: DraftProps) {
     (signal) => readDraftPage(props, "latest", signal),
     "paused",
   );
-  return <SessionDraft {...props} messageId={null} latest={latest} />;
+  return <SessionDraft {...props} latest={latest} />;
 }
 
 const changedSource = "The session changed. Refresh and review the current source first.";
@@ -140,18 +138,15 @@ function exchangeDescription(messages: ReadonlyArray<SessionMessage>) {
 
 export function SessionDraft(
   props: DraftProps & {
-    readonly messageId: string | null;
     readonly latest?: ReturnType<typeof useSessionQuery<ReadSessionResult>>;
   },
 ) {
-  const { messageId, cursor, latest, onClose } = props;
+  const { cursor, latest, onClose } = props;
   const [data] = useState(props.data);
-  const message = data.messages.find((item) => item.id === messageId);
   const { session, checkpoint } = data;
   const page =
     latest?.status === "ready" && sameDraftSession(data, latest.data) ? latest.data : null;
   const exchange = page ? latestSessionExchange(page.messages) : null;
-  const excerpt = message ? sessionExcerpt(message) : exchange;
   const [writeSummary, setWriteSummary] = useState(false);
   const empty = exchange?.messages.length === 0;
   const usingSummary = writeSummary || empty;
@@ -159,7 +154,7 @@ export function SessionDraft(
   const [edited, setEdited] = useState<string>();
   const text = usingSummary
     ? summary
-    : (edited ?? excerpt?.body ?? (session.source === "panther" ? (checkpoint ?? "") : ""));
+    : (edited ?? exchange?.body ?? (session.source === "panther" ? (checkpoint ?? "") : ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
@@ -171,12 +166,7 @@ export function SessionDraft(
     const current = await readDraftPage(props, review ? "latest" : cursor);
     // A live privacy check can remove the dialog while the validation request is in flight.
     if (!trigger.isConnected) return;
-    if (
-      !sameDraftSession(data, current) ||
-      (messageId !== null && !message) ||
-      (message && !current.messages.some((item) => sameSessionMessage(message, item))) ||
-      (review && !sameLatestExchange(review, current))
-    ) {
+    if (!sameDraftSession(data, current) || (review && !sameLatestExchange(review, current))) {
       setError(changedSource);
       return;
     }
@@ -290,9 +280,9 @@ export function SessionDraft(
                     setError(null);
                   }}
                 />
-                {!usingSummary && excerpt?.truncated ? (
+                {!usingSummary && exchange?.truncated ? (
                   <p className="text-warning-foreground text-xs">
-                    This excerpt is shortened. Check that it includes the details you need.
+                    This exchange is shortened. Check that it includes the details you need.
                   </p>
                 ) : null}
               </div>

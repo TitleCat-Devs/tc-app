@@ -79,6 +79,8 @@ import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { TitlecatRecordAction } from "~/panther/titlecat-site/TitlecatRecordAction";
+import { isPreviewFileLabel, previewFileLabel } from "~/panther/browser/previewGrants";
+import { useOpenFileAddress } from "~/panther/browser/useOpenFileAddress";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
@@ -228,6 +230,7 @@ export function PreviewView({
   usePreviewSession(threadRef);
 
   const tabId = requestedTabId ?? previewState.activeTabId;
+  const openFileAddress = useOpenFileAddress(threadRef, tabId);
   const runtimeTabId = tabId
     ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
     : null;
@@ -266,6 +269,7 @@ export function PreviewView({
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
+  const fileLabel = previewFileLabel(url);
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;
@@ -319,6 +323,7 @@ export function PreviewView({
     profileId !== null && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
 
   const handleSubmitUrl = async (next: string) => {
+    if (openFileAddress(next)) return;
     try {
       const resolved = resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()));
       if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
@@ -973,7 +978,8 @@ export function PreviewView({
         />
       ) : null}
       <PreviewChromeRow
-        url={url}
+        key={scopedThreadKey(threadRef)}
+        url={fileLabel ?? url}
         loading={loading || serverStreamPending}
         canGoBack={canGoBack && !serverInputDisabled}
         canGoForward={canGoForward && !serverInputDisabled}
@@ -984,8 +990,10 @@ export function PreviewView({
         onForward={handleForward}
         onRefresh={handleRefresh}
         onStopLoading={handleStopLoading}
-        onSubmit={(next) => void handleSubmitUrl(next)}
-        onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
+        onSubmit={(next) =>
+          isPreviewFileLabel(next) ? handleRefresh() : void handleSubmitUrl(next)
+        }
+        onOpenInBrowser={tabId && !fileLabel ? handleOpenInBrowser : undefined}
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
         captureDisabled={!desktopOverlay || isUnreachable}
         recording={recordingRuntimeTabId !== null}

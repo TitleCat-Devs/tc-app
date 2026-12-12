@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
+import { FORK_APP_NAME, rebrandDisplayStrings } from "@t3tools/shared/forkBrand";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import { m } from "../../i18n/messages";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
+import { useSidebarUpdateCopy } from "../../panther/sidebarUpdateCopy";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -251,6 +253,7 @@ function SidebarUpdateControl({
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
+  const copy = useSidebarUpdateCopy(everything.rows, everything.version);
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
   // A local update alone still confirms through the dialog when it would leave servers behind.
@@ -278,10 +281,10 @@ function SidebarUpdateControl({
       ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
   const tooltip = runsEverything
-    ? everything.summary
+    ? (copy?.action ?? everything.summary)
     : showUpdateDetails
       ? state
-        ? getDesktopUpdateButtonTooltip(state, messages)
+        ? `${FORK_APP_NAME} · ${getDesktopUpdateButtonTooltip(state, messages)}`
         : gt`Update available`
       : showCheckIcon
         ? gt`Checking for updates…`
@@ -340,7 +343,7 @@ function SidebarUpdateControl({
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
+          rebrandDisplayStrings(getDesktopUpdateInstallConfirmationMessage(state)),
           { initialFocus: "confirm" },
         );
       } catch (error) {

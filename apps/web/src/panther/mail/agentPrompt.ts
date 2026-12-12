@@ -105,11 +105,12 @@ async function gmailText(message: ParsedMessage, signal: AbortSignal) {
     if ((part.mimeType === "text/plain") !== usePlain) continue;
     signal.throwIfAborted();
     const data = await getAttachment(message.id, part.attachmentId, signal);
-    if (!data)
+    const bytes = base64UrlToBytes(data);
+    if (!data || (part.size !== undefined && part.size !== bytes.byteLength))
       throw new MailContextError({
         message: "Gmail couldn’t load a message. Refresh and try again.",
       });
-    parts.push(decodeBytes(base64UrlToBytes(data), part.charset));
+    parts.push(decodeBytes(bytes, part.charset));
   }
   if (usePlain) return [content.text, ...parts].filter(Boolean).join("\n\n");
   const html = [content.html, ...parts].filter(Boolean).join("\n");

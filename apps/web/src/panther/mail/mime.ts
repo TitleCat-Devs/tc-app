@@ -171,6 +171,7 @@ export interface MailAttachment {
 interface PendingBody {
   readonly mimeType: "text/plain" | "text/html";
   readonly attachmentId: string;
+  readonly size?: number;
   readonly charset: string | undefined;
 }
 
@@ -227,7 +228,7 @@ function collect(part: GmailMessagePart, into: Collected) {
   if (!isText || filename || disposition.value === "attachment") {
     into.attachments.push({
       partId: part.partId ?? "",
-      filename: filename || (contentId ? `${contentId}` : "attachment"),
+      filename: filename || contentId || "attachment",
       mimeType,
       size: part.body?.size ?? 0,
       ...(part.body?.attachmentId ? { attachmentId: part.body.attachmentId } : {}),
@@ -238,12 +239,16 @@ function collect(part: GmailMessagePart, into: Collected) {
     return;
   }
   const charset = contentType.params.get("charset");
-  if (part.body?.data === undefined) {
-    if (part.body?.attachmentId) {
-      into.pendingBodies.push({ mimeType, attachmentId: part.body.attachmentId, charset });
-    }
+  if (part.body?.attachmentId && !part.body.data) {
+    into.pendingBodies.push({
+      mimeType,
+      attachmentId: part.body.attachmentId,
+      charset,
+      ...(part.body.size === undefined ? {} : { size: part.body.size }),
+    });
     return;
   }
+  if (part.body?.data === undefined) return;
   const decoded = decodeBytes(base64UrlToBytes(part.body.data), charset);
   if (mimeType === "text/html") into.html = join(into.html, decoded, "<hr>");
   else into.text = join(into.text, decoded, "\n\n");

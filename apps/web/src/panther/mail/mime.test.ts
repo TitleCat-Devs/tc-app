@@ -79,14 +79,14 @@ describe("extractMessageContent", () => {
         {
           mimeType: "text/html",
           headers: [{ name: "Content-Type", value: "text/html; charset=windows-1252" }],
-          body: { size: 900_000, attachmentId: "big-html" },
+          body: { size: 900_000, data: "", attachmentId: "big-html" },
         },
       ],
     });
     expect(content.text).toBe("café");
     expect(content.html).toBeNull();
     expect(content.pendingBodies).toEqual([
-      { mimeType: "text/html", attachmentId: "big-html", charset: "windows-1252" },
+      { mimeType: "text/html", attachmentId: "big-html", size: 900_000, charset: "windows-1252" },
     ]);
   });
 });

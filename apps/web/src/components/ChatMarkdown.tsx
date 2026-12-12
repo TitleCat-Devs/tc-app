@@ -208,6 +208,8 @@ import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
+import { TeamTranscriptContext } from "../panther/team-sessions/threadAuthor";
+import { TeamMessageMarkdown } from "../panther/team-sessions/TeamMessageMarkdown";
 import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
@@ -2285,16 +2287,26 @@ function ChatMarkdown({
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        {blocks.map((source, index) => (
-          <MarkdownSource
-            // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
-            key={index}
-            text={source}
-            markdown={markdown}
-            // Every block before the last is finished, so its parse can be reused.
-            cache={!props.isStreaming || index < blocks.length - 1}
-          />
-        ))}
+        {use(TeamTranscriptContext) ? (
+          <ChatMarkdownTextContext value={text}>
+            <TeamMessageMarkdown
+              text={text}
+              breaks={lineBreaks}
+              components={CHAT_MARKDOWN_COMPONENTS}
+            />
+          </ChatMarkdownTextContext>
+        ) : (
+          blocks.map((source, index) => (
+            <MarkdownSource
+              // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
+              key={index}
+              text={source}
+              markdown={markdown}
+              // Every block before the last is finished, so its parse can be reused.
+              cache={!props.isStreaming || index < blocks.length - 1}
+            />
+          ))
+        )}
       </ChatMarkdownRendererContext>
       {localMediaPreview ? (
         <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />

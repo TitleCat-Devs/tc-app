@@ -10,9 +10,9 @@ import { toastManager } from "../../components/ui/toast";
 import { NEW_THREAD_HINT } from "../keybindingLabels";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { ItemPresence } from "../links/ItemPresence";
-import type { ItemRef } from "../links/itemRef";
+import { activityItem, type ItemRef } from "../links/itemRef";
 import { unlinkItemsFromSession, useMySessions } from "../links/itemSessionsStore";
-import { isPrivateWorkItem, type WorkObject } from "../objects/workObject";
+import type { WorkObject } from "../objects/workObject";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 
@@ -52,10 +52,10 @@ export function ItemAsk({
   const linkedIds = new Set(activeSession?.items.map((item) => item.id) ?? []);
   const isLinkedToThread = links.some((link) => linkedIds.has(link.id));
 
-  const visibleLinks = links.filter((link) => !isPrivateWorkItem(link));
+  const visibleLinks = links.filter(activityItem);
   const description =
     visibleLinks.length && !activeSession?.private
-      ? "Review in your draft. After you send, teammates can see activity on this item."
+      ? "Review in your draft. After you send, teammates with access can see your activity here."
       : "Review in your draft before sending to the agent.";
   const attach = async (newThread: boolean) => {
     if (disabled || request.current || panelHost?.active === false) return;

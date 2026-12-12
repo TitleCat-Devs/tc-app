@@ -64,6 +64,7 @@ import {
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
+import { OpenHtmlInBrowser } from "~/panther/browser/OpenHtmlInBrowser";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
@@ -1799,7 +1800,7 @@ function FilePreviewPanelContent({
               copyContents={copyLargeText}
             />
           ) : null}
-          {canOpenInBrowser ? (
+          {canOpenInBrowser && !isHtml ? (
             <FileSurfaceAction
               label={gt`Open file in preview browser`}
               onPress={handleOpenInBrowser}
@@ -1823,6 +1824,7 @@ function FilePreviewPanelContent({
               <FolderTree className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {canOpenInBrowser && isHtml ? <OpenHtmlInBrowser onOpen={handleOpenInBrowser} /> : null}
         </div>
       ) : null}
       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (

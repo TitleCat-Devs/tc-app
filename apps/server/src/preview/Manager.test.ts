@@ -1,7 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { type PreviewEvent, ThreadId } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  AuthPreviewOperateScope,
+  type PreviewEvent,
+  ThreadId,
+} from "@t3tools/contracts";
+import { previewForSession } from "../panther/previewGrants.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -56,6 +62,27 @@ it.layer(layer)("PreviewManager", (it) => {
       if (events[0]?.type === "opened") {
         expect(events[0].tabId).toBe(snapshot.tabId);
       }
+    }),
+  );
+
+  it.effect("keeps a workspace file grant between the authorized preview and its host", () =>
+    Effect.gen(function* () {
+      const manager = yield* PreviewManager.PreviewManager;
+      const threadId = freshThreadId();
+      const host = previewForSession(manager, [AuthFilesystemReadScope, AuthPreviewOperateScope]);
+      const url = "https://workspace.test/api/assets/opaque.signed/runsheet.html";
+      const tab = yield* host.open({ threadId, url });
+      for (const scopes of [[], [AuthFilesystemReadScope], [AuthPreviewOperateScope]]) {
+        const viewer = previewForSession(manager, scopes);
+        const snapshot = yield* viewer.list({ threadId });
+        expect(snapshot.sessions[0]?.navStatus).toMatchObject({
+          url: "https://workspace.test/api/assets/redacted/runsheet.html",
+        });
+        expect(
+          JSON.stringify(yield* viewer.adjust({ threadId, tabId: tab.tabId, zoomFactor: 1 })),
+        ).not.toContain("opaque.signed");
+      }
+      expect((yield* host.list({ threadId })).sessions[0]?.navStatus).toMatchObject({ url });
     }),
   );
 

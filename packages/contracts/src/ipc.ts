@@ -1165,6 +1165,11 @@ export interface DesktopBridge {
    * Settles with the meeting's address once known (`/new` makes one), or null if closed first.
    */
   openMeeting?: (url: string) => Promise<string | null>;
+  /** Panther: only a native menu selection can open the record or the extension listing. */
+  showTitlecatChromeMenu?: (record: {
+    readonly kind: "commitment" | "order";
+    readonly id: string;
+  }) => Promise<"opened" | "cancelled" | "unavailable">;
   granola?: (request: GranolaRequest) => Promise<GranolaResponse>;
   /** Panther: create or restore a device-local draft key. Only `wrapped` may be persisted. */
   pantherDraftKey?: (wrapped?: string) => Promise<{ key: string; wrapped: string }>;

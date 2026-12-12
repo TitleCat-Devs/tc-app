@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
+
 import {
   cacheKeys,
   readCache,
@@ -162,7 +164,6 @@ export function patchCachedThread(email: string, threadId: string, change: Label
   if (body) writeThreadBody(email, patchThreadLabels(body, change));
 }
 
-const SEEN_KEY = "seen:mail";
 const INBOX_VIEW: MailView = { kind: "label", labelId: "INBOX" };
 
 function newestUnreadInbox(email: string | undefined) {
@@ -175,15 +176,18 @@ function newestUnreadInbox(email: string | undefined) {
 }
 
 /** Unread inbox mail that arrived since the user last opened Mail; opening it (`active`) clears it. */
-export function useMailUnseen(active: boolean) {
+export function useMailUnseen(showing: boolean) {
+  const activity = useSyncExternalStore(subscribeDocumentActivity, getDocumentActivity);
+  const active = showing && activity.visible && activity.focused;
   const account = useMailAccount();
+  const seenKey = "seen:mail:" + account;
   const newest = useSyncExternalStore(subscribeCache, () => newestUnreadInbox(account));
-  const seen = useSyncExternalStore(subscribeCache, () => readCache<number>(SEEN_KEY));
+  const seen = useSyncExternalStore(subscribeCache, () => readCache<number>(seenKey));
   const unseen = seen !== undefined && newest > seen;
   const first = useCacheLoaded() && account !== undefined && seen === undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records in the persisted cache that the user has seen Mail
   useEffect(() => {
-    if (first || (active && unseen)) writeCache(SEEN_KEY, Math.max(Date.now(), newest));
-  }, [active, unseen, first, newest]);
-  return unseen;
+    if (first || (active && unseen)) writeCache(seenKey, Math.max(Date.now(), newest));
+  }, [active, unseen, first, newest, seenKey]);
+  return !active && unseen;
 }

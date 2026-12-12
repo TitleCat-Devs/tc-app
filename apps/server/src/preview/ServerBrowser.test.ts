@@ -1949,6 +1949,62 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("opens a workspace prototype without forwarding its file capability to the agent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => launched.newContext());
+      realContextOverride = context;
+      const token = "fileGrantPayload.signatureDoesNotBelongInTheAgent";
+      const url = "https://workspace.test/api/assets/" + token + "/index.html";
+      const loaded: string[] = [];
+      yield* Effect.promise(() =>
+        context.route("**/*", (route) => {
+          loaded.push(route.request().url());
+          return route.fulfill({
+            contentType: "text/html",
+            body: '<title>Runsheet</title><a href="notes.html">Notes</a><button onclick="this.textContent=&quot;Opened&quot;">Open order</button>',
+          });
+        }),
+      );
+      const { broker, tabId } = yield* ready;
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url },
+      });
+      expect(loaded).toContain(url);
+      expect(status.url).toContain("index.html");
+      const snapshot = () =>
+        broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: { includeScreenshot: false },
+        });
+      const first = yield* snapshot();
+      expect(first.accessibilityTree).toContain("Open order");
+      expect(JSON.stringify([first, status])).not.toContain(token);
+      yield* broker.invoke({ scope, tabId, operation: "click", input: { locator: "button" } });
+      expect((yield* snapshot()).accessibilityTree).toContain("Opened");
+      const evaluated = yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: {
+          expression: "({[location.href]: [location.href, encodeURIComponent(location.href)]})",
+        },
+      });
+      expect(JSON.stringify(evaluated)).not.toContain(token);
+      expect(JSON.stringify(evaluated)).toContain("index.html");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 /** A controlling viewer on a real Chromium page; `click` presses and releases at a point. */
 const realSelectPage = (html: string) =>
   Effect.gen(function* () {

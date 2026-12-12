@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
+import { containsPreviewGrant } from "./panther/browser/previewGrants";
 import { decodePantherSurface } from "./panther/panel/pantherSurface";
 import { onWorkspaceReset, workspaceSessionTag } from "./panther/panel/workspacePanels";
 import { resolveStorage } from "./lib/storage";
@@ -57,7 +58,10 @@ const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
 };
 
 const isPersistentView = (entry: ClosedViewEntry) =>
-  entry.kind !== "browser" || entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID;
+  entry.kind !== "browser" ||
+  (entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID &&
+    (entry.snapshot.navStatus._tag === "Idle" ||
+      !containsPreviewGrant(entry.snapshot.navStatus.url)));
 
 const isThreadRef = Schema.is(ScopedThreadRef);
 const isSnapshot = Schema.is(PreviewSessionSnapshot);

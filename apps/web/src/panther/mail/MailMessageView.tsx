@@ -262,7 +262,7 @@ function MessageBody({
       : null;
   const blocked = !showImages && (prepared?.remoteImageCount ?? 0) > 0;
   const reportBlocked = useEffectEvent(onBlockedImages);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the reader shows one Show images bar for the whole thread
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the reader shows one Show images control for the whole thread
   useEffect(() => {
     reportBlocked(message.id, blocked);
     return () => reportBlocked(message.id, false);

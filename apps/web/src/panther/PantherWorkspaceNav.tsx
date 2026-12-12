@@ -32,10 +32,8 @@ import { PantherAgentSetup } from "./connections/PantherAgentSetup";
 import { usePrivateArchiveCopies } from "./capture/usePrivateArchiveCopies";
 import { usePublicThreads } from "./capture/usePublicThreads";
 import { usePantherSessionCapture } from "./capture/usePantherSessionCapture";
-import { useHomeUnseen } from "./home/homeData";
 import { useItemSessionReporter } from "./links/useItemSessionReporter";
-import { useMailUnseen } from "./mail/mailStore";
-import { parseHrefParts } from "./panel/pantherRouter";
+import { useWorkspaceBadges } from "./panel/workspaceBadges";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useActiveThreadRef } from "./panel/useActiveThreadRef";
 import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
@@ -116,29 +114,6 @@ export type WorkspacePagePath = (typeof WORKSPACE_PAGES)[number]["to"];
 const isAt = (pathname: string, to: WorkspacePagePath) =>
   pathname === to || pathname.startsWith(`${to}/`);
 
-/** What each section's dot says to screen readers. CRM has no cheap "new" signal, so no dot. */
-const UNSEEN_LABELS: Partial<Record<WorkspacePagePath, string>> = {
-  "/home": "new attention items",
-  "/mail": "new mail",
-};
-
-function showingNeeds(href: string) {
-  const { pathname, searchParams } = parseHrefParts(href);
-  const view = searchParams.get("view");
-  return pathname === "/home" && (!view || view === "needs") && !searchParams.get("q")?.trim();
-}
-
-function useUnseenSections(
-  pathname: string,
-  panelHref: string | undefined,
-): Partial<Record<WorkspacePagePath, boolean>> {
-  const home = useLocation({ select: (location) => showingNeeds(location.href) });
-  return {
-    "/home": useHomeUnseen(panelHref === undefined ? home : showingNeeds(panelHref)),
-    "/mail": useMailUnseen(isAt(pathname, "/mail")),
-  };
-}
-
 function useGoToWorkspace() {
   const navigate = useNavigate();
   const activeThreadRef = useActiveThreadRef();
@@ -171,10 +146,7 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
       : selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
   const activePreviewState = useThreadPreviewState(activeThreadRef);
-  const unseen = useUnseenSections(
-    pathname,
-    activeRightPanelSurface?.kind === "panther" ? activeRightPanelSurface.href : undefined,
-  );
+  const badges = useWorkspaceBadges();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const newThreadShortcut = shortcutLabelForCommand(keybindings, "chat.new");
   const vertical = orientation === "vertical";
@@ -220,15 +192,22 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
                 activeRightPanelSurface.section === panelTarget?.section
             : isAt(pathname, to);
         const shortcut = workspaceShortcutLabel(keybindings, command);
-        const dot = (!active || to === "/home") && unseen[to] === true;
+        const dot = panelTarget && badges[panelTarget.section];
         return (
           <SidebarMenuItem key={to} className={vertical ? "shrink-0" : "flex-1"}>
             <SharedTooltipTrigger
-              label={shortcut ? `${label} (${shortcut})` : label}
+              label={
+                <>
+                  {label}
+                  {shortcut ? (
+                    <span className="block text-muted-foreground">{shortcut}</span>
+                  ) : null}
+                </>
+              }
               side={vertical ? "right" : "bottom"}
               render={
                 <SidebarMenuButton
-                  aria-label={dot ? `${label}, ${UNSEEN_LABELS[to]}` : label}
+                  aria-label={dot ? `${label}, ${dot}` : label}
                   isActive={active}
                   size={vertical ? "icon" : "default"}
                   className={cn("relative", !vertical && "justify-center")}

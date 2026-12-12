@@ -1,0 +1,26 @@
+/* Only the enclosing browser toolbar knows how much room is left for its address field. */
+[data-surface-subheader]:has(> [data-titlecat-record-actions]) {
+  container: titlecat-toolbar / inline-size;
+  flex-wrap: wrap;
+  height: auto;
+}
+
+@container titlecat-toolbar (width < 31rem) {
+  [data-titlecat-record-actions] {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+@container titlecat-toolbar (width < 38rem) {
+  [data-titlecat-record-actions]:has(+ [data-slot="badge"]) {
+    order: 1;
+    flex-basis: calc(100% - 7.25rem);
+    max-width: none;
+  }
+
+  [data-titlecat-record-actions] + [data-slot="badge"] {
+    order: 1;
+  }
+}

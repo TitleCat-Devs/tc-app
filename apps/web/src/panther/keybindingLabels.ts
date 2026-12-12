@@ -10,6 +10,8 @@ export const PANTHER_KEYBINDING_GROUP = {
 } as const;
 
 export const PANTHER_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+  "panther.panel.previousTab": "Right Panel: Previous Tab",
+  "panther.panel.nextTab": "Right Panel: Next Tab",
   "panther.go": "Workspace: Start Jump (then a page key)",
   "panther.go.home": "Workspace: Jump to Home",
   "panther.go.crm": "Workspace: Jump to CRM",

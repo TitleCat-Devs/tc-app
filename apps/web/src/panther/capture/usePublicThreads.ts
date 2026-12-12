@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -32,7 +32,12 @@ import { isTitlecatSignedIn, requestTitlecat, titlecatErrorCode } from "../title
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { isPrivateMarker } from "./capturePrivacy";
-import { onRequestPublication, readPublications, setPublication } from "./publicThreads";
+import {
+  onRequestPublication,
+  readPublications,
+  restorePublications,
+  setPublication,
+} from "./publicThreads";
 import { projectPublicTranscript } from "./publicTranscript";
 
 const id = Schema.String.check(Schema.isPattern(/^thread:[a-f0-9]{32}$/));
@@ -226,16 +231,21 @@ function start() {
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
       });
       if (!current()) return;
-      for (const row of index(result).threads) {
-        const ref = scopeThreadRef(row.environmentId, row.threadId);
-        if (!readPublications().has(scopedThreadKey(ref)) && !isPrivateItemSession(ref))
-          setPublication({
-            ref,
-            id: row.id,
-            status: "public",
-            updatedAt: Date.parse(row.updatedAt),
-          });
-      }
+      restorePublications(
+        index(result).threads.flatMap((row) => {
+          const ref = scopeThreadRef(row.environmentId, row.threadId);
+          return isPrivateItemSession(ref)
+            ? []
+            : [
+                {
+                  ref,
+                  id: row.id,
+                  status: "public" as const,
+                  updatedAt: Date.parse(row.updatedAt),
+                },
+              ];
+        }),
+      );
       indexed = true;
     } catch {
       retryIndex = Date.now() + 60_000;

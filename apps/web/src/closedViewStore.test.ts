@@ -28,11 +28,26 @@ const snapshot: PreviewSessionSnapshot = {
 };
 
 describe("closedViewStore", () => {
-  it("keeps private tabs available in memory without saving their metadata", async () => {
+  it("keeps private tabs and file grants available in memory without saving them", async () => {
     const store = useClosedViewStore.getState();
     const publicId = store.remember(diff(refA));
     const privateId = store.remember({ kind: "browser", threadRef: refA, snapshot });
+    const fileId = store.remember({
+      kind: "browser",
+      threadRef: refA,
+      snapshot: {
+        ...snapshot,
+        tabId: "file-tab",
+        profileId: "default",
+        navStatus: {
+          _tag: "Success",
+          url: "https://environment.test/api/assets/grant/page.html",
+          title: "Page",
+        },
+      },
+    });
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
+      fileId,
       privateId,
       publicId,
     ]);
@@ -40,6 +55,7 @@ describe("closedViewStore", () => {
     const saved = JSON.stringify(await storage!.getItem(name!));
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
+    expect(saved).not.toContain("/api/assets/grant");
     await useClosedViewStore.persist.rehydrate();
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([publicId]);
   });

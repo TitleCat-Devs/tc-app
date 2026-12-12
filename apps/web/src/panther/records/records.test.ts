@@ -130,11 +130,16 @@ describe("TitleCat links", () => {
   it("recognizes current, legacy and staff routes without retaining signed parameters or slugs", () => {
     for (const [path, kind, id] of [
       [`/title-commitments/${uuid.toUpperCase()}/17-lake`, "commitment", uuid],
+      [`/title-commitments/${uuid}`, "commitment", uuid],
       ["/tc/42", "commitment", "42"],
       ["/title-commitments/42", "commitment", "42"],
+      [`/title-search/orders/${uuid}`, "order", uuid],
       [`/property-search/orders/${uuid}?signature=private`, "order", uuid],
+      ["/documents/18", "document", "18"],
       ["/documents/18/viewer", "document", "18"],
       ["/feedback-reviews/24/", "feedback", "24"],
+      ["/admin/resources/documents/18", "document", "18"],
+      ["/admin/resources/title-commitments/42", "commitment", "42"],
       ["/admin/resources/kit-fixes/30", "kit-fix", "30"],
       ["/admin/resources/property-search-orders/20", "order", "20"],
     ]) {

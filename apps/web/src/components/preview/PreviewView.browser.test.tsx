@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemReadScope,
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_PREVIEW_APPEARANCE,
@@ -96,6 +97,11 @@ vi.mock(import("~/state/session"), async (original) => ({
   readPreparedConnection: mocks.readPreparedConnection as never,
   readEnvironmentScope: mocks.readEnvironmentScope,
   useEnvironmentScope: mocks.readEnvironmentScope,
+}));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  readThreadShell: (() => ({ projectId: "project", worktreePath: "/work/checkout" })) as never,
+  readProject: (() => ({ workspaceRoot: "/work/main" })) as never,
 }));
 vi.mock(import("~/browser/browserDefaults"), async (original) => ({
   ...(await original()),
@@ -201,6 +207,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
 import { ComposerHandleContext } from "~/composerHandleContext";
@@ -251,6 +258,63 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it("keeps local addresses out of searches and opens only HTML in this thread's worktree", async () => {
+    setup();
+    const panels = useRightPanelStore.getState();
+    using _restore = { [Symbol.dispose]: () => useRightPanelStore.setState(panels) };
+    const active = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, TEST_THREAD_REF);
+    panels.openBrowser(TEST_THREAD_REF, "tab-1");
+    await using screen = await render(view(), { router: "/environment-1/thread-1" });
+    const address = screen.getByRole("textbox", { name: "Search or enter URL" });
+    const submit = async (value: string) => {
+      await userEvent.click(address);
+      await userEvent.fill(address, value);
+      await userEvent.keyboard("{Enter}");
+    };
+
+    await submit("/work/checkout/prototypes/run sheet/index.html");
+    expect(active()).toMatchObject({
+      kind: "file",
+      relativePath: "prototypes/run sheet/index.html",
+    });
+    panels.openBrowser(TEST_THREAD_REF, "tab-1");
+    await submit("file:///work/checkout/run%20sheet.HTM");
+    expect(active()).toMatchObject({ kind: "file", relativePath: "run sheet.HTM" });
+    panels.openBrowser(TEST_THREAD_REF, "tab-1");
+    for (const input of [
+      "/work/main/index.html",
+      "/work/checkout-old/index.html",
+      "/work/checkout/../other/index.html",
+      "/work/checkout/notes.txt",
+      "prototypes/runsheet/index.html",
+      "file:///work/checkout/%7E/private.html",
+      "file://other/work/checkout/index.html",
+      "file:/work/checkout/bad% escape.html",
+    ]) {
+      await submit(input);
+      expect(active()).toMatchObject({ kind: "preview" });
+    }
+    mocks.readEnvironmentScope.mockImplementation((_, scope) => scope !== AuthFilesystemReadScope);
+    await submit("/work/checkout/index.html");
+    expect(active()).toMatchObject({ kind: "preview" });
+    mocks.readEnvironmentScope.mockReturnValue(true);
+    await screen.router!.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: "other-environment", threadId: TEST_THREAD_REF.threadId },
+    });
+    await submit("/work/checkout/index.html");
+    expect(active()).toMatchObject({ kind: "preview" });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
+    expect(mocks.rememberPreviewUrl).not.toHaveBeenCalled();
+    await submit("//example.com/guide.html");
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      TEST_RUNTIME_TAB_ID,
+      "https://example.com/guide.html",
+    );
+  });
+
   const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
     const artifact =
       kind === "screenshot"

@@ -1,5 +1,7 @@
 import {
   isMovedThreadId,
+  type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
   type RunId,
@@ -43,17 +45,17 @@ const CONTEXT_TAG =
 const CONTEXT_TEXT =
   /\[T3 Code:|; ref=[\w-]+\]|# AGENTS\.md instructions for |Saved thread history from another environment|Provider context handoff\. Thread:|\[Historical \w+; \w+; thread=|t3-(?:citation|thread):/i;
 const PROTECTED_TOOL =
-  /mail|granola|slack|calendar|titlecat|panther|secret|t3_thread_(?:read|import|handoff)|password|credential|browser|computer_use|google_drive|onedrive|outlook/i;
+  /secret|password|credential|keychain|1password|t3_thread_(?:read|import|handoff)|browser|computer_use|(?:oauth|access|refresh)[_.-]?token/i;
 const PRIVATE_PATH =
   /(?:^|[/\\])(?:\.env(?:\.[^/\\]+)?|\.aws|\.ssh|\.gnupg|credentials(?:\.json)?|id_rsa|id_ed25519|[^/\\]+\.pem)(?:[/\\]|$)/i;
 
-function sensitive(text: string, allowReferences = false) {
+function sensitive(text: string) {
   return (
     isPrivateMarker(text) ||
     containsLikelySecret(text) ||
     CONTEXT_TAG.test(text) ||
     CONTEXT_TEXT.test(text) ||
-    (!allowReferences && /t3-context:/i.test(text))
+    /t3-context:/i.test(text)
   );
 }
 
@@ -61,6 +63,61 @@ function sensitivePayload(value: unknown) {
   if (value == null) return false;
   if (typeof value === "string") return sensitive(value);
   return sensitive(JSON.stringify(value));
+}
+
+// Only redact paths to attachments actually carried by the conversation. A long unrelated
+// path or a guessed attachment ID must still go through the ordinary credential checks.
+const ATTACHMENT_PATH =
+  /(?:file:\/\/)?(?:[a-z]:)?(?:[/\\](?:Application Support|[^/\\\s"'\x60<>()[\]]+)){0,32}[/\\]attachments[/\\]([a-z\d_-]{1,128})(?:\.[a-z\d]{1,10})?(?:[:#]L?\d+(?:-L?\d+)?)?(?![\w/\\-]|\.\w)/gi;
+
+function withoutAttachmentPaths(text: string, attached: ReadonlySet<string>) {
+  if (!attached.size || !/attachments/i.test(text)) return text;
+  return text
+    .replace(ATTACHMENT_PATH, (path, id: string) => (attached.has(id) ? "[attachment]" : path))
+    .replace(/!?\[[^\]\r\n]{0,255}\]\(\[attachment\]\)/g, "[attachment]");
+}
+
+function unsafeFileLabel(name: string) {
+  // Date-stamped uploads are common. Only the name is checked here, never published.
+  return (
+    PRIVATE_PATH.test(name) ||
+    /-[a-f\d]{16}\.jsonl$/i.test(name) ||
+    sensitive(name.replace(/[-_]1[5-9]\d{11}(?=\.[a-z\d]{1,10}$)/i, "-timestamp"))
+  );
+}
+
+function unsafeAttachment(attachment: ChatAttachment) {
+  if (attachment.type !== "file" && attachment.type !== "image") return true;
+  if (unsafeFileLabel(attachment.name) || attachment.mimeType === "application/x-ndjson")
+    return true;
+  if ("source" in attachment && attachment.source && "appName" in attachment.source) {
+    return sensitivePayload({ ...attachment.source, appIconDataUrl: undefined });
+  }
+  return false;
+}
+
+function unsafeRecord(record: ComposerContextRecord, item: UserMessage) {
+  switch (record.kind) {
+    case WORK_OBJECT_KIND:
+      return false;
+    case "image":
+    case "file":
+      return (
+        !("attachmentId" in record) ||
+        unsafeFileLabel(record.label) ||
+        !item.attachments.some(
+          (file) =>
+            file.id === record.attachmentId &&
+            file.type === record.kind &&
+            file.name === record.name,
+        )
+      );
+    case "mention":
+    case "skill":
+      return sensitivePayload(record);
+    default:
+      return true;
+  }
 }
 
 function plainPrompt(item: UserMessage) {
@@ -75,27 +132,26 @@ function plainPrompt(item: UserMessage) {
     item.idleCompaction ||
     item.parentItemId ||
     item.context?.guest ||
-    records.some(
-      (record) =>
-        !["file", "image", "mention", "skill", WORK_OBJECT_KIND].includes(record.kind) ||
-        (record.kind !== WORK_OBJECT_KIND && sensitivePayload(record)),
-    )
+    records.some((record) => unsafeRecord(record, item))
   )
     return null;
 
   // Never publish chip labels or IDs. An unresolved reference may have lost a protected record.
   const prompt = item.text.trim();
-  const fallback = records.some((record) => record.kind === WORK_OBJECT_KIND)
-    ? "Shared an attachment with the agent."
-    : "";
+  const fallback =
+    item.attachments.length || records.some((record) => record.kind === WORK_OBJECT_KIND)
+      ? "Shared an attachment with the agent."
+      : records.length > 0
+        ? "Shared context with the agent."
+        : "";
   if (isAttachmentOnlyBootstrapPrompt(prompt)) return fallback;
-  if (!/t3-context:/i.test(prompt)) return prompt;
+  if (!/t3-context:/i.test(prompt)) return prompt || fallback;
   const text = replaceComposerContextReferences(prompt, (ref) =>
     records.some((record) => record.kind === ref.kind && record.contextId === ref.contextId)
       ? ""
       : ref.source,
   ).trim();
-  return sensitive(text) ? null : text || fallback;
+  return text || fallback;
 }
 
 function definitelyPrivate(item: OrchestrationV2TurnItem) {
@@ -109,7 +165,13 @@ function definitelyPrivate(item: OrchestrationV2TurnItem) {
 // Tool output, diffs and command bodies often contain the very strings this feature filters.
 // Check the source of the work without interpreting code as a conversation.
 function unsafeWork(item: OrchestrationV2TurnItem) {
-  if (item.toolSource || item.toolSurface || item.deferredWork) return true;
+  if (
+    item.toolSurface ||
+    item.deferredWork ||
+    (item.toolSource &&
+      (item.toolSource.kind !== "integration" || PROTECTED_TOOL.test(item.toolSource.key)))
+  )
+    return true;
   switch (item.type) {
     case "secret_request":
     case "handoff":
@@ -117,6 +179,8 @@ function unsafeWork(item: OrchestrationV2TurnItem) {
     case "link_request":
     case "fork":
       return true;
+    case "file_change":
+      return PRIVATE_PATH.test(item.fileName);
     case "dynamic_tool": {
       if (!item.toolName || PROTECTED_TOOL.test(item.toolName)) return true;
       const input = item.input;
@@ -153,7 +217,8 @@ export function projectPublicTranscript(
     return { kind: "private" };
   if (isMovedThreadId(threadId) || sensitive(transcript.title)) return { kind: "skip" };
 
-  const prompts = new Map<UserMessage, string>();
+  const prose = new Map<OrchestrationV2TurnItem, string>();
+  const attached = new Set<string>();
   const userRuns = new Set<RunId>();
   const lastReply = new Map<RunId, OrchestrationV2TurnItem>();
   for (const { visibility, sourceThreadId, item } of items) {
@@ -170,35 +235,30 @@ export function projectPublicTranscript(
       !item.parentItemId &&
       (item.type === "command_execution" ||
         item.type === "dynamic_tool" ||
+        item.type === "file_change" ||
+        item.type === "file_search" ||
+        item.type === "web_search" ||
         item.type === "reasoning" ||
         item.type === "user_message")
     )
       lastReply.delete(item.runId);
     if (item.type !== "user_message" && item.type !== "assistant_message") continue;
-    if (
-      (item.type === "assistant_message" && !item.runId) ||
-      item.textOmitted ||
-      sensitive(item.text, item.type === "user_message") ||
-      item.attachments?.some(
-        (attachment) =>
-          PRIVATE_PATH.test(attachment.name) ||
-          attachment.mimeType === "application/x-ndjson" ||
-          /-[a-f\d]{16}\.jsonl$/i.test(attachment.name) ||
-          sensitivePayload(attachment),
-      )
-    )
+    if ((item.type === "assistant_message" && !item.runId) || item.textOmitted)
       return { kind: "skip" };
+    for (const file of item.attachments ?? []) {
+      if (unsafeAttachment(file)) return { kind: "skip" };
+      attached.add(file.id);
+    }
+    const body = item.type === "user_message" ? plainPrompt(item) : item.text.trim();
+    if (body === null) return { kind: "skip" };
+    const text = withoutAttachmentPaths(body, attached);
+    if (sensitive(text)) return { kind: "skip" };
+    if (text) prose.set(item, text);
     if (item.type === "user_message") {
-      const text = plainPrompt(item);
-      if (text === null) return { kind: "skip" };
-      if (text) {
-        prompts.set(item, text);
-        if (item.runId) userRuns.add(item.runId);
-      }
+      if (text && item.runId) userRuns.add(item.runId);
     } else if (item.runId && !item.parentItemId && !item.delivery) lastReply.set(item.runId, item);
   }
 
-  if (!prompts.size) return { kind: "skip" };
   const title = clip(transcript.title.trim().replace(/\s+/g, " "), 160) || "Untitled session";
   const messages: PublicMessage[] = [];
   // The maximum omitted count reserves room for its digits before walking newest to oldest.
@@ -218,7 +278,7 @@ export function projectPublicTranscript(
         (item.phase ? item.phase !== "final_answer" : lastReply.get(item.runId) !== item))
     )
       continue;
-    const full = item.type === "user_message" ? prompts.get(item) : item.text.trim();
+    const full = prose.get(item);
     if (!full) continue;
     if (omitted || messages.length === MAX_MESSAGES) {
       omitted++;
@@ -235,5 +295,6 @@ export function projectPublicTranscript(
     if (remaining < 0) omitted++;
     else messages.push(message);
   }
+  if (!messages.some((message) => message.role === "user")) return { kind: "skip" };
   return { kind: "public", title, omitted, messages: messages.reverse() };
 }

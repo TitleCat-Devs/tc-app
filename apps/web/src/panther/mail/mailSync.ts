@@ -7,8 +7,10 @@ import {
   getProfile,
   getThread,
   getThreadMetadata,
+  type GmailThread,
   listLabels,
   listThreads,
+  type ThreadProgress,
 } from "./gmailApi";
 import {
   belongsInView,
@@ -42,6 +44,7 @@ const syncedAt = new Map<string, string>();
 // The newest summary read for each thread, reused while its historyId is unchanged.
 const summaries = new Map<string, ThreadSummary>();
 const inFlight = new Map<string, Promise<void>>();
+const bodyReads = new Map<string, ReturnType<typeof startBodyRead>>();
 const watched = new Map<string, MailView>();
 let profileRequest: Promise<{ readonly email: string; readonly historyId: string }> | null = null;
 let mailbox = new AbortController();
@@ -58,6 +61,7 @@ function forgetMailbox() {
   mailbox = new AbortController();
   profileRequest = null;
   inFlight.clear();
+  bodyReads.clear();
   watched.clear();
   clearPendingChanges();
   syncedAt.clear();
@@ -237,13 +241,68 @@ export async function loadMoreThreads(email: string, view: MailView) {
   });
 }
 
-/** Reads a whole thread into the cache. Never changes it in Gmail. */
-export async function loadThreadBody(email: string, threadId: string, signal?: AbortSignal) {
-  if (readMailAccount() !== email) return;
+function startBodyRead(key: string, email: string, threadId: string) {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([mailboxSignal(), controller.signal]);
+  const readers = new Set<{ onProgress: ThreadProgress | undefined }>();
+  const report: ThreadProgress = (loaded, total) => {
+    for (const reader of readers) reader.onProgress?.(loaded, total);
+  };
+  const read = async () => {
+    // On startup the list can show the previous Google account while its profile is being checked.
+    if (profileRequest) {
+      await profileRequest;
+      signal.throwIfAborted();
+    }
+    const cached = readThreadBody(email, threadId);
+    const started = summaries.get(threadId)?.historyId;
+    let thread = await getThread(threadId, signal, cached, report);
+    signal.throwIfAborted();
+    const latest = summaries.get(threadId)?.historyId;
+    if (latest && latest !== started && latest !== thread.historyId) {
+      thread = await getThread(threadId, signal, thread, report);
+      signal.throwIfAborted();
+    }
+    if (readMailAccount() !== email) throw new DOMException("Mailbox changed", "AbortError");
+    const result = bodyWithPending(thread);
+    if (result !== cached) writeThreadBody(email, result);
+    return result;
+  };
+  const result = read().finally(() => {
+    if (bodyReads.get(key)?.controller === controller) bodyReads.delete(key);
+    controller.abort();
+  });
+  return { controller, readers, result };
+}
+
+/** Reader, inbox prefetch and Add to thread share a read until the last caller leaves. */
+export async function loadThreadBody(
+  email: string,
+  threadId: string,
+  signal?: AbortSignal,
+  onProgress?: ThreadProgress,
+): Promise<GmailThread> {
   const current = signal ? AbortSignal.any([mailboxSignal(), signal]) : mailboxSignal();
-  const thread = await getThread(threadId, current);
   current.throwIfAborted();
-  writeThreadBody(email, bodyWithPending(thread));
+  if (readMailAccount() !== email) throw new DOMException("Mailbox changed", "AbortError");
+  const key = JSON.stringify([email, threadId]);
+  const read = bodyReads.get(key) ?? startBodyRead(key, email, threadId);
+  bodyReads.set(key, read);
+  const reader = { onProgress };
+  read.readers.add(reader);
+  const cancelled = Promise.withResolvers<never>();
+  const cancel = () => cancelled.reject(current.reason);
+  current.addEventListener("abort", cancel, { once: true });
+  try {
+    return await Promise.race([read.result, cancelled.promise]);
+  } finally {
+    current.removeEventListener("abort", cancel);
+    read.readers.delete(reader);
+    if (!read.readers.size && bodyReads.get(key) === read) {
+      bodyReads.delete(key);
+      read.controller.abort();
+    }
+  }
 }
 
 /** The inbox's newest threads, read ahead so opening one shows it at once. */

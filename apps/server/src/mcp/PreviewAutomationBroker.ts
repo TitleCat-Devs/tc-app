@@ -29,6 +29,7 @@ import {
   type PreviewAutomationStreamEvent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import { withoutPreviewGrants } from "../panther/previewGrants.ts";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -513,12 +514,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     });
     if (!pending) return;
     if (response.ok) {
-      yield* Deferred.succeed(pending.deferred, response.result);
+      yield* Deferred.succeed(pending.deferred, withoutPreviewGrants(response.result));
     } else {
       yield* Deferred.fail(
         pending.deferred,
         response.error
-          ? classifyResponseError(pending.context, response.error)
+          ? classifyResponseError(pending.context, withoutPreviewGrants(response.error))
           : new PreviewAutomationMalformedResponseError(pending.context),
       );
     }

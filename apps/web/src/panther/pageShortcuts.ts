@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 
+import { isContextMenuOpen } from "../contextMenuFallback";
 import { shortcutLabelForCommand } from "../keybindings";
+import { isEditableFocused } from "../lib/editableFocus";
+import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
   type CommandHandler,
   type CommandHandlers,
@@ -24,6 +27,41 @@ export function overlayOwnsKeys(event: KeyboardEvent): boolean {
   return event.target instanceof Element && event.target.closest(OVERLAY_SELECTOR) !== null;
 }
 
+const KEYBOARD_OWNERS = [
+  '[role="searchbox"]',
+  '[role="combobox"]',
+  '[role="grid"]',
+  '[data-workspace-area="composer"]',
+  "[data-keybinding-capture]",
+  "[data-terminal-owner]",
+  '[role="application"]',
+  "iframe",
+  "webview",
+  "[data-panther-webview-host]",
+  "[data-browser-surface-overlay]",
+  "[data-preview-viewport]",
+  "[data-server-browser-surface]",
+].join(",");
+
+function ownsWorkspaceKeys(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (isEditableFocused(target) || target.closest(KEYBOARD_OWNERS)) return true;
+  // On narrow layouts the entire tab strip lives inside a sheet. Nested popups still own their keys.
+  const overlay = target.closest(OVERLAY_SELECTOR);
+  if (!overlay) return false;
+  return !overlay.matches('[data-slot="sheet-popup"]:has([data-preview-panel-mode="sheet"])');
+}
+
+/** Custom bindings can drop their default focus conditions, including midway through a jump. */
+export function workspaceShortcutBlocked(event: KeyboardEvent, emptyPrompt = false): boolean {
+  return (
+    isContextMenuOpen() ||
+    isModelPickerOpen() ||
+    (emptyPrompt ? overlayOwnsKeys(event) : ownsWorkspaceKeys(event.target)) ||
+    (event.target !== document.activeElement && ownsWorkspaceKeys(document.activeElement))
+  );
+}
+
 /**
  * Registers a Workspace page's `panther.<page>.*` keybinding commands while it is mounted. `run`
  * returns false to decline a command (nothing to act on), leaving the key to others. `onKeyDown`
@@ -43,7 +81,7 @@ export function registerPageCommands(
     };
   }
   return registerCommands(commands, {
-    when: (event) => !overlayOwnsKeys(event),
+    when: (event) => !workspaceShortcutBlocked(event),
     context: () => ({ [PAGE_CONTEXTS[page]]: true }),
     ...(onKeyDown ? { onKeyDown } : {}),
   });

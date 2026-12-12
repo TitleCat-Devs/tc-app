@@ -1,7 +1,12 @@
+import {
+  compileResolvedKeybindingsConfig,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerPageCommands } from "./pageShortcuts";
-import { registerWorkspaceShortcuts } from "./workspaceShortcuts";
+import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
 const TARGETS = [
   { command: "panther.go.home", to: "/home" },
@@ -39,15 +44,43 @@ describe("registerWorkspaceShortcuts", () => {
     const input = document.createElement("input");
     document.body.append(input);
     stack.defer(() => input.remove());
+    press("g");
     input.focus();
-
-    press("g", input);
-    press("h", input);
+    expect(press("h", input).defaultPrevented).toBe(false);
+    expect(press("g", input).defaultPrevented).toBe(false);
+    input.blur();
+    press("h");
     press("g");
     press("x");
     press("h");
+    // Chat's type-to-focus listener has already inserted the first key into its draft.
+    window.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+    expect(press("g").defaultPrevented).toBe(true);
+    expect(press("h").defaultPrevented).toBe(false);
 
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it("uses both remapped keys and leaves the prefix unconsumed", () => {
+    const keybindings = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        { key: "v", command: "panther.go" },
+        { key: "b", command: "panther.go.mail", when: "workspaceJumpPending" },
+      ]),
+    );
+    using _bindings = vi.spyOn(appAtomRegistry, "get").mockReturnValue(keybindings);
+    const go = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(registerWorkspaceShortcuts(TARGETS, go));
+    expect(workspaceShortcutLabel(keybindings, "panther.go.mail")).toBe(
+      "Press V, then B outside text fields",
+    );
+    press("g");
+    press("m");
+    expect(go).not.toHaveBeenCalled();
+    expect(press("v").defaultPrevented).toBe(false);
+    expect(press("b").defaultPrevented).toBe(true);
+    expect(go).toHaveBeenCalledExactlyOnceWith(TARGETS[1]);
   });
 });
 

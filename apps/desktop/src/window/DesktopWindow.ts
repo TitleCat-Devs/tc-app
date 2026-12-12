@@ -44,6 +44,7 @@ import {
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import { isMeetUrl, openMeetingWindow } from "../panther/MeetingWindow.ts";
+import { onePasswordMenuItems } from "../panther/OnePassword.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
@@ -773,6 +774,9 @@ export const make = Effect.gen(function* () {
             enabled: params.editFlags.canSelectAll,
           },
         );
+        if (isBrowserContents && environment.platform === "darwin") {
+          menuTemplate.push(...onePasswordMenuItems(ownerWindow, contents, params));
+        }
 
         void runPromise(
           electronMenu.popupTemplate({

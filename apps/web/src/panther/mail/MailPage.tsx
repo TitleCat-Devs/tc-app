@@ -21,7 +21,7 @@ import { useTitlecatQuery } from "../useTitlecatQuery";
 import { mailReplySource } from "./AgentReply";
 import { mailThreadObject } from "./agentPrompt";
 import { deriveReply, draftSeed, type ReplyMode } from "./compose";
-import { getThread, modifyThread, trashThread, untrashThread } from "./gmailApi";
+import { modifyThread, type ThreadProgress, trashThread, untrashThread } from "./gmailApi";
 import { MailComposer } from "./MailComposer";
 import type { ComposeAttachment, ComposeRequest } from "./personalDraft";
 import {
@@ -33,12 +33,13 @@ import {
   SYSTEM_FOLDERS,
 } from "./mailModel";
 import { MailReader, type ThreadActions } from "./MailReader";
-import { MailSearch } from "./MailSearch";
+import { PersonalMailSearch } from "./MailSearch";
 import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
 import { MailErrorState, MailPaneSkeleton } from "./MailStates";
 import { useMailAccount } from "./mailStore";
 import {
   currentMailbox,
+  loadThreadBody,
   mailboxSignal,
   mailboxConnectionVersion,
   subscribeMailboxConnection,
@@ -379,11 +380,12 @@ function MailClient({
     summary: { readonly id: string },
     signal: AbortSignal,
     newThread: boolean,
+    onProgress: ThreadProgress,
   ) => {
     const account = mailboxSignal();
     const request = AbortSignal.any([signal, account]);
     try {
-      const fetched = await getThread(summary.id, request);
+      const fetched = await loadThreadBody(myEmail, summary.id, request, onProgress);
       const parsed = (fetched.messages ?? []).map(parseMessage);
       const sent = parsed.filter((message) => !message.labelIds.includes("DRAFT"));
       const ref = gmailThreadRef(sent, fetched.id);
@@ -501,18 +503,24 @@ function MailClient({
         <span className="hidden truncate text-muted-foreground text-xs sm:inline">{myEmail}</span>
       }
     >
-      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2 sm:px-4">
+      <div className="@container/mail flex shrink-0 items-center gap-2 border-b px-3 py-2 sm:px-4">
         <PageSidebarToggleButton label="Mail folders" />
-        <MailSearch
+        <PersonalMailSearch
           query={search.q ?? ""}
-          label="Search mail"
           inputRef={searchInput}
+          active={panelHost?.active !== false}
+          myEmail={myEmail}
+          page={mailbox.list.status === "ready" ? mailbox.list.data : undefined}
+          loading={mailbox.list.status === "loading"}
           onSearch={(q) => setSearch(q ? { q } : { label: search.label })}
+          onOpen={openThread}
         />
         <div className="ms-auto flex shrink-0 items-center gap-2 text-muted-foreground text-xs">
           {threadId === undefined && standalone === null ? (
-            <div className="hidden items-center gap-2 sm:flex">
-              <span className="font-medium text-foreground">{folderName}</span>
+            <div className="hidden items-center gap-2 @xl/mail:flex">
+              <span className="max-w-[35cqi] truncate font-medium text-foreground">
+                {folderName}
+              </span>
               {mailbox.list.status === "ready" && threads.length > 0 ? (
                 <span className="tabular-nums">
                   1–{threads.length}

@@ -5,6 +5,7 @@ import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
   ChevronDownIcon,
+  Link2Icon,
   LockKeyholeIcon,
   PlusIcon,
   SearchIcon,
@@ -38,7 +39,7 @@ import {
   utcTime,
 } from "./granola";
 import { openGranola } from "./GranolaAccountRow";
-import { granolaExcerpt, speakerName } from "./granolaExcerpt";
+import { granolaExcerpt, granolaReference, speakerName } from "./granolaExcerpt";
 import { GranolaPages, GranolaQuery, GranolaStatus } from "./GranolaQuery";
 
 export interface MeetingSelection {
@@ -52,13 +53,7 @@ interface ReaderProps {
   readonly show: (selection?: MeetingSelection) => void;
 }
 
-function AddToThread({
-  item,
-  children,
-}: {
-  readonly item: WorkObject;
-  readonly children: ReactNode;
-}) {
+function AddToThread({ item, noun }: { readonly item: WorkObject; readonly noun: string }) {
   const add = useAddItemsToThread();
   const [busy, setBusy] = useState(false);
   return (
@@ -66,7 +61,9 @@ function AddToThread({
       <Button
         size="sm"
         variant="outline"
-        disabled={busy || !item.body}
+        disabled={busy || (!item.body && !item.url)}
+        aria-label={`Add ${noun} to thread`}
+        aria-busy={busy}
         title={NEW_THREAD_HINT}
         onClick={(event) => {
           setBusy(true);
@@ -81,8 +78,11 @@ function AddToThread({
             .finally(() => setBusy(false));
         }}
       >
-        {busy ? <Spinner /> : <PlusIcon />}
-        {children}
+        {busy ? <Spinner /> : item.url ? <Link2Icon /> : <PlusIcon />}
+        <span>
+          Add {noun}
+          <span className="hidden @xl/reader:inline"> to thread</span>
+        </span>
       </Button>
     </div>
   );
@@ -90,7 +90,7 @@ function AddToThread({
 
 type TranscriptSource = ReturnType<typeof meetingTranscript>;
 
-function AddFullTranscript({
+function MeetingActions({
   note,
   source,
 }: {
@@ -108,7 +108,7 @@ function AddFullTranscript({
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- This control unmounts on a change of meeting, destination or account.
   useEffect(() => () => request.current?.abort(), []);
-  const attach = (newThread: boolean) => {
+  const attachFullTranscript = (newThread: boolean) => {
     if (request.current) return;
     const controller = new AbortController();
     const isCurrent = captureGranolaConnection();
@@ -144,9 +144,23 @@ function AddFullTranscript({
   return (
     <div className="flex flex-wrap items-center gap-2">
       {count === null ? (
-        <Button size="sm" title={NEW_THREAD_HINT} onClick={(event) => attach(event.shiftKey)}>
-          <PlusIcon /> Add full transcript to thread
-        </Button>
+        <>
+          <Button
+            size="sm"
+            aria-label="Add full transcript to thread"
+            title={`Your agent gets the entire transcript, even if you selected a passage. ${NEW_THREAD_HINT}`}
+            onClick={(event) => attachFullTranscript(event.shiftKey)}
+          >
+            <PlusIcon />
+            <span>
+              Add full transcript<span className="hidden @xl/reader:inline"> to thread</span>
+            </span>
+          </Button>
+          <AddToThread item={granolaReference(note)} noun="meeting reference" />
+          <p className="basis-full text-muted-foreground text-xs">
+            A reference gives your agent only the title, date and Panther link.
+          </p>
+        </>
       ) : (
         <>
           <span
@@ -204,9 +218,10 @@ function Summary({ note }: { readonly note: GranolaNote }) {
             ? `${selection.length.toLocaleString()} characters selected`
             : "Select text to add a shorter excerpt."}
         </p>
-        <AddToThread item={granolaExcerpt(note, { type: "summary", selection })}>
-          {selection ? "Add excerpt to thread" : "Add summary to thread"}
-        </AddToThread>
+        <AddToThread
+          item={granolaExcerpt(note, { type: "summary", selection })}
+          noun={selection ? "excerpt" : "summary"}
+        />
       </div>
       <div
         onPointerUp={(e) => setSelection(selectedText(e.currentTarget))}
@@ -291,9 +306,10 @@ function TranscriptRows({
               {selected.length ? `Clear (${selected.length})` : "Cancel"}
             </Button>
             {selected.length ? (
-              <AddToThread item={granolaExcerpt(note, { type: "transcript", selected })}>
-                Add excerpt to thread
-              </AddToThread>
+              <AddToThread
+                item={granolaExcerpt(note, { type: "transcript", selected })}
+                noun="excerpt"
+              />
             ) : (
               <p className="text-muted-foreground text-xs">Choose one or more passages.</p>
             )}
@@ -482,7 +498,7 @@ function Meeting({ note, selection, show }: ReaderProps & { readonly note: Grano
             </ul>
           </details>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+        <div className="flex flex-col gap-2 pb-3">
           <ToggleGroup
             aria-label="Meeting content"
             value={[tab]}
@@ -501,7 +517,7 @@ function Meeting({ note, selection, show }: ReaderProps & { readonly note: Grano
             )}
           </ToggleGroup>
           {tab !== "personal" && host?.active !== false && (
-            <AddFullTranscript
+            <MeetingActions
               key={host ? scopedThreadKey(host.threadRef) : "new"}
               note={note}
               source={source}

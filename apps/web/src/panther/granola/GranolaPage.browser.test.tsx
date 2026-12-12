@@ -17,6 +17,8 @@ import { createMemoryStorage } from "../../lib/storage";
 import { CalendarPage } from "../calendar/CalendarPage";
 import { CALENDAR_KEY } from "../home/homeData";
 import { HomeToday } from "../home/HomeToday";
+import { workObjectRecord } from "../objects/workObject";
+import { renderPantherContextReference } from "../objects/WorkObjectChip";
 import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
 import { readCache } from "../persistedCache";
 import { refreshSharedTitlecatQuery } from "../useTitlecatQuery";
@@ -188,6 +190,72 @@ it("finds renamed meeting notes from the agenda without sending the invitation o
     .toHaveAttribute("href", "https://calendar.google.com");
 });
 
+it("adds only a protected meeting reference and reopens it through Panther", async () => {
+  const local = createMemoryStorage();
+  local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
+  using _storage = stubGlobal("localStorage", local);
+  const attach = vi.fn<PantherPanelHost["attachToThread"]>();
+  const pending = Promise.withResolvers<GranolaResponse>();
+  const reads: string[] = [];
+  const granola = async ({ operation }: GranolaRequest): Promise<GranolaResponse> => {
+    reads.push(operation.type);
+    if (operation.type === "status") return { type: "status", connected: true };
+    if (operation.type === "notes")
+      return { type: "notes", notes: [meeting], cursor: null, incomplete: false };
+    if (operation.type === "note") return pending.promise;
+    throw new Error("Unrelated content was requested.");
+  };
+  using _bridge = stubGlobal("desktopBridge", { ...desktop, granola });
+  await using screen = await render(
+    <div className="flex h-dvh flex-col">
+      <Library attach={attach} />
+    </div>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Northwind renewal/ }));
+  const reference = screen.getByRole("button", { name: "Add meeting reference to thread" });
+  await expect.element(reference).not.toBeInTheDocument();
+  pending.resolve({
+    type: "note",
+    note: {
+      ...meeting,
+      createdAt: "2026-03-06T09:30:00Z",
+      url: "https://notes.granola.ai/d/meeting?signed=hidden",
+      attendees: [{ name: "Guest", email: "guest@example.test" }],
+      passages: [{ text: "Confidential detail", start: started }],
+    },
+  });
+  await expect.element(reference).toBeVisible();
+  await userEvent.click(reference);
+  expect(reads).toEqual(["status", "notes", "note"]);
+  expect(attach).toHaveBeenCalledOnce();
+  const draft = attach.mock.calls[0]![0];
+  expect(draft.links).toBeUndefined();
+  expect(draft.objects).toHaveLength(1);
+  const record = workObjectRecord(draft.objects[0]!);
+  const href = `/granola?note=${meeting.id}`;
+  expect(record.label).toBe("Meeting");
+  expect("payload" in record && record.payload).toEqual({
+    kind: "granola-note",
+    id: `granola:${meeting.id}`,
+    url: href,
+    title: "Meeting reference",
+    source: "Granola",
+    at: started,
+    fields: [
+      { label: "Meeting", value: meeting.title },
+      { label: "Date", value: started },
+    ],
+    body: "",
+    archive: "[private]",
+  });
+  await screen.rerender(renderPantherContextReference(record));
+  await userEvent.click(
+    screen.getByRole("button", { name: /Meeting reference · Northwind renewal/ }),
+  );
+  await userEvent.click(page.getByRole("button", { name: "Open", exact: true }));
+  expect(screen.router?.state.location.href).toBe(href);
+});
+
 it("keeps private notes and unselected speech out of a draft, including after paging", async () => {
   const local = createMemoryStorage();
   local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
@@ -236,6 +304,9 @@ it("keeps private notes and unselected speech out of a draft, including after pa
   expect(personal).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Private notes" }));
   await expect.element(screen.getByText("Handwritten aside")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Add meeting reference to thread" }))
+    .not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Transcript" }));
   await userEvent.click(screen.getByRole("button", { name: "Load more" }));
   await expect.element(screen.getByRole("checkbox", { name: /by Sam/ })).not.toBeInTheDocument();

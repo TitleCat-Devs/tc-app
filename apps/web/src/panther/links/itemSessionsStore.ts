@@ -758,10 +758,6 @@ export function routePresenceEvent(event: LiveEvent) {
     refreshPresence();
     return;
   }
-  if (event.notice.source === "team-threads") {
-    if (held.size) refreshVisible();
-    return;
-  }
   if (event.notice.source !== "presence") return;
   if (event.notice.items.length === 0) {
     refreshVisible();

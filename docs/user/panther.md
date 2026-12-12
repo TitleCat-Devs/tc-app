@@ -27,6 +27,11 @@ Signing out also revokes tool access linked to that login. Browser and remote co
 a separate sign-in. If you’re switching people on a shared device, check **Settings → Tools**
 and the separate desktop windows for Google, Slack and TitleCat.
 
+For [dictation](voice-input.md), open **Voice settings** during setup or use **Settings → Voice**.
+Choose Apple Speech on a supported Mac or select your own computer and download a local
+model such as Parakeet for English. Both options work without a personal API key.
+Use **Test microphone** before your first recording.
+
 ## Start with the customer
 
 Open **Home → Needs you** to review questions, handovers, drafts and Support cases. Check
@@ -52,7 +57,13 @@ review it again. A new owner writes their own reply. Your unsent draft stays pri
 If delivery is uncertain, check the attempt before sending again.
 
 Use **Add to thread** to put an item in the open draft. Hold **Shift** as you click to start
-a separate thread with that item. Both actions leave it unsent.
+a separate thread with that item. Both actions leave it unsent. An avatar beside a message
+can take you to a teammate’s public conversation about it.
+
+To move between open tabs, press **⌘⇧←** or **⌘⇧→** on Mac, or **Ctrl+Shift+Left/Right**
+elsewhere. Text selection takes priority while editing. For a page shortcut like **G then M**
+for Mail, leave the editor first, press G, release it and press M. Check **Settings → Keybindings**
+to change either shortcut.
 
 ## Bring a meeting into a thread
 
@@ -65,8 +76,9 @@ Browse notes or search transcripts. Granola lists meetings once a summary is rea
 From **Home → Today**, use **Find notes** after a meeting to narrow the list to that date.
 Check the meeting title and time before attaching it.
 
-Use **Add full transcript to thread** for the whole conversation, including passages outside a
-search result. You can also add a summary or selected passages. Private notes stay separate.
+Choose **Add meeting reference to thread** for the title, date and a link that reopens the meeting
+in Panther. It leaves out the notes and transcript. Use **Add full transcript to thread** for the
+whole conversation, including passages outside a search result. You can also add a summary or selected passages. Private notes stay separate.
 Open the attachment in the draft to check what will go to the agent. Large sources travel as
 text files when you send. If a draft says **Reattach**, remove the expired chip and add the
 source again. Panther saves encrypted draft items on this device for the current sign-in.
@@ -95,8 +107,8 @@ other people already saved can remain.
 ## Pick up someone else’s work
 
 Use **Continue in new thread** to review a short exchange and start your own private draft.
-For a handover, share a checkpoint. A checkpoint and
-its history are visible to everyone at TitleCat. Keep private details out. Sharing a checkpoint
+For a handover, share a checkpoint. Everyone at TitleCat can read the checkpoint and its
+history, so leave private details out. Sharing a checkpoint
 can also show live status. **New handover** lets you write a separate summary without linking a
 thread. Questions to the owner are private between the two of you and disappear on transfer
 or when sharing stops.
@@ -107,6 +119,21 @@ link. The sender’s prompt cache stays with them. Review the fresh-input estima
 outstanding actions before continuing. Acceptance does not stop a running agent.
 
 **Team sessions → Archive** retains access to the existing redacted archive. **Continue in new
-thread** starts with a short, editable exchange. You can substitute your own summary or choose
-one excerpt. Stopping a Panther share leaves the separate archive and any existing copies in
-other threads alone.
+thread** starts with a short, editable exchange. You can substitute your own summary. Load
+earlier messages at the top of the conversation.
+
+## Work with a browser or terminal
+
+Paste an absolute path or a **file://** address for a project HTML file into the browser address
+bar. The file opens in File Preview. Choose **Open in browser** to let an agent with browser
+access inspect it in this thread. In a streamed tab, choose **Release control** to let the agent
+interact. Browser tabs and files stay with their thread. If a link expires, open the file again.
+
+On Mac, right-click an editable field on a secure page and choose **Open 1Password**.
+Verify the site in the menu before filling. For orders and commitments that need the TitleCat
+extension, choose **Open in Chrome** and use your existing Chrome profile.
+
+Open the terminal with **⌘J** on Mac or **Ctrl+J** elsewhere. To give a command a button,
+open the project in a thread, expand **Thread details** and choose **Add project script**.
+Give it a name and a command. Leave automatic runs off for commands such as a push.
+Choose **Save action**, then use the script button or its menu to run it in the thread’s folder.

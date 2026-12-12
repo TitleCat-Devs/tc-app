@@ -379,7 +379,7 @@ function ConnectedLibrary() {
             <EmptyHeader>
               <EmptyTitle>Your Granola meetings</EmptyTitle>
               <EmptyDescription>
-                Search your meetings and add a full transcript, summary or excerpt to a thread.
+                Add a full transcript, summary, excerpt or meeting reference to a thread.
               </EmptyDescription>
             </EmptyHeader>
             <ConnectGranolaButton />

@@ -194,7 +194,7 @@ export function activityItem(item: ItemRef): ItemRef | null {
   if (kind === "email" && id.startsWith("email:")) return { id, kind, title: "Email conversation" };
   if (kind === "shared-mail" && id.startsWith("shared-mail:"))
     return { id, kind, title: "Shared conversation" };
-  if (kind === "slack-message" && id.startsWith("slack:"))
+  if (kind === "slack-message" && /^slack:C[A-Z0-9]{1,31}:\d{1,15}\.\d{1,6}$/.test(id))
     return { id, kind, title: "Slack message" };
   return null;
 }

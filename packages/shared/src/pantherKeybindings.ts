@@ -3,6 +3,16 @@ import type { KeybindingRule } from "@t3tools/contracts";
 // Single-letter keys follow Gmail. "g" arms the Workspace jump; the next key
 // resolves with `workspaceJumpPending`, so both halves of "g then h" can be rebound.
 export const PANTHER_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+  {
+    key: "mod+shift+arrowleft",
+    command: "panther.panel.previousTab",
+    when: "rightPanelOpen && !terminalFocus && !editableFocus",
+  },
+  {
+    key: "mod+shift+arrowright",
+    command: "panther.panel.nextTab",
+    when: "rightPanelOpen && !terminalFocus && !editableFocus",
+  },
   { key: "g", command: "panther.go", when: "!editableFocus" },
   { key: "h", command: "panther.go.home", when: "workspaceJumpPending" },
   { key: "c", command: "panther.go.crm", when: "workspaceJumpPending" },

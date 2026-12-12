@@ -30,6 +30,7 @@ import {
   type PantherWebviewElement,
   type PantherWebviewId,
   resetSlackDocument,
+  updateSlackNotifications,
   usePantherWebviewStore,
 } from "./pantherWebviewStore";
 
@@ -128,6 +129,8 @@ function HostedPantherWebviewFrame({
     const webview = webviewRef.current;
     if (!webview || config === null) return;
     const onDomReady = () => notifyPantherWebviewDomReady(id);
+    const onTitle = (event: Event) =>
+      updateSlackNotifications("title" in event ? event.title : null);
     const onIpcMessage = (rawEvent: Event) => {
       const event = rawEvent as IpcMessageEvent;
       handleSlackWebviewIpcMessage(event.channel, event.args?.[0]);
@@ -135,12 +138,14 @@ function HostedPantherWebviewFrame({
     webview.addEventListener("dom-ready", onDomReady);
     if (attachSlackIpc) {
       webview.addEventListener("did-navigate", resetSlackDocument);
+      webview.addEventListener("page-title-updated", onTitle);
       webview.addEventListener("ipc-message", onIpcMessage);
     }
     return () => {
       webview.removeEventListener("dom-ready", onDomReady);
       if (attachSlackIpc) {
         webview.removeEventListener("did-navigate", resetSlackDocument);
+        webview.removeEventListener("page-title-updated", onTitle);
         webview.removeEventListener("ipc-message", onIpcMessage);
       }
     };

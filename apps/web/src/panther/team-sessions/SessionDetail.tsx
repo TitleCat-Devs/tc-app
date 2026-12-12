@@ -3,7 +3,6 @@ import {
   ArrowRightLeftIcon,
   BookmarkCheckIcon,
   BookmarkIcon,
-  ChevronLastIcon,
   ExternalLinkIcon,
   LockIcon,
   MessageCircleQuestionMarkIcon,
@@ -32,6 +31,7 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog";
 import { toastManager } from "../../components/ui/toast";
+import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
@@ -72,13 +72,14 @@ import {
   type SessionMessage,
   type TeamSession,
 } from "./teamSessionsApi";
+import { TeamThreadTimeline } from "./TeamThreadTimeline";
 import { useSessionQuery } from "./useSessionQuery";
 
 type SessionDialog =
   | { readonly kind: "edit" }
   | { readonly kind: "questions" }
   | { readonly kind: "accept" }
-  | { readonly kind: "draft"; readonly messageId: string | null };
+  | { readonly kind: "draft" };
 
 export function SessionDetail({
   id,
@@ -91,7 +92,6 @@ export function SessionDetail({
 }) {
   const navigate = usePantherNavigate();
   const pages = useSessionPages();
-  const [latest, setLatest] = useState(false);
   const source = sessionSource(id);
   const [dialog, setDialog] = useState<SessionDialog | null>(
     source !== "panther"
@@ -103,11 +103,12 @@ export function SessionDetail({
           : null,
   );
   const [saving, setSaving] = useState(false);
-  const cursor = latest ? "latest" : pages.cursor;
+  const cursor = source === "panther" ? pages.cursor : "latest";
   const query = useSessionQuery(
     `${id}:${cursor}`,
-    (signal) => readSessionPage(id, cursor, signal),
-    dialog && source !== "thread" ? "paused" : source === "archive" ? "once" : "live",
+    (signal) => readSessionPage(id, cursor === "latest" ? { endingAt: cursor } : cursor, signal),
+    dialog && source === "panther" ? "paused" : source === "archive" ? "once" : "live",
+    source !== "panther",
   );
   const backToSessions = () =>
     void navigate({ to: "/sessions", replace: true, search: { ...filters } });
@@ -126,9 +127,26 @@ export function SessionDetail({
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 pt-3 pb-10 @lg/sessions:px-5">
-        <div className="flex items-center justify-between gap-2">
+    <div
+      className={cn(
+        "min-h-0 flex-1 scrollbar-gutter-both",
+        source === "panther" ? "overflow-y-auto" : "flex flex-col",
+      )}
+    >
+      <div
+        className={
+          source === "panther"
+            ? "mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 pt-3 pb-10 @lg/sessions:px-5"
+            : "flex min-h-0 flex-1 flex-col"
+        }
+      >
+        <div
+          className={
+            source === "panther"
+              ? "flex items-center justify-between gap-2"
+              : "flex items-center justify-between gap-2 px-3 pt-2 @lg/sessions:px-5"
+          }
+        >
           <SessionBackLink filters={filters} />
           <RefreshButton onClick={query.reload} />
         </div>
@@ -143,83 +161,102 @@ export function SessionDetail({
                 : messages;
             return (
               <>
-                <header className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-                    <SessionStatus session={session} />
-                    <span>
-                      {session.source === "thread"
-                        ? "Public within TitleCat"
-                        : session.source === "archive"
-                          ? "Read-only archive"
-                          : "Panther"}
-                    </span>
-                    <SessionTime value={session.updatedAt} />
-                  </div>
-                  <h2
-                    className="text-lg font-semibold leading-snug wrap-anywhere select-text"
-                    dir="auto"
-                  >
-                    {sessionTitle(session)}
-                  </h2>
-                  <div className="space-y-0.5 text-sm text-muted-foreground wrap-anywhere">
-                    {session.source === "thread" ? (
-                      <p>Started by {session.mine ? `you (${session.author})` : session.author}</p>
-                    ) : (
-                      <>
-                        <p>Owned by {session.mine ? `you (${session.owner})` : session.owner}</p>
-                        {session.owner !== session.author ? (
-                          <p>Shared by {session.author}.</p>
-                        ) : null}
-                        {session.detached || session.owner !== session.author ? (
-                          <p>Updates are manual. No thread or live status is shared.</p>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                </header>
-                <div className="flex flex-wrap items-center gap-2">
-                  {canTake ? (
-                    <Button size="sm" onClick={() => setDialog({ kind: "accept" })}>
-                      <ArrowRightLeftIcon /> Review handover
-                    </Button>
-                  ) : null}
-                  {!transcript && session.mine ? (
-                    <Button size="sm" onClick={() => setDialog({ kind: "edit" })}>
-                      <NotebookPenIcon />{" "}
-                      {session.offeredTo ? "Manage handover" : "Update or hand over"}
-                    </Button>
-                  ) : null}
-                  {!transcript ? (
+                <div
+                  className={cn(
+                    "scrollbar-gutter-both",
+                    transcript
+                      ? "flex max-h-[45%] shrink-0 flex-col gap-2 overflow-auto border-b px-3 py-2 @lg/sessions:px-5 @3xl/sessions:flex-row @3xl/sessions:items-center @3xl/sessions:justify-between"
+                      : "contents",
+                  )}
+                >
+                  <header className="flex min-w-0 flex-col gap-1">
+                    <h2
+                      className="text-base font-semibold leading-snug wrap-anywhere select-text"
+                      dir="auto"
+                    >
+                      {sessionTitle(session)}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
+                      <SessionStatus session={session} />
+                      <span className="wrap-anywhere">
+                        {session.source === "panther"
+                          ? "Owned by " +
+                            (session.mine ? "you (" + session.owner + ")" : session.owner)
+                          : session.source === "thread"
+                            ? session.author
+                            : session.owner}
+                      </span>
+                      <span>
+                        {session.source === "thread"
+                          ? "Public within TitleCat"
+                          : session.source === "archive"
+                            ? sourceName(session) + " archive"
+                            : "Checkpoint"}
+                      </span>
+                      <SessionTime value={session.updatedAt} />
+                    </div>
+                    {!transcript && (session.detached || session.owner !== session.author) ? (
+                      <p className="text-xs text-muted-foreground wrap-anywhere">
+                        {session.owner !== session.author && "Shared by " + session.author + ". "}
+                        Updates are manual. No thread or live status is shared.
+                      </p>
+                    ) : null}
+                    {session.source === "thread" && session.omitted > 0 ? (
+                      <p className="text-muted-foreground text-xs">
+                        {session.omitted.toLocaleString()} older{" "}
+                        {session.omitted === 1 ? "message" : "messages"} omitted
+                      </p>
+                    ) : null}
+                    {session.source === "archive" && session.indexing ? (
+                      <p className="text-muted-foreground text-xs">
+                        Indexing is in progress. More messages may appear when you refresh.
+                      </p>
+                    ) : null}
+                  </header>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canTake ? (
+                      <Button size="sm" onClick={() => setDialog({ kind: "accept" })}>
+                        <ArrowRightLeftIcon /> Review handover
+                      </Button>
+                    ) : null}
+                    {!transcript && session.mine ? (
+                      <Button size="sm" onClick={() => setDialog({ kind: "edit" })}>
+                        <NotebookPenIcon />{" "}
+                        {session.offeredTo ? "Manage handover" : "Update or hand over"}
+                      </Button>
+                    ) : null}
+                    {!transcript ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDialog({ kind: "questions" })}
+                      >
+                        <MessageCircleQuestionMarkIcon />
+                        {session.mine ? "Private questions" : "Ask owner"}
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
-                      variant="outline"
-                      onClick={() => setDialog({ kind: "questions" })}
+                      variant={transcript ? "default" : "outline"}
+                      onClick={() => setDialog({ kind: "draft" })}
                     >
-                      <MessageCircleQuestionMarkIcon />
-                      {session.mine ? "Private questions" : "Ask owner"}
+                      <SquarePenIcon /> {transcript ? "Continue in new thread" : "Prepare draft"}
                     </Button>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant={transcript ? "default" : "outline"}
-                    onClick={() => setDialog({ kind: "draft", messageId: null })}
-                  >
-                    <SquarePenIcon /> {transcript ? "Continue in new thread" : "Prepare draft"}
-                  </Button>
-                  <FollowButton session={session} onChanged={query.reload} />
-                  {session.source === "thread" &&
-                  session.mine &&
-                  session.environmentId &&
-                  session.threadId ? (
-                    <OriginalThreadActions
-                      environmentId={session.environmentId}
-                      threadId={session.threadId}
-                      onPrivate={backToSessions}
-                    />
-                  ) : null}
-                  {!transcript && session.canRevoke ? (
-                    <StopSharing session={session} onRevoked={backToSessions} />
-                  ) : null}
+                    <FollowButton session={session} onChanged={query.reload} />
+                    {session.source === "thread" &&
+                    session.mine &&
+                    session.environmentId &&
+                    session.threadId ? (
+                      <OriginalThreadActions
+                        environmentId={session.environmentId}
+                        threadId={session.threadId}
+                        onPrivate={backToSessions}
+                      />
+                    ) : null}
+                    {!transcript && session.canRevoke ? (
+                      <StopSharing session={session} onRevoked={backToSessions} />
+                    ) : null}
+                  </div>
                 </div>
                 {!transcript && session.offeredTo ? (
                   <p className="text-sm text-info-foreground wrap-anywhere">
@@ -243,64 +280,23 @@ export function SessionDetail({
                     </p>
                   </section>
                 ) : null}
-                {transcript || history.length || pages.page > 1 ? (
+                {transcript ? (
+                  <TeamThreadTimeline data={data} onChanged={changed} />
+                ) : history.length || pages.page > 1 ? (
                   <section className="flex min-w-0 flex-col gap-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                      <h3 className="font-medium text-sm">
-                        {transcript
-                          ? latest
-                            ? "Latest messages"
-                            : session.source === "thread"
-                              ? "Conversation"
-                              : `${sourceName(session)} transcript`
-                          : "Earlier checkpoints"}
-                      </h3>
-                      {transcript && (latest || nextCursor !== null) ? (
-                        <Button variant="ghost" size="sm" onClick={() => setLatest(!latest)}>
-                          {latest ? (
-                            `Back to page ${pages.page}`
-                          ) : (
-                            <>
-                              Latest <ChevronLastIcon />
-                            </>
-                          )}
-                        </Button>
-                      ) : null}
-                    </div>
-                    {session.source === "thread" && session.omitted > 0 ? (
-                      <p className="text-muted-foreground text-xs">
-                        {session.omitted.toLocaleString()} older{" "}
-                        {session.omitted === 1 ? "message" : "messages"} omitted
-                      </p>
-                    ) : null}
-                    {session.source === "archive" ? (
-                      <p className="text-muted-foreground text-xs leading-relaxed">
-                        {session.indexing
-                          ? "Indexing is in progress. More messages may appear when you refresh."
-                          : "Continue with the latest exchange or use a single excerpt. You can edit the text before opening a draft."}
-                      </p>
-                    ) : null}
+                    <h3 className="border-b pb-2 font-medium text-sm">Earlier checkpoints</h3>
                     {history.length ? (
                       <ol className="divide-y">
                         {history.map((message) => (
-                          <SessionEntry
-                            key={message.id}
-                            session={session}
-                            message={message}
-                            onDraft={() => setDialog({ kind: "draft", messageId: message.id })}
-                          />
+                          <SessionEntry key={message.id} session={session} message={message} />
                         ))}
                       </ol>
                     ) : (
                       <p className="py-4 text-muted-foreground text-sm">
-                        {transcript
-                          ? "No visible messages on this page."
-                          : "You’ve reached the latest checkpoint."}
+                        You’ve reached the latest checkpoint.
                       </p>
                     )}
-                    {latest ? null : (
-                      <SessionPager pages={pages} next={nextCursor} label="Transcript pages" />
-                    )}
+                    <SessionPager pages={pages} next={nextCursor} label="Checkpoint pages" />
                   </section>
                 ) : null}
                 {dialog?.kind === "edit" && session.mine && !transcript ? (
@@ -340,7 +336,7 @@ export function SessionDetail({
                     onStale={changed}
                   />
                 ) : null}
-                {dialog?.kind === "draft" && transcript && dialog.messageId === null ? (
+                {dialog?.kind === "draft" && transcript ? (
                   <TranscriptContinuation
                     data={data}
                     cursor={cursor}
@@ -350,7 +346,6 @@ export function SessionDetail({
                 ) : dialog?.kind === "draft" ? (
                   <SessionDraft
                     data={data}
-                    messageId={dialog.messageId}
                     cursor={cursor}
                     onClose={close}
                     onUnavailable={changed}
@@ -424,33 +419,19 @@ function OriginalThreadActions({
 function SessionEntry({
   session,
   message,
-  onDraft,
 }: {
   readonly session: TeamSession;
   readonly message: SessionMessage;
-  readonly onDraft: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const long = message.text.length > 2_400;
-  const transcript = session.source !== "panther";
-  const author = transcript
-    ? message.role === "assistant"
-      ? "Assistant"
-      : session.source === "thread"
-        ? "User"
-        : session.owner
-    : (message.author ?? session.author);
+  const author = message.author ?? session.author;
   return (
     <li className="flex flex-col gap-2 py-4 first:pt-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
         <span className="font-medium text-foreground wrap-anywhere">{author}</span>
         <SessionTime value={message.timestamp} />
         {message.truncated ? <span>Source truncated</span> : null}
-        {transcript && message.text.trim() ? (
-          <Button size="compact" variant="ghost-muted" className="ms-auto" onClick={onDraft}>
-            <SquarePenIcon /> Use excerpt
-          </Button>
-        ) : null}
       </div>
       <p
         className="select-text whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere"

@@ -33,6 +33,7 @@ import { readPreparedConnection } from "~/state/session";
 
 import { isLocalLoopbackHost, normalizeHostname } from "./browser/browserTargetResolver";
 import { useComposerDraftStore } from "./composerDraftStore";
+import { containsPreviewGrant } from "./panther/browser/previewGrants";
 import {
   ensureClientSettingsHydrated,
   getClientSettings,
@@ -70,6 +71,7 @@ export function normalizeHistoryUrl(raw: string): string | null {
     return null;
   }
   parsed.username = parsed.password = "";
+  if (containsPreviewGrant(parsed.href)) return null;
   return parsed.href.length > BROWSER_HISTORY_MAX_URL_LENGTH ? null : parsed.href;
 }
 

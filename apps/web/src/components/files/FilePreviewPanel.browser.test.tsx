@@ -699,7 +699,7 @@ describe("open file in preview browser", () => {
       truncated: false,
     };
     await using screen = await render(filePreview("page.html"));
-    const button = screen.getByRole("button", { name: "Open file in preview browser" });
+    const button = screen.getByRole("button", { name: "Open in browser" });
 
     await userEvent.click(button);
     await vi.waitFor(() => expect(state.openedBrowserUrls).toHaveLength(1));

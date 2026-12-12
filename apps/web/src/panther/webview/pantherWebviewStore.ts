@@ -8,6 +8,7 @@ import { sessionDisplay, visibleItemSessions, type SessionDisplay } from "../lin
 import type { Person } from "../people/peopleDirectory";
 import { isPublicSlackChannel, readSlackDirectory } from "../slack/slackStore";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 
 export const PANTHER_WEBVIEW_IDS = ["calendar", "slack"] as const;
 export type PantherWebviewId = (typeof PANTHER_WEBVIEW_IDS)[number];
@@ -72,6 +73,7 @@ interface PantherWebviewStoreState {
   readonly activated: Partial<Record<PantherWebviewId, { readonly initialUrl?: string }>>;
   readonly domReady: Partial<Record<PantherWebviewId, boolean>>;
   readonly slackContext: SlackWebviewContext;
+  readonly unreadSlackTeam: string | null;
   readonly showSlackSessions: boolean;
   readonly slackVisibleKeys: ReadonlyArray<string>;
   readonly activate: (id: PantherWebviewId, initialUrl?: string) => void;
@@ -84,6 +86,7 @@ export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) =
   activated: {},
   domReady: {},
   slackContext: { teamId: null, channelId: null },
+  unreadSlackTeam: null,
   showSlackSessions: false,
   slackVisibleKeys: [],
   activate: (id, initialUrl) =>
@@ -184,6 +187,25 @@ export function notifyPantherWebviewDomReady(id: PantherWebviewId): void {
 export function resetSlackDocument() {
   latestSlackPresence = {};
   usePantherWebviewStore.getState().setSlackContext({ teamId: null, channelId: null });
+  usePantherWebviewStore.setState({ unreadSlackTeam: null });
+}
+
+onTitlecatSessionReset(resetSlackDocument);
+
+// The persistent Slack tab already updates its title for new notifications. Keep only the
+// workspace marker. Channel names and private titles never enter the workspace tab state.
+export function updateSlackNotifications(title: unknown) {
+  const view = elements.get("slack");
+  const team = view && isTitlecatSignedIn() ? slackClientContext(view)?.teamId : null;
+  const unreadSlackTeam =
+    team &&
+    typeof title === "string" &&
+    /^(?:[•*]\s|\([1-9]\d*\+?(?: new (?:item|message|notification)s?)?\)\s)/i.test(title)
+      ? team
+      : null;
+  usePantherWebviewStore.setState((state) =>
+    state.unreadSlackTeam === unreadSlackTeam ? state : { unreadSlackTeam },
+  );
 }
 
 // The guest's IPC is untrusted. Take workspace identity from Electron's main-frame URL.
@@ -352,7 +374,11 @@ export function forgetPantherWebview(id: PantherWebviewId): void {
       activated,
       domReady,
       ...(id === "slack"
-        ? { slackContext: { teamId: null, channelId: null }, slackVisibleKeys: [] }
+        ? {
+            slackContext: { teamId: null, channelId: null },
+            slackVisibleKeys: [],
+            unreadSlackTeam: null,
+          }
         : {}),
     };
   });

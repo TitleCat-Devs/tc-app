@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -7,19 +7,34 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import "../theme.css";
 import { act, render, stubGlobal } from "../../../test/render";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "../../lib/storage";
+import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "../../previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { MailText } from "../mail/MailMessageView";
 import type { WorkObject } from "../objects/workObject";
+import {
+  clearPantherDraftContexts,
+  readPantherDraftContextRecords,
+} from "../panel/pantherComposerContextStore";
+import { usePromotePageToPanel } from "../panel/usePromotePageToPanel";
+import { titlecatPageThreadRef } from "../titlecat-site/openTitlecatBrowser";
 import { TitlecatRecordAction } from "../titlecat-site/TitlecatRecordAction";
 import { CompanyRecords } from "./CompanyRecords";
 import { ComposerRecordLinks } from "./ComposerRecordLinks";
 import { RecordsPage } from "./RecordsPage";
 
 const draft = vi.hoisted(() =>
-  vi.fn<({ objects }: { objects: ReadonlyArray<WorkObject> }) => void>(),
+  vi.fn<
+    ({ objects }: { objects: ReadonlyArray<WorkObject>; newThread?: boolean }) => Promise<void>
+  >(async () => {}),
 );
 vi.mock("../panel/useAddItemsToThread", () => ({ useAddItemsToThread: () => draft }));
+vi.mock(import("../../state/session"), async (load) => ({
+  ...(await load()),
+  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
+}));
 
 function changeAccount(storage: StateStorage, sessionId: string) {
   const key = "panther:titlecat-auth";
@@ -116,6 +131,190 @@ it("inspects links in the current thread without saving the signed URL to the pa
   await userEvent.click(screen.getByRole("button", { name: /Inspect Title commitment/ }));
   expect(panel().surfaces).toMatchObject([{ href: "/records?kind=commitment&id=52" }]);
   expect(JSON.stringify(panel())).not.toContain("private");
+});
+
+it("adds only the authorized file to the visible draft and discards late tab or account reads", async () => {
+  const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("review"));
+  const target = DraftId.make("review-draft");
+  const id = "11bca6ae-1890-4262-b06c-40dcc7b92b11";
+  const url = `https://${TITLECAT_ADMIN_HOSTNAME}/title-commitments/${id}/12-oak-st?token=secret#pane`;
+  const showTitlecatChromeMenu = vi.fn().mockResolvedValue("cancelled");
+  using _bridge = stubGlobal("desktopBridge", { showTitlecatChromeMenu });
+  const storage = createMemoryStorage();
+  using _storage = stubGlobal("localStorage", storage);
+  changeAccount(storage, "reader");
+  const panel = useRightPanelStore.getState();
+  const drafts = useComposerDraftStore.getState();
+  using _restore = {
+    [Symbol.dispose]() {
+      clearPantherDraftContexts(target);
+      clearPantherDraftContexts(thread);
+      resetPreviewStateForTests();
+      useRightPanelStore.setState(panel);
+      useComposerDraftStore.setState(drafts);
+      draft.mockClear();
+    },
+  };
+  drafts.setProjectDraftThreadId(
+    scopeProjectRef(thread.environmentId, ProjectId.make("project")),
+    target,
+    { threadId: thread.threadId },
+  );
+  drafts.setPrompt(target, "Review this.");
+  const show = (tabId: string, address = url) => {
+    applyPreviewServerSnapshot(thread, {
+      threadId: thread.threadId,
+      tabId,
+      navStatus: { _tag: "Success", url: address, title: "Hidden page title" },
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    panel.openBrowser(thread, tabId);
+  };
+  show("file");
+  const record = {
+    kind: "commitment",
+    id,
+    title: "File 912",
+    url,
+    details: [{ label: "Team", value: "Escrow" }],
+    related: [{ kind: "document", id: "77", title: "Related deed" }],
+  };
+  let response = Promise.withResolvers<Response>();
+  const requests: unknown[] = [];
+  using _fetch = stubGlobal("fetch", async (_url: URL, init?: RequestInit) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return response.promise;
+  });
+  await using screen = await render(<TitlecatRecordAction threadRef={thread} url={url} />, {
+    router: `/draft/${target}`,
+  });
+  const add = screen.getByRole("button", { name: /Add Title commitment/ });
+  const chrome = screen.getByRole("button", { name: "Open in Chrome" });
+  chrome.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  show("file", url + "2");
+  await userEvent.click(chrome);
+  expect(showTitlecatChromeMenu).not.toHaveBeenCalled();
+  show("file");
+  await userEvent.click(chrome);
+  expect(showTitlecatChromeMenu.mock.calls).toEqual([[{ kind: "commitment", id }]]);
+  expect(requests).toEqual([]);
+  for (const change of [
+    () => show("other"),
+    () => show("file", url + "2"),
+    () => changeAccount(storage, "new-reader"),
+    () => screen.router!.navigate({ href: "/local/another-thread" }),
+  ]) {
+    show("file");
+    await userEvent.click(add);
+    await expect.element(add).toBeDisabled();
+    await change();
+    response.resolve(Response.json({ record }));
+    await expect.element(add).toBeEnabled();
+    expect(drafts.getComposerDraft(target)?.prompt).toBe("Review this.");
+    response = Promise.withResolvers<Response>();
+  }
+  await act(() => screen.router!.navigate({ href: `/draft/${target}` }));
+  show("file");
+  response.resolve(Response.json({ record }));
+  await userEvent.click(add);
+  await expect.element(add).toBeEnabled();
+  expect(requests).toHaveLength(5);
+  for (const request of requests) {
+    expect(request).toEqual({ method: "GET", path: `/panther-records/commitment/${id}` });
+  }
+  const prompt = drafts.getComposerDraft(target)!.prompt;
+  expect(prompt).toContain("Review this.");
+  expect(prompt).not.toContain("File 912");
+  const records = readPantherDraftContextRecords(target, prompt);
+  expect(records).toMatchObject([
+    {
+      kind: "panther-item",
+      payload: { archive: "[private]", body: "File 912", fields: record.details },
+    },
+  ]);
+  expect(JSON.stringify({ records, prompt })).not.toMatch(
+    /oak-st|secret|pane|Hidden page title|Related deed/,
+  );
+  expect(draft).not.toHaveBeenCalled();
+  show("file");
+  response = Promise.withResolvers<Response>();
+  response.resolve(Response.json({ record }));
+  await userEvent.keyboard("{Shift>}");
+  await userEvent.click(add);
+  await userEvent.keyboard("{/Shift}");
+  expect(draft).toHaveBeenCalledWith(expect.objectContaining({ newThread: true }));
+  expect(drafts.getComposerDraft(target)?.prompt).toBe(prompt);
+
+  drafts.markDraftThreadPromoting(target, thread);
+  drafts.finalizePromotedDraftThread(target);
+  drafts.setPrompt(thread, "Check the next version.");
+  await act(() => screen.router!.navigate({ href: "/local/review" }));
+  response = Promise.withResolvers<Response>();
+  response.resolve(Response.json({ record: { ...record, title: "File 912 revised" } }));
+  await userEvent.click(add);
+  await expect.element(add).toBeEnabled();
+  const reply = drafts.getComposerDraft(thread)!.prompt;
+  expect(reply).toContain("Check the next version.");
+  expect(readPantherDraftContextRecords(thread, reply)).toMatchObject([
+    { payload: { archive: "[private]", body: "File 912 revised" } },
+  ]);
+});
+
+it("starts a fresh draft from the standalone website without promoting the signed page", async () => {
+  const thread = titlecatPageThreadRef(EnvironmentId.make("local"));
+  const url = `https://${TITLECAT_ADMIN_HOSTNAME}/documents/51/viewer?token=secret`;
+  const storage = createMemoryStorage();
+  using _storage = stubGlobal("localStorage", storage);
+  changeAccount(storage, "reader");
+  const drafts = useComposerDraftStore.getState();
+  using _restore = {
+    [Symbol.dispose]() {
+      resetPreviewStateForTests();
+      useComposerDraftStore.setState(drafts);
+      draft.mockClear();
+    },
+  };
+  applyPreviewServerSnapshot(thread, {
+    threadId: thread.threadId,
+    tabId: "standalone",
+    navStatus: { _tag: "Success", url, title: "" },
+    canGoBack: false,
+    canGoForward: false,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _fetch = stubGlobal("fetch", async () =>
+    Response.json({ record: { kind: "document", id: "51", title: "Deed" } }),
+  );
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  function Page() {
+    usePromotePageToPanel();
+    return <TitlecatRecordAction threadRef={thread} url={url} />;
+  }
+  await using screen = await render(<Page />, { router: "/titlecat" });
+  draft.mockImplementationOnce(async () => {
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(thread.environmentId, ProjectId.make("project")),
+      DraftId.make("fresh"),
+      { threadId: ThreadId.make("new") },
+    );
+    await screen.router!.navigate({ href: "/draft/fresh" });
+  });
+  await userEvent.click(screen.getByRole("button", { name: /Add Recorded document/ }));
+  await expect.element(screen.getByRole("button", { name: /Add Recorded document/ })).toBeEnabled();
+  expect(draft).toHaveBeenCalledWith(
+    expect.objectContaining({
+      newThread: true,
+      objects: [expect.objectContaining({ id: "titlecat-record:document:51" })],
+    }),
+  );
+  expect(JSON.stringify(draft.mock.calls)).not.toContain("secret");
+  expect(screen.router?.state.location.pathname).toBe("/draft/fresh");
+  expect(open).not.toHaveBeenCalled();
+  await act(() => screen.router!.navigate({ href: "/titlecat" }));
+  await act(() => screen.router!.navigate({ href: "/draft/fresh" }));
+  expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
 });
 
 it("keeps the company filter when moving from recent files to a recording search", async () => {

@@ -33,6 +33,7 @@ const Summary = Schema.Union([
     source: Schema.Literal("thread"),
     tool: Schema.Literal("panther"),
     completed: Schema.Boolean,
+    historyVersion: Schema.optionalKey(Schema.Int),
     omitted: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     environmentId: Schema.optionalKey(Schema.String),
     threadId: Schema.optionalKey(Schema.String),
@@ -163,10 +164,13 @@ export async function listTeamSessions(input: SessionSearch, signal?: AbortSigna
   return result;
 }
 
-export async function readTeamSession(id: string, cursor: number | "latest", signal?: AbortSignal) {
+export type SessionCursor = number | "latest" | { readonly endingAt: number | "latest" };
+
+export async function readTeamSession(id: string, cursor: SessionCursor, signal?: AbortSignal) {
   const source = sessionSource(id);
-  if (!source || (cursor === "latest" && source === "panther")) throw invalidSession();
-  const page = cursor === "latest" ? { latest: true } : { cursor };
+  if (!source || (typeof cursor !== "number" && source === "panther")) throw invalidSession();
+  const page =
+    typeof cursor === "number" ? { cursor } : cursor === "latest" ? { latest: true } : cursor;
   const result = await post("read", { id, ...page, limit: 20 }, ReadResult, { read: true, signal });
   verifySession(result.session, source, id, result.viewer);
   if (source === "thread" && result.messages.some((item) => isPrivateMarker(item.text))) {

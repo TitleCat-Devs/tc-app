@@ -126,6 +126,8 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { PantherTabBadge } from "~/panther/panel/workspaceBadges";
+import { handlePanelTabShortcut, PanelTabShortcutHints } from "~/panther/panel/panelTabShortcuts";
 import { pantherSurfaceTitle, type PantherLauncherSectionId } from "~/panther/panel/pantherSurface";
 import {
   PantherAddSurfaceMenuItems,
@@ -1029,6 +1031,7 @@ function RightPanelTab(
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
     title: string;
+    shortcutHints: ReactNode;
     audio: TabAudioState;
     audioRuntimeTabId: string | null;
     previewUrl: string | null;
@@ -1167,18 +1170,22 @@ function RightPanelTab(
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
               <span className="truncate">{title}</span>
+              {surface.kind === "panther" ? <PantherTabBadge section={surface.section} /> : null}
             </button>
           }
           label={
-            surface.kind === "device" ? (
-              <DeviceTabTooltip
-                surface={surface}
-                environmentId={props.environmentId}
-                title={title}
-              />
-            ) : (
-              title
-            )
+            <>
+              {surface.kind === "device" ? (
+                <DeviceTabTooltip
+                  surface={surface}
+                  environmentId={props.environmentId}
+                  title={title}
+                />
+              ) : (
+                title
+              )}
+              {props.shortcutHints}
+            </>
           }
         />
       )}
@@ -1187,6 +1194,7 @@ function RightPanelTab(
   return (
     <div
       data-active-tab={props.active}
+      data-panther-tab={surface.kind === "panther" ? surface.section : undefined}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
         if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
@@ -1221,6 +1229,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
+  const shortcutHints =
+    props.surfaces.length > 1 ? <PanelTabShortcutHints keybindings={props.keybindings} /> : null;
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
@@ -1372,14 +1382,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
   const addSurfaceMenuBlocked = () =>
     !addSurfaceMenuOpen && document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
-  const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
+  const onPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
-    if (
-      resolveShortcutCommand(event, props.keybindings, {
-        context: { ...props.getShortcutContext(), rightPanelOpen: true },
-      }) !== "rightPanel.new"
-    )
-      return;
+    const command = resolveShortcutCommand(event, props.keybindings, {
+      context: { ...props.getShortcutContext(), rightPanelOpen: true },
+    });
+    if (handlePanelTabShortcut(event, command, props)) return;
+    if (command !== "rightPanel.new" || !canAddSurface) return;
     if (addSurfaceMenuBlocked()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1393,13 +1402,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const onMenuAction = useEffectEvent((action: string) => {
     if (action === "rightPanel.new" && !addSurfaceMenuBlocked()) setAddSurfaceMenuOpen(true);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to panel shortcuts and the desktop menu action while the panel is open
   useEffect(() => {
-    if (props.open === false || !canAddSurface) return;
-    document.addEventListener("keydown", onNewSurfaceKeyDown, true);
-    const unsubscribe = window.desktopBridge?.onMenuAction(onMenuAction);
+    if (props.open === false) return;
+    document.addEventListener("keydown", onPanelKeyDown, true);
+    const unsubscribe = canAddSurface
+      ? window.desktopBridge?.onMenuAction(onMenuAction)
+      : undefined;
     return () => {
-      document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
+      document.removeEventListener("keydown", onPanelKeyDown, true);
       unsubscribe?.();
     };
   }, [props.open, canAddSurface]);
@@ -1697,6 +1708,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       selected={selectedIds.includes(surface.id)}
                       tabListRef={tabListRef}
                       pending={props.pendingSurfaceIds.has(surface.id)}
+                      shortcutHints={shortcutHints}
                       title={surfaceTitle(
                         surface,
                         props.previewSessions,

@@ -1,10 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
+import { FORK_APP_NAME, rebrandDisplayStrings } from "@t3tools/shared/forkBrand";
 import { Atom } from "effect/reactivity";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type RefObject, useRef } from "react";
 
+import {
+  UpdatePlaceholder,
+  updateToolName,
+  useSidebarUpdateCopy,
+} from "~/panther/sidebarUpdateCopy";
 import { environmentThreadShells } from "~/state/threads";
 import {
   AlertDialog,
@@ -134,18 +140,19 @@ function UpdateEverythingDialogContent({
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
   const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
+  const copy = useSidebarUpdateCopy(title === undefined ? updating : [], version, checking);
+  const placeholder = title === undefined && <UpdatePlaceholder checking={checking} />;
 
   return (
     <>
       <AlertDialogHeader className="shrink-0">
         <AlertDialogTitle>
           {title ??
+            copy?.title ??
             (updating.length === 0
               ? checking
                 ? gt`Checking for updates…`
-                : skipped.length > 0
-                  ? gt`Nothing to update`
-                  : gt`Up to date`
+                : gt`Nothing to update`
               : gt`${plural(
                   { count: updating.length },
                   {
@@ -154,7 +161,9 @@ function UpdateEverythingDialogContent({
                   },
                 )}`)}
         </AlertDialogTitle>
-        {!hasNothingToUpdate ? (
+        {copy ? (
+          <AlertDialogDescription>{copy.description}</AlertDialogDescription>
+        ) : !hasNothingToUpdate ? (
           <AlertDialogDescription>
             {version === null ? null : serversOnly ? (
               // Servers move to this app's version, which is not always the newest release.
@@ -166,7 +175,7 @@ function UpdateEverythingDialogContent({
               </T>
             ) : (
               <>
-                T3 Code <span className="font-mono text-xs">{version}</span>
+                {FORK_APP_NAME} <span className="font-mono text-xs">{version}</span>
               </>
             )}
             {version !== null && providerCount > 0 ? " · " : null}
@@ -206,10 +215,8 @@ function UpdateEverythingDialogContent({
                   <span role="columnheader">
                     <T>Machine</T>
                   </span>
-                  <span role="columnheader">T3 Code</span>
-                  <span role="columnheader">
-                    <T>Providers</T>
-                  </span>
+                  <span role="columnheader">{FORK_APP_NAME}</span>
+                  <span role="columnheader">{copy?.toolsLabel ?? <T>Providers</T>}</span>
                   <span role="columnheader" />
                 </div>
                 {updating.map((row) => (
@@ -224,6 +231,7 @@ function UpdateEverythingDialogContent({
                     </span>
                     <span role="cell">
                       {row.app !== null ? m(APP_LABELS[row.app]) : null}
+                      {row.app === null && row.skipped === null ? placeholder : null}
                       {row.app === null && row.skipped !== null ? (
                         <span className="text-muted-foreground">
                           <T>Skipped</T>
@@ -236,9 +244,10 @@ function UpdateEverythingDialogContent({
                       ) : null}
                     </span>
                     <span role="cell">
+                      {row.providers.length === 0 ? placeholder : null}
                       {row.providers.map((provider, index) => (
                         <Fragment key={provider}>
-                          <span className="whitespace-nowrap">{provider}</span>
+                          <span className="whitespace-nowrap">{updateToolName(provider)}</span>
                           {index < row.providers.length - 1 ? ", " : null}
                         </Fragment>
                       ))}
@@ -271,7 +280,7 @@ function UpdateEverythingDialogContent({
                         <span className="max-w-32 min-w-0">
                           <MiddleTruncate value={row.label} />
                         </span>
-                        <span className="wrap-anywhere">{row.skipped}</span>
+                        <span className="wrap-anywhere">{rebrandDisplayStrings(row.skipped)}</span>
                       </Fragment>
                     ))}
                   </div>

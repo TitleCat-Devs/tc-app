@@ -17,6 +17,7 @@ import {
   sensitiveCheckpoint,
   sessionSource,
   type ReadSessionResult,
+  type SessionCursor,
   type SessionMessage,
   type SessionSearch,
   type TeamSession,
@@ -123,20 +124,95 @@ export function canAcceptHandover(session: TeamSession, viewer: string) {
   return session.source === "panther" && !session.mine && !!viewer && session.offeredTo === viewer;
 }
 
-export async function readSessionPage(id: string, cursor: number | "latest", signal?: AbortSignal) {
+export async function readSessionPage(id: string, cursor: SessionCursor, signal?: AbortSignal) {
   const page = await readTeamSession(id, cursor, signal);
   if (page.session.source === "panther") return page;
-  const now = Date.now();
+  const latestPlausibleTime = Date.now() + 5 * 60_000;
   const privateSession = isPrivateMarker(page.session.title);
   // Keep the turn boundary even when its text cannot be used. An earlier question may be unrelated.
   const messages = page.messages.map((message) =>
     privateSession ||
     isPrivateMarker(message.text) ||
-    (message.timestamp !== null && Date.parse(message.timestamp) > now)
+    (message.timestamp !== null && Date.parse(message.timestamp) > latestPlausibleTime)
       ? { ...message, text: "" }
       : message,
   );
-  return { ...page, messages };
+  return {
+    ...page,
+    messages: typeof cursor === "object" ? messages : groupCursorLines(page.session, messages),
+  };
+}
+
+// Plain Cursor archives were indexed by line. Only join consecutive untimed lines
+// from the same speaker, keeping unavailable and shortened entries as boundaries.
+export function groupCursorLines(session: TeamSession, messages: ReadonlyArray<SessionMessage>) {
+  if (session.source !== "archive" || session.tool !== "cursor") return messages;
+  const rows: SessionMessage[] = [];
+  for (const message of messages) {
+    const last = rows.at(-1);
+    if (
+      last &&
+      last.role === message.role &&
+      last.text &&
+      message.text &&
+      !last.timestamp &&
+      !message.timestamp &&
+      !last.truncated &&
+      !message.truncated &&
+      last.text.length + message.text.length < 64000
+    ) {
+      rows[rows.length - 1] = { ...last, text: last.text + "\n" + message.text };
+    } else rows.push(message);
+  }
+  return rows;
+}
+
+// The service only preserves historyVersion across appends and status changes.
+// Overlapping page positions alone cannot establish that earlier text is still shared.
+export function refreshedTranscript(
+  previous: ReadSessionResult,
+  page: ReadSessionResult,
+): ReadSessionResult {
+  const { session: before } = previous;
+  const { session: now } = page;
+  if (
+    previous.viewer !== page.viewer ||
+    !previous.viewer ||
+    before.id !== now.id ||
+    before.owner !== now.owner ||
+    before.author !== now.author ||
+    before.source !== now.source
+  )
+    return page;
+  if (
+    sameDraftSession(previous, page) &&
+    before.updatedAt === now.updatedAt &&
+    before.messageCount === now.messageCount
+  ) {
+    const offset = previous.messages.length - page.messages.length;
+    return offset >= 0 &&
+      page.messages.every((message, index) =>
+        sameSessionMessage(message, previous.messages[offset + index]),
+      )
+      ? previous
+      : page;
+  }
+  if (
+    before.source !== "thread" ||
+    now.source !== "thread" ||
+    before.historyVersion === undefined ||
+    before.historyVersion !== now.historyVersion ||
+    before.omitted !== now.omitted ||
+    now.version <= before.version ||
+    now.messageCount < before.messageCount
+  )
+    return page;
+  const start = Number(page.messages[0]?.id);
+  const end = Number(previous.messages.at(-1)?.id);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end + 1) return page;
+  const earlier = previous.messages.filter((message) => Number(message.id) < start);
+  if (!earlier.length) return page;
+  return { ...page, messages: [...earlier, ...page.messages], nextCursor: previous.nextCursor };
 }
 
 export function sessionExcerpt(message: SessionMessage, limit = MAX_CHECKPOINT) {
@@ -206,7 +282,7 @@ export function sameDraftSession(reviewed: ReadSessionResult, current: ReadSessi
   );
 }
 
-export function sameSessionMessage(reviewed: SessionMessage, current: SessionMessage | undefined) {
+function sameSessionMessage(reviewed: SessionMessage, current: SessionMessage | undefined) {
   return (
     current?.id === reviewed.id &&
     current.role === reviewed.role &&

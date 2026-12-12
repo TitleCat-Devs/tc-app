@@ -5,6 +5,7 @@ import {
   CircleCheckIcon,
   HashIcon,
   MailIcon,
+  MicIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -396,6 +397,19 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
           )
         ) : null}
         <GranolaAccountRow mode={mode} />
+        <SettingsRow
+          title={<RowTitle icon={MicIcon}>Dictation (optional)</RowTitle>}
+          description="Choose Apple Speech on supported Macs, or select your own computer and download Parakeet. Neither needs an API key."
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              render={<Link to="/settings/voice" hash="voice-transcription-destination" />}
+            >
+              Voice settings
+            </Button>
+          }
+        />
       </SettingsSection>
       <AgentSettings mode={mode} signedIn={signedIn} />
       {mode === "settings" || signedIn ? (

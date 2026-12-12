@@ -145,7 +145,7 @@ it("requires fresh consent after edits and clears the pending checkpoint when th
   expect(writes).toEqual([]);
 });
 
-it.each(["excerpt", "exchange", "summary"])(
+it.each(["exchange", "summary"])(
   "opens only the reviewed %s in an unsent draft and leaves the previous draft intact",
   async (mode) => {
     const local = createMemoryStorage();
@@ -200,10 +200,21 @@ it.each(["excerpt", "exchange", "summary"])(
           session: latest && mode === "summary" ? { ...session, indexing: true } : session,
           viewer: latest ? latestViewer : viewer,
           checkpoint: null,
-          nextCursor: latest ? null : 9_543_210,
+          nextCursor: body.endingAt === "latest" ? 9_543_210 : null,
           messages: latest
             ? latestMessages
-            : [{ ...answer, id: "1", text: "Early unselected history" }],
+            : body.endingAt === 9_543_210
+              ? [
+                  { ...answer, id: "1", text: "Early unselected history" },
+                  { ...answer, id: "2", text: "<pending>" },
+                  { ...answer, id: "3", text: "![Receipt](https://media.invalid/image.png)" },
+                  {
+                    ...answer,
+                    id: "4",
+                    text: '<video src="https://media.invalid/video.mp4"></video>',
+                  },
+                ]
+              : [prompt, { ...answer, text: "**Last visible answer**" }],
         });
       }
       if (path.endsWith("/api/sessions/search")) {
@@ -233,10 +244,34 @@ it.each(["excerpt", "exchange", "summary"])(
     };
     drafts.setProjectDraftThreadId(project, old);
     drafts.setPrompt(old, "Keep my current work");
-    await using screen = await render(<TeamSessionsPage />, {
-      router: `/sessions?session=${session.id}`,
-    });
+    await using screen = await render(
+      <div className="flex h-[740px] flex-col">
+        <TeamSessionsPage />
+      </div>,
+      {
+        router: `/sessions?session=${session.id}`,
+      },
+    );
+    await expect.element(screen.getByText("Last visible answer")).toBeVisible();
+    expect(
+      screen.getByText("Where is my order?").element().closest('[data-message-role="user"]'),
+    ).not.toBeNull();
+    expect(
+      screen
+        .getByText("Last visible answer")
+        .element()
+        .closest('[data-message-role="assistant"] strong'),
+    ).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Use excerpt" }).query()).toBeNull();
+    expect(screen.getByRole("heading", { name: owner }).query()).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Load earlier turns" }));
     await expect.element(screen.getByText("Early unselected history")).toBeVisible();
+    await expect.element(screen.getByText("<pending>")).toBeVisible();
+    await expect.element(screen.getByText("[Receipt]")).toBeVisible();
+    expect(
+      document.querySelector("[data-message-role] :is(img, audio, video, iframe)[src]"),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Load earlier turns" }).query()).toBeNull();
     expect(screen.getByRole("button", { name: "Ask owner" }).query()).toBeNull();
     const edit = page.getByRole("textbox", { name: "Context to attach" });
     const open = page.getByRole("button", { name: "Open unsent draft" });
@@ -245,13 +280,7 @@ it.each(["excerpt", "exchange", "summary"])(
         ? "User: Where is my order?\n\nAssistant: It shipped."
         : "Only the reviewed summary";
     const continueButton = screen.getByRole("button", { name: "Continue in new thread" });
-    if (mode === "excerpt") {
-      await userEvent.click(screen.getByRole("button", { name: "Latest" }));
-      await expect.element(screen.getByText("Last visible answer")).toBeVisible();
-      await userEvent.click(screen.getByRole("button", { name: "Use excerpt" }).last());
-      await expect.element(edit).toHaveValue(answer.text);
-      await userEvent.fill(edit, reviewed);
-    } else if (mode === "summary") {
+    if (mode === "summary") {
       await userEvent.click(continueButton);
       await expect.element(edit).toHaveValue("User: Where is my order?");
       await expect.element(page.getByText(/No reply is available/)).toBeVisible();

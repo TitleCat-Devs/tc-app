@@ -78,6 +78,7 @@ describe("normalizeHistoryUrl", () => {
       "http://localhost:3000/app#/route",
     );
     expect(normalizeHistoryUrl("https://user:secret@example.com/")).toBe("https://example.com/");
+    expect(normalizeHistoryUrl("https://environment.test/api/assets/grant/page.html")).toBeNull();
   });
 });
 

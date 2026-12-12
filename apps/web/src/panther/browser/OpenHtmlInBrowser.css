@@ -1,0 +1,11 @@
+/* Keep the file name visible and let the labeled action wrap in a narrow panel. */
+[data-surface-subheader]:has(> [data-open-html-in-browser]) {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+
+  > [data-file-breadcrumbs] {
+    flex-basis: 4rem;
+    height: 1.75rem;
+  }
+}

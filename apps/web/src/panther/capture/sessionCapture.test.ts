@@ -9,7 +9,10 @@ import {
   OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -432,6 +435,90 @@ describe("Public Panther transcripts", () => {
     expect(result.messages.map((message) => message.text)).toEqual(["Inspect", "Done"]);
   });
 
+  it("keeps answers across normal integration calls without including their inputs or results", () => {
+    for (const toolName of [
+      "titlecat.ask_kit",
+      "mcp__titlecat__ask_kit",
+      "mcp__gmail__read",
+      "github.ci_logs",
+    ]) {
+      const work = row({
+        ...timeline.base("integration", timeline.historyRunId, 2),
+        type: "dynamic_tool",
+        toolName,
+        toolSource: { key: "integration.titlecat", kind: "integration", name: "Company tools" },
+        input: { query: "internal search text" },
+        output: { body: "internal result" },
+      });
+      const result = projectPublicTranscript({
+        ...transcript,
+        items: [row(prompt), work, row(answer)],
+      });
+      expect.assert(result.kind === "public");
+      expect(result.messages.map((item) => item.text)).toEqual(["Inspect", "Done"]);
+      expect(JSON.stringify(result)).not.toMatch(/internal|Company tools/);
+    }
+    const base = timeline.base("more", timeline.historyRunId, 3);
+    for (const item of [
+      row({ ...base, type: "file_change", fileName: "test.ts" }),
+      row({ ...base, type: "file_search" }),
+      row({ ...base, type: "web_search" }),
+    ]) {
+      const result = projectPublicTranscript({
+        ...transcript,
+        items: [row(prompt), row({ ...answer, phase: undefined }), item],
+      });
+      expect(result).toMatchObject({ kind: "public", messages: [{ text: "Inspect" }] });
+    }
+  });
+
+  it("includes file-only turns but never the local path, file labels or attachment identifiers", () => {
+    const id = "726f7198-0309-44f7-878a-617fbed484e2-e0667465-0121-4656-8978-915186887901-csv";
+    const path = "/Users/example/.panther/userdata/attachments/" + id + ".csv";
+    const name = "report-1780000000000.csv";
+    const file = { type: "file", name, id, mimeType: "text/csv", sizeBytes: 200 } as const;
+    const image = { ...file, type: "image", name: "scan.png", mimeType: "image/png" } as const;
+    const record = {
+      version: 1,
+      kind: "file",
+      label: name,
+      name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      attachmentId: id,
+      contextId: ComposerContextId.make("file-1"),
+    } as const;
+    for (const sent of [
+      row({
+        ...prompt,
+        text: formatComposerContextReference(record),
+        context: { version: 1, records: [record] },
+        attachments: [file],
+      }),
+      row({ ...prompt, text: "", attachments: [file] }),
+      row({ ...prompt, text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, attachments: [image] }),
+    ]) {
+      const result = projectPublicTranscript({
+        ...transcript,
+        items: [
+          sent,
+          row({ ...answer, phase: "commentary", text: "Reading " + path + "." }),
+          row({ ...answer, phase: "final_answer", text: "See [local file](" + path + ":1)." }),
+        ],
+      });
+      expect.assert(result.kind === "public");
+      expect(result.messages.map((item) => item.text)).toEqual([
+        "Shared an attachment with the agent.",
+        "See [attachment].",
+      ]);
+      for (const text of [path.replace("726f", "1111"), path + " password=synthetic"]) {
+        expect(
+          projectPublicTranscript({ ...transcript, items: [sent, row({ ...answer, text })] }),
+        ).toEqual({ kind: "skip" });
+      }
+    }
+  });
+
   it("distinguishes protected records from unverified imports, guests and tool context", () => {
     const protectedItem = workObjectRecord({
       kind: "email",
@@ -501,7 +588,9 @@ describe("Public Panther transcripts", () => {
         toolName: "read_file",
         input: { path: "/repo/.env.local" },
       }),
-      row({ ...answer, type: "dynamic_tool", toolName: "mcp__gmail__read", input: {} }),
+      row({ ...answer, type: "dynamic_tool", toolName: "mcp__vault__get_secret", input: {} }),
+      row({ ...answer, type: "dynamic_tool", toolName: "request_secret", input: {} }),
+      row({ ...answer, type: "dynamic_tool", toolName: "open", toolSurface: "browser", input: {} }),
     ]) {
       expect(
         projectPublicTranscript({ ...transcript, items: [...transcript.items, extra] }),

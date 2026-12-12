@@ -167,23 +167,142 @@ export function getThreadMetadata(threadId: string, signal?: AbortSignal) {
   });
 }
 
-export async function getThread(threadId: string, signal?: AbortSignal): Promise<GmailThread> {
+export type ThreadProgress = (loaded: number, total: number) => void;
+
+// Match the workspace proxy's six request slots, including on an oversized thread.
+const MESSAGE_READS = 6;
+
+function completeData(data: string, size: number | undefined) {
+  if (size === undefined) return true;
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return Math.floor(((data.length - padding) * 3) / 4) === size;
+}
+
+function completePart(part: GmailMessagePart): boolean {
+  const type = part.mimeType?.toLowerCase() ?? "text/plain";
+  if (type.startsWith("multipart/")) return !!part.parts?.length && part.parts.every(completePart);
+  if (part.parts?.length) return part.parts.every(completePart);
+  if (type !== "text/plain" && type !== "text/html") return true;
+  const body = part.body;
+  if (!body?.data) return !!body?.attachmentId || body?.size === 0;
+  return completeData(body.data, body.size);
+}
+
+function incompleteThread() {
+  return new Error("Gmail couldn’t load the whole conversation. Refresh mail and try again.");
+}
+
+function threadMessages(thread: GmailThread, threadId: string) {
+  const { messages } = thread;
+  if (
+    thread.id !== threadId ||
+    !messages?.length ||
+    messages.some((message) => !message.id || message.threadId !== threadId) ||
+    new Set(messages.map((message) => message.id)).size !== messages.length
+  )
+    throw incompleteThread();
+  return messages;
+}
+
+async function fullThread(threadId: string, signal: AbortSignal) {
   try {
-    return await gmail(`/threads/${id(threadId)}`, GmailThread, {
+    const thread = await gmail(`/threads/${id(threadId)}`, GmailThread, {
       signal,
       query: { format: "full" },
     });
+    signal.throwIfAborted();
+    const messages = threadMessages(thread, threadId);
+    if (messages.some(({ payload }) => !payload || !completePart(payload)))
+      throw incompleteThread();
+    return thread;
   } catch (error) {
-    // The admin proxy caps responses at 2 MB; long threads with inline images exceed it.
+    // Very large conversations with inline images can exceed the response budget.
     if (signal?.aborted || titlecatErrorCode(error) !== "too_large") throw error;
-    const minimal = await gmail(`/threads/${id(threadId)}`, GmailThread, {
+    return undefined;
+  }
+}
+
+export async function getThread(
+  threadId: string,
+  signal: AbortSignal,
+  previous?: GmailThread,
+  onProgress?: ThreadProgress,
+): Promise<GmailThread> {
+  const cached = previous?.id === threadId ? previous : undefined;
+  if (!cached) {
+    const full = await fullThread(threadId, signal);
+    if (full) return full;
+  }
+
+  // A reply may have arrived since the list loaded. Verify membership and revisions in Gmail.
+  const known = new Map(cached?.messages?.map((message) => [message.id, message]));
+  let version = cached?.historyId;
+  for (let pass = 0; ; pass++) {
+    signal.throwIfAborted();
+    const index = await gmail(`/threads/${id(threadId)}`, GmailThread, {
       signal,
-      query: { format: "minimal" },
+      query: {
+        format: "metadata",
+        fields: "id,historyId,messages(id,threadId,historyId,labelIds)",
+      },
     });
-    const messages = await mapLimit(minimal.messages ?? [], 4, (message) =>
-      gmail(`/messages/${id(message.id)}`, GmailMessage, { signal, query: { format: "full" } }),
-    );
-    return { ...minimal, messages };
+    signal.throwIfAborted();
+    const rows = threadMessages(index, threadId);
+    const sameVersion = !!version && version === index.historyId;
+    const missing = rows.filter((row) => {
+      const message = known.get(row.id);
+      if (!message?.payload || message.threadId !== threadId || !completePart(message.payload))
+        return true;
+      if (!!row.labelIds?.includes("DRAFT") !== !!message.labelIds?.includes("DRAFT")) return true;
+      if (row.historyId) return row.historyId !== message.historyId;
+      return !sameVersion;
+    });
+    if (!missing.length) {
+      const messages = rows.map((row) => {
+        const message = known.get(row.id)!;
+        const labels = row.labelIds ?? [];
+        return labels.length === (message.labelIds?.length ?? 0) &&
+          labels.every((label) => message.labelIds?.includes(label))
+          ? message
+          : { ...message, labelIds: labels };
+      });
+      if (
+        sameVersion &&
+        cached?.historyId === index.historyId &&
+        cached?.messages?.length === rows.length &&
+        messages.every((message, i) => message === cached.messages?.[i])
+      )
+        return cached;
+      return { ...index, messages };
+    }
+
+    // Recheck after a multi-request read and catch up once if Gmail changed underneath it.
+    if (pass === 2) throw incompleteThread();
+    if (pass === 0 && cached && missing.length > MESSAGE_READS) {
+      const full = await fullThread(threadId, signal);
+      if (full) return full;
+    }
+    let loaded = rows.length - missing.length;
+    onProgress?.(loaded, rows.length);
+    await mapLimit(missing, MESSAGE_READS, async (row) => {
+      signal.throwIfAborted();
+      const message = await gmail(`/messages/${id(row.id)}`, GmailMessage, {
+        signal,
+        query: { format: "full" },
+      });
+      signal.throwIfAborted();
+      if (
+        message.id !== row.id ||
+        message.threadId !== threadId ||
+        !message.payload ||
+        !completePart(message.payload)
+      )
+        throw incompleteThread();
+      known.set(message.id, message);
+      loaded++;
+      onProgress?.(loaded, rows.length);
+    });
+    version = index.historyId;
   }
 }
 
@@ -210,7 +329,9 @@ export async function getAttachment(messageId: string, attachmentId: string, sig
     Attachment,
     { signal },
   );
-  return result.data ?? "";
+  const data = result.data ?? "";
+  if (!completeData(data, result.size)) throw new Error("Gmail returned an incomplete attachment.");
+  return data;
 }
 
 export function createDraft(raw: string, threadId: string | undefined, signal: AbortSignal) {

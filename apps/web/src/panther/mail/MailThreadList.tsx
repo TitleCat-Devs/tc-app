@@ -6,6 +6,7 @@ import {
   PaperclipIcon,
   StarIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -19,7 +20,7 @@ import { cn } from "../../lib/utils";
 import { NEW_THREAD_HINT } from "../keybindingLabels";
 import { ItemPresence } from "../links/ItemPresence";
 import { usePantherPanelHost } from "../panel/pantherRouter";
-import type { GmailLabel } from "./gmailApi";
+import type { GmailLabel, ThreadProgress } from "./gmailApi";
 import { formatListDate, isUnread, type MailView, type ThreadSummary } from "./mailModel";
 
 function emptyCopy(view: MailView) {
@@ -58,6 +59,7 @@ type AddMailToThread = (
   thread: ThreadSummary,
   signal: AbortSignal,
   newThread: boolean,
+  onProgress: ThreadProgress,
 ) => Promise<void>;
 
 export function MailThreadList({
@@ -131,31 +133,13 @@ export function MailThreadList({
 
 function AddEmailToThreadButton({
   unread,
+  busy,
   onClick,
 }: {
   readonly unread: boolean;
-  readonly onClick: (signal: AbortSignal, newThread: boolean) => Promise<void>;
+  readonly busy: boolean;
+  readonly onClick: (newThread: boolean) => void;
 }) {
-  const panel = usePantherPanelHost();
-  const [busy, setBusy] = useState(false);
-  const request = useRef<AbortController | null>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel a pending Gmail read when its row goes away
-  useEffect(() => {
-    if (panel?.active === false) return;
-    return () => request.current?.abort();
-  }, [panel?.active]);
-
-  const handleClick = async (newThread: boolean) => {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    await onClick(controller.signal, newThread);
-    request.current = null;
-    setBusy(false);
-  };
-
   return (
     <div className="relative flex size-6 shrink-0 items-center justify-center">
       {unread ? (
@@ -175,7 +159,7 @@ function AddEmailToThreadButton({
             type="button"
             aria-label="Add conversation to thread"
             disabled={busy}
-            onClick={(event) => void handleClick(event.shiftKey)}
+            onClick={(event) => onClick(event.shiftKey)}
             className={cn(
               "absolute inset-0 inline-flex items-center justify-center rounded-md border shadow-xs transition-[opacity,background-color,border-color,color] duration-100 outline-none focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-info",
               busy
@@ -218,6 +202,29 @@ function ThreadRow({
   readonly onToggleRead: (thread: ThreadSummary) => void;
   readonly onAddToThread?: AddMailToThread | undefined;
 }) {
+  const panel = usePantherPanelHost();
+  const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
+  const busy = progress !== null;
+  const request = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel a pending Gmail read when its row goes away
+  useEffect(() => {
+    if (panel?.active === false) return;
+    return () => request.current?.abort();
+  }, [panel?.active]);
+
+  const handleClick = async (newThread: boolean) => {
+    if (!onAddToThread || request.current || panel?.active === false) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setProgress({ loaded: 0, total: 0 });
+    await onAddToThread(thread, controller.signal, newThread, (loaded, total) =>
+      setProgress({ loaded, total }),
+    );
+    request.current = null;
+    setProgress(null);
+  };
+
   const unread = isUnread(thread.labelIds);
   const starred = thread.labelIds.includes("STARRED");
   const inInbox = thread.labelIds.includes("INBOX");
@@ -254,7 +261,8 @@ function ThreadRow({
         {onAddToThread ? (
           <AddEmailToThreadButton
             unread={unread}
-            onClick={(signal, newThread) => onAddToThread(thread, signal, newThread)}
+            busy={busy}
+            onClick={(newThread) => void handleClick(newThread)}
           />
         ) : (
           <span
@@ -289,6 +297,7 @@ function ThreadRow({
           <span
             className={cn(
               "shrink-0 text-xs tabular-nums sm:hidden",
+              busy && "hidden",
               unread ? "font-semibold text-foreground" : "text-muted-foreground",
             )}
           >
@@ -318,7 +327,36 @@ function ThreadRow({
         </span>
       </button>
       {thread.itemId && <ItemPresence itemId={thread.itemId} compact className="shrink-0 pe-3" />}
-      <div className="hidden w-[88px] shrink-0 items-center justify-end pe-3 sm:flex">
+      {progress && (
+        <div className="flex min-w-[88px] shrink-0 items-center justify-end gap-1 pe-3 text-muted-foreground text-xs tabular-nums">
+          {progress.total > 0 && progress.loaded < progress.total ? (
+            <>
+              <span
+                role="progressbar"
+                aria-label="Loading conversation"
+                aria-valuenow={progress.loaded}
+                aria-valuemax={progress.total}
+              >
+                {progress.loaded}/{progress.total}
+              </span>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Cancel loading conversation"
+                title="Cancel loading conversation"
+                onClick={() => request.current?.abort()}
+              >
+                <XIcon />
+              </Button>
+            </>
+          ) : (
+            <span role="status">{progress.total ? "Preparing…" : "Loading…"}</span>
+          )}
+        </div>
+      )}
+      <div
+        className={cn("hidden w-[88px] shrink-0 items-center justify-end pe-3", !busy && "sm:flex")}
+      >
         <span
           className={cn(
             "text-xs tabular-nums group-focus-within:hidden group-hover:hidden",

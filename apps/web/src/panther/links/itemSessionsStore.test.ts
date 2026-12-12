@@ -142,6 +142,9 @@ describe("Panther item session synchronization", () => {
     const release = store.holdItem(company.id);
     await vi.advanceTimersByTimeAsync(300);
     expect(store.readItemSessions(company.id)[0]?.owner).toBe(offer.owner);
+    store.routePresenceEvent({ kind: "change", notice: { source: "team-threads" } });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(queries).toBe(1);
     store.routePresenceEvent(refresh);
     await vi.advanceTimersByTimeAsync(300);
     await acceptHandover(offer, accepted.owner);

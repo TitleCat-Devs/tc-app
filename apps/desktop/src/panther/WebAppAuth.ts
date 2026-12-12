@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
@@ -27,6 +28,7 @@ import {
   PANTHER_WEB_APP_SIGN_OUT_CHANNEL,
 } from "./channels.ts";
 import { MEETING_BROWSER_SCOPE } from "./MeetingWindow.ts";
+import { installWebAppEditMenu } from "./OnePassword.ts";
 import { SLACK_BROWSER_SCOPE } from "./SlackWebview.ts";
 import { slackAuthorization, startSlackConnect } from "./WebAppAuthSlack.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
@@ -174,7 +176,11 @@ function hasReachedSignedInApp(app: DesktopWebApp, rawUrl: string): boolean {
   return parsed.hostname === "calendar.google.com";
 }
 
-function createSignInWindow(app: DesktopWebApp, session: Electron.Session) {
+function createSignInWindow(
+  app: DesktopWebApp,
+  session: Electron.Session,
+  platform: NodeJS.Platform,
+) {
   const window = new Electron.BrowserWindow({
     width: 560,
     height: 760,
@@ -190,6 +196,7 @@ function createSignInWindow(app: DesktopWebApp, session: Electron.Session) {
       sandbox: true,
     },
   });
+  installWebAppEditMenu(window, platform);
   signInWindows.set(app, window);
   window.once("closed", () => {
     if (signInWindows.get(app) === window) signInWindows.delete(app);
@@ -238,9 +245,10 @@ const openSlackConnect = Effect.fn("panther.openSlackConnect")(function* (
   const session = yield* manager.getBrowserSession(SLACK_BROWSER_SCOPE, true);
   yield* prepareWebAppPasskeys(session);
   yield* prepareWebAppPermissions(session, isTrustedSlackMediaOrigin);
+  const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
   if (cancelled) return yield* slackConnectError("Slack connection cancelled.");
   yield* Effect.callback<void>((resume) => {
-    window = createSignInWindow("slack", session);
+    window = createSignInWindow("slack", session, platform);
     window.once("closed", () => resume(Effect.void));
     startSlackConnect(window, authorization);
   });
@@ -271,6 +279,7 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
     app === "slack" ? isTrustedSlackMediaOrigin : isTrustedMeetMediaOrigin,
   );
 
+  const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
   const initialAuth = yield* Effect.promise(() =>
     (app === "slack" ? getSlackAuthCookie(session) : getGoogleAuthFingerprint(session)).catch(
       () => null,
@@ -288,7 +297,7 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
       resume(Effect.void);
       return;
     }
-    const window = createSignInWindow(app, session);
+    const window = createSignInWindow(app, session, platform);
 
     let settled = false;
     let checking = false;

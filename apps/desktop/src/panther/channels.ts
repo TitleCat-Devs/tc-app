@@ -1,5 +1,6 @@
 /** IPC channels Panther adds; kept out of ipc/channels.ts so upstream merges don't touch it. */
 export const PANTHER_OPEN_MEETING_CHANNEL = "panther:open-meeting";
+export const PANTHER_TITLECAT_CHROME_MENU_CHANNEL = "panther:titlecat-chrome-menu";
 export const PANTHER_GRANOLA_CHANNEL = "panther:granola";
 export const PANTHER_DRAFT_KEY_CHANNEL = "panther:draft-key";
 export const PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL = "panther:get-slack-webview-config";

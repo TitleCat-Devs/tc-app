@@ -5,9 +5,11 @@ import { createMemoryStorage } from "../../lib/storage";
 import {
   canAcceptHandover,
   estimateFreshTokens,
+  groupCursorLines,
   latestSessionExchange,
   parseSessionFilters,
   readSessionPage,
+  refreshedTranscript,
   sameDraftSession,
   sameLatestExchange,
   sessionContext,
@@ -130,10 +132,57 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("Team sessions", () => {
+  it("keeps loaded history only when the author has appended without removing or editing text", () => {
+    const previous = {
+      viewer: teammate,
+      session: { ...thread, messageCount: 3, historyVersion: 2 },
+      messages: ["8", "9", "10"].map((id) => ({ ...passage, id })),
+      nextCursor: null,
+      checkpoint: null,
+    };
+    const page = {
+      ...previous,
+      session: { ...previous.session, messageCount: 4, version: thread.version + 1 },
+      messages: ["10", "11"].map((id) => ({ ...passage, id })),
+      nextCursor: 9,
+    };
+    expect(refreshedTranscript(previous, page).messages.map((message) => message.id)).toEqual([
+      "8",
+      "9",
+      "10",
+      "11",
+    ]);
+    const edited = { ...page, session: { ...page.session, historyVersion: 3 } };
+    expect(refreshedTranscript(previous, edited)).toBe(edited);
+    const changed = { ...previous, messages: [{ ...passage, id: "10", text: "Updated" }] };
+    expect(refreshedTranscript(previous, changed)).toBe(changed);
+    const gap = { ...page, messages: [{ ...passage, id: "14" }] };
+    expect(refreshedTranscript(previous, gap)).toBe(gap);
+    const switched = { ...page, viewer: owner };
+    expect(refreshedTranscript(previous, switched)).toBe(switched);
+  });
+
+  it("reassembles untimed lines of Cursor code without crossing a missing line or speaker change", () => {
+    const fence = "~".repeat(3);
+    const messages = [fence + "text", "<pending>", fence, "", "After"].map((text, index) => ({
+      ...passage,
+      id: String(index),
+      text,
+    }));
+    const reply = { ...passage, role: "user" as const };
+    expect(
+      groupCursorLines({ ...archive, tool: "cursor" }, [...messages, reply]).map(
+        (message) => message.text,
+      ),
+    ).toEqual([fence + "text\n<pending>\n" + fence, "", "After", reply.text]);
+    expect(groupCursorLines(archive, messages)).toBe(messages);
+  });
+
   it("reads public threads from Panther, keeping local references and unselected messages out of drafts", async () => {
     const mine = { ...thread, environmentId: "private-machine", threadId: "local-thread" };
     const shared = {
@@ -242,6 +291,7 @@ describe("Team sessions", () => {
   });
 
   it("drops raw context, refuses a mismatched session and keeps rejected transcript data out of errors", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-01T10:00:00Z") });
     const user = { ...passage, id: "1", role: "user", text: "Earlier prompt" };
     const page = {
       session: { ...archive, nativeId: "hidden" },
@@ -258,7 +308,7 @@ describe("Team sessions", () => {
       {
         ...page,
         messages: [
-          user,
+          { ...user, timestamp: "2026-11-01T10:00:30Z" },
           { ...user, id: "2", text: "[PRIVATE] hidden" },
           { ...passage, timestamp: "2999-01-01T00:00:00Z", text: "Future reply" },
         ],
@@ -272,6 +322,7 @@ describe("Team sessions", () => {
     );
     const latest = await readSessionPage(archive.id, "latest");
     expect(JSON.stringify(latest)).not.toMatch(/hidden|Future reply/);
+    expect(latest.messages[0]?.text).toBe("Earlier prompt");
     expect(latestSessionExchange(latest.messages).body).toBe("");
   });
 

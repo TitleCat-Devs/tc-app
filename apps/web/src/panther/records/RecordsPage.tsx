@@ -38,6 +38,7 @@ import {
 import { RecordList, RecordSearch } from "./RecordList";
 import { recordItemRef, recordObject } from "./recordObject";
 import { getTitlecatRecord, listTitlecatRecords, type TitlecatRecord } from "./recordsApi";
+import { TitlecatChromeButton } from "./TitlecatChromeButton";
 
 const REASON = "TitleCat checks your access before showing any file or related record.";
 
@@ -224,8 +225,8 @@ function RecordContent({
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
           <span>{RECORD_LABELS[record.kind]}</span>
           {record.status ? <Badge variant="secondary">{record.status}</Badge> : null}
-          {source ? (
-            <div className="ms-auto">
+          <div className="ms-auto flex flex-wrap items-center gap-1 empty:hidden">
+            {source ? (
               <Button
                 size="xs"
                 variant="ghost-muted"
@@ -235,8 +236,9 @@ function RecordContent({
               >
                 Open in TitleCat <ExternalLinkIcon />
               </Button>
-            </div>
-          ) : null}
+            ) : null}
+            <TitlecatChromeButton record={record} />
+          </div>
         </div>
         <h2 className="font-semibold text-xl tracking-tight wrap-anywhere">{record.title}</h2>
         {record.subtitle ? (

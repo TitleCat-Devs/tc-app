@@ -27,13 +27,10 @@ export function SessionBackLink({ filters }: { readonly filters: SessionFilters 
 }
 
 export function SessionStatus({ session }: { readonly session: TeamSession }) {
-  if (session.source === "thread") {
-    return session.completed ? (
-      <Badge variant="secondary">Completed</Badge>
-    ) : (
-      <Badge variant="info">Live</Badge>
-    );
-  }
+  if (session.source === "thread" && session.completed)
+    return <Badge variant="secondary">Completed</Badge>;
+  if (session.source === "thread" && session.status === "working")
+    return <Badge variant="info">Live</Badge>;
   if (session.indexing) return <Badge variant="warning">Indexing</Badge>;
   if (session.source === "archive") return <Badge variant="secondary">{sourceName(session)}</Badge>;
   if (session.detached) return <Badge variant="secondary">Summary only</Badge>;

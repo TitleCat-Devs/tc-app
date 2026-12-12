@@ -2,22 +2,24 @@ import type { KeybindingCommand } from "@t3tools/contracts";
 
 import { shortcutLabelForCommand } from "../keybindings";
 import { type CommandHandlers, registerCommands } from "../shortcuts/dispatcher";
-import { overlayOwnsKeys } from "./pageShortcuts";
+import { workspaceShortcutBlocked } from "./pageShortcuts";
 
 /** How long after "g" the second key still counts as part of the jump. */
 const SEQUENCE_TIMEOUT_MS = 1500;
 const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 
-/** "G then H", from the current bindings of the jump's two halves. */
+/** A page can also have a direct shortcut if its pending-jump condition was removed. */
 export function workspaceShortcutLabel(
   keybindings: Parameters<typeof shortcutLabelForCommand>[0],
   command: KeybindingCommand,
 ): string | null {
+  const direct = shortcutLabelForCommand(keybindings, command);
+  if (direct) return `Press ${direct} outside text fields`;
   const start = shortcutLabelForCommand(keybindings, "panther.go");
   const target = shortcutLabelForCommand(keybindings, command, {
     context: { workspaceJumpPending: true },
   });
-  return start && target ? `${start} then ${target}` : null;
+  return start && target ? `Press ${start}, then ${target} outside text fields` : null;
 }
 
 /**
@@ -29,11 +31,11 @@ export function registerWorkspaceShortcuts<Target extends { readonly command: Ke
   targets: ReadonlyArray<Target>,
   go: (target: Target) => void,
 ): () => void {
-  let armedAt: number | null = null;
+  let prefix: KeyboardEvent | null = null;
   let pending = false;
   const commands: CommandHandlers = {
     "panther.go": (event) => {
-      armedAt = event.timeStamp;
+      prefix = event;
       return false;
     },
   };
@@ -48,10 +50,13 @@ export function registerWorkspaceShortcuts<Target extends { readonly command: Ke
     // Ahead of the pages' own single-key shortcuts, so "g m" never also switches Calendar to month.
     capture: true,
     when: (event) => {
-      // Every key but a modifier ends the jump, including keys the guard turns away.
-      pending = armedAt !== null && event.timeStamp - armedAt < SEQUENCE_TIMEOUT_MS;
-      if (!MODIFIER_KEYS.has(event.key)) armedAt = null;
-      return !event.repeat && !overlayOwnsKeys(event);
+      // Chat can consume the prefix for type-to-focus after capture and before its editor takes focus.
+      pending =
+        prefix !== null &&
+        !prefix.defaultPrevented &&
+        event.timeStamp - prefix.timeStamp < SEQUENCE_TIMEOUT_MS;
+      if (!MODIFIER_KEYS.has(event.key)) prefix = null;
+      return !event.repeat && !workspaceShortcutBlocked(event);
     },
     context: () => ({ workspaceJumpPending: pending }),
   });

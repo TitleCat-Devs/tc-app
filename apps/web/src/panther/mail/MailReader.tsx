@@ -31,6 +31,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { MailAgentActions } from "./MailAgentActions";
 import { usePageShortcutLabel } from "../pageShortcuts";
 import { mailReplySource } from "./AgentReply";
@@ -94,6 +95,7 @@ function ToolbarButton({
 }
 
 const threadsShowingImages = new Set<string>();
+onTitlecatSessionReset(() => threadsShowingImages.clear());
 
 export function MailReader({
   thread,
@@ -158,7 +160,8 @@ export function MailReader({
       return next;
     });
 
-  const [showImages, setShowImages] = useState(() => threadsShowingImages.has(thread.id));
+  const imageKey = JSON.stringify([myEmail, thread.id]);
+  const [showImages, setShowImages] = useState(() => threadsShowingImages.has(imageKey));
   const [blockedImages, setBlockedImages] = useState<ReadonlySet<string>>(() => new Set());
   const reportBlockedImages = (messageId: string, blocked: boolean) =>
     setBlockedImages((current) => {
@@ -169,7 +172,7 @@ export function MailReader({
       return next;
     });
   const revealImages = () => {
-    threadsShowingImages.add(thread.id);
+    threadsShowingImages.add(imageKey);
     setShowImages(true);
   };
 
@@ -328,18 +331,28 @@ export function MailReader({
                 }
               />
             )}
+            {!showImages && blockedImages.size > 0 ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      aria-label="Show images"
+                      onClick={revealImages}
+                    />
+                  }
+                >
+                  <ImageIcon />
+                  <span className="@max-sm/reader:sr-only">Show images</span>
+                </TooltipTrigger>
+                <TooltipPopup>
+                  Show remote images in this conversation. The sender may learn that you opened the
+                  email.
+                </TooltipPopup>
+              </Tooltip>
+            ) : null}
           </div>
-          {!showImages && blockedImages.size > 0 ? (
-            <div className="flex items-center gap-2 rounded-lg border bg-muted px-3 py-1.5 text-muted-foreground text-xs">
-              <ImageIcon className="size-3.5" />
-              <span className="flex-1">
-                Images from the sender are hidden to protect your privacy.
-              </span>
-              <Button size="xs" variant="outline" onClick={revealImages}>
-                Show images
-              </Button>
-            </div>
-          ) : null}
           <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
             {visible.map((message) =>
               message.labelIds.includes("DRAFT") ? (

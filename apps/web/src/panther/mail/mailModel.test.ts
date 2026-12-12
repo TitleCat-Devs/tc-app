@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { GmailMessage } from "./gmailApi";
+import { requestTitlecat } from "../titlecat/titlecatAdmin";
+import { mailThreadObject } from "./agentPrompt";
+import type { GmailMessage, GmailThread } from "./gmailApi";
 import {
   applyUnreadDelta,
   gmailThreadRef,
@@ -9,7 +11,133 @@ import {
   type ThreadSummary,
   unreadBadge,
 } from "./mailModel";
+import { readThreadBody, writeMailAccount, writeThreadBody } from "./mailStore";
+import { clearPersonalMailbox, currentMailbox, loadThreadBody } from "./mailSync";
+import { parseMessage } from "./mime";
 import { mergeMailPages, sharedAttachmentUrl, sharedMailbox, sharedThreadRef } from "./sharedMail";
+
+vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
+  ...(await load()),
+  titlecatSessionId: () => "fixture",
+  requestTitlecat: vi.fn(),
+}));
+
+describe("Gmail conversation reads", () => {
+  const email = "me@example.org";
+  const request = vi.mocked(requestTitlecat);
+  const message = (id: string, historyId = "1") => ({
+    id,
+    threadId: "t",
+    historyId,
+    payload: { mimeType: "text/plain", body: { data: btoa(id + historyId) } },
+  });
+  const index = (historyId: string, messages: readonly GmailMessage[]) => ({
+    id: "t",
+    historyId,
+    messages: messages.map(({ payload: _, ...row }) => row),
+  });
+
+  afterEach(() => {
+    clearPersonalMailbox();
+    request.mockReset();
+  });
+
+  it("shares a 75-message read, then revalidates the cached bodies without redownloading them", async () => {
+    writeMailAccount(email);
+    const messages = Array.from({ length: 75 }, (_, i) => message(String(i)));
+    const current = index("1", messages);
+    const tooLarge = new Error("Too large", { cause: { status: 413, code: "too_large" } });
+    request.mockRejectedValueOnce(tooLarge).mockResolvedValueOnce(current);
+    for (const body of messages) request.mockResolvedValueOnce(body);
+    request.mockResolvedValueOnce(current);
+    const controller = new AbortController();
+    const reader = loadThreadBody(email, "t", controller.signal);
+    const add = loadThreadBody(email, "t");
+    controller.abort();
+    await expect(reader).rejects.toMatchObject({ name: "AbortError" });
+    const thread = await add;
+    expect(thread.messages).toEqual(messages);
+    expect(readThreadBody(email, "t")).toBe(thread);
+    request.mockReset().mockResolvedValueOnce(current);
+    expect(await loadThreadBody(email, "t")).toBe(thread);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[1]?.body).toMatchObject({ query: { format: "metadata" } });
+  });
+
+  it("repairs incomplete bodies and includes a changed message and new reply during that read", async () => {
+    writeMailAccount(email);
+    const first = message("a");
+    const old = message("b");
+    const updated = message("b", "2");
+    const reply = message("c", "3");
+    writeThreadBody(email, {
+      id: "t",
+      historyId: "1",
+      messages: [
+        { ...first, payload: { mimeType: "text/plain", body: { size: 20, data: "YQ==" } } },
+        old,
+      ],
+    });
+    const latest = index("3", [first, updated, reply]);
+    request
+      .mockResolvedValueOnce(index("1", [first, old]))
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(updated)
+      .mockResolvedValueOnce(reply)
+      .mockResolvedValueOnce(latest);
+    const result = await loadThreadBody(email, "t");
+    expect(result.historyId).toBe("3");
+    expect(result.messages?.map((row) => parseMessage(row).content.text)).toEqual([
+      "a1",
+      "b2",
+      "c3",
+    ]);
+  });
+
+  it("never hands another account a pending result or publishes a partial conversation", async () => {
+    writeMailAccount(email);
+    const loading = Promise.withResolvers<GmailThread>();
+    request.mockReturnValueOnce(loading.promise);
+    const old = loadThreadBody(email, "t");
+    clearPersonalMailbox();
+    const next = "another@example.org";
+    writeMailAccount(next);
+    request.mockResolvedValueOnce({ id: "t", messages: [{ id: "b", threadId: "t" }] });
+    const fresh = loadThreadBody(next, "t");
+    loading.resolve({ id: "t", messages: [message("a")] });
+    await expect(old).rejects.toMatchObject({ name: "AbortError" });
+    await expect(fresh).rejects.toThrow("whole conversation");
+    expect(readThreadBody(email, "t")).toBeUndefined();
+    expect(readThreadBody(next, "t")).toBeUndefined();
+  });
+
+  it("waits for a pending profile check before using a previous account’s cached list", async () => {
+    writeMailAccount(email);
+    writeThreadBody(email, { id: "t", historyId: "1", messages: [message("a")] });
+    request.mockResolvedValueOnce({ emailAddress: "new@example.org", historyId: "2" });
+    const profile = currentMailbox();
+    const read = loadThreadBody(email, "t");
+    await expect(read).rejects.toMatchObject({ name: "AbortError" });
+    await expect(profile).resolves.toMatchObject({ email: "new@example.org" });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(readThreadBody(email, "t")).toBeUndefined();
+  });
+
+  it("never marks a shortened deferred text body as a complete attachment", async () => {
+    const pending = parseMessage({
+      ...message("a"),
+      payload: { mimeType: "text/plain", body: { size: 40, data: "", attachmentId: "body" } },
+    });
+    request.mockResolvedValueOnce({ data: btoa("cut short") });
+    await expect(
+      mailThreadObject(
+        { messages: [pending], myEmail: email, ref: null },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("couldn’t load a message");
+  });
+});
 
 describe("shared mail visibility", () => {
   const accounts = { accounts: ["lee@example.com"], support: null };

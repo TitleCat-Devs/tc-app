@@ -42,6 +42,15 @@ export function setPublication(entry: Publication) {
   emit();
 }
 
+export function restorePublications(entries: ReadonlyArray<Publication>) {
+  const size = threads.size;
+  for (const entry of entries) {
+    const key = scopedThreadKey(entry.ref);
+    if (!threads.has(key)) threads.set(key, entry);
+  }
+  if (threads.size !== size) emit();
+}
+
 export function onRequestPublication(run: () => void) {
   requests.add(run);
   return () => requests.delete(run);

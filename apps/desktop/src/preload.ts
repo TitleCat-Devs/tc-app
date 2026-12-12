@@ -13,6 +13,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import { titlecatChromeBridge } from "./panther/TitlecatChromeBridge.ts";
 import {
   PANTHER_CANCEL_SLACK_CONNECT_CHANNEL,
   PANTHER_CONNECT_SLACK_CHANNEL,
@@ -151,6 +152,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   openMeeting: (url) => ipcRenderer.invoke(PANTHER_OPEN_MEETING_CHANNEL, url),
+  ...titlecatChromeBridge(clientPlatform, ipcRenderer),
   granola: (request) => ipcRenderer.invoke(PANTHER_GRANOLA_CHANNEL, request),
   pantherDraftKey: async (wrapped) => {
     const result = await ipcRenderer.invoke(PANTHER_DRAFT_KEY_CHANNEL, wrapped);

@@ -15,7 +15,11 @@ import { PREVIEW_WEBVIEW_PREFERENCES } from "../preview/WebviewPreferences.ts";
 import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
-import { isTrustedSlackMediaOrigin, prepareWebAppPermissions } from "./WebAppPermissions.ts";
+import {
+  isTrustedSlackMediaOrigin,
+  prepareWebAppPermissions,
+  registerScreenSharingView,
+} from "./WebAppPermissions.ts";
 
 /** Dedicated persistent partition so Slack sign-in stays separate from agent previews and Meet. */
 export const SLACK_BROWSER_SCOPE = "panther-slack";
@@ -23,7 +27,8 @@ const SLACK_OVERLAY_PRELOAD_ID = "panther-slack-overlay";
 const SLACK_OVERLAY_PRELOAD_FILE = "slack-overlay-preload.cjs";
 
 const SLACK_AUTH_OR_APP_PATH = /^\/(?:client|ssb|signin|workspace-signin|oauth|openid)(?:\/|$)/i;
-const SLACK_WEB_CLIENT_URL = "https://app.slack.com/client";
+const SLACK_APP_ORIGIN = "https://app.slack.com";
+const SLACK_WEB_CLIENT_URL = `${SLACK_APP_ORIGIN}/client`;
 
 const isSlackHost = (hostname: string): boolean =>
   hostname === "slack.com" || hostname.endsWith(".slack.com");
@@ -55,11 +60,6 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
   preparedSessions.add(session);
   yield* prepareWebAppPasskeys(session);
   yield* prepareWebAppPermissions(session, isTrustedSlackMediaOrigin);
-
-  // Huddle screen sharing uses the macOS 15+ picker; without it decline rather than failing silently.
-  session.setDisplayMediaRequestHandler((_request, callback) => callback({}), {
-    useSystemPicker: true,
-  });
 
   // DesktopWindow overwrites webPreferences.preload with previewPickPreloadPath on will-attach-webview,
   // so register the Slack overlay preload on the session itself, scoped strictly to app.slack.com.
@@ -105,6 +105,12 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
     };
 
     if (contents.getType() === "webview") {
+      registerScreenSharingView(contents, SLACK_APP_ORIGIN);
+      contents.on("did-create-window", (popup) => {
+        if (contents.mainFrame.origin === SLACK_APP_ORIGIN) {
+          registerScreenSharingView(popup.webContents, SLACK_APP_ORIGIN);
+        }
+      });
       // PreviewManager.prepareWebview mutes newly attached webviews; undo it for Slack huddles.
       const host = contents.hostWebContents;
       if (host && !host.isDestroyed()) {

@@ -11,6 +11,8 @@ import {
   notifyPantherWebviewDomReady,
   pushSlackPresence,
   registerSlackActionHandlers,
+  updateSlackNotifications,
+  usePantherWebviewStore,
   type PantherWebviewElement,
 } from "./pantherWebviewStore";
 
@@ -75,6 +77,11 @@ it("only opens a current visible badge and only unlinks an original thread owned
   attachPantherWebviewElement("slack", { getURL, send } as unknown as PantherWebviewElement);
   notifyPantherWebviewDomReady("slack");
   try {
+    updateSlackNotifications("(2) Private sender | Work - Slack");
+    expect(usePantherWebviewStore.getState().unreadSlackTeam).toBe("T1");
+    expect(JSON.stringify(usePantherWebviewStore.getState())).not.toContain("Private sender");
+    updateSlackNotifications("Channel | Work - Slack");
+    expect(usePantherWebviewStore.getState().unreadSlackTeam).toBeNull();
     ipc("panther:slack-context", { teamId: "T2" });
     ipc("panther:slack-visible", { keys: [itemId, privateId] });
     pushSlackPresence(undefined);

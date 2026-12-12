@@ -11,8 +11,13 @@ import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { PANTHER_OPEN_MEETING_CHANNEL } from "./channels.ts";
 import { installGranolaCompanion } from "./GranolaCompanion.ts";
+import { installWebAppEditMenu } from "./OnePassword.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
-import { isTrustedMeetMediaOrigin, prepareWebAppPermissions } from "./WebAppPermissions.ts";
+import {
+  isTrustedMeetMediaOrigin,
+  prepareWebAppPermissions,
+  registerScreenSharingView,
+} from "./WebAppPermissions.ts";
 
 const MEET_HOST = "meet.google.com";
 const GOOGLE_AUTH_HOST = "accounts.google.com";
@@ -88,10 +93,6 @@ const prepareMeetingSession = Effect.fn("panther.prepareMeetingSession")(functio
 ) {
   if (preparedSessions.has(session)) return;
   preparedSessions.add(session);
-  // Presenting uses the macOS 15+ picker; without it there is no picker to offer, so decline.
-  session.setDisplayMediaRequestHandler((_request, callback) => callback({}), {
-    useSystemPicker: true,
-  });
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (environment.platform !== "darwin") return;
   const { path } = environment;
@@ -141,6 +142,7 @@ export const openMeetingWindow = Effect.fn("panther.openMeetingWindow")(function
   yield* prepareWebAppPasskeys(session);
   yield* prepareWebAppPermissions(session, isTrustedMeetMediaOrigin);
   yield* prepareMeetingSession(session);
+  const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
 
   return yield* Effect.callback<string | null>((resume) => {
     const window = new Electron.BrowserWindow({
@@ -160,6 +162,8 @@ export const openMeetingWindow = Effect.fn("panther.openMeetingWindow")(function
         backgroundThrottling: false,
       },
     });
+    registerScreenSharingView(window.webContents, `https://${MEET_HOST}`);
+    installWebAppEditMenu(window, platform);
     let settled = false;
     const settle = (value: string | null) => {
       if (settled) return;

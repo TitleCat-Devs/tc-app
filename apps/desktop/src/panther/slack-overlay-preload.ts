@@ -1,4 +1,4 @@
-import { ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer } from "electron";
 
 import {
   PANTHER_SLACK_ASK_CHANNEL,
@@ -9,6 +9,7 @@ import {
   PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
   PANTHER_SLACK_VISIBLE_CHANNEL,
 } from "./channels.ts";
+import { installSlackScreenShare } from "./slackScreenShare.ts";
 
 // ID-only overlay bridge for Slack web (`https://app.slack.com/*`). Never reads message text:
 // only extracts channel and message timestamp IDs from URLs and container attributes so Panther
@@ -576,6 +577,12 @@ function install(): void {
   const globalObj = globalThis as Record<string, unknown>;
   if (globalObj[INSTALL_FLAG] === true) return;
   globalObj[INSTALL_FLAG] = true;
+
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload.
+  if (process.platform === "darwin" && window.origin === "https://app.slack.com") {
+    contextBridge.executeInMainWorld({ func: installSlackScreenShare, args: [] });
+  }
+  if (window.location.href === "about:blank") return;
 
   let lastContextKey = "";
   let lastVisibleSignature = "";

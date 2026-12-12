@@ -61,13 +61,13 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
   yield* prepareWebAppPasskeys(session);
   yield* prepareWebAppPermissions(session, isTrustedSlackMediaOrigin);
 
-  // DesktopWindow overwrites webPreferences.preload with previewPickPreloadPath on will-attach-webview,
-  // so register the Slack overlay preload on the session itself, scoped strictly to app.slack.com.
+  // A huddle can run in an about:blank popup that inherits Slack's origin.
+  // The preload checks that origin before installing the Mac capture fix.
   session.registerPreloadScript({
     id: SLACK_OVERLAY_PRELOAD_ID,
     type: "frame",
     filePath: preloadPath,
-    matches: ["https://app.slack.com/*"],
+    includeGlobs: ["https://app.slack.com/*", "about:blank"],
   });
 
   const shell = yield* ElectronShell.ElectronShell;

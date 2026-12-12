@@ -6,10 +6,50 @@ import {
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
 } from "./channels.ts";
+import { installSlackScreenShare } from "./slackScreenShare.ts";
 
 const sendToHost = vi.hoisted(() => vi.fn());
 const on = vi.hoisted(() => vi.fn());
 vi.mock("electron", () => ({ ipcRenderer: { on, sendToHost } }));
+
+it("keeps one selected source through huddle quality changes and releases each temporary track", async () => {
+  let liveTracks = 1;
+  const cancelled = new DOMException("Cancelled", "NotAllowedError");
+  const unsupported = new DOMException("Unsupported format", "OverconstrainedError");
+  const video = {
+    readyState: "live",
+    clone() {
+      liveTracks++;
+      return { enabled: true, stop: () => liveTracks-- };
+    },
+    applyConstraints: (options: MediaTrackConstraints) => {
+      // Chromium restarts the picker-backed source when only one track uses it.
+      expect(liveTracks).toBe(2);
+      if (options.width === 0) throw new TypeError("Invalid width");
+      return options.height === 0 ? Promise.reject(unsupported) : Promise.resolve();
+    },
+  };
+  const stream = { getVideoTracks: () => [video] };
+  const capture = vi.fn().mockResolvedValueOnce(stream).mockRejectedValueOnce(cancelled);
+  const devices = { getDisplayMedia: capture };
+  vi.stubGlobal("navigator", { mediaDevices: devices });
+  try {
+    installSlackScreenShare();
+    expect(await devices.getDisplayMedia({ video: true })).toBe(stream);
+    const adjust = video.applyConstraints.bind(video);
+    await adjust({ width: { max: 1920 } });
+    await adjust({ frameRate: { min: 5 } });
+    await adjust({ frameRate: { ideal: 15 }, width: { ideal: 2560 } });
+    await expect(adjust({ height: 0 })).rejects.toBe(unsupported);
+    expect(() => adjust({ width: 0 })).toThrow(TypeError);
+    expect(liveTracks).toBe(1);
+    expect(capture).toHaveBeenCalledTimes(1);
+    await expect(devices.getDisplayMedia({ video: true })).rejects.toBe(cancelled);
+    expect(capture).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("binds Slack actions to their original rows and reports incoming huddles even while parked", async () => {
   const frames: FrameRequestCallback[] = [];

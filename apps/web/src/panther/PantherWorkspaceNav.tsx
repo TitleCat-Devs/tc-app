@@ -1,3 +1,4 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BriefcaseBusinessIcon,
@@ -6,6 +7,7 @@ import {
   HashIcon,
   HouseIcon,
   MailIcon,
+  SquarePenIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent } from "react";
@@ -18,6 +20,9 @@ import {
 } from "../components/ui/sidebar";
 import { SidebarUtilityMenu } from "../components/sidebar/SidebarChrome";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "../lib/utils";
 import { useThreadPreviewState } from "../previewStateStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -29,6 +34,7 @@ import { useMailUnseen } from "./mail/mailStore";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useActiveThreadRef } from "./panel/useActiveThreadRef";
 import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
+import { useSessionProject } from "./sessions/sessionProject";
 import {
   isTitlecatPreviewSession,
   openTitlecatBrowserTab,
@@ -117,9 +123,33 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
   );
   const activePreviewState = useThreadPreviewState(activeThreadRef);
   const { isMobile, setOpenMobile } = useSidebarMobile();
+  const { defaultProjectRef, handleNewThread } = useHandleNewThread();
+  const { openScratchProject, scratchEnvironmentId } = useScratchProject();
+  const sessionProject = useSessionProject();
   const unseen = useUnseenSections(pathname);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const newThreadShortcut = shortcutLabelForCommand(keybindings, "chat.new");
   const vertical = orientation === "vertical";
+
+  const startNewThread = async () => {
+    if (isMobile) setOpenMobile(false);
+    const project = await sessionProject();
+    let projectRef =
+      project !== null ? scopeProjectRef(project.environmentId, project.id) : defaultProjectRef;
+    if (projectRef === null) {
+      const environmentId = scratchEnvironmentId(activeThreadRef?.environmentId ?? null);
+      if (environmentId === null) return;
+      const scratch = await openScratchProject(environmentId);
+      if (scratch === null) return;
+      projectRef = scopeProjectRef(scratch.environmentId, scratch.id);
+    }
+    const opened = await handleNewThread(projectRef);
+    if (opened !== null) {
+      useRightPanelStore
+        .getState()
+        .setMaximized(scopeThreadRef(projectRef.environmentId, opened.threadId), false);
+    }
+  };
 
   const go = (to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
@@ -144,6 +174,26 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
       aria-label="Workspace"
       className={cn(vertical ? "items-center" : "mb-1 flex-row items-center justify-between")}
     >
+      {vertical ? (
+        <>
+          <SidebarMenuItem className="shrink-0">
+            <SharedTooltipTrigger
+              label={newThreadShortcut ? `New thread (${newThreadShortcut})` : "New thread"}
+              side="right"
+              render={
+                <SidebarMenuButton
+                  aria-label="New thread"
+                  size="icon"
+                  onClick={() => void startNewThread()}
+                >
+                  <SquarePenIcon />
+                </SidebarMenuButton>
+              }
+            />
+          </SidebarMenuItem>
+          <li aria-hidden className="my-1 h-px w-5 shrink-0 bg-sidebar-border" />
+        </>
+      ) : null}
       {WORKSPACE_PAGES.map(({ to, label, Icon, command }) => {
         const panelTarget = parsePantherHref(to);
         const active =

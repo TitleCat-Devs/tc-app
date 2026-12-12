@@ -212,6 +212,7 @@ import {
   type PantherSurface,
 } from "../panther/panel/pantherSurface";
 import { openTitlecatBrowserTab } from "../panther/titlecat-site/openTitlecatBrowser";
+import { PantherCloseThreadButton } from "../panther/panel/PantherCloseThreadButton";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import {
@@ -3772,7 +3773,12 @@ export default function ChatView(props: ChatViewProps) {
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
     />
   );
-  const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+  const threadPanelHeaderControl = (
+    <ThreadPanelHeaderControl
+      {...panelToggleControlProps}
+      trailing={<PantherCloseThreadButton onClick={toggleRightPanelMaximizedStable} />}
+    />
+  );
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
       showMaximizeControl={!shouldUsePlanSidebarSheet}

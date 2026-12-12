@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import type { ItemRef } from "../links/itemRef";
 import type { WorkObject } from "../objects/workObject";
 import { useSessionProject } from "../sessions/sessionProject";
@@ -26,8 +27,14 @@ export function useAddItemsToThread() {
     if (objects.length === 0) return null;
 
     if (panelHost !== null) {
-      panelHost.attachToThread({ objects, links });
-      return panelHost.threadRef;
+      const panelState = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        panelHost.threadRef,
+      );
+      if (panelState.maximized !== true) {
+        panelHost.attachToThread({ objects, links });
+        return panelHost.threadRef;
+      }
     }
 
     const project = await sessionProject();
@@ -48,6 +55,7 @@ export function useAddItemsToThread() {
     if (opened === null) return null;
 
     const threadRef = scopeThreadRef(projectRef.environmentId, opened.threadId);
+    useRightPanelStore.getState().setMaximized(threadRef, false);
     attachWorkObjectsToComposer({
       target: opened.draftId,
       threadRef,

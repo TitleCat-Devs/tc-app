@@ -1,5 +1,6 @@
 import {
   ArchiveIcon,
+  CheckIcon,
   MailIcon,
   MailOpenIcon,
   MessageSquarePlusIcon,
@@ -7,11 +8,12 @@ import {
   StarIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Skeleton } from "../../components/ui/skeleton";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
@@ -119,6 +121,72 @@ export function MailThreadList({
   );
 }
 
+function AddEmailToThreadButton({
+  unread,
+  onClick,
+}: {
+  readonly unread: boolean;
+  readonly onClick: () => void;
+}) {
+  const [added, setAdded] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the brief confirmation timer if the row unmounts
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleClick = () => {
+    onClick();
+    setAdded(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setAdded(false);
+    }, 1100);
+  };
+
+  return (
+    <div className="relative flex size-6 shrink-0 items-center justify-center">
+      {unread ? (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none size-1.5 rounded-full bg-primary transition-opacity duration-100",
+            added ? "opacity-0" : "group-focus-within:opacity-0 group-hover:opacity-0",
+          )}
+        />
+      ) : null}
+      <SharedTooltipTrigger
+        label={added ? "Added to thread" : "Add to thread"}
+        side="right"
+        render={
+          <button
+            type="button"
+            aria-label="Add email to thread"
+            data-added={added ? "true" : undefined}
+            onClick={handleClick}
+            className={cn(
+              "absolute inset-0 inline-flex items-center justify-center rounded-md border shadow-xs transition-[opacity,background-color,border-color,color] duration-100 outline-none focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-info",
+              added
+                ? "pointer-events-auto border-success/45 bg-success/15 text-success-foreground opacity-100"
+                : "pointer-events-none border-foreground/18 bg-background text-info opacity-0 hover:border-info/45 hover:bg-info/15 hover:text-info-foreground group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100",
+            )}
+          >
+            {added ? (
+              <CheckIcon className="size-3.5 shrink-0" />
+            ) : (
+              <MessageSquarePlusIcon className="size-3.5 shrink-0" />
+            )}
+          </button>
+        }
+      />
+    </div>
+  );
+}
+
 function ThreadRow({
   thread,
   labels,
@@ -156,11 +224,11 @@ function ThreadRow({
     <li
       data-thread-id={thread.id}
       className={cn(
-        "group relative flex items-center border-b transition-colors hover:bg-accent/50",
+        "group flex items-center border-b transition-colors hover:bg-accent/50",
         unread ? "bg-card/60" : "bg-background",
       )}
     >
-      <div className="flex shrink-0 items-center ps-2">
+      <div className="flex shrink-0 items-center gap-0.5 ps-2">
         <Button
           size="icon-xs"
           variant="ghost"
@@ -175,20 +243,24 @@ function ThreadRow({
             )}
           />
         </Button>
+        {onAddToThread ? (
+          <AddEmailToThreadButton unread={unread} onClick={() => onAddToThread(thread)} />
+        ) : (
+          <span
+            aria-hidden
+            className={cn(
+              "mx-1.5 size-1.5 shrink-0 rounded-full",
+              unread ? "bg-primary" : "bg-transparent",
+            )}
+          />
+        )}
       </div>
       <button
         type="button"
         onClick={() => onOpen(thread)}
-        className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-1.5 pe-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-sm:flex-col max-sm:items-stretch max-sm:gap-0.5 sm:pe-24"
+        className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-1.5 pe-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-sm:flex-col max-sm:items-stretch max-sm:gap-0.5"
       >
-        <span className="flex min-w-0 shrink-0 items-center gap-1.5 sm:w-44 md:w-52">
-          <span
-            aria-hidden
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              unread ? "bg-primary" : "bg-transparent",
-            )}
-          />
+        <span className="flex min-w-0 shrink-0 items-center gap-1.5 sm:w-40 md:w-48">
           {unread ? <span className="sr-only">Unread</span> : null}
           <span
             className={cn(
@@ -234,7 +306,7 @@ function ThreadRow({
           ) : null}
         </span>
       </button>
-      <div className="pointer-events-none absolute end-3 hidden items-center sm:flex">
+      <div className="hidden w-[88px] shrink-0 items-center justify-end pe-3 sm:flex">
         <span
           className={cn(
             "text-xs tabular-nums group-focus-within:hidden group-hover:hidden",
@@ -243,17 +315,7 @@ function ThreadRow({
         >
           {formatListDate(thread.date, now)}
         </span>
-        <div className="pointer-events-auto hidden items-center gap-0.5 group-focus-within:flex group-hover:flex">
-          {onAddToThread ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Add email to thread"
-              onClick={() => onAddToThread(thread)}
-            >
-              <MessageSquarePlusIcon />
-            </Button>
-          ) : null}
+        <div className="hidden items-center gap-0.5 group-focus-within:flex group-hover:flex">
           {inInbox ? (
             <Button
               size="icon-xs"

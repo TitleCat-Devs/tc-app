@@ -111,7 +111,7 @@ function TitlecatBrowserWorkspace({ environmentId }: { readonly environmentId: E
             const active = snapshot.tabId === activeTabId;
             const desktop = preview.desktopByTabId[snapshot.tabId];
             const label = tabLabel(snapshot);
-            const faviconSources = tabFaviconSources(snapshot, desktop?.favicon?.url);
+            const faviconSources = tabFaviconSources(snapshot, desktop?.favicon?.dataUrl);
             return (
               <div
                 key={snapshot.tabId}

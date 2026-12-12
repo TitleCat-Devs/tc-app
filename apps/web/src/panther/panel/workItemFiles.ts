@@ -18,6 +18,7 @@ import {
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { base64UrlToBytes } from "../mail/mime";
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -33,8 +34,11 @@ import { isRecoveredPantherFile, markPantherFileContent } from "./pantherSendRec
 // Keep room for T3's context envelope, other attachment references and the user's prompt.
 const INLINE_BUDGET = Math.floor(PROVIDER_SEND_TURN_MAX_INPUT_CHARS * 0.75);
 
-function nameFor(id: string) {
-  return `${id}.txt`;
+function nameFor(id: string, item?: WorkObject) {
+  const extension = item?.mailFile
+    ? (item.title.match(/\.([a-z0-9]{1,12})$/i)?.[1]?.toLowerCase() ?? "bin")
+    : "txt";
+  return id + "." + extension;
 }
 
 export function workItemText(item: WorkObject) {
@@ -63,7 +67,8 @@ export function fileFor(record: ComposerContextRecord) {
   return payload &&
     typeof payload === "object" &&
     "completeFile" in payload &&
-    payload.completeFile === nameFor(record.contextId)
+    payload.completeFile ===
+      nameFor(record.contextId, Option.getOrUndefined(readWorkObject(payload)))
     ? payload.completeFile
     : null;
 }
@@ -122,7 +127,36 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
   if (!records.length) return { records, files: [] };
   const files = new Map<number, ComposerFileAttachment>();
   const wire = [...records];
-  const sizes = records.map((record) =>
+  // Binary parts always travel as files, even when their base64 would fit in a prompt.
+  for (const [index, record] of records.entries()) {
+    if (!("payload" in record) || fileFor(record)) continue;
+    const item = Option.getOrUndefined(readWorkObject(record.payload));
+    if (!item?.mailFile) continue;
+    if (item.kind !== "email" || !item.mailFile.data) return null;
+    const name = nameFor(record.contextId, item);
+    const { mimeType, data } = item.mailFile;
+    const bytes = base64UrlToBytes(data);
+    const payload = {
+      ...item,
+      mailFile: { mimeType },
+      body: "Only the selected email attachment is included. See " + name + ".",
+      completeFile: name,
+      archive: "[private]",
+    };
+    const wireRecord = { ...record, payload };
+    wire[index] = wireRecord;
+    markPantherFileContent(wireRecord, bytes);
+    const file = new File([bytes.slice().buffer], name, { type: mimeType });
+    files.set(index, {
+      type: "file",
+      id: ChatAttachmentId.make(randomUUID()),
+      name,
+      mimeType,
+      sizeBytes: file.size,
+      file,
+    });
+  }
+  const sizes = wire.map((record) =>
     "payload" in record ? JSON.stringify(record.payload).length : 0,
   );
   const budget = Math.min(INLINE_BUDGET, PROVIDER_SEND_TURN_MAX_INPUT_CHARS - text.length - 2_000);
@@ -131,7 +165,7 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
   // Spill the largest sources first. Smaller ones can still fit whole alongside the files.
   for (const { size, index } of order) {
     if (size <= RECORD_MAX_CHARS && total <= budget) break;
-    const record = records[index]!;
+    const record = wire[index]!;
     if (!("payload" in record) || fileFor(record)) continue;
     const item = Option.getOrUndefined(readWorkObject(record.payload));
     if (!item) return null;
@@ -198,7 +232,7 @@ export function workItemUploads(
     const uploaded = getUploadedAttachments({ environmentId, images: files });
     if (!isCurrent() || !uploaded)
       throw new Error(
-        "The complete text could not be uploaded. Review the attachments and try again.",
+        "The attachment could not be uploaded. Review the attachments and try again.",
       );
     return [...recovered, ...uploaded];
   };
@@ -225,7 +259,7 @@ export function workItemUploads(
         if (count) await prepare(otherCount);
         return null;
       } catch (error) {
-        return error instanceof Error ? error.message : "Couldn’t prepare the complete text.";
+        return error instanceof Error ? error.message : "Couldn’t prepare the attachment.";
       }
     },
     async withFiles<T>(attachments: T[]): Promise<(T | ChatAttachment)[]> {

@@ -112,6 +112,11 @@ function HostedPantherWebviewFrame({
   const tabId = pantherWebviewTabId(id);
   const [src] = useState(initialSrc);
   const webviewRef = useRef<PantherWebviewElement | null>(null);
+  const attach = useStableCallback((element: HTMLElement | null) => {
+    const webview = element as PantherWebviewElement | null;
+    webviewRef.current = webview;
+    attachPantherWebviewElement(id, webview);
+  });
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
       const current = state.byTabId[tabId];
@@ -164,7 +169,7 @@ function HostedPantherWebviewFrame({
     cornerRadius: presentation.cornerRadius,
     zIndex: presentation.zIndex,
     rect: presentation.rect,
-    hiddenSize: HIDDEN_WEBVIEW_SIZE,
+    hiddenSize: presentation.rect ?? HIDDEN_WEBVIEW_SIZE,
   });
 
   return (
@@ -176,11 +181,7 @@ function HostedPantherWebviewFrame({
       data-panther-webview-host={id}
     >
       <webview
-        ref={(element) => {
-          const webview = element as PantherWebviewElement | null;
-          webviewRef.current = webview;
-          attachPantherWebviewElement(id, webview);
-        }}
+        ref={attach}
         {...(allowPopups
           ? ({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })
           : {})}

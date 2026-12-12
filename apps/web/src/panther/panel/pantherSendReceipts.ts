@@ -21,8 +21,14 @@ const digest = (text: string) => bytesToHex(sha256(utf8ToBytes(text)));
 const generated = new WeakMap<ComposerContextRecord, string>();
 const recovered = new WeakSet<ComposerContextRecord>();
 
-export function markPantherFileContent(record: ComposerContextRecord, text: string) {
-  generated.set(record, digest(text));
+export function markPantherFileContent(
+  record: ComposerContextRecord,
+  content: string | Uint8Array,
+) {
+  generated.set(
+    record,
+    typeof content === "string" ? digest(content) : bytesToHex(sha256(content)),
+  );
 }
 
 export function markRecoveredPantherFile(record: ComposerContextRecord) {
@@ -33,7 +39,7 @@ export function isRecoveredPantherFile(record: ComposerContextRecord) {
   return recovered.has(record);
 }
 
-// Each receipt binds one exact wire record to its destination and, for files, its UTF-8 bytes.
+// Each receipt binds one exact wire record to its destination and, for files, its exact bytes.
 // Dropping the whole map also invalidates callbacks still awaiting a send acknowledgement.
 type Receipts = { proofs: Map<string, string | null>; titles: Map<string, string> };
 const receipts = new Map<string, Receipts>();

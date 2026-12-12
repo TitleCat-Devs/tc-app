@@ -8,6 +8,7 @@ import { sessionActivity } from "../home/homeLogic";
 import type { SessionStatus } from "../links/itemSessionsApi";
 import { requestTitlecat } from "../titlecat/titlecatAdmin";
 import type { Publication } from "./publicThreads";
+import { VisualId } from "./threadPresentation";
 import type { projectPublicTranscript } from "./publicTranscript";
 
 const id = Schema.String.check(Schema.isPattern(/^thread:[a-f0-9]{32}$/));
@@ -38,6 +39,7 @@ const receipt = Schema.decodeUnknownSync(
     ok: Schema.Literal(true),
     id,
     version: Schema.optionalKey(Schema.Int),
+    missingOutputs: Schema.optionalKey(Schema.Array(VisualId).check(Schema.isMaxLength(256))),
     readItemKey: Schema.optionalKey(Schema.String),
     readItemKeys: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(12))),
   }),
@@ -49,7 +51,7 @@ const progress = Schema.decodeUnknownSync(
   }),
 );
 
-const projectionVersion = 2;
+const projectionVersion = 3;
 
 async function readIndex(signal: AbortSignal, ref?: ScopedThreadRef) {
   return requestTitlecat<unknown>("/api/sessions/thread-index", {
@@ -116,6 +118,7 @@ export async function publish(
           shell.latestRun.runId,
         )
       : undefined;
+  const outcome = shell.latestRun?.status;
   const saved = receipt(
     await requestTitlecat<unknown>("/api/sessions/sync-thread", {
       method: "POST",
@@ -127,6 +130,10 @@ export async function publish(
         status,
         completed,
         projectionVersion,
+        ...(status === "idle" &&
+        (outcome === "failed" || outcome === "interrupted" || outcome === "cancelled")
+          ? { outcome }
+          : {}),
         ...(baseVersion ? { baseVersion } : {}),
         ...(snapshot.incomplete ? { incomplete: true } : {}),
         ...(turnDigest ? { turnDigest } : {}),
@@ -147,6 +154,7 @@ export async function publish(
       activity: status,
       completed,
     } satisfies Publication,
+    missing: saved.missingOutputs,
     reads: saved.readItemKeys ?? (saved.readItemKey ? [saved.readItemKey] : []),
   };
 }

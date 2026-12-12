@@ -211,15 +211,23 @@ function SlackWebviewSurface({
   const askingKeysRef = useRef(new Map<string, AbortSignal>());
   const lastNavigatedTargetRef = useRef<string | null>(null);
 
-  const initialUrl =
-    targetChannelId && teamId
-      ? slackWebUrl(teamId, targetChannelId, targetMessageTs)
-      : SLACK_WEB_HOME_URL;
+  const consumeTarget = useEffectEvent(() => {
+    void navigateWorkspace({ to: "/slack", search: {}, replace: true });
+  });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reopens a fresh Slack guest when the user returns after signing out
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume a link once so restoring a shared panel cannot reload the guest over a draft or huddle
   useEffect(() => {
-    if (visible) activatePantherWebview("slack", initialUrl);
-  }, [initialUrl, visible]);
+    if (!visible) return;
+    const url =
+      targetChannelId && teamId ? slackWebUrl(teamId, targetChannelId, targetMessageTs) : null;
+    const active = usePantherWebviewStore.getState().activated.slack;
+    if (!active) activatePantherWebview("slack", url ?? SLACK_WEB_HOME_URL);
+    if (url && url !== lastNavigatedTargetRef.current) {
+      if (active) pantherWebviewLoadUrl("slack", url);
+      consumeTarget();
+    }
+    lastNavigatedTargetRef.current = url;
+  }, [visible, teamId, targetChannelId, targetMessageTs]);
 
   const handleAsk = useEffectEvent(
     async (channelId: string, ts: string, threadTs: string | null, newThread: boolean) => {
@@ -311,15 +319,6 @@ function SlackWebviewSurface({
       ),
     [visible, notice],
   );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates the persistent Slack webview only when an explicit deep-link target changes
-  useEffect(() => {
-    if (!visible || !targetChannelId || !teamId) return;
-    const targetKey = `${teamId}:${targetChannelId}:${targetMessageTs ?? ""}`;
-    if (lastNavigatedTargetRef.current === targetKey) return;
-    lastNavigatedTargetRef.current = targetKey;
-    pantherWebviewLoadUrl("slack", slackWebUrl(teamId, targetChannelId, targetMessageTs));
-  }, [visible, teamId, targetChannelId, targetMessageTs]);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">

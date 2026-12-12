@@ -1207,10 +1207,10 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-8 max-w-48 shrink-0 items-center gap-1 rounded-lg pr-3 pl-2 text-sm [&_svg]:size-3.5",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
-          ? "bg-accent text-foreground"
+          ? "bg-accent font-medium text-foreground ring-1 ring-inset ring-foreground/10"
           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
         props.selected &&
           "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",

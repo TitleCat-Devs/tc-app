@@ -69,3 +69,23 @@ export function titlecatDesktopCallbackUrl(value: string, development: boolean):
     return null;
   }
 }
+
+const TEAM_LINK_PREFIX = "https://" + TITLECAT_ADMIN_HOSTNAME + "/titlecat-admin/thread/";
+
+/** Links carry only the revocable publication ID. The workspace still authenticates the reader. */
+export function teamThreadLink(sessionId: string): string | null {
+  return /^thread:[a-f0-9]{32}$/.test(sessionId) ? TEAM_LINK_PREFIX + sessionId.slice(7) : null;
+}
+
+export function teamThreadAppPath(value: string): string | null {
+  for (const prefix of [
+    TEAM_LINK_PREFIX,
+    FORK_URL_SCHEME + "://app/team/",
+    FORK_DEV_URL_SCHEME + "://app/team/",
+  ]) {
+    if (!value.startsWith(prefix)) continue;
+    const id = value.slice(prefix.length);
+    return /^[a-f0-9]{32}$/.test(id) ? "/sessions?session=thread%3A" + id : null;
+  }
+  return null;
+}

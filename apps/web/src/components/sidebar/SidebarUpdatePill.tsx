@@ -1,7 +1,8 @@
+import { restartConfirmation, updateLabel, RestartOffer } from "../../panther/pantherUpdate";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { FORK_APP_NAME, rebrandDisplayStrings } from "@t3tools/shared/forkBrand";
+import { FORK_APP_NAME } from "@t3tools/shared/forkBrand";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
@@ -333,7 +334,7 @@ function SidebarUpdateControl({
     setIsActionPending(true);
 
     if (action === "download") {
-      void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
+      void downloadLocalUpdate(bridge, { notifyDownloaded: !vertical }).finally(() =>
         setIsActionPending(false),
       );
       return;
@@ -343,8 +344,8 @@ function SidebarUpdateControl({
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          rebrandDisplayStrings(getDesktopUpdateInstallConfirmationMessage(state)),
-          { initialFocus: "confirm" },
+          restartConfirmation(getDesktopUpdateInstallConfirmationMessage(state)),
+          { initialFocus: "cancel" },
         );
       } catch (error) {
         setIsActionPending(false);
@@ -505,6 +506,7 @@ function SidebarUpdateControl({
         </SidebarMenuItem>
       );
     } else {
+      const label = updateLabel(state);
       const updateButton = (
         <button
           type="button"
@@ -514,6 +516,8 @@ function SidebarUpdateControl({
           aria-disabled={isInteractionDisabled || undefined}
           className={cn(
             "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+            label &&
+              "h-auto w-auto min-w-8 flex-col gap-0.5 rounded-lg px-1 py-1 text-info-foreground",
             isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
             showUpdateIconState
               ? cn(
@@ -552,6 +556,9 @@ function SidebarUpdateControl({
           }}
         >
           {statusIcon}
+          {label ? (
+            <span className="text-3xs font-semibold tabular-nums leading-tight">{label}</span>
+          ) : null}
         </button>
       );
 
@@ -636,6 +643,9 @@ function SidebarUpdateControl({
   return (
     <>
       {control}
+      {vertical && !run && state?.status === "downloaded" && state.downloadedVersion ? (
+        <RestartOffer version={state.downloadedVersion} />
+      ) : null}
       {confirmDialog}
     </>
   );

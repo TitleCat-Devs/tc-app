@@ -26,7 +26,8 @@ import {
   isRecoveredPantherFile,
   markRecoveredPantherFile,
 } from "./pantherSendReceipts";
-import { workItemFileNames, workItemText } from "./workItemFiles";
+import { bytesToBase64Url } from "../mail/mime";
+import { fileFor, workItemFileNames, workItemText } from "./workItemFiles";
 
 type Message = Pick<ChatMessage, "text" | "context" | "attachments">;
 
@@ -40,7 +41,7 @@ function isUserFile(message: Message, id: string) {
 function orphanCandidate(message: Message, file: ChatAttachment) {
   return (
     file.type === "file" &&
-    /^panther-item_\d+_\d+_\d+_\d+\.txt$/.test(file.name) &&
+    /^panther-item_\d+_\d+_\d+_\d+\.[a-z0-9]{1,12}$/i.test(file.name) &&
     !isUserFile(message, file.id)
   );
 }
@@ -141,7 +142,7 @@ export function preparePantherRewind(
         if (!("payload" in record)) reattach();
         const item = Option.getOrUndefined(readWorkObject(record.payload));
         if (!item) reattach();
-        const index = generated.get(`${record.contextId}.txt`);
+        const index = generated.get(fileFor(record) ?? "");
         if (index === undefined) {
           if (
             record.payload &&
@@ -155,11 +156,23 @@ export function preparePantherRewind(
           });
           continue;
         }
-        // The server can reclaim the file when the turn is removed. Keep verified text only in memory.
+        // The server can reclaim the file when the turn is removed. Restore the verified bytes before rewinding.
         const file = files[index];
         if (!file) reattach();
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (!hasPantherReceipt(routeThreadRef, record, bytes)) reattach();
+        if (item.mailFile) {
+          restored.set(
+            record.contextId,
+            workObjectRecord({
+              ...item,
+              complete: true,
+              body: "",
+              mailFile: { mimeType: item.mailFile.mimeType, data: bytesToBase64Url(bytes) },
+            }),
+          );
+          continue;
+        }
         const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
         const fresh = workObjectRecord({ ...item, complete: true, body: text });
         markRecoveredPantherFile(fresh);

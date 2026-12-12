@@ -487,6 +487,120 @@ const queued: TeamQuestion = {
 const sessionLink = `/sessions?session=${encodeURIComponent(shared.id)}`;
 const questionLink = `${sessionLink}&question=${encodeURIComponent(queued.id)}`;
 
+it("reads live T3 results in place as a teammate and withdraws the visual with the session", async () => {
+  const storage = createMemoryStorage();
+  storage.setItem(
+    "panther:titlecat-auth",
+    JSON.stringify({ clientId: "test", accessToken: "test" }),
+  );
+  using _storage = stubGlobal("localStorage", storage);
+  const sid = "thread:" + "1".repeat(32);
+  const attachmentId = "a".repeat(32);
+  const imageId = "b".repeat(32);
+  const timestamp = shared.updatedAt;
+  const prompt = { role: "user", text: "What happened?", timestamp, id: "0", truncated: false };
+  const items = [
+    { type: "proposed_plan", timestamp, text: "Confirm totals with sales" },
+    { type: "image", timestamp, attachmentId: imageId },
+    { type: "send_to_user", timestamp, text: "I checked the totals." },
+    {
+      type: "html_render",
+      timestamp,
+      attachmentId,
+      title: "Weekly totals",
+      height: 180,
+      heights: [[320, 230]],
+    },
+  ];
+  const answer = {
+    role: "assistant",
+    text: "The **total** is 10.",
+    timestamp,
+    id: "1",
+    truncated: false,
+  };
+  let stage: string = "working";
+  let reads = 0;
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    if (stage === "private") return Response.json({ code: "private_session" }, { status: 403 });
+    if (url.pathname.endsWith("/read-output")) {
+      const req = JSON.parse(String(init?.body));
+      if (req.output === imageId) {
+        expect(req.id).toBe(sid);
+        const png =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        return new Response(Uint8Array.from(atob(png), (c) => c.charCodeAt(0)));
+      }
+      expect(req).toEqual({ id: sid, output: attachmentId });
+      reads++;
+      return new Response(
+        '<html><body><button id="increase">10</button><script>window.parent.postMessage("synthetic-chart-loaded","*");</script></body></html>',
+      );
+    }
+    if (!url.pathname.endsWith("/sessions/read")) return Response.json({}, { status: 404 });
+    const working = stage === "working";
+    return Response.json({
+      session: {
+        ...shared,
+        id: sid,
+        source: "thread",
+        status: working ? "working" : "idle",
+        omitted: 0,
+        version: working ? 1 : 2,
+        historyVersion: 1,
+        messageCount: working ? 1 : 2,
+        completed: !working,
+        readyOutputs: stage === "ready" ? [attachmentId, imageId] : [],
+        offeredTo: null,
+      },
+      messages: working ? [prompt] : [{ ...prompt, view: { run: 1, items } }, answer],
+      viewer: sender,
+      nextCursor: null,
+      checkpoint: null,
+    });
+  });
+  const loaded = Promise.withResolvers<void>();
+  function onMessage(e: MessageEvent) {
+    if (e.data === "synthetic-chart-loaded" && e.origin === "null") loaded.resolve();
+  }
+  window.addEventListener("message", onMessage);
+  try {
+    await using screen = await render(
+      <div className="flex h-[860px] flex-col">
+        <TeamSessionsPage />
+      </div>,
+      { router: "/sessions?session=" + sid },
+    );
+    await expect.element(screen.getByText("Working…", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy team link" })).toBeVisible();
+    stage = "pending";
+    refreshTeamThreads();
+    await expect.element(screen.getByText("Not synced yet").first()).toBeVisible();
+    await expect.element(screen.getByText("I checked the totals.")).toBeVisible();
+    expect(screen.getByText("Working…", { exact: true }).query()).toBeNull();
+    expect(reads).toBe(0);
+    stage = "ready";
+    refreshTeamThreads();
+    await loaded.promise;
+    const frame = document.querySelector('iframe[title="Weekly totals"]');
+    expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame?.getAttribute("srcdoc")).toContain("default-src 'none'");
+    expect(reads).toBe(1);
+    await expect.element(screen.getByText("Confirm totals with sales")).toBeInTheDocument();
+    const image = screen.getByRole("img", { name: "Generated image" });
+    await expect.element(image).toBeVisible();
+    await vi.waitFor(() => expect(image.element()).toMatchObject({ naturalWidth: 1 }));
+    await userEvent.click(screen.getByRole("button", { name: "Expand Weekly totals" }));
+    await expect.element(page.getByRole("dialog", { name: "Weekly totals" })).toBeVisible();
+    stage = "private";
+    refreshTeamThreads();
+    await expect.element(screen.getByText(/session is unavailable/)).toBeVisible();
+    expect(document.querySelector('iframe[title="Weekly totals"]')).toBeNull();
+  } finally {
+    window.removeEventListener("message", onMessage);
+  }
+});
+
 it("keeps all loaded turns when a public reply arrives during pagination and clears them on withdrawal", async () => {
   const local = createMemoryStorage();
   local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));

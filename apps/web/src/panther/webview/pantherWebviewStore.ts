@@ -25,6 +25,7 @@ export type PantherWebviewElement = HTMLElementTagNameMap["webview"] & {
   readonly goForward: () => void;
   readonly reload: () => void;
   readonly getURL: () => string;
+  readonly getTitle?: () => string;
   readonly loadURL: (url: string) => Promise<void>;
   readonly send: (channel: string, ...args: ReadonlyArray<unknown>) => void;
 };
@@ -123,6 +124,8 @@ export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) =
         ? state
         : {
             slackContext,
+            unreadSlackTeam:
+              state.unreadSlackTeam === slackContext.teamId ? state.unreadSlackTeam : null,
             slackVisibleKeys: [],
             slackHuddle:
               state.slackHuddle?.teamId === slackContext.teamId ? state.slackHuddle : null,
@@ -195,6 +198,7 @@ export function notifyPantherWebviewDomReady(id: PantherWebviewId): void {
   const webview = elements.get(id);
   if (!webview) return;
 
+  if (id === "slack" && webview.getTitle) updateSlackNotifications(webview.getTitle());
   const queuedUrl = pendingUrls.get(id);
   if (queuedUrl !== undefined) {
     pendingUrls.delete(id);
@@ -208,7 +212,7 @@ export function resetSlackDocument() {
   usePantherWebviewStore.setState({ unreadSlackTeam: null, slackHuddle: null });
 }
 
-onTitlecatSessionReset(resetSlackDocument);
+onTitlecatSessionReset(() => forgetPantherWebview("slack"));
 
 export function isCurrentSlackHuddle(invite: SlackHuddle) {
   const view = elements.get("slack");
@@ -235,7 +239,9 @@ export function updateSlackNotifications(title: unknown) {
   const unreadSlackTeam =
     team &&
     typeof title === "string" &&
-    /^(?:[•*]\s|\([1-9]\d*\+?(?: new (?:item|message|notification)s?)?\)\s)/i.test(title)
+    /^(?:[•●*]|\((?:[•●*]|[1-9]\d*\+?(?: (?:new |unread )?(?:item|message|notification)s?)?)\))\s/i.test(
+      title.trimStart(),
+    )
       ? team
       : null;
   usePantherWebviewStore.setState((state) =>

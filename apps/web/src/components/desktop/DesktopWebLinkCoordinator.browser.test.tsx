@@ -182,6 +182,25 @@ async function mount(...urls: string[]) {
   return stack.move();
 }
 
+it("opens a Panther team link as a conversation without creating a scratch project or agent", async () => {
+  setup();
+  const part = "b".repeat(32);
+  const href = "/sessions?session=thread%3A" + part;
+  {
+    await using _coordinator = await mount("panther://app/team/" + part);
+    await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledExactlyOnceWith({ href }));
+  }
+  setup();
+  state.routeParams = { environmentId: "local", threadId: "thread" };
+  await using _coordinator = await mount("https://app.titlecat.com/titlecat-admin/thread/" + part);
+  await vi.waitFor(() =>
+    expect(JSON.stringify(useRightPanelStore.getState().byThreadKey)).toContain(href),
+  );
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(state.openScratchProject).not.toHaveBeenCalled();
+  expect(state.preview).not.toHaveBeenCalled();
+});
+
 it("holds a launch PR link until project discovery settles, then opens the PR view", async () => {
   setup();
   await using _coordinator = await mount(pullRequestUrl);

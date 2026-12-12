@@ -6,7 +6,7 @@ import {
 
 import { getCompany, getIssueLinks, getPerson } from "../crm/crmApi";
 import { isRecordUuid } from "../records/recordLinks";
-import { fetchIdentity, fetchMessageIdentity } from "../slack/slackApi";
+import { fetchMessageIdentity } from "../slack/slackApi";
 import { slackMessageId, tsFromParam } from "../slack/slackLogic";
 import { parseSlackSearch } from "../slack/slackRoute";
 import {
@@ -14,6 +14,7 @@ import {
   needsSlackConnection,
   readSlackDirectory,
   slackAccountSignal,
+  verifySlackIdentity,
 } from "../slack/slackStore";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import {
@@ -30,23 +31,6 @@ function slackKey(channel: string, ts: string | null, team?: string) {
   const id = slackMessageId(channel, ts);
   if (!id || (team !== undefined && !/^[TE][A-Z0-9]{1,31}$/.test(team))) return null;
   return team ? `${id}:${team}` : id;
-}
-
-// A batch of references can arrive before the full directory. Share only the workspace check.
-let identityCheck: ReturnType<typeof fetchIdentity> | undefined;
-function referenceIdentity() {
-  if (identityCheck) return identityCheck;
-  const signal = AbortSignal.any([slackAccountSignal(), AbortSignal.timeout(15_000)]);
-  const request = fetchIdentity(signal);
-  const clear = () => {
-    if (identityCheck === request) identityCheck = undefined;
-  };
-  identityCheck = request;
-  signal.addEventListener("abort", clear, { once: true });
-  void request.catch((error: unknown) => {
-    if (!needsSlackConnection(error)) clear();
-  });
-  return request;
 }
 
 function crmKey(kind: string, id: string) {
@@ -110,7 +94,7 @@ async function lookup(key: string, signal: AbortSignal): Promise<ReadonlyArray<I
     if (!ts || slackKey(id, ts, team) !== key) return [];
     const current = AbortSignal.any([signal, slackAccountSignal()]);
     const directory = readSlackDirectory();
-    const identity = directory?.verified ? directory.identity : await referenceIdentity();
+    const identity = directory?.verified ? directory.identity : await verifySlackIdentity();
     current.throwIfAborted();
     if (
       identity.url.replace(/\/?$/, "/") !== TITLECAT_SLACK_WORKSPACE_URL ||

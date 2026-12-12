@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { teamThreadAppPath } from "@t3tools/shared/forkBrand";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { useRouter } from "@tanstack/react-router";
@@ -218,6 +219,15 @@ export function DesktopWebLinkCoordinator() {
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const routeTarget = resolveThreadRouteTarget(routeParams);
     const activeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : undefined;
+    const session = teamThreadAppPath(url);
+    if (session) {
+      if (activeThreadRef)
+        useRightPanelStore
+          .getState()
+          .openPanther(activeThreadRef, { section: "sessions", href: session });
+      else await router.navigate({ href: session });
+      return;
+    }
     const activeThread = activeThreadRef ? readThreadShell(activeThreadRef) : null;
     const activeProject =
       activeThread && activeThreadRef

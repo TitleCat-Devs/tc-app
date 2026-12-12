@@ -37,6 +37,7 @@ import {
   setPublication,
   type Publication,
 } from "./publicThreads";
+import { publishVisuals } from "./publishVisuals";
 import { projectPublicTranscript } from "./publicTranscript";
 import { HEARTBEAT_MS } from "./sessionCapture";
 
@@ -72,7 +73,7 @@ function view(
   shell: EnvironmentThreadShell,
   transcript: Awaited<ReturnType<typeof loadTeamTranscript>>,
 ) {
-  const snapshot = projectPublicTranscript(transcript, shell.latestRun?.runId);
+  const snapshot = projectPublicTranscript(transcript, shell.latestRun?.runId, true);
   if (snapshot.kind === "skip") return;
   // The shell can observe completion before the transcript endpoint has the last reply.
   if (
@@ -105,7 +106,7 @@ export async function shareTeamThread(ref: ScopedThreadRef, signal: AbortSignal)
   const snapshot = view(latest, transcript);
   if (!snapshot) return "Send a message before sharing this conversation.";
   const updatedAt = DateTime.formatIso(transcript.updatedAt);
-  const { entry, reads } = await publish(
+  const { entry, reads, missing } = await publish(
     latest,
     snapshot,
     updatedAt,
@@ -117,6 +118,7 @@ export async function shareTeamThread(ref: ScopedThreadRef, signal: AbortSignal)
   await confirmedTeamShare(ref, signal);
   if (!current() || isPrivateItemSession(ref)) return;
   setPublication(entry);
+  publishVisuals(ref, entry.id, snapshot.resources, missing, signal);
   linkPublishedThread(ref, entry.id, transcript, snapshot, reads, undefined, signal);
 }
 
@@ -249,13 +251,11 @@ function start() {
       const snapshot = view(shell, transcript);
       if (!snapshot) return retry(entry, stamp);
       const updatedAt = DateTime.formatIso(transcript.updatedAt);
-      const { entry: saved, reads } = await publish(
-        shell,
-        snapshot,
-        updatedAt,
-        signal,
-        entry.version,
-      );
+      const {
+        entry: saved,
+        reads,
+        missing,
+      } = await publish(shell, snapshot, updatedAt, signal, entry.version);
       if (!active()) return;
       if (snapshot.incomplete) retry({ ...saved, repair: true }, stamp);
       else {
@@ -263,6 +263,7 @@ function start() {
         retries.delete(key);
         setPublication(saved);
       }
+      publishVisuals(ref, saved.id, snapshot.resources, missing, signal);
       linkPublishedThread(
         ref,
         saved.id,

@@ -81,7 +81,13 @@ function activityLabel(session: TeamSession) {
   if (session.detached) return "Summary only";
   if (session.status === "working") return "Working";
   if (session.status === "needs-you") return session.mine ? "Needs you" : "Waiting on owner";
-  if (session.source === "thread" && session.completed) return "Completed";
+  if (session.source === "thread") {
+    if (session.completed) return "Completed";
+    if (session.stale) return "Disconnected";
+    if (session.outcome === "interrupted") return "Interrupted";
+    if (session.outcome === "cancelled") return "Cancelled";
+    if (session.outcome === "failed") return "Failed";
+  }
   return "Idle";
 }
 

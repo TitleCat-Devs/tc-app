@@ -1,3 +1,4 @@
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { replaceThreadLinks } from "@t3tools/shared/threadLinks";
 
 const CONTEXT_TAG =
@@ -83,6 +84,10 @@ function maskAssignment(
       return match;
   }
   return prefix + "[redacted]" + (value.endsWith(".") ? "." : "");
+}
+
+export function clip(text: string, limit: number) {
+  return text.slice(0, splitsSurrogatePair(text, limit) ? limit - 1 : limit);
 }
 
 export function publicTranscriptText(text: string, attached: ReadonlySet<string>) {

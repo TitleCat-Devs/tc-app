@@ -150,7 +150,7 @@ export function resolveSearchUrlTemplate(settings: {
 
 export function resolveAddressBarInput(
   rawInput: string,
-  searchUrlTemplate: string = BROWSER_SEARCH_URL_TEMPLATES.duckduckgo,
+  searchUrlTemplate: string = BROWSER_SEARCH_URL_TEMPLATES.google,
 ): string {
   const trimmed = rawInput.trim();
   if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0)

@@ -1,6 +1,7 @@
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { DownloadIcon, ExternalLinkIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { DownloadIcon, ExternalLinkIcon, MessageSquarePlusIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AttachmentFilePreview } from "../../components/files/AttachmentFilePreview";
 import { FileSurfaceAction, FileSurfaceLoading } from "../../components/files/fileSurfaceChrome";
@@ -8,10 +9,23 @@ import { Button } from "../../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { errorMessage } from "../errorMessage";
-import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { emailItemIds, emailItemRef } from "../links/itemRef";
+import { workObject, workObjectRefs } from "../objects/workObject";
+import { usePantherPanelHost } from "../panel/pantherRouter";
+import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { mailboxSignal } from "./mailSync";
+import { titlecatSessionId, titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { formatMailDate } from "./compose";
 import { getAttachment } from "./gmailApi";
-import { base64UrlToBytes, displayName, type MailAttachment, type ParsedMessage } from "./mime";
+import {
+  base64UrlToBytes,
+  bytesToBase64Url,
+  displayName,
+  type MailAttachment,
+  type ParsedMessage,
+} from "./mime";
 
 type AttachmentSource =
   | { readonly status: "loading" }
@@ -26,7 +40,6 @@ async function attachmentBlob(messageId: string, attachment: MailAttachment, sig
   });
 }
 
-// The admin server's Gmail proxy refuses responses over about 2 MB, which base64 reaches at ~1.5 MB.
 const tooLarge = (cause: unknown) => titlecatErrorCode(cause) === "too_large";
 
 function failureMessage(cause: unknown, attachment: MailAttachment) {
@@ -56,6 +69,130 @@ export async function downloadAttachment(messageId: string, attachment: MailAtta
       }),
     );
   }
+}
+
+function assertCompleteFile(file: Blob, expectedSize: number) {
+  if (!file.size || (expectedSize > 0 && file.size !== expectedSize)) {
+    throw new Error("Gmail did not return the complete file. Try opening the attachment again.");
+  }
+  if (file.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+    throw new Error(
+      "This file exceeds the attachment limit of " +
+        formatBytes(PROVIDER_SEND_TURN_MAX_FILE_BYTES) +
+        ".",
+    );
+  }
+}
+
+export function AddMailFile({
+  message,
+  attachment,
+  preview,
+  onAdded,
+}: {
+  readonly message: ParsedMessage;
+  readonly attachment: MailAttachment;
+  readonly preview?: Blob;
+  readonly onAdded?: () => void;
+}) {
+  const panel = usePantherPanelHost();
+  const add = useAddItemsToThread();
+  const active = panel?.active !== false;
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<{ scope: string; controller: AbortController } | null>(null);
+  const cancel = () => pending.current?.controller.abort();
+
+  const scope = JSON.stringify([
+    active,
+    message.id,
+    attachment.attachmentId,
+    attachment.filename,
+    panel?.threadRef.threadId,
+    panel?.threadRef.environmentId,
+  ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop a Gmail file read when the reader, current thread or selected message changes
+  useEffect(
+    () => () => {
+      if (pending.current?.scope === scope) pending.current.controller.abort();
+    },
+    [scope],
+  );
+
+  const attach = (newThread: boolean) => {
+    const login = titlecatSessionId();
+    if (!active || !login || pending.current) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, mailboxSignal()]);
+    const current = () => !signal.aborted && titlecatSessionId() === login;
+    pending.current = { scope, controller };
+    setBusy(true);
+    const prepare = async () => {
+      const file = preview ?? (await attachmentBlob(message.id, attachment, signal));
+      if (!current()) return;
+      assertCompleteFile(file, attachment.size);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!current()) return;
+      const ref = emailItemRef([message], message.threadId, message.subject);
+      const object = workObject({
+        kind: "email",
+        title: attachment.filename,
+        ref,
+        body: "",
+        details: {
+          source: "Gmail attachment",
+          complete: true,
+          mailFile: {
+            mimeType: file.type || "application/octet-stream",
+            data: bytesToBase64Url(bytes),
+          },
+          emailIds: emailItemIds(ref, [message]).slice(1),
+        },
+      });
+      // Opening a new draft unmounts the reader. Its authentication and mailbox guards still apply.
+      pending.current = null;
+      const destination = await add({
+        objects: [object],
+        links: workObjectRefs(object),
+        isCurrent: current,
+        newThread,
+      });
+      if (destination && current()) onAdded?.();
+    };
+    return prepare()
+      .catch((cause) => {
+        if (current())
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Couldn’t add the file",
+              description: failureMessage(cause, attachment),
+            }),
+          );
+      })
+      .finally(() => {
+        if (pending.current?.controller === controller) pending.current = null;
+        setBusy(false);
+      });
+  };
+
+  const label = busy
+    ? "Cancel adding " + attachment.filename
+    : "Add " + attachment.filename + " to thread";
+  return (
+    <SharedTooltipTrigger
+      label={busy ? label : "Add just this file to the draft. " + NEW_THREAD_HINT}
+      render={
+        <Button
+          size="icon-sm"
+          variant={preview ? "ghost" : "outline"}
+          aria-label={label}
+          onClick={(event) => (busy ? cancel() : void attach(event.shiftKey))}
+        />
+      }
+    >
+      {busy ? <XIcon /> : <MessageSquarePlusIcon />}
+    </SharedTooltipTrigger>
+  );
 }
 
 /** A mail attachment in a dialog backed by upstream's AttachmentFilePreview, with sender details. */
@@ -122,6 +259,14 @@ export function MailAttachmentViewer({
                 .join(" · ")}
             </p>
           </div>
+          {source.status === "ready" ? (
+            <AddMailFile
+              message={message}
+              attachment={attachment}
+              preview={source.blob}
+              onAdded={onClose}
+            />
+          ) : null}
           <div ref={setActionsSlot} className="flex shrink-0 items-center gap-0.5 empty:hidden" />
           {source.status !== "ready" && !refused ? (
             <FileSurfaceAction

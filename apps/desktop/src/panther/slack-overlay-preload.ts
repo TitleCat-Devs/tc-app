@@ -786,14 +786,19 @@ function install(): void {
     following: ReadonlyArray<PresenceBadge> | undefined,
   ): boolean => {
     const badges = following
-      ? linked.filter((badge) => !following.some((next) => next.badgeId === badge.badgeId))
+      ? linked.filter(
+          (badge) =>
+            !following.some(
+              (next) => next.badgeId === badge.badgeId && next.status === badge.status,
+            ),
+        )
       : linked;
-    const optionsOnly = !badges.length && linked.some((badge) => badge.action === "thread");
+    const optionsOnly = badges.length === 0 && linked.length > 0;
     const signature = JSON.stringify([key, badges, linked.length, optionsOnly]);
     if (signatures.get(container) === signature) return false;
     signatures.set(container, signature);
     container.replaceChildren();
-    // Keep per-message unlink available on hover or keyboard focus even when all pills collapse.
+    // Slack can keep the last matching row offscreen. Let each message open its own links.
     container.toggleAttribute("data-options-only", optionsOnly);
     if (!badges.length && !optionsOnly) return true;
 
@@ -831,7 +836,7 @@ function install(): void {
       });
       container.appendChild(pill);
     }
-    if (linked.length > 1 || linked[0]?.action === "thread") {
+    if (optionsOnly || linked.length > 1 || linked[0]?.action === "thread") {
       const details = document.createElement("button");
       details.type = "button";
       details.setAttribute(OVERLAY_ATTR, "session-pill");
@@ -1137,29 +1142,52 @@ function install(): void {
       // Typing indicators and unrelated Slack UI update often. Only re-parse rows
       // whose identity or contents may have changed, plus any moved virtual rows.
       const inviteAttributes = ["disabled", "aria-disabled", "hidden", "aria-hidden"];
+      const rowOrMarked = ROW_SELECTOR + ", [" + ROW_ATTR + "]";
       const observer = new MutationObserver((mutations) => {
-        if (
-          mutations.every(
-            ({ attributeName }) => attributeName && inviteAttributes.includes(attributeName),
+        let changed = false;
+        for (const { target, addedNodes, removedNodes, attributeName } of mutations) {
+          if (
+            !(target instanceof Element) ||
+            (attributeName && inviteAttributes.includes(attributeName))
           )
-        ) {
-          reportHuddle();
-          return;
-        }
-        for (const { target, addedNodes, attributeName } of mutations) {
-          if (!(target instanceof Element)) continue;
-          const row = target.closest(ROW_SELECTOR);
-          if (row) dirty.add(row);
+            continue;
+          if (target.closest("[" + OVERLAY_ATTR + "]")) continue;
+          const row = target.closest(rowOrMarked);
+          if (row) {
+            dirty.add(row);
+            changed = true;
+          }
           if (row?.matches(VIRTUAL_ROW) || attributeName === "data-item-key") {
-            for (const nested of (row ?? target).querySelectorAll(MESSAGE_ROW)) dirty.add(nested);
+            for (const nested of (row ?? target).querySelectorAll(MESSAGE_ROW)) {
+              dirty.add(nested);
+              changed = true;
+            }
           }
           for (const node of addedNodes) {
             if (!(node instanceof Element) || node.hasAttribute(OVERLAY_ATTR)) continue;
-            dirty.add(node);
-            for (const nested of node.querySelectorAll(`[${ROW_ATTR}]`)) dirty.add(nested);
+            if (node.matches(rowOrMarked)) {
+              dirty.add(node);
+              changed = true;
+            }
+            for (const nested of node.querySelectorAll(rowOrMarked)) {
+              dirty.add(nested);
+              changed = true;
+            }
+          }
+          if (!changed) {
+            for (const node of removedNodes) {
+              if (
+                node instanceof Element &&
+                (node.matches(rowOrMarked) || node.querySelector(rowOrMarked))
+              ) {
+                changed = true;
+                break;
+              }
+            }
           }
         }
-        scheduleScan();
+        if (changed) scheduleScan();
+        else reportHuddle();
       });
       if (document.body) {
         observer.observe(document.body, {

@@ -152,6 +152,35 @@ describe("Edit from here with Panther evidence", () => {
     expect(preparePantherDraftSend(ref, draft()!.prompt, ref.environmentId)).toBeNull();
   });
 
+  it("sends a selected PDF as original bytes and restores the verified file without encoding it in the prompt", async () => {
+    const { edit, download, draft } = setup();
+    const item = {
+      kind: "email",
+      source: "Gmail attachment",
+      title: "Invoice.pdf",
+      complete: true,
+      body: "",
+      mailFile: { mimeType: "application/pdf", data: "JVBERi0xLjQKAP8" },
+    };
+    const plan = planWorkItemFiles([workObjectRecord(item)], "")!;
+    const { file, ...attachment } = plan.files[0]!;
+    expect(attachment.mimeType).toBe("application/pdf");
+    expect(attachment.name).toMatch(/\.pdf$/);
+    expect(JSON.stringify(plan.records)).not.toContain(item.mailFile.data);
+    const bytes = [37, 80, 68, 70, 45, 49, 46, 52, 10, 0, 255];
+    expect([...new Uint8Array(await file!.arrayBuffer())]).toEqual(bytes);
+    preparePantherReceipt(plan.records)(ref);
+    const sent = { ...message(plan.records), attachments: [attachment] };
+    download.mockResolvedValueOnce(new Response(file));
+    expect((await edit(sent)).error).toBeNull();
+    const prompt = draft()!.prompt;
+    const records = readPantherDraftContextRecords(ref, prompt)!;
+    const retry = planWorkItemFiles(records, prompt)!;
+    expect([...new Uint8Array(await retry.files[0]!.file!.arrayBuffer())]).toEqual(bytes);
+    accountChanged("google");
+    expect(preparePantherDraftSend(ref, prompt, ref.environmentId)).toBeNull();
+  });
+
   it("recovers a generated transcript before rewind, retaining the user's own same-named upload and chip", async () => {
     const { edit, download, draft } = setup();
     const { record, file, sent } = largeMeeting();

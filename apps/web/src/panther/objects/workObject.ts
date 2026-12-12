@@ -56,6 +56,13 @@ export const WorkObject = Schema.Struct({
   source: Schema.String,
   /** The shared item id, such as `slack:C123:1700000000.000100`; absent when Panther can't name it. */
   id: Schema.optional(Schema.String),
+  /** A selected Gmail file. Its bytes stay in the encrypted draft until a file upload is prepared. */
+  mailFile: Schema.optional(
+    Schema.Struct({
+      mimeType: Schema.String,
+      data: Schema.optional(Schema.String),
+    }),
+  ),
   /** Other delivered messages in this selection. The primary ID stays on the chip. */
   emailIds: Schema.optional(Schema.Array(Schema.String)),
   /** The item's in-app path or http(s) page, as its `ItemRef` has it. */

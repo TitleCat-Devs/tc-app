@@ -1,3 +1,4 @@
+import { restartConfirmation, updateLabel } from "../../panther/pantherUpdate";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -244,10 +245,12 @@ function AboutVersionSection() {
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(
-            updateState ?? { availableVersion: null, downloadedVersion: null },
+          restartConfirmation(
+            getDesktopUpdateInstallConfirmationMessage(
+              updateState ?? { availableVersion: null, downloadedVersion: null },
+            ),
           ),
-          { initialFocus: "confirm" },
+          { initialFocus: "cancel" },
         );
       } catch (error) {
         setIsUpdateActionPending(false);
@@ -354,7 +357,7 @@ function AboutVersionSection() {
       <SettingsRow
         id={setting("app-version").id}
         title={<AboutVersionTitle />}
-        description={description}
+        description={updateLabel(updateState) ? (buttonTooltip ?? description) : description}
         managed={updatesDenial}
         control={
           <Tooltip>

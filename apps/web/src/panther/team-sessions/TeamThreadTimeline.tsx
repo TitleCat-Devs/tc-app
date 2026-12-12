@@ -1,5 +1,7 @@
 import {
   MessageId,
+  RunId,
+  PlanId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -21,6 +23,7 @@ import {
   sessionTitle,
 } from "./teamSessions";
 import type { ReadSessionResult, SessionMessage, TeamSession } from "./teamSessionsApi";
+import { TeamVisual } from "./TeamVisual";
 import { TeamTranscriptContext } from "./threadAuthor";
 
 const noAttachments: ReadonlyMap<string, string> = new Map();
@@ -28,8 +31,7 @@ const attachmentUrls = () => noAttachments;
 const turnItemSource = { detail: () => Atom.make(AsyncResult.initial()) };
 const ignore = () => null;
 
-// Team sessions contain only the published conversation. Give the timeline local row keys,
-// never the owner's machine, project, thread or provider identities.
+// Preserve native row order and run grouping. Identifiers are scoped to this publication.
 function projectTranscript(
   session: TeamSession,
   messages: ReadonlyArray<SessionMessage>,
@@ -37,7 +39,9 @@ function projectTranscript(
   const threadId = ThreadId.make(`team-${encodeURIComponent(session.id)}`);
   const providerInstanceId = ProviderInstanceId.make("panther");
   const updatedAt = DateTime.makeUnsafe(Date.parse(session.updatedAt) || 0);
-  const items = messages.map((message, index): OrchestrationV2TurnItem => {
+  const items: OrchestrationV2TurnItem[] = [];
+  for (const message of messages) {
+    const view = session.source === "thread" ? message.view : undefined;
     const key = `${threadId}-${message.id}`;
     const timestamp = message.timestamp && Date.parse(message.timestamp);
     const at = timestamp ? DateTime.makeUnsafe(timestamp) : updatedAt;
@@ -46,12 +50,12 @@ function projectTranscript(
       messageId: MessageId.make(key),
       threadId,
       nodeId: null,
-      runId: null,
+      runId: view ? RunId.make(threadId + "-run-" + view.run) : null,
       providerThreadId: null,
       providerTurnId: null,
       nativeItemRef: null,
       parentItemId: null,
-      ordinal: index,
+      ordinal: items.length,
       status: "completed",
       title: null,
       startedAt: at,
@@ -63,17 +67,58 @@ function projectTranscript(
           : message.text
         : "Message unavailable.",
     } as const;
-    return message.role === "user"
-      ? {
-          ...base,
-          type: "user_message",
-          createdBy: "user",
-          creationSource: "web",
-          inputIntent: "turn_start",
-          attachments: [],
-        }
-      : { ...base, type: "assistant_message", streaming: false, phase: "final_answer" };
-  });
+    items.push(
+      message.role === "user"
+        ? {
+            ...base,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: "turn_start",
+            attachments: [],
+          }
+        : { ...base, type: "assistant_message", streaming: false, phase: "final_answer" },
+    );
+    for (const [index, result] of (view?.items ?? []).entries()) {
+      const id = key + "-output-" + index;
+      const time = DateTime.makeUnsafe(Date.parse(result.timestamp) || DateTime.toEpochMillis(at));
+      const row = {
+        ...base,
+        id: TurnItemId.make(id),
+        ordinal: items.length,
+        startedAt: time,
+        completedAt: time,
+        updatedAt: time,
+      };
+      if (result.type === "proposed_plan") {
+        items.push({
+          ...row,
+          type: "proposed_plan",
+          planId: PlanId.make(id),
+          markdown: result.text,
+          streaming: false,
+        });
+      } else if (result.type === "image") {
+        items.push({
+          ...row,
+          type: "assistant_message",
+          messageId: MessageId.make(id),
+          text: "![Generated image](panther-visual-" + result.attachmentId + ")",
+          streaming: false,
+          phase: "final_answer",
+        });
+      } else {
+        items.push({
+          ...row,
+          type: "dynamic_tool",
+          toolName: result.type,
+          input: null,
+          output:
+            result.type === "html_render" ? { htmlRender: result } : { sentMessage: result.text },
+        });
+      }
+    }
+  }
   return {
     thread: {
       id: threadId,
@@ -122,6 +167,41 @@ function projectTranscript(
     })),
     updatedAt,
   };
+}
+
+function ThreadProgress({ session }: { readonly session: TeamSession }) {
+  if (session.source !== "thread" || session.completed) return null;
+  const label = session.stale
+    ? "Connection lost. Waiting for an update…"
+    : session.status === "working"
+      ? "Working…"
+      : session.status === "needs-you"
+        ? session.mine
+          ? "Waiting for your input"
+          : "Waiting for the owner"
+        : session.outcome === "failed"
+          ? "Run failed"
+          : session.outcome === "cancelled"
+            ? "Cancelled"
+            : session.outcome === "interrupted"
+              ? "Interrupted"
+              : "Waiting for an update…";
+  return (
+    <div
+      role="status"
+      className="chat-content-lane flex items-center gap-2 py-3 text-sm text-muted-foreground"
+    >
+      <span
+        aria-hidden
+        className={
+          session.status === "working"
+            ? "size-2 rounded-full bg-info-foreground"
+            : "size-2 rounded-full bg-muted-foreground"
+        }
+      />
+      {label}
+    </div>
+  );
 }
 
 export function TeamThreadTimeline({
@@ -190,6 +270,16 @@ export function TeamThreadTimeline({
       ) : (
         <TeamTranscriptContext
           value={{
+            sessionId: session.id,
+            ready: new Set(session.source === "thread" ? session.readyOutputs : []),
+            images: new Set(
+              messages.flatMap(
+                (message) =>
+                  message.view?.items.flatMap((item) =>
+                    item.type === "image" ? [item.attachmentId] : [],
+                  ) ?? [],
+              ),
+            ),
             author: session.mine ? null : session.author || session.owner,
             untimed: new Set(
               messages
@@ -215,7 +305,14 @@ export function TeamThreadTimeline({
             attachmentUrls={attachmentUrls}
             onImageExpand={ignore}
             onFileOpen={ignore}
-            renderHtmlRender={ignore}
+            renderHtmlRender={({ htmlRender }) => (
+              <TeamVisual
+                key={htmlRender.attachmentId}
+                attachmentId={htmlRender.attachmentId}
+                reference={htmlRender}
+              />
+            )}
+            renderFooter={() => <ThreadProgress session={session} />}
           >
             {ignore}
           </ReadOnlyThreadTimeline>

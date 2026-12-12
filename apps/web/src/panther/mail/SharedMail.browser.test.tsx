@@ -42,7 +42,8 @@ import {
   syncMailInBackground,
 } from "./mailSync";
 import { readMailAccount, readThreadBody } from "./mailStore";
-import { base64UrlToBytes } from "./mime";
+import { base64UrlToBytes, parseMessage } from "./mime";
+import { AddMailFile, MailAttachmentViewer } from "./MailAttachmentViewer";
 import type { ComposeRequest } from "./personalDraft";
 import { MailPage } from "./MailPage";
 import { SupportComposer } from "./SupportComposer";
@@ -1526,4 +1527,98 @@ it("inserts only the reviewed Gmail answer above the quote and waits for explici
   expect(screen.getByRole("button", { name: "Review agent reply" }).query()).toBeNull();
   store.clearComposerContent(thread);
   clearPantherDraftContexts(thread);
+});
+
+it("adds just one Gmail file to the current draft or a fresh draft from preview and cancels pending reads", async () => {
+  const { request } = setup();
+  const env = EnvironmentId.make("local");
+  const thread = scopeThreadRef(env, ThreadId.make("email-file"));
+  const next = scopeThreadRef(env, ThreadId.make("separate-file"));
+  const draftId = DraftId.make("separate-file");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(scopeProjectRef(env, ProjectId.make("files")), draftId, {
+    threadId: next.threadId,
+  });
+  store.setPrompt(thread, "Preserve this");
+  openDraft.mockResolvedValueOnce({ threadRef: next, draftId });
+  const attach = vi.fn<PantherPanelHost["attachToThread"]>((input) =>
+    attachWorkObjectsToComposer({ ...input, target: thread, threadRef: thread }),
+  );
+  const host: PantherPanelHost = {
+    surfaceId: "files",
+    section: "mail",
+    href: "/mail",
+    active: true,
+    threadRef: thread,
+    composerDraftTarget: thread,
+    navigateHref: vi.fn(),
+    setTitle: vi.fn(),
+    attachToThread: attach,
+  };
+  const message = parseMessage({
+    id: "abc123",
+    threadId: "def123",
+    snippet: "unrelated content",
+    payload: { headers: [{ name: "Message-ID", value: "<received@example.test>" }] },
+  });
+  const attachment = {
+    filename: "closing.txt",
+    attachmentId: "body1",
+    partId: "1",
+    size: 5,
+    mimeType: "text/plain",
+    inline: false,
+  };
+  const body = { size: 5, data: "aGVsbG8" };
+  const pending = Promise.withResolvers<typeof body>();
+  request.mockReturnValueOnce(pending.promise).mockResolvedValue(body);
+  const closed = vi.fn();
+  const view = (preview = false) => (
+    <PantherPanelHostContext value={host}>
+      {preview ? (
+        <MailAttachmentViewer
+          message={message}
+          attachment={attachment}
+          myEmail="author@example.test"
+          avatar={null}
+          onClose={closed}
+        />
+      ) : (
+        <AddMailFile message={message} attachment={attachment} />
+      )}
+    </PantherPanelHostContext>
+  );
+  await using screen = await render(view());
+  const add = page.getByRole("button", { name: "Add closing.txt to thread" });
+  await userEvent.click(add);
+  await userEvent.click(page.getByRole("button", { name: "Cancel adding closing.txt" }));
+  await act(() => pending.resolve(body));
+  await expect.element(add).toBeVisible();
+  expect(attach).not.toHaveBeenCalled();
+  await userEvent.click(add);
+  await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(1));
+  const file = {
+    title: "closing.txt",
+    body: "",
+    mailFile: { mimeType: "text/plain", data: body.data },
+  };
+  expect(attach.mock.calls[0]?.[0].objects).toMatchObject([file]);
+  const original = store.getComposerDraft(thread)!.prompt;
+  expect(original).toContain("Preserve this");
+  await screen.rerender(view(true));
+  await expect.element(add).toBeVisible();
+  await act(() =>
+    add.element().dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })),
+  );
+  await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(openDraft).toHaveBeenCalledWith({ newThread: true });
+  expect(store.getComposerDraft(thread)?.prompt).toEqual(original);
+  expect(
+    readPantherDraftContextRecords(draftId, store.getComposerDraft(draftId)!.prompt),
+  ).toMatchObject([{ payload: file }]);
+  clearPantherDraftContexts(draftId);
+  clearPantherDraftContexts(thread);
+  store.clearComposerContent(thread);
+  store.clearComposerContent(draftId);
 });

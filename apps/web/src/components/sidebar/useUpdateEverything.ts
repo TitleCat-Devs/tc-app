@@ -1,3 +1,4 @@
+import { readyToRestart } from "~/panther/pantherUpdate";
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
@@ -276,7 +277,12 @@ export function useUpdateEverything(
             providers: outcome.providers,
           });
         if (outcome.localReady && installLocal) {
-          if (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS)) {
+          // Panther: work can start while updates are downloading. Leave the download ready for review at idle.
+          if (
+            (channelSwitch || readyToRestart()) &&
+            (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS)) &&
+            (channelSwitch || readyToRestart())
+          ) {
             setUpdateEverythingRun(
               (run) => run && { ...run, phase: "installing", restartAt: null },
             );

@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@t3tools/contracts";
 import * as Electron from "electron";
@@ -76,12 +77,18 @@ const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
 
+const initial = createInitialDesktopUpdateState(
+  "0.1.5",
+  { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
+  "latest",
+);
+
 const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
   Layer.succeed(DesktopUpdates.DesktopUpdates, {
-    getState: Effect.die("unexpected getState"),
+    getState: Effect.succeed(checkResult?.state ?? initial),
     isActionActive: Effect.succeed(false),
     isInstallActive: Effect.succeed(false),
-    subscribe: Effect.die("unexpected subscribe"),
+    subscribe: Effect.succeed({ latest: checkResult?.state ?? initial, changes: Stream.empty }),
     emitState: Effect.void,
     disabledReason: Effect.succeedNone,
     configure: Effect.void,
@@ -189,7 +196,9 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     if (!Array.isArray(appMenu?.submenu)) {
       throw new Error("Expected the macOS app menu submenu to be an array.");
     }
-    const checkForUpdates = appMenu.submenu.find((item) => item.label === "Check for Updates...");
+    const checkForUpdates = appMenu.submenu.find(
+      (item) => item.label === "Check for Updates..." || item.label?.startsWith("Panther "),
+    );
     if (typeof checkForUpdates?.click !== "function") {
       throw new Error("Expected Check for Updates... menu item to have a click handler.");
     }
@@ -370,6 +379,24 @@ describe("DesktopApplicationMenu", () => {
         assert.equal(appContents.closeDevTools.mock.calls.length, 0);
       }
     }),
+  );
+  it.effect(
+    "keeps menu progress and the ready version visible, with Later as the safe default",
+    () =>
+      Effect.gen(function* () {
+        const downloading = yield* checkForUpdatesFromMacMenu({
+          status: "downloading",
+          availableVersion: "0.1.7",
+          downloadPercent: 42,
+        });
+        assert.include(downloading.detail ?? "", "42%");
+        const ready = yield* checkForUpdatesFromMacMenu({
+          status: "downloaded",
+          downloadedVersion: "0.1.7",
+        });
+        assert.include(ready.message, "0.1.7");
+        assert.equal(ready.defaultId, ready.cancelId);
+      }),
   );
   it.effect("tells the user which update the menu check found", () =>
     Effect.gen(function* () {

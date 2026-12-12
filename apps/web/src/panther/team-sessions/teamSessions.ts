@@ -214,7 +214,7 @@ export function refreshedTranscript(
       page.messages.every((message, index) =>
         sameSessionMessage(message, previous.messages[offset + index]),
       )
-      ? previous
+      ? { ...previous, session: now }
       : page;
   }
   if (now.version === before.version) return page;

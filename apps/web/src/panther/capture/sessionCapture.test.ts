@@ -291,6 +291,90 @@ describe("Public Panther transcripts", () => {
   if (prompt.type !== "user_message" || answer.type !== "assistant_message")
     throw new Error("Missing conversation fixture");
 
+  it("retains T3 results in turn order across providers, never uploading arbitrary inputs or foreign attachments", () => {
+    const uuid = "e91d8ebc-f566-481c-ac8e-ee88927bca21";
+    const attachmentId = timeline.threadId + "-" + uuid + "-html";
+    const html = {
+      ...timeline.base("tool", timeline.historyRunId, 1),
+      type: "dynamic_tool" as const,
+      toolName: "mcp__t3-code__html_render",
+      input: { path: "/private/location.html" },
+      output: {
+        htmlRender: { attachmentId, title: "Decision chart", height: 345, heights: [[320, 500]] },
+      },
+    };
+    const generated = "/Users/example/.codex/generated_images/abc/ig_" + "b".repeat(40) + ".png";
+    const result = projectPublicTranscript(
+      {
+        ...transcript,
+        items: [
+          row(prompt),
+          row({ ...html, toolName: "send_to_user", output: { sentMessage: "Uploaded the chart" } }),
+          row(html),
+          row({
+            ...html,
+            toolName: "html_render",
+            output: {
+              htmlRender: { ...html.output.htmlRender, attachmentId: "foreign-" + uuid + "-html" },
+            },
+          }),
+          row({
+            ...html,
+            toolName: "read_file",
+            output: { htmlRender: { ...html.output.htmlRender, title: "Hidden" } },
+          }),
+          row({
+            ...html,
+            toolName: "image_gen.imagegen",
+            output: { status: "completed", savedPath: "/tmp/other.png" },
+          }),
+          row({
+            ...html,
+            toolName: "image_gen.imagegen",
+            output: { status: "completed", savedPath: generated },
+          }),
+          row({ ...answer, text: "Done. ![](<" + generated + ">)" }),
+        ],
+      },
+      timeline.historyRunId,
+      true,
+    );
+    expect.assert(result.kind === "public");
+    expect(result.messages[0]?.view?.items.map((i) => i.type)).toEqual([
+      "send_to_user",
+      "html_render",
+      "image",
+    ]);
+    expect(result.messages[1]?.text).toBe("Done.");
+    const long = projectPublicTranscript(
+      {
+        ...transcript,
+        items: [
+          ...Array.from({ length: 68 }, () => row({ ...prompt, text: "z".repeat(63_000) })),
+          row(prompt),
+          row(html),
+          row(answer),
+        ],
+      },
+      undefined,
+      true,
+    );
+    expect.assert(long.kind === "public");
+    expect(long.omitted).toBeGreaterThan(0);
+    expect(long.messages.at(-2)?.view?.items[0]?.type).toBe("html_render");
+    expect(new TextEncoder().encode(JSON.stringify(long)).byteLength).toBeLessThan(
+      3.8 * 1024 * 1024,
+    );
+    expect(result.resources?.size).toBe(2);
+    expect(result.resources?.get(uuid.replaceAll("-", ""))).toMatchObject({
+      _tag: "attachment",
+      attachmentId,
+    });
+    expect(JSON.stringify(result.messages)).not.toMatch(
+      /streaming-thread|private|Hidden|foreign|Users|other.png/,
+    );
+  });
+
   it("exports the conversation in order, stripping bound chips, work, drafts and intermediate replies", () => {
     const record = workObjectRecord({
       kind: "crm-company",

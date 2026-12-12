@@ -176,8 +176,14 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   const lookalike = { ...employee, badgeId: "other-token" };
   publish({}, { items: { [firstId]: [employee, lookalike], [itemId]: [employee] } });
   expect(firstPills()).toHaveLength(1);
+  const working = { ...employee, status: "working", statusLabel: "Working" };
+  publish({}, { items: { [firstId]: [working], [itemId]: [employee] } });
+  expect(firstPills()[0]?.getAttribute("data-status")).toBe("working");
   publish({}, { items: { [firstId]: [employee], [itemId]: [employee] } });
   expect(firstPills()).toHaveLength(0);
+  click(first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!);
+  expect(document.querySelector('[data-tone="danger"]')).toBeNull();
+  click(document.querySelector<HTMLButtonElement>('[data-panther-slack-overlay="popover-btn"]')!);
   const pill = document.querySelector<HTMLButtonElement>(
     '#compact [data-panther-slack-overlay="session-pill"]',
   )!;
@@ -187,10 +193,14 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   const opens = () =>
     sendToHost.mock.calls.filter(([channel]) => channel === PANTHER_SLACK_OPEN_SESSION_CHANNEL);
   pill.click();
-  expect(opens()).toHaveLength(0);
+  expect(opens()).toHaveLength(1);
   publish({}, { items: { [firstId]: [employee], [itemId]: [{ ...employee }] } });
   click(pill);
   expect(opens()).toEqual([
+    [
+      PANTHER_SLACK_OPEN_SESSION_CHANNEL,
+      { type: PANTHER_SLACK_OPEN_SESSION_CHANNEL, itemId: firstId, badgeId: employee.badgeId },
+    ],
     [
       PANTHER_SLACK_OPEN_SESSION_CHANNEL,
       { type: PANTHER_SLACK_OPEN_SESSION_CHANNEL, itemId, badgeId: employee.badgeId },
@@ -200,7 +210,7 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   wrapper.setAttribute("data-item-key", "1712345691.000500");
   click(buttons("compact")[0]!);
   click(pill);
-  expect(opens()).toHaveLength(1);
+  expect(opens()).toHaveLength(2);
   expect(asks()).toHaveLength(4);
   await Promise.resolve();
   redraw();
@@ -214,6 +224,22 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   redraw();
   expect(buttons("nested")).toHaveLength(1);
   expect(buttons("reply")).toHaveLength(1);
+
+  // A busy unrelated sidebar must not trigger a full scan of the conversation.
+  await Promise.resolve();
+  if (frames.length) redraw();
+  await Promise.resolve();
+  const typing = document.createElement("aside");
+  document.body.append(typing);
+  for (let i = 0; i < 8; i++) {
+    typing.textContent = "Typing " + i;
+    await Promise.resolve();
+  }
+  expect(frames).toHaveLength(0);
+  typing.append(first);
+  await Promise.resolve();
+  expect(frames).toHaveLength(1);
+  redraw();
 
   // Park the guest: no more animation frames, only Slack's own DOM updates.
   const huddles = () =>

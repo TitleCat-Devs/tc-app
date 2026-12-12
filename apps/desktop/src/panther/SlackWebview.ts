@@ -1,6 +1,6 @@
 import * as NodeURL from "node:url";
 import { DesktopPreviewWebviewConfigSchema } from "@t3tools/contracts";
-import { TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
+import { teamThreadAppPath, TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
@@ -154,7 +155,21 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       contents.once("dom-ready", enableHuddleAudio);
     }
 
+    const openTeamThread = (url: string) => {
+      const host = contents.hostWebContents;
+      if (!host || host.isDestroyed() || contents.mainFrame.origin !== SLACK_APP_ORIGIN)
+        return false;
+      const link = URL.parse(url);
+      const target =
+        link?.origin === "https://slack-redir.net" && link.pathname === "/link"
+          ? link.searchParams.get("url")
+          : url;
+      if (!target?.startsWith("https://") || !teamThreadAppPath(target)) return false;
+      host.send(WEB_LINK_OPEN_CHANNEL, target);
+      return true;
+    };
     contents.on("will-navigate", (navEvent, targetUrl) => {
+      if (openTeamThread(targetUrl)) return navEvent.preventDefault();
       if (isMeetUrl(targetUrl)) {
         navEvent.preventDefault();
         openMeet(targetUrl);
@@ -167,6 +182,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
     });
 
     contents.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
+      if (openTeamThread(targetUrl)) return { action: "deny" };
       if (isMeetUrl(targetUrl)) {
         openMeet(targetUrl);
         return { action: "deny" };

@@ -62,7 +62,15 @@ it("restores private email and full transcripts only for the original login and 
     complete: true,
     body: "Speaker: test line.\n".repeat(6000) + "Final line",
   };
-  const objects = [email, transcript];
+  const selectedFile = {
+    kind: "email",
+    source: "Gmail attachment",
+    title: "Budget.pdf",
+    body: "",
+    mailFile: { mimeType: "application/pdf", data: "JVBERi0xLjQKAP8" },
+    complete: true,
+  };
+  const objects = [email, transcript, selectedFile];
   const cached = new Promise<void>((resolve) => {
     const unsubscribe = cache.subscribeCache(() => {
       if (cache.cacheKeys("draft-item:").length !== objects.length) return;
@@ -87,7 +95,7 @@ it("restores private email and full transcripts only for the original login and 
     .getAll(IDBKeyRange.bound("draft-item:", "draft-item:\uffff"));
   db.close();
   const saved: unknown[] = await result(rows);
-  expect(saved).toHaveLength(2);
+  expect(saved).toHaveLength(objects.length);
   for (const row of saved) {
     expect(row).toMatchObject({
       value: {
@@ -102,6 +110,7 @@ it("restores private email and full transcripts only for the original login and 
     value instanceof ArrayBuffer ? new TextDecoder().decode(value) : value,
   );
   expect(stored).not.toContain(email.body);
+  expect(stored).not.toContain(selectedFile.mailFile.data);
   expect(stored).not.toContain("Final line");
 
   const restored = await restart(frame, "employee-A");
@@ -111,8 +120,10 @@ it("restores private email and full transcripts only for the original login and 
   using send = restored.panther.preparePantherDraftSend(target, prompt, local)!;
   expect(send.hasFiles).toBe(true);
   const projected = projectComposerContextForProvider({ text: prompt, records: send.records });
-  expect(projected.match(/archive="\[private\]"/g)).toHaveLength(2);
-  expect(projected.match(/"archive":"\[private\]"/g)).toHaveLength(2);
+  expect(projected).not.toContain(selectedFile.mailFile.data);
+  expect(projected).toContain("Budget.pdf");
+  expect(projected.match(/archive="\[private\]"/g)).toHaveLength(objects.length);
+  expect(projected.match(/"archive":"\[private\]"/g)).toHaveLength(objects.length);
   expect(
     restored.panther.preparePantherDraftSend(target, prompt, EnvironmentId.make("remote")),
   ).toBeNull();

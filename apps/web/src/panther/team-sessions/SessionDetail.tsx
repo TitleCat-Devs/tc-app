@@ -80,6 +80,7 @@ import {
   type SessionMessage,
   type TeamSession,
 } from "./teamSessionsApi";
+import { CopyTeamLink } from "./CopyTeamLink";
 import { TeamThreadTimeline } from "./TeamThreadTimeline";
 import { useSessionQuery } from "./useSessionQuery";
 
@@ -267,6 +268,7 @@ export function SessionDetail({
                     >
                       <SquarePenIcon /> {transcript ? "Continue in new thread" : "Prepare draft"}
                     </Button>
+                    {session.source === "thread" && <CopyTeamLink id={session.id} />}
                     <FollowButton session={session} onChanged={query.reload} />
                     {session.source === "thread" &&
                     session.mine &&

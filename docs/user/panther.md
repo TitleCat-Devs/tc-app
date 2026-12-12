@@ -70,12 +70,19 @@ a separate thread with that item. Both actions leave it unsent. After you send, 
 with access to the item can follow your avatar there to read your team conversation.
 Two people who received the same email can see the link in their own inboxes.
 
+To attach just one Gmail file, use **Add to thread** beside the file or in its preview.
+Shift-click starts a separate draft. Check the filename before sending. The agent will
+receive that file without the rest of the conversation.
+
 Panther also recognizes exact ticket numbers, CRM links, email links and Slack permalinks in
 your messages. Linking a Slack reply also links its parent thread. A badge in a private channel
 or direct message requires access to the message. When your desktop agent reads individual
 items through TitleCat, Panther can link them after it answers. A search result or matching
 subject alone won’t create a link. Use the link count in the thread header to review or unlink
 items. Unlinking leaves the team conversation visible.
+
+On desktop, Slack keeps your place as you switch projects. A dot on the Slack tab signals
+unread activity. Incoming huddle invitations can still reach you on other pages.
 
 To move between open tabs, press **⌘⇧←** or **⌘⇧→** on Mac, or **Ctrl+Shift+Left/Right**
 elsewhere. Text selection takes priority while editing. For a page shortcut like **G then M**
@@ -110,8 +117,19 @@ conversations, including settled and completed work. Choose **Team conversations
 what teammates are working on.
 
 New threads you start while signed in are **Public** within TitleCat. Teammates can read
-your messages and final replies, including anything quoted from an attachment. They can’t
-operate your agent. Opening a linked record, email or Slack message still requires access.
+your messages, progress updates, plans, generated images, interactive HTML results and final
+replies. This includes anything the agent quotes or embeds from an attachment. Teammates
+can’t operate your agent. Opening a linked record, email or Slack message still requires access.
+
+Choose **Copy team link** from the visibility menu or the conversation in Team sessions.
+The recipient can open it in Panther with their TitleCat account. **Working…** below the
+latest message means the owner’s agent is still running. **Connection lost** means Panther
+has stopped receiving updates. An interrupted turn is marked separately.
+
+Visuals can arrive after the text. Open Panther on the original computer to sync missing
+results from older shared threads. Self-contained HTML works inside the reader. External
+resources stay blocked. A result that no longer exists on the original computer may stay
+unavailable.
 
 Choose **Private** in the thread header or send `/private` on its own to hide the whole
 conversation and its linked checkpoints. You can do this before your first message. Choose
@@ -147,7 +165,17 @@ outstanding actions before continuing. Acceptance does not stop a running agent.
 thread** starts with a short, editable exchange. You can substitute your own summary. Load
 earlier messages at the top of the conversation.
 
+## Update Panther
+
+On Mac, check download progress in the Panther menu, sidebar or **Settings → About**.
+If local threads are busy when the update is ready, wait for the restart prompt. Restarting
+can interrupt work. Use **Continue** on a stopped turn when available. If a resumed task
+finished early, **Draft follow-up** prepares a message you can review before sending.
+Check whether an external action has already completed before asking the agent to repeat it.
+
 ## Work with a browser or terminal
+
+The address bar uses Google for searches by default. Choose a different provider in Settings.
 
 Paste an absolute path or a **file://** address for a project HTML file into the browser address
 bar. The file opens in File Preview. Choose **Open in browser** to let an agent with browser

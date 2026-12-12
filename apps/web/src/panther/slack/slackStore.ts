@@ -40,6 +40,7 @@ export type DirectoryState =
   | { readonly status: "ready"; readonly directory: SlackDirectory };
 
 interface SlackState {
+  readonly verifiedTeam?: string;
   readonly directory: DirectoryState;
 }
 
@@ -235,6 +236,27 @@ export function slackAccountSignal() {
   return directoryLifetime.signal;
 }
 
+// A batch of references can arrive before the full directory. Share only the workspace check.
+let identityCheck: ReturnType<typeof fetchIdentity> | undefined;
+export function verifySlackIdentity() {
+  if (identityCheck) return identityCheck;
+  const signal = AbortSignal.any([slackAccountSignal(), AbortSignal.timeout(15_000)]);
+  const request = fetchIdentity(signal).then((identity) => {
+    signal.throwIfAborted();
+    setState((current) => ({ ...current, verifiedTeam: identity.team_id }));
+    return identity;
+  });
+  const clear = () => {
+    if (identityCheck === request) identityCheck = undefined;
+  };
+  identityCheck = request;
+  signal.addEventListener("abort", clear, { once: true });
+  void request.catch((error: unknown) => {
+    if (!needsSlackConnection(error)) clear();
+  });
+  return request;
+}
+
 export async function requireSlackDirectory(signal: AbortSignal) {
   signal.throwIfAborted();
   ensureSlackDirectory();
@@ -271,7 +293,7 @@ async function loadFullDirectory(signal: AbortSignal) {
   if (previous === null) setState((current) => ({ ...current, directory: { status: "loading" } }));
   try {
     const [identity, users, conversations] = await Promise.all([
-      fetchIdentity(signal),
+      verifySlackIdentity(),
       fetchUsers(signal),
       fetchMyConversations(signal),
     ]);

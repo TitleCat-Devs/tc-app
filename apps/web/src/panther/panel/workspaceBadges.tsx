@@ -32,13 +32,7 @@ export function WorkspaceBadges({ children }: { readonly children: ReactNode }) 
   const home = useHomeUnseen(needs);
   const mail = useMailUnseen(pathname === "/mail" || pathname.startsWith("/mail/"));
   const slackTeam = usePantherWebviewStore((state) => state.unreadSlackTeam);
-  const slack = useSlackState(
-    (state) =>
-      !!slackTeam &&
-      state.directory.status === "ready" &&
-      state.directory.directory.verified &&
-      slackTeam === state.directory.directory.identity.team_id,
-  );
+  const slack = useSlackState((state) => !!slackTeam && slackTeam === state.verifiedTeam);
   return (
     <Badges
       value={{
@@ -59,7 +53,7 @@ export function PantherTabBadge({ section }: { readonly section: PantherSectionI
   const label = useWorkspaceBadges()[section];
   if (!label) return null;
   return (
-    <span className="ms-1.5 size-1.5 shrink-0 rounded-full bg-info-foreground">
+    <span className="ms-2 size-2 shrink-0 rounded-full bg-info-foreground">
       <span className="sr-only">, {label}</span>
     </span>
   );

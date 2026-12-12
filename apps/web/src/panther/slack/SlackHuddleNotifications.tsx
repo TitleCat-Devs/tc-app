@@ -18,8 +18,7 @@ import {
   type SlackHuddle,
   usePantherWebviewStore,
 } from "../webview/pantherWebviewStore";
-import { fetchIdentity } from "./slackApi";
-import { readSlackDirectory } from "./slackStore";
+import { readSlackDirectory, useSlackState, verifySlackIdentity } from "./slackStore";
 
 const TITLE = "You’re invited to a Slack huddle";
 const INVITE_LIFETIME_MS = 60_000;
@@ -102,7 +101,7 @@ function watchSlackHuddle(invite: SlackHuddle, loginId: string, openSlack: () =>
   });
   // Avoid loading a workspace's message directory on startup just to verify the team.
   const directory = readSlackDirectory();
-  void Promise.all([directory?.verified ? directory.identity : fetchIdentity(signal), sameLogin()])
+  void Promise.all([directory?.verified ? directory.identity : verifySlackIdentity(), sameLogin()])
     .then(([identity, matches]) => {
       if (signal.aborted) return;
       if (!matches || identity.team_id !== invite.teamId) return dismiss();
@@ -128,6 +127,8 @@ export function SlackHuddleNotifications() {
   const ready = connections.status === "ready" && connectionReady(connections.data.slack);
   const checking = connections.status === "loading" || (!status && !checkFailed);
   const invite = usePantherWebviewStore((state) => state.slackHuddle);
+  const unreadTeam = usePantherWebviewStore((state) => state.unreadSlackTeam);
+  const knownTeam = useSlackState((state) => state.verifiedTeam);
   const navigate = useNavigate();
   const thread = useActiveThreadRef();
   const openSlack = useStableCallback(() => {
@@ -141,6 +142,19 @@ export function SlackHuddleNotifications() {
   useEffect(() => {
     if (ready && loginId) activatePantherWebview("slack");
   }, [ready, loginId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- verify a parked guest without loading channels or messages before the first Slack visit
+  useEffect(() => {
+    if (!ready || !loginId || !unreadTeam || knownTeam) return;
+    const check = () => void verifySlackIdentity().catch(() => undefined);
+    check();
+    window.addEventListener("online", check);
+    window.addEventListener("focus", check);
+    return () => {
+      window.removeEventListener("online", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [ready, loginId, unreadTeam, knownTeam]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tie system notifications and toasts to the lifetime of Slack's actual invite
   useEffect(() => {

@@ -22,6 +22,7 @@ import {
 } from "../links/itemSessionsStore";
 import { usePrivateDraft } from "../panel/pantherComposerContextStore";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
+import { CopyTeamLink } from "./CopyTeamLink";
 import { useSessionEpoch } from "./useSessionQuery";
 import {
   setThreadVisibility,
@@ -118,6 +119,9 @@ function VisibilityControl({
             </span>
           </MenuRadioItem>
         </MenuRadioGroup>
+        {!hidden && !draft && !pending && !sharing && publication?.id ? (
+          <CopyTeamLink menu id={publication.id} />
+        ) : null}
         <MenuSeparator />
         <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
           {pending
@@ -127,8 +131,8 @@ function VisibilityControl({
               : onlyHere
                 ? "This thread hasn’t been shared yet. Choose Public to share now or Private to keep it hidden when you send."
                 : draft
-                  ? "Public threads share your messages and final replies with your TitleCat team once you send."
-                  : "Public lets your TitleCat team read all past and future messages and final replies. Private hides the whole thread and its linked checkpoints."}
+                  ? "Your TitleCat team can read messages, replies and generated visuals once you send."
+                  : "Public lets your TitleCat team read messages, replies and generated visuals from the whole thread. Private hides the whole thread and its linked checkpoints."}
         </div>
         {pending ? <MenuItem onClick={retryPrivateMarkers}>Retry hiding</MenuItem> : null}
         {failed ? (

@@ -1,6 +1,9 @@
 import type { Nodes } from "hast";
 import type { Components } from "hast-util-to-jsx-runtime";
 
+import { use } from "react";
+import { TeamVisual } from "./TeamVisual";
+import { TeamTranscriptContext } from "./threadAuthor";
 import { createMarkdownRenderer } from "../../components/chat/markdownRenderer";
 
 function readable(node: Nodes): boolean {
@@ -10,7 +13,15 @@ function readable(node: Nodes): boolean {
 }
 
 const inertMedia = {
-  img: ({ alt }) => <span className="text-muted-foreground">[{alt || "Image"}]</span>,
+  img: function TeamImage({ alt, src }) {
+    const id = typeof src === "string" && /^panther-visual-([a-f0-9]{32})$/.exec(src)?.[1];
+    const transcript = use(TeamTranscriptContext);
+    return id && transcript?.images.has(id) ? (
+      <TeamVisual key={id} attachmentId={id} />
+    ) : (
+      <span className="text-muted-foreground">[{alt || "Image"}]</span>
+    );
+  },
   a: ({ href, children }) =>
     href ? (
       <a href={href} target="_blank" rel="noopener noreferrer">
@@ -33,7 +44,7 @@ export function TeamMessageMarkdown({
   readonly components: Partial<Components>;
 }) {
   const renderer = createMarkdownRenderer({
-    markdown: { math: false, breaks, escapeHtml: true, insights: false, extensions: {} },
+    markdown: { math: true, breaks, escapeHtml: true, insights: false, extensions: {} },
     components: {
       pre: components.pre,
       h1: components.h1,
@@ -44,7 +55,11 @@ export function TeamMessageMarkdown({
       h6: components.h6,
       ...inertMedia,
     },
-    urlTransform: (value, key) => (key === "href" && /^https?:\/\//i.test(value) ? value : ""),
+    urlTransform: (value, key) =>
+      (key === "href" && /^https?:\/\//i.test(value)) ||
+      (key === "src" && /^panther-visual-[a-f0-9]{32}$/.test(value))
+        ? value
+        : "",
   });
   const entry = renderer.parse(text);
   return readable(entry.tree) ? (

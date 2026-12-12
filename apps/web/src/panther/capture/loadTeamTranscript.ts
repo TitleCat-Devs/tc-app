@@ -17,8 +17,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Schema from "effect/Schema";
 
+import { generatedImagePath } from "./threadPresentation";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -68,7 +70,12 @@ const history = createEnvironmentCommand(connectionAtomRuntime, {
 });
 
 function compactItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem | undefined {
-  if (item.type === "user_message" || item.type === "assistant_message") return item;
+  if (
+    item.type === "user_message" ||
+    item.type === "assistant_message" ||
+    item.type === "proposed_plan"
+  )
+    return item;
   // Keep only markers. Even a tool's title can contain the command or a file path.
   const marker = {
     id: item.id,
@@ -89,8 +96,25 @@ function compactItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem | u
     toolSource: item.toolSource,
   };
   switch (item.type) {
-    case "dynamic_tool":
-      return { ...marker, type: item.type, toolName: null, input: null };
+    case "dynamic_tool": {
+      const htmlRender = htmlRenderFromToolItem(item);
+      const sentMessage = sentMessageFromToolItem(item);
+      const image = generatedImagePath(item);
+      const output = htmlRender
+        ? { htmlRender }
+        : sentMessage
+          ? { sentMessage }
+          : image
+            ? { savedPath: image.path, status: "completed" }
+            : null;
+      return {
+        ...marker,
+        type: item.type,
+        toolName: output ? item.toolName : null,
+        input: null,
+        ...(output ? { output } : {}),
+      };
+    }
     case "command_execution":
       return { ...marker, type: item.type, input: "" };
     case "file_change":

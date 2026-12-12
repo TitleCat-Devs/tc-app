@@ -11,6 +11,7 @@ import * as Scope from "effect/Scope";
 import type * as Electron from "electron";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { teamThreadAppPath } from "@t3tools/shared/forkBrand";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 
@@ -243,6 +244,7 @@ export const make = DesktopLifecycle.of({
           .filter(
             (arg) =>
               !arg.toLowerCase().startsWith(appLinkPrefix) &&
+              teamThreadAppPath(arg) === null &&
               promptLinkAppPath(arg) === null &&
               readPairingAppLink(arg) === null,
           ),

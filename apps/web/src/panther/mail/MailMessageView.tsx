@@ -22,7 +22,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { formatMailDate, type ReplyMode } from "./compose";
 import { getAttachment } from "./gmailApi";
-import { downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
+import { AddMailFile, downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
 import { prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 
@@ -393,9 +393,11 @@ function AttachmentList({
               render={<Button size="sm" variant="outline" onClick={() => setOpened(attachment)} />}
             >
               <PaperclipIcon />
-              <span className="max-w-[min(14rem,42cqi)] truncate">{attachment.filename}</span>
+              <span className="max-w-[min(14rem,35cqi)] truncate">{attachment.filename}</span>
               <span className="text-muted-foreground text-xs">{formatBytes(attachment.size)}</span>
             </SharedTooltipTrigger>
+            <GroupSeparator />
+            <AddMailFile message={message} attachment={attachment} />
             <GroupSeparator />
             <SharedTooltipTrigger
               label={`Download ${attachment.filename}`}

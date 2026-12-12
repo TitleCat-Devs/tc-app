@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { MessageView, VisualId } from "../capture/threadPresentation";
 import { containsLikelySecret, isPrivateMarker } from "../capture/capturePrivacy";
 import { requestTitlecat, titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
@@ -34,6 +35,9 @@ const Summary = Schema.Union([
     tool: Schema.Literal("panther"),
     completed: Schema.Boolean,
     historyVersion: Schema.optionalKey(Schema.Int),
+    readyOutputs: Schema.optionalKey(Schema.Array(VisualId)),
+    stale: Schema.optionalKey(Schema.Boolean),
+    outcome: Schema.optionalKey(Schema.Literals(["interrupted", "cancelled", "failed"])),
     omitted: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     environmentId: Schema.optionalKey(Schema.String),
     threadId: Schema.optionalKey(Schema.String),
@@ -48,6 +52,7 @@ const Message = Schema.Struct({
   timestamp: Schema.NullOr(Schema.String),
   truncated: Schema.Boolean,
   author: Schema.optionalKey(Schema.String),
+  view: Schema.optionalKey(MessageView),
 });
 export type SessionMessage = typeof Message.Type;
 

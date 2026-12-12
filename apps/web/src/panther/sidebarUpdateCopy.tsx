@@ -45,7 +45,7 @@ export function useSidebarUpdateCopy(
   const details: string[] = [];
   if (local) {
     details.push(
-      `${FORK_APP_NAME} will restart to install ${version ? `version ${version}` : "the update"}.`,
+      `${FORK_APP_NAME} will restart to install ${version ? `version ${version}` : "the update"}. If local threads are busy, you’ll be prompted when they’re idle.`,
     );
   } else if (servers && version) {
     details.push(

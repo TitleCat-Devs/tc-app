@@ -1,15 +1,16 @@
 import {
   isOrchestrationV2WorkActive,
+  type AssetResource,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
   type RunId,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 
 import { WORK_OBJECT_KIND } from "../objects/workObject";
-import { publicTranscriptText } from "./publicTranscriptText";
+import { threadPresentation, type MessageView } from "./threadPresentation";
+import { clip, publicTranscriptText } from "./publicTranscriptText";
 
 const MAX_BYTES = Math.floor(3.8 * 1024 * 1024);
 const MAX_MESSAGES = 5_000;
@@ -20,6 +21,7 @@ interface PublicMessage {
   readonly text: string;
   readonly timestamp: string;
   readonly truncated: boolean;
+  readonly view?: typeof MessageView.Type;
 }
 
 type PublicTranscript =
@@ -29,6 +31,7 @@ type PublicTranscript =
       readonly title: string;
       readonly omitted: number;
       readonly incomplete?: true;
+      readonly resources?: ReadonlyMap<string, AssetResource>;
       readonly messages: ReadonlyArray<PublicMessage>;
       readonly turn?: {
         readonly prompts: ReadonlyArray<PublicMessage>;
@@ -71,10 +74,6 @@ function plainPrompt(item: UserMessage, attached: ReadonlySet<string>) {
   if (item.attachments.length || records.some((record) => record.kind === WORK_OBJECT_KIND))
     return "Shared an attachment with the agent.";
   return records.length || prompt ? "Shared context with the agent." : "";
-}
-
-function clip(text: string, limit: number) {
-  return text.slice(0, splitsSurrogatePair(text, limit) ? limit - 1 : limit);
 }
 
 const encoder = new TextEncoder();
@@ -172,6 +171,7 @@ function projectMessage(item: UserMessage | AssistantMessage, attached: Readonly
 export function projectPublicTranscript(
   transcript: OrchestrationV2ThreadTranscript,
   currentRun?: RunId,
+  includeTimeline = false,
 ): PublicTranscript {
   const { conversation, attached, incomplete, usedIntegration } = conversationItems(
     transcript,
@@ -187,6 +187,7 @@ export function projectPublicTranscript(
     "Untitled session";
   const messages: PublicMessage[] = [];
   const prompts: PublicMessage[] = [];
+  const kept = new Map<PublicMessage, UserMessage | AssistantMessage>();
   let answered = false;
   const header = {
     kind: "public" as const,
@@ -196,6 +197,16 @@ export function projectPublicTranscript(
   // Reserve the newest prompt even if a provider emits enough final replies to fill the budget.
   let remaining =
     MAX_BYTES - jsonBytes({ ...header, omitted: conversation.length, messages: [prompt] });
+  // Reserve one full result group so older prose cannot crowd out the latest chart.
+  const resultBudget =
+    includeTimeline &&
+    transcript.items.some(
+      ({ item }) => item.type === "dynamic_tool" || item.type === "proposed_plan",
+    )
+      ? 96 * 1024
+      : 0;
+  const viewBytes = includeTimeline ? 64 : 0;
+  remaining -= viewBytes;
   let omitted = 0;
   for (let index = conversation.length - 1; index >= 0; index--) {
     const item = conversation[index];
@@ -204,20 +215,50 @@ export function projectPublicTranscript(
     if (!message) continue;
     if (index !== promptIndex) {
       const capacity = index > promptIndex ? MAX_MESSAGES - 1 : MAX_MESSAGES;
-      remaining -= jsonBytes(message) + 1;
-      if (omitted || messages.length === capacity || remaining < 0) {
+      const cost = jsonBytes(message) + 1 + viewBytes;
+      if (omitted || messages.length === capacity || remaining - cost < resultBudget) {
         omitted++;
         continue;
       }
+      remaining -= cost;
     }
     messages.push(message);
+    if (includeTimeline) kept.set(message, item);
     if (currentRun && item.runId === currentRun && !message.truncated) {
       if (message.role === "user") prompts.push(message);
       else if (!prompts.length) answered = true;
     }
   }
+  const presentation = includeTimeline
+    ? threadPresentation(transcript, new Set(kept.values()), attached, remaining)
+    : undefined;
+  if (presentation) {
+    for (let n = 0; n < messages.length; n++) {
+      const message = messages[n]!;
+      const item = kept.get(message)!;
+      const row = presentation.views.get(item);
+      if (!row) continue;
+      let text = message.text;
+      if (item.type === "assistant_message" && text.includes("generated_images")) {
+        for (const path of presentation.paths.get(item.runId) ?? []) {
+          const escaped = path.replaceAll("\\", "/").replace(/[%?#&\r\n]/g, encodeURIComponent);
+          text = text
+            .replaceAll("![](<" + escaped + ">)", "")
+            .replaceAll(escaped, "[image]")
+            .replaceAll(path, "[image]")
+            .trim();
+        }
+      }
+      messages[n] = {
+        ...message,
+        text: text || "Generated an image.",
+        view: { run: row.run, items: row.items },
+      };
+    }
+  }
   return {
     ...header,
+    ...(presentation?.resources.size ? { resources: presentation.resources } : {}),
     omitted,
     messages: messages.reverse(),
     ...(prompts.length ? { turn: { prompts, answered, usedIntegration } } : {}),

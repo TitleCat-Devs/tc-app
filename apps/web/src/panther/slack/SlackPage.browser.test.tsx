@@ -11,7 +11,7 @@ import { createMemoryStorage } from "../../lib/storage";
 import { workObjectRecord } from "../objects/workObject";
 import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
 import { planWorkItemFiles } from "../panel/workItemFiles";
-import { WorkspaceBadges } from "../panel/workspaceBadges";
+import { PantherTabBadge, WorkspaceBadges } from "../panel/workspaceBadges";
 import { PantherWebviewHost } from "../webview/PantherWebviewHost";
 import {
   attachPantherWebviewElement,
@@ -65,6 +65,7 @@ it("receives only current Slack huddle invites off-page and opens the same guest
         slack: { connected: true },
       });
     const request = JSON.parse(String(init.body)) as { path: string };
+    if (request.path === "users.conversations") return Response.json({ channels: [] });
     if (request.path === "users.list") return Response.json({ members: [] });
     if (request.path === "auth.test")
       return Response.json({
@@ -88,13 +89,37 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   using _notification = stubGlobal("Notification", Alert);
   using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   using _show = vi.spyOn(window, "focus").mockImplementation(() => {});
-  await using screen = await render(
-    <ToastProvider>
-      <WorkspaceBadges>{null}</WorkspaceBadges>
-      <PantherWebviewHost />
-    </ToastProvider>,
-    { router: "/mail" },
-  );
+  const navigated = vi.fn();
+  const surface = (project?: string, href = "/slack") => {
+    const ref = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(project ?? "none"));
+    return (
+      <ToastProvider>
+        <WorkspaceBadges>
+          <PantherTabBadge section="slack" />
+        </WorkspaceBadges>
+        <PantherWebviewHost />
+        {project && (
+          <PantherPanelHostContext
+            key={project}
+            value={{
+              section: "slack",
+              href,
+              active: true,
+              surfaceId: project,
+              threadRef: ref,
+              composerDraftTarget: ref,
+              navigateHref: navigated,
+              setTitle: vi.fn(),
+              attachToThread: vi.fn(),
+            }}
+          >
+            <SlackPage />
+          </PantherPanelHostContext>
+        )}
+      </ToastProvider>
+    );
+  };
+  await using screen = await render(surface(), { router: "/mail" });
   const selector = '[data-panther-webview-host="slack"] webview';
   expect(screen.container.querySelector(selector)).toBeNull();
   login = "first";
@@ -103,9 +128,14 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   let team = "T1";
   const guest = Object.assign(screen.container.querySelector(selector)!, {
     getURL: () => `https://app.slack.com/client/${team}/C1`,
-    loadURL: vi.fn(),
+    getTitle: () => "(•) Private sender | Work - Slack",
+    loadURL: vi.fn(async (_url: string) => {}),
     send: vi.fn(),
   });
+  const unread = screen.getByText(/Unread Slack notifications/);
+  guest.dispatchEvent(new Event("dom-ready"));
+  await expect.element(unread).toBeInTheDocument();
+  expect(readSlackDirectory()).toBeNull();
   const ring = (ringing: boolean, teamId = team) =>
     guest.dispatchEvent(
       Object.assign(new Event("ipc-message"), {
@@ -150,6 +180,11 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   });
   await screen.router!.navigate({ to: "/calendar" });
   expect(invite()?.teamId).toBe("T1");
+  expect(screen.container.querySelector(selector)).toBe(guest);
+  expect(usePantherWebviewStore.getState().domReady.slack).toBe(true);
+  await expect.element(unread).toBeInTheDocument();
+  guest.dispatchEvent(Object.assign(new Event("page-title-updated"), { title: "Work - Slack" }));
+  await expect.element(unread).not.toBeInTheDocument();
   expect(Alert.sent).toHaveLength(0);
   await userEvent.click(browserPage.getByRole("button", { name: "Dismiss notification" }));
   await expect.element(action).not.toBeInTheDocument();
@@ -208,6 +243,17 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   slot.present(rect, true);
   await expect.element(action).not.toBeInTheDocument();
   slot.present(rect, false);
+
+  await screen.rerender(surface("tc-app", "/slack?c=C2&msg=1797111519587409"));
+  await vi.waitFor(() => expect(navigated).toHaveBeenCalledWith("/slack"));
+  expect(guest.loadURL).toHaveBeenCalledTimes(1);
+  // Switching projects replaces the panel subtree, while Slack owns its own navigation and draft.
+  await screen.rerender(surface("subpar"));
+  await screen.rerender(surface("tc-app"));
+  expect(screen.container.querySelector(selector)).toBe(guest);
+  expect(guest.loadURL).toHaveBeenCalledTimes(1);
+  expect(usePantherWebviewStore.getState().domReady.slack).toBe(true);
+  await screen.rerender(surface());
 
   focus.mockReturnValue(false);
   using _timers = fakeTimers();

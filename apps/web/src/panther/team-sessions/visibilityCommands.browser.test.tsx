@@ -1,8 +1,14 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { OrchestrationV2ThreadTranscript, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2ThreadTranscript,
+  ThreadId,
+  TurnItemId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -15,6 +21,7 @@ import { getRouter } from "../../router";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
+  answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
   threadWithHistory,
@@ -22,7 +29,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
-import { requestTitlecat } from "../titlecat/titlecatAdmin";
+import { requestTitlecat, uploadToTitlecat } from "../titlecat/titlecatAdmin";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -35,6 +42,7 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 
 vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
   ...(await load()),
+  uploadToTitlecat: vi.fn().mockResolvedValue(undefined),
   isTitlecatSignedIn: () => true,
   titlecatSessionId: () => null,
   requestTitlecat: vi.fn().mockImplementation(async (path: string) => {
@@ -57,10 +65,11 @@ async function openChat(path: string) {
   });
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
-  return render(<AppRoot router={router} />, {
+  const screen = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
+  return Object.assign(screen, { navigation: router });
 }
 
 it("keeps visibility commands local and reverses the draft choice without losing a chip or text", async () => {
@@ -105,7 +114,11 @@ it("keeps visibility commands local and reverses the draft choice without losing
   ).toHaveLength(0);
 });
 
-function serveTranscript(thread: ReturnType<typeof threadWithHistory>, text: string) {
+function serveTranscript(
+  thread: ReturnType<typeof threadWithHistory>,
+  text: string,
+  visual?: string,
+) {
   const transcript = encodeTranscript({
     threadId: thread.id,
     title: thread.title,
@@ -119,13 +132,13 @@ function serveTranscript(thread: ReturnType<typeof threadWithHistory>, text: str
     })),
   });
   const fetch = globalThis.fetch;
-  return vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(async (input, init) =>
-      String(input instanceof Request ? input.url : input).endsWith(`/${thread.id}/transcript`)
-        ? Response.json(transcript)
-        : fetch(input, init),
-    );
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith("/" + thread.id + "/transcript")) return Response.json(transcript);
+    if (visual && url.endsWith("/api/assets/test/chart.html"))
+      return new Response(visual, { headers: { "content-type": "text/html; charset=utf-8" } });
+    return fetch(input, init);
+  });
 }
 
 it("publishes previously private history only on the standalone /public command", async () => {
@@ -205,7 +218,7 @@ it("repairs a partial team copy after reconnect without opening its original thr
     await vi.waitFor(() => expect(uploads).toHaveLength(2));
     expect(uploads[1]).toMatchObject({
       threadId: thread.id,
-      projectionVersion: 2,
+      projectionVersion: 3,
       baseVersion: 3,
       completed: true,
       messages: [
@@ -217,4 +230,115 @@ it("repairs a partial team copy after reconnect without opening its original thr
     });
     await expect.element(page.getByText("Answer 0 for another.")).toBeVisible();
   });
+});
+
+it("republishes a completed T3 visual from the original environment when upgrading an existing team copy", async () => {
+  const original = threadWithHistory("original-chart", 1);
+  const other = threadWithHistory("other-project", 1);
+  const output = "4ac86b955eaf44ab9c22bbe878bfd3c0";
+  const attachmentId = "original-chart-4ac86b95-5eaf-44ab-9c22-bbe878bfd3c0-html";
+  const id = "thread:" + "d".repeat(32);
+  const chart = "<!doctype html><button>Toggle history</button>";
+  const thread = {
+    ...original,
+    items: [
+      original.items[0]!,
+      {
+        ...original.items[1]!,
+        id: TurnItemId.make("chart"),
+        providerThreadId: null,
+        type: "dynamic_tool" as const,
+        toolName: "html_render",
+        input: { path: "owner-only.html" },
+        output: { htmlRender: { attachmentId, title: "Company activity", height: 345 } },
+      },
+      { ...original.items[1]!, ordinal: 2 },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread, other]);
+  using _transcript = serveTranscript(thread, "Compare activity", chart);
+  const mint = vi.fn(() =>
+    Effect.succeed({ relativeUrl: "/api/assets/test/chart.html", expiresAt: Date.now() + 60_000 }),
+  );
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, mint);
+  const bodies: unknown[] = [];
+  await vi.mocked(requestTitlecat).withImplementation(
+    async (path: string, options?: { body?: unknown }) => {
+      if (path === "/api/sessions/thread-index")
+        return {
+          threads: [
+            {
+              id,
+              threadId: thread.id,
+              environmentId: ENVIRONMENT_ID,
+              updatedAt: "2030-01-01T00:00:00Z",
+              version: 5,
+              projectionVersion: 2,
+              status: "idle",
+              completed: true,
+            },
+          ],
+        };
+      if (path === "/api/sessions/sync-thread") {
+        bodies.push(options?.body);
+        return { ok: true, id, version: 6, missingOutputs: [output, "e".repeat(32)] };
+      }
+      throw new Error("Offline test");
+    },
+    async () => {
+      await using _app = await openChat("/" + ENVIRONMENT_ID + "/" + other.id);
+      await expect.element(page.getByText("Answer 0 for other-project.")).toBeVisible();
+      await vi.waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({
+        messages: [
+          { view: { run: 1, items: [{ type: "html_render", attachmentId: output }] } },
+          { view: { run: 1, items: [] } },
+        ],
+      });
+      expect(JSON.stringify(bodies)).not.toContain("owner-only");
+      await vi.waitFor(() =>
+        expect(mint).toHaveBeenCalledWith(
+          expect.objectContaining({
+            resource: expect.objectContaining({ attachmentId, disposition: "inline" }),
+          }),
+        ),
+      );
+      await vi.waitFor(() => expect(uploadToTitlecat).toHaveBeenCalledTimes(1));
+      const [path, upload] = vi.mocked(uploadToTitlecat).mock.calls[0]!;
+      expect(path).toBe("/api/sessions/upload-output");
+      expect(upload.query).toEqual({ id, output });
+      expect(await upload.body.text()).toEqual(chart);
+    },
+  );
+});
+
+it("offers the native continuation after interruption and an editable draft after automatic recovery", async () => {
+  const source = threadWithHistory("restart-case", 2);
+  const interrupted = { ...source.runs[0]!, status: "interrupted" as const };
+  const recovered = { ...source.runs[1]!, restartContinuationOfRunId: interrupted.id };
+  const thread = { ...source, runs: [interrupted, recovered] };
+  const other = threadWithHistory("interrupted-case", 1);
+  const paused = { ...other.runs[0]!, status: "interrupted" as const };
+  using _environment = installFakeEnvironment([thread, { ...other, runs: [paused] }], {
+    acceptCommands: true,
+  });
+  await using _app = await openChat("/" + ENVIRONMENT_ID + "/" + thread.id);
+  await userEvent.click(page.getByRole("button", { name: "Draft follow-up" }));
+  await vi.waitFor(() =>
+    expect(page.getByTestId("composer-editor").element().textContent).toMatch(
+      /Check\s+what\s+already\s+completed/,
+    ),
+  );
+  expect(
+    dispatchedCommands().filter(
+      (c) => "manualContinuationOfRunId" in c || c.type === "message.dispatch",
+    ),
+  ).toHaveLength(0);
+  await _app.navigation.navigate({ href: "/" + ENVIRONMENT_ID + "/" + other.id });
+  await userEvent.click(page.getByRole("button", { name: "Continue", exact: true }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ manualContinuationOfRunId: paused.id }),
+    ),
+  );
 });

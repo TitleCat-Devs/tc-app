@@ -32,7 +32,9 @@ on top of T3 Code and merges upstream every week
   Keep archive privacy markers in both the payload and envelope while older collectors are in use.
   Those markers protect the source in the legacy archive. Only an explicit visibility choice in
   the header or a standalone `/private` or `/public` command changes team visibility. Strip
-  attachments and redact individual credentials before publishing prompts and final replies.
+  input attachments and redact individual credentials before publishing prompts and final replies.
+  Share generated results only from completed T3 display items. Keep source paths and signed URLs
+  on the owner’s device. A team link identifies the publication and never grants access by itself.
 - The desktop can approve a distinct, revocable agent grant during workspace sign-in. Only the
   embedded primary server can use that path. T3 owns the gateway credentials. Never copy a
   workspace token into a provider, server setting, URL or prompt. A remote machine needs its

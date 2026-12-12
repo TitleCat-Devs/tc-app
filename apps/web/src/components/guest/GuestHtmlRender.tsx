@@ -20,15 +20,14 @@ import { observeResize } from "~/lib/observeResize";
  * the frame is sandboxed too, so the page runs scripts in an opaque origin. It can size itself
  * and ask to open a web link; it cannot reach the guest's session.
  */
-export function GuestHtmlRender({
-  itemId,
-  reference,
-  shareId,
-}: {
-  readonly itemId: string;
-  readonly reference: HtmlRenderReference;
-  readonly shareId: string;
-}) {
+export function GuestHtmlRender(
+  props: {
+    readonly reference: HtmlRenderReference;
+  } & ({ readonly itemId: string; readonly shareId: string } | { readonly document: string }),
+) {
+  const { reference } = props;
+  // Panther: an authenticated read supplies the document directly, without a guest cookie.
+  const embedded = "document" in props;
   const theme = useHtmlRenderTheme();
   const boxRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -36,9 +35,10 @@ export function GuestHtmlRender({
   const [contentHeight, setContentHeight] = useState<number>();
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
   // inline among the shared messages, so its scrollIntoView calls are contained.
-  const [src] = useState(
-    () =>
-      `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&item=${encodeURIComponent(itemId)}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
+  const [src] = useState(() =>
+    "document" in props
+      ? undefined
+      : `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(props.shareId)}&item=${encodeURIComponent(props.itemId)}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the frame box and follows its width with a ResizeObserver before paint
   useLayoutEffect(() => {
@@ -63,6 +63,7 @@ export function GuestHtmlRender({
         setContentHeight(height);
         return;
       }
+      if (embedded) return;
       // Only while the reader is using this frame, so a page cannot open links on its own.
       const link = readHtmlRenderLinkRequest(event.data);
       if (
@@ -77,7 +78,7 @@ export function GuestHtmlRender({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [embedded]);
 
   return (
     <div
@@ -89,8 +90,17 @@ export function GuestHtmlRender({
       <iframe
         ref={frameRef}
         src={src}
+        srcDoc={embedded ? props.document : undefined}
+        onLoad={
+          embedded
+            ? () => frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*")
+            : undefined
+        }
+        referrerPolicy={embedded ? "no-referrer" : undefined}
         title={reference.title}
-        sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+        sandbox={
+          embedded ? "allow-scripts" : "allow-scripts allow-forms allow-popups allow-downloads"
+        }
         className="block size-full rounded-lg border border-border"
       />
     </div>

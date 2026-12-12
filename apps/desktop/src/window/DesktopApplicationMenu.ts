@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { menuUpdateTitle } from "../panther/UpdateStatus.ts";
 
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
 import * as Electron from "electron";
@@ -77,8 +79,11 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
-  const result = yield* updates.check("menu");
-  const updateState = result.state;
+  const current = yield* updates.getState;
+  const updateState =
+    current.status === "downloading" || current.status === "downloaded"
+      ? current
+      : (yield* updates.check("menu")).state;
 
   if (updateState.status === "up-to-date") {
     yield* electronDialog.showMessageBox({
@@ -107,6 +112,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update downloading")),
+      detail: menuUpdateTitle(updateState) ?? "",
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is already downloading."))
@@ -124,7 +130,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
           : m(msg`T3 Code ${{ version }} is ready to install.`),
       detail: m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
-      defaultId: 0,
+      defaultId: 1,
       cancelId: 1,
     });
     if (response === 0) yield* updates.install;
@@ -195,6 +201,9 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  const { latest, changes } = yield* updates.subscribe;
+  let updateLabel = menuUpdateTitle(latest);
   const configure = Effect.gen(function* () {
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);
@@ -231,7 +240,7 @@ export const make = Effect.gen(function* () {
         submenu: [
           { role: "about", label: m(msg`About ${{ appName: environment.displayName }}`) },
           {
-            label: m(msg("Check for Updates...")),
+            label: updateLabel ?? m(msg("Check for Updates...")),
             click: checkForUpdatesClick,
           },
           { type: "separator" },
@@ -408,7 +417,7 @@ export const make = Effect.gen(function* () {
         label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
           {
-            label: m(msg("Check for Updates...")),
+            label: updateLabel ?? m(msg("Check for Updates...")),
             click: checkForUpdatesClick,
           },
         ],
@@ -430,6 +439,15 @@ export const make = Effect.gen(function* () {
   });
 
   let rebuildsOnLocaleChange = false;
+  yield* changes.pipe(
+    Stream.runForEach((state) => {
+      const label = menuUpdateTitle(state);
+      if (label === updateLabel) return Effect.void;
+      updateLabel = label;
+      return rebuildsOnLocaleChange ? configure : Effect.void;
+    }),
+    Effect.forkScoped,
+  );
   return DesktopApplicationMenu.of({
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),

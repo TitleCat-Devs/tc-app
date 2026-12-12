@@ -126,7 +126,7 @@ function DraftPreview({
       .join("");
     const prepared = prepareMailHtml(marked, { showRemoteImages, inlineImages: NO_INLINE_IMAGES });
     return (
-      <div className="overflow-hidden rounded-xl border bg-card p-4">
+      <div className="min-w-0 overflow-hidden border-t border-border/70 pt-4">
         {!showRemoteImages && prepared.remoteImageCount ? (
           <Button size="xs" variant="outline" onClick={() => setShowRemoteImages(true)}>
             Load external images
@@ -137,7 +137,7 @@ function DraftPreview({
     );
   }
   return (
-    <div className="whitespace-pre-wrap break-words rounded-xl border bg-card p-4 text-sm">
+    <div className="max-w-prose whitespace-pre-wrap wrap-anywhere border-t border-border/70 pt-4 text-sm leading-relaxed">
       {parts.map((part, index) =>
         part.placeholder ? (
           // oxlint-disable-next-line react/no-array-index-key -- parts are positional and rebuilt from the text

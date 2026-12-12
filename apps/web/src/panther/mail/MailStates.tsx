@@ -1,4 +1,4 @@
-import { MailIcon, RotateCwIcon } from "lucide-react";
+import { InboxIcon, MailIcon, RotateCwIcon, SearchIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -13,6 +13,39 @@ import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import { connectAccount } from "../connections/connections";
 import { errorMessage } from "../errorMessage";
 
+export function MailListEmpty({
+  title,
+  description,
+  onEditSearch,
+}: {
+  readonly title: string;
+  readonly description: string;
+  readonly onEditSearch?: (() => void) | undefined;
+}) {
+  return (
+    <Empty size="compact">
+      <EmptyMedia>
+        {onEditSearch ? (
+          <SearchIcon className="size-4.5 text-muted-foreground" />
+        ) : (
+          <InboxIcon className="size-4.5 text-muted-foreground" />
+        )}
+      </EmptyMedia>
+      <EmptyHeader className="w-full">
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>
+          <span className="wrap-anywhere">{description}</span>
+        </EmptyDescription>
+      </EmptyHeader>
+      {onEditSearch && (
+        <Button variant="outline" size="sm" onClick={onEditSearch}>
+          Edit search
+        </Button>
+      )}
+    </Empty>
+  );
+}
+
 /** Shown when Gmail calls fail; a 409 from the admin server means Google is not connected. */
 export function MailErrorState({
   error,
@@ -23,7 +56,7 @@ export function MailErrorState({
 }) {
   return (
     <Empty className="flex-1">
-      <EmptyHeader className="max-w-md">
+      <EmptyHeader className="w-full max-w-md">
         <EmptyMedia variant="icon">
           <MailIcon />
         </EmptyMedia>
@@ -34,7 +67,7 @@ export function MailErrorState({
               Connect Google to read and send your own mail. You can still open shared mail from the
               sidebar with your TitleCat sign-in.
             </EmptyDescription>
-            <div className="mt-5 flex justify-center gap-2">
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
               <Button size="sm" onClick={() => void connectAccount("google")}>
                 Connect Google
               </Button>

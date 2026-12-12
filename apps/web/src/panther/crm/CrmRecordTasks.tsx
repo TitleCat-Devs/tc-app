@@ -1,12 +1,13 @@
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Toggle } from "../../components/ui/toggle";
 import { HomeSection } from "../home/HomeSection";
 import { PantherLink } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listTasks } from "./crmApi";
-import { CRM_REASON, CrmPagination, CrmSearchForm, IssueList } from "./CrmParts";
+import { CRM_LINK_CLASS, CRM_REASON, CrmPagination, CrmSearchForm, IssueList } from "./CrmParts";
 
 const QUEUES = {
   open: "Open",
@@ -48,64 +49,42 @@ export function RecordIssues({
     setView(next);
     setPage(1);
   };
-  return (
-    <HomeSection
-      title={compact ? "Open issues" : "Issues"}
-      description={compact ? counts?.open : undefined}
-      action={
-        compact && "company" in target ? (
-          <PantherLink
-            to="/crm/companies/$companyId"
-            params={{ companyId: target.company }}
-            search={{ tab: "issues" }}
-            className="text-muted-foreground text-xs hover:text-foreground hover:underline"
-          >
-            All issues
-          </PantherLink>
-        ) : "person" in target && preview ? (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            onClick={() => {
-              setExpanded(!expanded);
-              select("open");
-              setQuery("");
-            }}
-          >
-            {expanded ? "Show fewer" : "All issues"}
-          </Button>
-        ) : null
-      }
-    >
+  const content = (
+    <>
       {compact ? null : (
-        <>
-          <CrmSearchForm
-            initial={query}
-            label="Search issues and drafts"
-            maxLength={240}
-            onSearch={(next) => {
-              setQuery(next);
-              setPage(1);
-            }}
-          />
-          <div role="group" aria-label="Issue filter" className="flex flex-wrap gap-1">
-            {Object.entries(QUEUES).map(([key, label]) => (
-              <Button
-                key={key}
-                size="sm-pill"
-                variant={view === key ? "secondary" : "ghost-muted"}
-                aria-pressed={view === key}
-                onClick={() => select(key as Queue)}
-              >
-                {label}
-                {counts?.[key] ? (
-                  <span className="text-muted-foreground tabular-nums">{counts[key]}</span>
-                ) : null}
-              </Button>
-            ))}
-          </div>
-        </>
+        <CrmSearchForm
+          initial={query}
+          label="Search issues and drafts"
+          maxLength={240}
+          onSearch={(next) => {
+            setQuery(next);
+            setPage(1);
+          }}
+        />
       )}
+      <div
+        role="group"
+        aria-label="Issue filter"
+        className="-mx-1.5 flex flex-wrap items-center gap-y-1 @sm/crm:gap-x-1"
+      >
+        {Object.entries(QUEUES).map(([key, label]) =>
+          compact && key === "settled" ? null : (
+            <Toggle
+              key={key}
+              size="sm"
+              pressed={view === key}
+              onPressedChange={() => select(key as Queue)}
+            >
+              <span className="inline-flex items-baseline gap-1.5">
+                {label}
+                {counts?.[key] !== undefined ? (
+                  <span className="text-muted-foreground text-xs tabular-nums">{counts[key]}</span>
+                ) : null}
+              </span>
+            </Toggle>
+          ),
+        )}
+      </div>
       <TitlecatQueryView state={issues} reason={CRM_REASON}>
         {(data) => (
           <>
@@ -133,6 +112,43 @@ export function RecordIssues({
           </Button>
         </div>
       ) : null}
+    </>
+  );
+  if (!preview)
+    return (
+      <section aria-label="Issues" className="flex min-w-0 flex-col gap-3">
+        {content}
+      </section>
+    );
+  return (
+    <HomeSection
+      title="Issues"
+      action={
+        "company" in target ? (
+          <PantherLink
+            to="/crm/companies/$companyId"
+            params={{ companyId: target.company }}
+            search={{ tab: "issues" }}
+            className={CRM_LINK_CLASS}
+          >
+            All issues
+          </PantherLink>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            onClick={() => {
+              setExpanded(!expanded);
+              select("open");
+              setQuery("");
+            }}
+          >
+            {expanded ? "Show fewer" : "All issues"}
+          </Button>
+        )
+      }
+    >
+      {content}
     </HomeSection>
   );
 }

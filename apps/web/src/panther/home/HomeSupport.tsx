@@ -15,6 +15,7 @@ import { toastManager } from "../../components/ui/toast";
 import { cn } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
 import { PantherLink, type PantherLinkProps } from "../panel/pantherRouter";
+import { SessionPerson } from "../team-sessions/SessionParts";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import type { AttentionItem } from "../titlecat/workspaceApi";
@@ -45,8 +46,10 @@ function CaseTarget({
   readonly children: ReactNode;
 }) {
   const className = cn(
-    "flex min-w-0 flex-1 gap-3 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2",
-    linked ? "items-center py-2 ps-2" : "items-start py-3 ps-3 @md/case:ps-4",
+    "flex min-w-0 flex-1 gap-3 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2 @xs/home:gap-2.5 @xs/home:rounded-md",
+    linked
+      ? "min-h-11 items-center py-2 ps-2"
+      : "items-start py-3 ps-3 @md/list:ps-4 @xs/home:min-h-14 @xs/home:items-center @xs/home:py-2.5 @xs/home:ps-1",
   );
   if (!target) return <div className={className}>{children}</div>;
   return (
@@ -124,9 +127,9 @@ export function SupportCaseRow({
   return (
     <Row
       className={cn(
-        "@container/case flex items-center gap-1 pe-2",
-        target && "hover:bg-accent/40",
-        linkedTo && "mx-2 mb-2 rounded-lg bg-muted/40",
+        "@container/case flex items-center gap-1 pe-2 @xs/home:pe-0 @xs/home:transition-[background-color]",
+        target && "hover:bg-accent/40 @xs/home:hover:bg-accent/60",
+        linkedTo && "ms-7 mb-2 rounded-md bg-muted/60",
       )}
       aria-busy={saving}
     >
@@ -134,8 +137,8 @@ export function SupportCaseRow({
         <Icon
           aria-hidden
           className={cn(
-            "hidden size-4 shrink-0 @sm/case:block",
-            !linkedTo && "mt-0.5",
+            "hidden size-4 shrink-0 @sm/case:block @xs/home:block",
+            !linkedTo && "mt-0.5 @xs/home:mt-0",
             deliveryIssue ? "text-destructive-foreground" : "text-muted-foreground",
           )}
         />
@@ -147,7 +150,7 @@ export function SupportCaseRow({
           ) : null}
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
             {linkedTo ? (
-              <span className="max-w-full truncate font-medium text-foreground">
+              <span className="line-clamp-2 max-w-full font-medium text-foreground wrap-anywhere">
                 {subject === linkedTo.title.trim() ? "Support case" : `Support · ${subject}`}
               </span>
             ) : null}
@@ -159,7 +162,11 @@ export function SupportCaseRow({
             >
               {summary.status}
             </span>
-            <span className="max-w-full truncate">{summary.owner}</span>
+            {!item.mine && item.ownerId?.includes("@") ? (
+              <SessionPerson email={item.ownerId} />
+            ) : (
+              <span className="max-w-full truncate">{summary.owner}</span>
+            )}
             {!mail ? (
               <span>
                 {issue ? "Open CRM issue" : company ? "Open company" : "No support email"}
@@ -197,7 +204,7 @@ export function SupportCaseRow({
       {saving ? <Spinner size="sm" /> : null}
       {actions.includes("claim") ? (
         <Button
-          size="xs"
+          size="compact"
           variant="outline"
           disabled={saving}
           aria-label={`Claim ${subject}`}
@@ -213,7 +220,7 @@ export function SupportCaseRow({
             disabled={saving}
             render={
               <Button
-                size="icon-sm"
+                size="icon"
                 variant="ghost-muted"
                 aria-label={`Case actions for ${subject}`}
               />
@@ -253,7 +260,6 @@ export function SupportCaseRow({
 }
 
 const QUEUE_NAMES = {
-  attention: "Support to review",
   waiting: "Support follow-ups",
   activity: "Recent support changes",
 };
@@ -268,7 +274,7 @@ export function SupportCases({
   onPage,
   onReload,
 }: {
-  readonly view: WorkView;
+  readonly view: Exclude<WorkView, "attention">;
   readonly items: ReadonlyArray<SupportRow>;
   readonly page: number;
   readonly hasMore: boolean;
@@ -297,7 +303,6 @@ export function SupportCases({
       {items.length > 0 ? (
         <QueueRows
           items={items}
-          limit={view === "attention" ? 5 : undefined}
           renderRow={(item) => (
             <SupportCaseRow
               key={item.id}

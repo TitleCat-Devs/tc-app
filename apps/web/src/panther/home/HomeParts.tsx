@@ -15,7 +15,7 @@ import type { TitlecatQueryState } from "../useTitlecatQuery";
 
 export function HomeList({ children }: { readonly children: ReactNode }) {
   return (
-    <ul className="flex min-w-0 flex-col divide-y overflow-hidden rounded-xl border bg-card">
+    <ul className="flex min-w-0 flex-col divide-y divide-border/70 border-t border-border/70">
       {children}
     </ul>
   );
@@ -37,7 +37,7 @@ export function QueueRows<T>({
     <HomeList>
       {rows.map(renderRow)}
       {remaining > 0 ? (
-        <li className="flex px-2 py-1">
+        <li className="flex min-h-11 items-center">
           <Button size="sm" variant="ghost-muted" onClick={() => setExpanded(true)}>
             Show {remaining} more
           </Button>
@@ -89,7 +89,7 @@ export function PageControls({
         <ChevronLeftIcon />
         Previous
       </Button>
-      <span className="tabular-nums">
+      <span className="text-center tabular-nums">
         {label} · Page {page}
       </span>
       <Button size="sm" variant="ghost-muted" disabled={!hasMore} onClick={() => onPage(page + 1)}>
@@ -110,7 +110,7 @@ export function HomeEmpty({
   return (
     <div
       role="status"
-      className="flex items-center gap-2 rounded-xl border border-dashed px-4 py-6 text-muted-foreground text-sm"
+      className="flex min-h-14 items-center gap-2 py-3 text-muted-foreground text-sm"
     >
       {query.trim() ? (
         <>
@@ -176,7 +176,7 @@ export function AddToThreadButton({
       label={`${label}. ${NEW_THREAD_HINT}`}
       render={
         <Button
-          size="icon-sm"
+          size="icon"
           variant="ghost-muted"
           aria-label={`Add ${title} to thread`}
           onClick={(event) => onClick(event.shiftKey)}

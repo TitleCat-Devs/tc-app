@@ -1,4 +1,10 @@
-import { ArrowDownWideNarrowIcon, LayersIcon } from "lucide-react";
+import {
+  ArrowDownWideNarrowIcon,
+  Building2Icon,
+  CircleUserIcon,
+  FolderKanbanIcon,
+  LayersIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -40,8 +46,12 @@ export function CrmProjectsPage() {
                       params={{ projectId: project.id }}
                       className={CRM_ROW_CLASS}
                     >
+                      <FolderKanbanIcon
+                        aria-hidden
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm">{project.name}</span>
+                        <span className="block truncate font-medium text-sm">{project.name}</span>
                         <span className="block truncate text-muted-foreground text-xs">
                           {[project.status?.name, project.lead?.name].filter(Boolean).join(" · ")}
                         </span>
@@ -128,16 +138,17 @@ function CompanyResults({
       <div
         role="group"
         aria-label="Company filters"
-        className="flex flex-wrap items-center gap-1.5"
+        className="-mx-2 flex flex-wrap items-center gap-y-1 @lg/crm:gap-x-1"
       >
         {stages.length > 1 ? (
           <PropertyMenu
             disabled={false}
+            active={Boolean(stage)}
             label={`Stage · ${stageLabel}`}
             trigger={
               <>
                 <LayersIcon />
-                {stageLabel}
+                <span className="max-w-40 truncate">{stageLabel}</span>
               </>
             }
             options={stages}
@@ -163,7 +174,7 @@ function CompanyResults({
         />
         {directory.viewerId ? (
           <Button
-            size="xs"
+            size="sm"
             variant={mine ? "secondary" : "ghost-muted"}
             aria-pressed={mine}
             onClick={() => {
@@ -171,10 +182,13 @@ function CompanyResults({
               setLimit(COMPANY_PAGE_SIZE);
             }}
           >
-            My companies
+            <CircleUserIcon /> My companies
           </Button>
         ) : null}
-        <span className="ms-auto text-muted-foreground text-xs tabular-nums">
+        <span
+          className="ms-auto pe-2 text-muted-foreground text-xs tabular-nums"
+          aria-live="polite"
+        >
           {matches.length.toLocaleString()} {matches.length === 1 ? "company" : "companies"}
         </span>
       </div>
@@ -187,20 +201,24 @@ function CompanyResults({
                 params={{ companyId: company.id }}
                 className={CRM_ROW_CLASS}
               >
+                <Building2Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm">{company.name}</span>
-                  <span className="block truncate text-muted-foreground text-xs">
+                  <span className="line-clamp-2 wrap-anywhere font-medium text-sm">
+                    {company.name}
+                  </span>
+                  <span className="mt-0.5 block truncate text-muted-foreground text-xs">
                     {[company.stage && crmDisplayName(company.stage), company.domains?.[0]]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
                 </span>
                 {company.ownerId ? (
-                  <span className="hidden max-w-48 truncate text-muted-foreground text-xs @xl/list:block">
+                  <span className="hidden w-44 truncate text-muted-foreground text-xs @xl/list:block">
                     {company.ownerId}
                   </span>
                 ) : null}
-                <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
+                <span className="shrink-0 text-end text-muted-foreground text-xs tabular-nums @xl/list:w-24">
+                  <span className="sr-only">Last activity </span>
                   {formatDay(company.lastActivityAt)}
                 </span>
               </PantherLink>

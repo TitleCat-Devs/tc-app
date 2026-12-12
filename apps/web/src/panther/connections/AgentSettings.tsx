@@ -1,19 +1,18 @@
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { BotIcon, CircleCheckIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { useState } from "react";
 
 import { AgentsSection, useWelcomeAgents } from "../../components/onboarding/WelcomePage";
-import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { Spinner } from "../../components/ui/spinner";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useEnvironment, usePrimaryEnvironment } from "../../state/environments";
 import { expectsPrimaryEnvironment } from "../../state/shell";
-import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { useTitlecatProject } from "../project/titlecatProject";
+import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
 import { isLocalAgentHost } from "./PantherAgentSetup";
 import { TitlecatMcpRow } from "./TitlecatMcpRow";
 
@@ -31,7 +30,7 @@ export function AgentSettings({ mode, signedIn }: AgentSettingsProps) {
     ref?.environmentId ?? (expectsPrimaryEnvironment() ? primaryId : scratchEnvironmentId(null)),
   );
   return (
-    <SettingsSection id="agent-sessions" title="Agent sessions" hideTitle={mode === "setup"}>
+    <>
       {environment?.connection.phase === "connected" ? (
         <AgentRows
           key={environment.environmentId}
@@ -42,9 +41,10 @@ export function AgentSettings({ mode, signedIn }: AgentSettingsProps) {
           label={environment.serverConfig?.hostname?.trim() || environment.label}
         />
       ) : (
-        <SettingsRow
+        <ConnectionRow
+          icon={BotIcon}
           title="AI agents"
-          description="Connect a computer to set up an agent or check its access."
+          description="Connect a computer to use an agent for questions and drafts."
         />
       )}
       {signedIn &&
@@ -57,8 +57,7 @@ export function AgentSettings({ mode, signedIn }: AgentSettingsProps) {
           label={primary.serverConfig?.hostname?.trim() || primary.label}
         />
       ) : null}
-      <TitlecatProjectRow mode={mode} />
-    </SettingsSection>
+    </>
   );
 }
 
@@ -79,30 +78,25 @@ function AgentRows({
   return (
     <>
       <Collapsible open={open} onOpenChange={setOpen}>
-        <SettingsRow
-          title={
-            <span className="inline-flex items-center gap-2">
-              <BotIcon className="size-4 text-muted-foreground" />
-              {isPrimary ? "AI agents" : `AI agents on ${label}`}
-            </span>
-          }
+        <ConnectionRow
+          icon={BotIcon}
+          title={isPrimary ? "AI agents" : `AI agents on ${label}`}
           description={
-            ready
-              ? undefined
-              : "Connect an agent to ask questions, draft replies and work with files."
+            ready || checking
+              ? null
+              : "Ask questions, draft replies and work with files using your preferred agent."
           }
           status={
             ready ? (
-              <span className="inline-flex items-center gap-1.5">
-                <CircleCheckIcon className="size-3.5 shrink-0 text-success" />
+              <ConnectionStatus tone="ok">
                 Ready ·{" "}
                 {found
                   .slice(0, readyCount)
                   .map((provider) => resolveProviderInstanceDisplayName(provider))
                   .join(", ")}
-              </span>
+              </ConnectionStatus>
             ) : checking ? (
-              <span className="inline-flex items-center gap-1.5">
+              <span role="status" className="flex items-center gap-1.5">
                 <Spinner /> Checking available agents…
               </span>
             ) : null
@@ -119,13 +113,17 @@ function AgentRows({
             ) : (
               <CollapsibleTrigger render={<Button size="sm" variant="outline" />}>
                 {open ? "Close agent setup" : ready ? "Review agents" : "Set up an agent"}
+                {open ? <ChevronUpIcon /> : <ChevronDownIcon />}
               </CollapsibleTrigger>
             )
           }
         />
         {mode === "setup" ? (
           <CollapsiblePanel animate={false}>
-            <div className="px-3 sm:px-4">
+            <div className="border-t border-border/60 bg-muted/40 px-3 py-3 sm:px-4">
+              <p className="text-pretty text-xs text-muted-foreground">
+                Choose an agent you already use. Your provider may charge for usage.
+              </p>
               <AgentsSection
                 environmentId={environmentId}
                 label={label}

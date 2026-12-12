@@ -361,6 +361,22 @@ describe("Public Panther transcripts", () => {
     expect(projectPublicTranscript({ ...transcript, items: [] })).toEqual({ kind: "skip" });
   });
 
+  it("recognizes complete CRM UUIDs without exempting nearby numbers, credentials or arbitrary paths", () => {
+    const id = "00000000-0000-4000-8000-000000000101";
+    const path = "/crm/companies/" + id;
+    expect(containsLikelySecret(path)).toBe(false);
+    expect(containsLikelySecret("https://app.titlecat.com/internal/crm?company=" + id)).toBe(false);
+    for (const unsafe of [
+      id,
+      "/unknown/" + id,
+      path.slice(0, -1),
+      path + " 4111 1111 1111 1111",
+      path + "?token=private",
+    ]) {
+      expect(containsLikelySecret(unsafe)).toBe(true);
+    }
+  });
+
   it("checks hidden, streaming and clipped text before deciding whether to publish anything", () => {
     const long = "safe ".repeat(13_000);
     const hidden = row({ ...answer, phase: "commentary", text: long + "[PrIvAtE]" });
@@ -470,6 +486,37 @@ describe("Public Panther transcripts", () => {
       });
       expect(result).toMatchObject({ kind: "public", messages: [{ text: "Inspect" }] });
     }
+  });
+
+  it("uses only the selected turn’s published prompts and matching completed reply to resolve items", () => {
+    const work = row({
+      ...timeline.base("integration", timeline.historyRunId, 2),
+      type: "dynamic_tool",
+      toolName: "titlecat.read_ticket",
+      input: { issue: "TIT-999" },
+      output: { body: "internal result" },
+    });
+    const first = row({ ...prompt, text: "TIT-123" });
+    const done = row({ ...answer, text: "TIT-456", phase: "final_answer" });
+    const later = row({ ...prompt, runId: timeline.runId, text: "Next" });
+    const items = [first, work, done, later];
+    const current = projectPublicTranscript({ ...transcript, items }, timeline.runId);
+    expect(current).toMatchObject({
+      turn: { prompts: [{ text: "Next" }], answered: false, usedIntegration: false },
+    });
+    const result = projectPublicTranscript(
+      { ...transcript, items: items.slice(0, 3) },
+      timeline.historyRunId,
+    );
+    expect(result).toMatchObject({
+      turn: { prompts: [{ text: "TIT-123" }], answered: true, usedIntegration: true },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/TIT-999|internal result/);
+    const interim = projectPublicTranscript(
+      { ...transcript, items: [first, work, row({ ...answer, phase: "commentary" })] },
+      timeline.historyRunId,
+    );
+    expect(interim).toMatchObject({ turn: { answered: false } });
   });
 
   it("includes file-only turns but never the local path, file labels or attachment identifiers", () => {

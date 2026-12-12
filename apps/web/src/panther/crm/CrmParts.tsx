@@ -3,24 +3,28 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  FilePenLineIcon,
+  HourglassIcon,
   MinusIcon,
   SearchIcon,
   SignalHighIcon,
   SignalLowIcon,
   SignalMediumIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { ItemPresence } from "../links/ItemPresence";
 import { PantherLink, usePantherLocation, usePantherPanelHost } from "../panel/pantherRouter";
 import { PageSidebarToggleButton, PantherPage } from "../PantherPage";
 import { ContactEmail } from "./ContactEmail";
-import type { CrmIssue, CrmIssueState, CrmPerson } from "./crmApi";
+import type { CrmIssue, CrmIssueState, CrmPerson, CrmTaskDraft } from "./crmApi";
 import { isClosedState, localDate, PRIORITY_NAMES } from "./crmModel";
 import { CrmSectionNav } from "./CrmSectionNav";
 
@@ -66,13 +70,13 @@ export function CrmPage({
     >
       <div
         key={pathname}
-        className="@container/crm min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both"
+        className="@container/crm min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
       >
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-3 pt-4 pb-12 @lg/crm:px-5 @3xl/crm:px-8 @lg/crm:pt-5">
+        <div className="mx-auto flex w-full max-w-[74rem] flex-col gap-4 px-3 pt-3 pb-12 @sm/crm:px-4 @lg/crm:px-6 @lg/crm:pt-5 @3xl/crm:gap-5 @3xl/crm:px-8">
           {embedded ? (
             <div className="flex items-center gap-2">
               <PageSidebarToggleButton label="CRM navigation" />
-              <h1 className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
+              <h1 className="min-w-0 flex-1 wrap-anywhere font-semibold text-lg leading-tight tracking-tight">
                 {title}
               </h1>
               {actions ? <div className="flex items-center gap-1">{actions}</div> : null}
@@ -87,7 +91,7 @@ export function CrmPage({
 
 export function CrmEmpty({ children }: { readonly children: ReactNode }) {
   return (
-    <p className="rounded-xl border bg-card px-4 py-6 text-center text-muted-foreground text-sm">
+    <p className="border-t border-border/70 py-4 wrap-anywhere text-muted-foreground text-sm">
       {children}
     </p>
   );
@@ -131,17 +135,31 @@ export function PriorityIcon({
   return (
     <Icon
       aria-label={PRIORITY_NAMES[priority] ?? PRIORITY_NAMES[0]}
-      className={cn("size-3.5 shrink-0", className, priority === 1 && "text-warning-foreground")}
+      className={cn("size-4 shrink-0", className, priority === 1 && "text-warning-foreground")}
     />
   );
 }
 
 export const CRM_ROW_CLASS =
-  "flex items-center gap-3 px-4 py-2 outline-ring hover:bg-accent/40 focus-visible:-outline-offset-2 focus-visible:outline-2";
+  "flex min-h-11 items-center gap-2.5 rounded-md px-1 py-2.5 outline-ring hover:bg-accent/70 focus-visible:-outline-offset-2 focus-visible:outline-2 @lg/list:px-2";
 
-export function CrmList({ children }: { readonly children: ReactNode }) {
+export const CRM_LINK_CLASS =
+  "inline-flex min-h-7 items-center gap-1 rounded-sm text-sm font-medium text-info-foreground underline-offset-2 outline-ring hover:underline focus-visible:outline-2";
+
+export function CrmList({
+  children,
+  className,
+}: {
+  readonly children: ReactNode;
+  readonly className?: string;
+}) {
   return (
-    <ul className="@container/list flex min-w-0 flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5">
+    <ul
+      className={cn(
+        "@container/list flex min-w-0 flex-col divide-y divide-border/70 border-t border-border/70",
+        className,
+      )}
+    >
       {children}
     </ul>
   );
@@ -149,7 +167,7 @@ export function CrmList({ children }: { readonly children: ReactNode }) {
 
 type ListedIssue = CrmIssue & {
   readonly companies?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
-  readonly drafts?: ReadonlyArray<{ readonly status?: string }>;
+  readonly drafts?: ReadonlyArray<Partial<CrmTaskDraft>>;
 };
 
 function IssueRow({
@@ -166,54 +184,94 @@ function IssueRow({
   const overdue = due && due < today;
   const assignee = issue.assignee?.name ?? issue.assignee?.email ?? "Unassigned";
   const waiting = !closed && issue.waitingFor;
-  const context = [
+  const context =
     issue.companies
       ?.filter((company) => company.id !== companyId)
       .map((company) => company.name)
-      .join(", ") || issue.project?.name,
-    issue.drafts?.some((draft) => draft.status?.toLowerCase() === "draft") && "Draft",
-    waiting && `Waiting on ${waiting}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+      .join(", ") || issue.project?.name;
+  const drafts = issue.drafts?.filter((draft) => draft.status?.toLowerCase() === "draft");
+  const checkBack = waiting && formatDay(issue.checkpointAt);
+  const draft = drafts?.length === 1 ? drafts[0] : undefined;
   return (
-    <li className="flex min-w-0 items-center hover:bg-accent/40">
+    <li className="col-span-full flex min-w-0 items-center hover:bg-accent/70 @3xl/list:grid @3xl/list:grid-cols-subgrid">
       <PantherLink
         to="/crm/issues/$issueId"
         params={{ issueId: issue.id }}
-        className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2 @lg/list:px-4"
+        className="flex min-h-14 min-w-0 flex-1 items-start gap-2 rounded-md px-1 py-2.5 text-muted-foreground text-xs outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2 @lg/list:px-2 @3xl/list:items-center @3xl/list:gap-4"
       >
-        <PriorityIcon priority={issue.priority} className="text-muted-foreground" />
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 break-words text-sm @lg/list:line-clamp-1">
-            {issue.title}
-          </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
-            <span className="tabular-nums">{issue.identifier}</span>
-            <span className="inline-flex items-center gap-1">
-              <StateDot state={issue.state} />
-              {issue.state.name ?? "No status"}
+        <PriorityIcon priority={issue.priority} className="mt-0.5 @3xl/list:mt-0" />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 @3xl/list:flex-nowrap @3xl/list:gap-4">
+          <span className="contents @3xl/list:flex @3xl/list:min-w-0 @3xl/list:flex-1 @3xl/list:flex-col @3xl/list:gap-1">
+            <span className="line-clamp-2 w-full wrap-anywhere font-medium text-foreground text-sm">
+              {issue.title}
             </span>
-            {context ? <span className="min-w-0 truncate">{context}</span> : null}
-            <span className="truncate @xl/list:hidden">{assignee}</span>
+            <span className="flex min-w-0 max-w-full items-center gap-2">
+              <span className="truncate tabular-nums">{issue.identifier}</span>
+              {context ? <span className="truncate">{context}</span> : null}
+              {drafts?.length && !draft?.id ? (
+                <span className="shrink-0 text-info-foreground">
+                  {drafts.length === 1 ? "Draft" : `${drafts.length} drafts`}
+                </span>
+              ) : null}
+            </span>
+            {waiting ? (
+              <span className="order-last flex w-full items-start gap-1.5 text-foreground">
+                <HourglassIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <span className="line-clamp-2 wrap-anywhere">
+                  Waiting on {waiting}
+                  {checkBack ? (
+                    <>
+                      {" "}
+                      · <span className="whitespace-nowrap">Check back {checkBack}</span>
+                    </>
+                  ) : null}
+                </span>
+              </span>
+            ) : null}
           </span>
-        </span>
-        {due ? (
+          <span className="inline-flex min-w-0 items-center gap-1.5 @3xl/list:w-28 @3xl/list:shrink-0">
+            <StateDot state={issue.state} />
+            <span className="truncate">{issue.state.name ?? "No status"}</span>
+          </span>
+          <span className="truncate @3xl/list:w-28 @3xl/list:shrink-0">{assignee}</span>
           <span
             className={cn(
-              "shrink-0 text-xs tabular-nums",
-              overdue ? "text-warning-foreground" : "text-muted-foreground",
+              "text-end tabular-nums @3xl/list:w-32 @3xl/list:shrink-0",
+              !due && "hidden @3xl/list:block",
+              overdue && "font-medium text-warning-foreground",
             )}
           >
-            <span className="hidden @2xl/list:inline">{overdue ? "Overdue · " : "Due "}</span>
-            {due === today ? "Today" : formatDay(due)}
+            {due ? (
+              <>
+                {overdue ? "Overdue " : "Due "}
+                {due === today ? "today" : formatDay(due)}
+              </>
+            ) : null}
           </span>
-        ) : null}
-        <span className="hidden w-28 shrink-0 truncate text-end text-muted-foreground text-xs @xl/list:block">
-          {assignee}
         </span>
       </PantherLink>
-      <ItemPresence itemId={`crm-issue:${issue.id}`} compact className="shrink-0 pe-3" />
+      {draft?.id ? (
+        <SharedTooltipTrigger
+          label={`Review draft · ${draft.subject || issue.title}`}
+          render={
+            <PantherLink
+              to="/crm/drafts/$draftId"
+              params={{ draftId: draft.id }}
+              aria-label={`Review draft · ${draft.subject || issue.title}`}
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2 font-medium text-info-foreground text-xs outline-ring hover:bg-accent focus-visible:outline-2"
+            />
+          }
+        >
+          <FilePenLineIcon aria-hidden className="size-4" />
+          <span className="hidden @sm/list:inline">Review draft</span>
+          <span className="@sm/list:hidden">Draft</span>
+        </SharedTooltipTrigger>
+      ) : null}
+      <ItemPresence
+        itemId={`crm-issue:${issue.id}`}
+        compact
+        className="col-start-3 shrink-0 pe-1"
+      />
     </li>
   );
 }
@@ -230,7 +288,7 @@ export function IssueList({
   const today = localDate(0, new Date(`${useNowMinute()}Z`));
   if (issues.length === 0) return <CrmEmpty>{empty}</CrmEmpty>;
   return (
-    <CrmList>
+    <CrmList className="grid grid-cols-[minmax(0,1fr)_auto_auto]">
       {issues.map((issue) => (
         <IssueRow key={issue.id} issue={issue} today={today} companyId={companyId} />
       ))}
@@ -240,7 +298,6 @@ export function IssueList({
 
 export function PersonRow({ person }: { readonly person: CrmPerson }) {
   const email = person.email.trim() || person.emails?.find((value) => value.trim())?.trim();
-  const detail = [person.title, person.name ? email : null].filter(Boolean).join(" · ");
   return (
     <li className="flex items-center">
       <PantherLink
@@ -248,20 +305,21 @@ export function PersonRow({ person }: { readonly person: CrmPerson }) {
         params={{ personId: person.id }}
         className={cn(CRM_ROW_CLASS, "min-w-0 flex-1")}
       >
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm">
-            {person.name || email || "Unnamed contact"}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <span className="wrap-anywhere font-medium text-sm">
+              {person.name || email || "Unnamed contact"}
+            </span>
+            {person.title ? (
+              <span className="wrap-anywhere text-muted-foreground text-xs">{person.title}</span>
+            ) : null}
           </span>
-          {detail ? (
-            <span className="block truncate text-muted-foreground text-xs">{detail}</span>
+          {person.name && email ? (
+            <span className="wrap-anywhere text-muted-foreground text-xs">{email}</span>
           ) : null}
         </span>
       </PantherLink>
-      {email ? (
-        <div className="pe-3">
-          <ContactEmail key={email} email={email} compact />
-        </div>
-      ) : null}
+      {email ? <ContactEmail key={email} email={email} compact /> : null}
     </li>
   );
 }
@@ -270,11 +328,13 @@ export function PersonRow({ person }: { readonly person: CrmPerson }) {
 export function CrmSearchForm({
   initial,
   label,
+  placeholder = label,
   maxLength = 160,
   onSearch,
 }: {
   readonly initial: string;
   readonly label: string;
+  readonly placeholder?: string;
   readonly maxLength?: number;
   readonly onSearch: (query: string) => void;
 }) {
@@ -288,7 +348,7 @@ export function CrmSearchForm({
         onSearch(new FormData(event.currentTarget).get("q")?.toString().trim() ?? "");
       }}
     >
-      <InputGroup>
+      <InputGroup size="lg">
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
@@ -298,11 +358,22 @@ export function CrmSearchForm({
           type="search"
           maxLength={maxLength}
           defaultValue={initial}
-          placeholder={label}
+          placeholder={placeholder}
           aria-label={label}
         />
         <InputGroupAddon align="inline-end">
-          <Button size="icon-xs" type="submit" variant="ghost-muted" aria-label="Search">
+          {initial ? (
+            <Button
+              size="icon-sm"
+              type="button"
+              variant="ghost-muted"
+              aria-label="Clear search"
+              onClick={() => onSearch("")}
+            >
+              <XIcon />
+            </Button>
+          ) : null}
+          <Button size="icon-sm" type="submit" variant="ghost-muted" aria-label="Search">
             <ArrowRightIcon />
           </Button>
         </InputGroupAddon>
@@ -323,14 +394,14 @@ export function CrmPagination({
   if (!hasMore && page === 1) return null;
   return (
     <nav aria-label="Pages" className="flex items-center justify-center gap-3">
-      <Button size="xs" variant="outline" disabled={page === 1} onClick={() => onPage(page - 1)}>
+      <Button size="sm" variant="ghost" disabled={page === 1} onClick={() => onPage(page - 1)}>
         <ChevronLeftIcon />
         Previous
       </Button>
       <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
         Page {page}
       </span>
-      <Button size="xs" variant="outline" disabled={!hasMore} onClick={() => onPage(page + 1)}>
+      <Button size="sm" variant="ghost" disabled={!hasMore} onClick={() => onPage(page + 1)}>
         Next
         <ChevronRightIcon />
       </Button>
@@ -349,7 +420,7 @@ export function Fact({
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="text-muted-foreground text-xs">{label}</dt>
-      <dd className="truncate text-sm">{children}</dd>
+      <dd className="wrap-anywhere font-medium text-sm tabular-nums">{children}</dd>
     </div>
   );
 }

@@ -10,28 +10,20 @@ import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/th
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { matchesFilter, sessionActivity } from "../home/homeLogic";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
-import { SessionTime } from "./SessionParts";
+import { scratchLabel } from "../project/scratchLabel";
+import { SessionTime, ThreadActivity } from "./SessionParts";
 import type { SessionFilters } from "./teamSessions";
 import { ThreadVisibility } from "./ThreadVisibility";
 
 const PAGE_SIZE = 10;
-
-const badgeVariants = {
-  "Needs you": "warning",
-  Running: "info",
-  Failed: "error",
-  Stopped: "secondary",
-  Completed: "secondary",
-  Idle: "secondary",
-} as const;
 
 function threadStatus(thread: EnvironmentThreadShell) {
   const activity = sessionActivity(thread);
@@ -60,7 +52,7 @@ export function useMyThreads(filters: SessionFilters, search: string, viewer: st
   const projectNames = new Map(
     projects.map((project) => [
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
-      project.title,
+      scratchLabel(project.title),
     ]),
   );
   const machineNames = new Map(environments.map((env) => [env.environmentId, env.label]));
@@ -75,7 +67,7 @@ export function useMyThreads(filters: SessionFilters, search: string, viewer: st
     const machine = machineNames.size > 1 ? machineNames.get(thread.environmentId) : null;
     const detail = [project, machine, thread.runtime?.providerName].filter(Boolean).join(" · ");
     const title = thread.title.trim() || "Untitled thread";
-    if (!matchesFilter(search, title, detail, status)) continue;
+    if (!matchesFilter(search, title, detail, status, status === "Running" ? "Live" : "")) continue;
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     const at = resolveThreadActivityTimestamp(thread) ?? thread.createdAt;
     rows.push({
@@ -91,17 +83,24 @@ export function useMyThreads(filters: SessionFilters, search: string, viewer: st
   return rows.sort((a, b) => b.time - a.time);
 }
 
-export function MyThreads({ rows }: { readonly rows: ReturnType<typeof useMyThreads> }) {
+export function MyThreads({
+  rows,
+  preview,
+}: {
+  readonly rows: ReturnType<typeof useMyThreads>;
+  readonly preview: boolean;
+}) {
   const navigate = useNavigate();
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [extra, setExtra] = useState(0);
+  const limit = (preview ? 3 : PAGE_SIZE) + extra;
   return (
-    <ul className="divide-y">
+    <ul className="divide-y divide-border border-t border-border">
       {rows.slice(0, limit).map((row) => {
         const params = buildThreadRouteParams(row.ref);
         return (
           <li
             key={row.key}
-            className="flex items-center pe-3 hover:bg-accent/50 has-aria-[current=page]:bg-accent/50 @lg/sessions:pe-4"
+            className="flex min-h-14 items-center gap-1 hover:bg-accent has-aria-[current=page]:bg-accent"
           >
             <Link
               to="/$environmentId/$threadId"
@@ -124,19 +123,22 @@ export function MyThreads({ rows }: { readonly rows: ReturnType<typeof useMyThre
                   revealPantherThread(row.ref);
                 });
               }}
-              className="flex min-w-0 flex-1 flex-col gap-1.5 px-3 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @lg/sessions:flex-row @lg/sessions:items-start @lg/sessions:gap-3 @lg/sessions:px-4"
+              className="flex min-w-0 flex-1 flex-col gap-1 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             >
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <span className="line-clamp-2 text-sm font-medium wrap-anywhere" dir="auto">
-                  {row.title}
-                </span>
+              <span className="line-clamp-2 text-sm font-medium wrap-anywhere" dir="auto">
+                {row.title}
+              </span>
+              <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+                <ThreadActivity status={row.status} compact />
                 {row.detail ? (
-                  <span className="truncate text-muted-foreground text-xs">{row.detail}</span>
+                  <SharedTooltipTrigger
+                    label={row.detail}
+                    render={<span className="truncate">{row.detail}</span>}
+                  />
                 ) : null}
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs @lg/sessions:flex-col @lg/sessions:items-end">
-                <Badge variant={badgeVariants[row.status]}>{row.status}</Badge>
-                <SessionTime value={row.at} />
+                <span className="ms-auto shrink-0">
+                  <SessionTime value={row.at} />
+                </span>
               </div>
             </Link>
             <ThreadVisibility threadRef={row.ref} />
@@ -145,8 +147,8 @@ export function MyThreads({ rows }: { readonly rows: ReturnType<typeof useMyThre
       })}
       {rows.length > limit ? (
         <li className="flex justify-center py-2">
-          <Button size="sm" variant="ghost-muted" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
-            Show more
+          <Button size="sm" variant="ghost-muted" onClick={() => setExtra((n) => n + PAGE_SIZE)}>
+            Show more threads
           </Button>
         </li>
       ) : null}

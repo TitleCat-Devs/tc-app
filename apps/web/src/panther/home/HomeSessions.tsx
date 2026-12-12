@@ -103,80 +103,92 @@ export function HomeSessions({
   readonly view: SessionView;
   readonly now: Date;
 }) {
-  const navigate = useNavigate();
   if (!rows.length) return null;
   return (
     <HomeSection title={HEADINGS[view]} description={rows.length}>
       <QueueRows
         items={rows}
         limit={view === "running" ? undefined : 5}
-        renderRow={(row) => {
-          const params = buildThreadRouteParams(row.ref);
-          const Icon = row.failed ? CircleAlertIcon : MessageSquareIcon;
-          return (
-            <li key={scopedThreadKey(row.ref)}>
-              <Link
-                to="/$environmentId/$threadId"
-                params={params}
-                data-home-row=""
-                onClick={(event) => {
-                  if (
-                    event.defaultPrevented ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.altKey ||
-                    event.shiftKey ||
-                    event.button !== 0
-                  )
-                    return;
-                  event.preventDefault();
-                  void navigate({ to: "/$environmentId/$threadId", params }).then(() => {
-                    useRightPanelStore.getState().setMaximized(row.ref, false);
-                    revealPantherThread(row.ref);
-                  });
-                }}
-                className="group flex items-center gap-3 px-3 py-3 outline-ring hover:bg-accent/40 focus-visible:-outline-offset-2 focus-visible:outline-2 @md:px-4"
-              >
-                <Icon
-                  aria-hidden
-                  className={cn(
-                    "hidden size-4 shrink-0 @sm:block",
-                    row.failed ? "text-destructive-foreground" : "text-muted-foreground",
-                  )}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="line-clamp-2 font-medium text-sm text-pretty wrap-anywhere">
-                    {row.title || "Untitled thread"}
-                  </p>
-                  <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
-                    <span
-                      className={cn(
-                        row.failed
-                          ? "text-destructive-foreground"
-                          : view === "needs" && "font-medium text-info-foreground",
-                      )}
-                    >
-                      {row.label}
-                    </span>
-                    {row.detail ? <span className="max-w-full truncate">{row.detail}</span> : null}
-                    <time
-                      className="tabular-nums"
-                      dateTime={row.at}
-                      aria-label={new Date(row.at).toLocaleString()}
-                    >
-                      {workTime(row.at, now)}
-                    </time>
-                  </div>
-                </div>
-                <ArrowUpRightIcon
-                  aria-hidden
-                  className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
-                />
-              </Link>
-            </li>
-          );
-        }}
+        renderRow={(row) => (
+          <SessionRow key={scopedThreadKey(row.ref)} row={row} view={view} now={now} />
+        )}
       />
     </HomeSection>
+  );
+}
+
+export function SessionRow({
+  row,
+  view,
+  now,
+}: {
+  readonly row: ReturnType<typeof useHomeSessions>[number];
+  readonly view: SessionView;
+  readonly now: Date;
+}) {
+  const navigate = useNavigate();
+  const params = buildThreadRouteParams(row.ref);
+  const Icon = row.failed ? CircleAlertIcon : MessageSquareIcon;
+  return (
+    <li>
+      <Link
+        to="/$environmentId/$threadId"
+        params={params}
+        data-home-row=""
+        onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey ||
+            event.button !== 0
+          )
+            return;
+          event.preventDefault();
+          void navigate({ to: "/$environmentId/$threadId", params }).then(() => {
+            useRightPanelStore.getState().setMaximized(row.ref, false);
+            revealPantherThread(row.ref);
+          });
+        }}
+        className="group flex min-h-14 items-center gap-2.5 rounded-md px-1 py-2.5 outline-ring transition-[background-color] hover:bg-accent/60 focus-visible:-outline-offset-2 focus-visible:outline-2"
+      >
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-4 shrink-0",
+            row.failed ? "text-destructive-foreground" : "text-muted-foreground",
+          )}
+        />
+        <div className="min-w-0 flex-1">
+          <p className="line-clamp-2 font-medium text-sm text-pretty wrap-anywhere">
+            {row.title || "Untitled thread"}
+          </p>
+          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+            <span
+              className={cn(
+                row.failed
+                  ? "text-destructive-foreground"
+                  : view === "needs" && "font-medium text-info-foreground",
+              )}
+            >
+              {row.label}
+            </span>
+            {row.detail ? <span className="max-w-full truncate">{row.detail}</span> : null}
+            <time
+              className="tabular-nums"
+              dateTime={row.at}
+              aria-label={new Date(row.at).toLocaleString()}
+            >
+              {workTime(row.at, now)}
+            </time>
+          </div>
+        </div>
+        <ArrowUpRightIcon
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
+        />
+      </Link>
+    </li>
   );
 }

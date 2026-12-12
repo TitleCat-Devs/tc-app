@@ -4,15 +4,14 @@ import {
   type DesktopWebApp as WebApp,
 } from "@t3tools/contracts";
 import { TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
-import { CalendarIcon, CircleCheckIcon, DownloadIcon, HashIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { CalendarIcon, DownloadIcon, HashIcon, MonitorIcon, type LucideIcon } from "lucide-react";
+import { useState } from "react";
 
 import {
   BrowserImportWizard,
   type WizardTarget,
 } from "../../components/settings/BrowserImportWizard";
 import type { ImportOutcome } from "../../components/settings/browserImportWizard.logic";
-import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import {
   Menu,
@@ -29,6 +28,7 @@ import { readLocalApi } from "../../localApi";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { forgetPantherWebview } from "../webview/pantherWebviewStore";
+import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
 import type { DesktopLogins } from "./slackSignIn";
 
 type WebAppImportTarget = "both" | "google" | "slack";
@@ -45,21 +45,21 @@ const ROW_COPY: Readonly<
     {
       readonly title: string;
       readonly description: string;
-      readonly icon: ReactNode;
+      readonly icon: LucideIcon;
       readonly buttonLabel: string;
     }
   >
 > = {
   google: {
     title: "Calendar & Google Meet",
-    description: "One Google sign-in for the Calendar and Meet windows.",
-    icon: <CalendarIcon className="size-4 text-muted-foreground" />,
+    description: "Sign in separately to open Calendar and join Meet calls in Panther.",
+    icon: CalendarIcon,
     buttonLabel: "Sign in to Google",
   },
   slack: {
     title: "Slack app",
     description: `Open ${TITLECAT_SLACK_HOSTNAME} and join huddles inside Panther.`,
-    icon: <HashIcon className="size-4 text-muted-foreground" />,
+    icon: HashIcon,
     buttonLabel: "Sign in to Slack",
   },
 };
@@ -104,24 +104,15 @@ function AppSignInRow({
 }) {
   const copy = ROW_COPY[app];
   return (
-    <SettingsRow
-      title={
-        <span className="inline-flex items-center gap-2">
-          {copy.icon}
-          {copy.title}
-        </span>
-      }
-      description={copy.description}
+    <ConnectionRow
+      icon={copy.icon}
+      title={copy.title}
+      description={signedIn ? null : copy.description}
       status={
-        signedIn ? (
-          <span className="inline-flex items-center gap-1.5">
-            <CircleCheckIcon className="size-3.5 text-success" />
-            Signed in on this device
-          </span>
-        ) : null
+        signedIn ? <ConnectionStatus tone="ok">Signed in on this device</ConnectionStatus> : null
       }
       control={
-        <div className="flex flex-wrap gap-2">
+        <>
           <Button
             size="sm"
             variant="outline"
@@ -144,7 +135,7 @@ function AppSignInRow({
               Sign out
             </Button>
           ) : null}
-        </div>
+        </>
       }
     />
   );
@@ -294,14 +285,10 @@ export function WebAppSignInRows({
     status && status.google !== status.slack ? (status.google ? "slack" : "google") : null;
 
   return (
-    <SettingsSection
-      id="desktop-apps"
-      title="Desktop apps"
-      hideTitle={setup}
-      description="These logins open Calendar, Meet and Slack inside Panther on this device. They’re separate from the permissions you grant to your workspace."
-    >
+    <>
       {status === null ? (
-        <SettingsRow
+        <ConnectionRow
+          icon={MonitorIcon}
           title={checkFailed ? "Couldn't check desktop logins" : "Checking desktop logins…"}
           control={
             checkFailed ? (
@@ -315,19 +302,15 @@ export function WebAppSignInRows({
         />
       ) : null}
       {showImportRow ? (
-        <SettingsRow
-          title={
-            <span className="inline-flex items-center gap-2">
-              <DownloadIcon className="size-4 text-muted-foreground" />
-              {setup ? "Desktop apps" : "Browser logins"}
-            </span>
-          }
+        <ConnectionRow
+          icon={DownloadIcon}
+          title={setup ? "Desktop apps" : "Browser logins"}
           description={
             setup
               ? missingApp
-                ? `Use your browser login for ${ROW_COPY[missingApp].title} inside Panther, or sign in later.`
-                : "Use your browser logins for Calendar, Meet and Slack inside Panther, or sign in later."
-              : "Copy existing logins from a browser on this device, including accounts that use passkeys."
+                ? `Use your browser login for ${ROW_COPY[missingApp].title} on this device.`
+                : "Use your browser logins for Calendar, Meet and Slack on this device."
+              : "Copy logins for Calendar, Meet and Slack from a browser. Workspace permissions stay the same."
           }
           control={
             <Menu onOpenChange={(open) => open && loadSources()}>
@@ -404,6 +387,6 @@ export function WebAppSignInRows({
           onClose={() => setImportSource(null)}
         />
       ) : null}
-    </SettingsSection>
+    </>
   );
 }

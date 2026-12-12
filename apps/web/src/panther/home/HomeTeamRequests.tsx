@@ -1,8 +1,11 @@
-import { ArrowRightIcon, MessageCircleQuestionMarkIcon, Repeat2Icon } from "lucide-react";
+import { ChevronRightIcon, MessageCircleQuestionMarkIcon } from "lucide-react";
 
 import { PantherLink } from "../panel/pantherRouter";
+import { sessionName, SessionPerson, SessionAvatar } from "../team-sessions/SessionParts";
 import { matchesFilter } from "./homeLogic";
-import { HomeList, PageControls, useCursorPage } from "./HomeParts";
+import { HomeList, useCursorPage } from "./HomeParts";
+import { HomeSection } from "./HomeSection";
+import { workTime } from "./workLogic";
 import { useHomeHandovers, useHomeQuestions } from "./workData";
 
 export function useTeamRequests(query: string) {
@@ -20,8 +23,9 @@ export function useTeamRequests(query: string) {
       : 0;
   const data = questions.status === "ready" ? questions.data : null;
   const items =
-    data?.items.filter((item) => matchesFilter(query, "team session", item.title, item.action)) ??
-    [];
+    data?.items.filter((item) =>
+      matchesFilter(query, "team session", item.title, item.action, item.colleague),
+    ) ?? [];
   const pagination = controls("Session questions", data?.nextCursor);
   return {
     handovers,
@@ -39,77 +43,101 @@ export function useTeamRequests(query: string) {
   };
 }
 
-const rowClass =
-  "flex items-center gap-3 px-4 py-3 text-sm outline-ring hover:bg-accent/40 focus-visible:-outline-offset-2 focus-visible:outline-2";
+type TeamRequests = ReturnType<typeof useTeamRequests>;
 
-export function HomeTeamRequests({ team }: { readonly team: ReturnType<typeof useTeamRequests> }) {
-  const { incoming, offers, items, pagination } = team;
-  if (!team.hasItems) return null;
+const rowClass =
+  "flex min-h-14 items-center gap-2.5 rounded-md px-1 py-2.5 text-sm outline-ring transition-[background-color] hover:bg-accent/60 focus-visible:-outline-offset-2 focus-visible:outline-2";
+
+export function SessionQuestionRow({
+  item,
+  now,
+}: {
+  readonly item: TeamRequests["items"][number];
+  readonly now: Date;
+}) {
+  const { id, sessionId, title, action, colleague, updatedAt } = item;
   return (
-    <section aria-label="Team requests" className="flex flex-col gap-1">
-      {incoming || offers.length || items.length ? (
+    <li>
+      <PantherLink
+        to="/sessions"
+        search={{ session: sessionId, question: id }}
+        data-home-row=""
+        aria-label={`${action} · ${title || "Shared session"} · ${colleague}`}
+        className={rowClass}
+      >
+        <MessageCircleQuestionMarkIcon
+          aria-hidden
+          className="size-4 shrink-0 text-info-foreground"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 font-medium wrap-anywhere">
+            {title || "Shared session"}
+          </span>
+          <span className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+            <span className="font-medium text-info-foreground">{action}</span>
+            <SessionPerson email={colleague} />
+            <time className="tabular-nums" dateTime={updatedAt}>
+              {workTime(updatedAt, now)}
+            </time>
+          </span>
+        </span>
+        <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      </PantherLink>
+    </li>
+  );
+}
+
+export function Handovers({ team, now }: { readonly team: TeamRequests; readonly now: Date }) {
+  const { incoming, offers } = team;
+  if (!incoming && !offers.length) return null;
+  const count = incoming || offers.length;
+  return (
+    <HomeSection
+      title="Handovers"
+      description={count}
+      action={
+        incoming ? (
+          <PantherLink
+            to="/sessions"
+            search={{ view: "handovers" }}
+            data-home-row=""
+            aria-label={
+              incoming === 1 ? "Review a session handover" : `Review ${incoming} session handovers`
+            }
+            className="flex min-h-9 items-center rounded-sm text-info-foreground text-xs outline-ring hover:underline focus-visible:outline-2"
+          >
+            View all
+          </PantherLink>
+        ) : null
+      }
+    >
+      {offers.length ? (
         <HomeList>
-          {offers.map(({ id, title, owner }) => (
+          {offers.map(({ id, title, owner, updatedAt }) => (
             <li key={id}>
               <PantherLink
                 to="/sessions"
                 search={{ view: "handovers", session: id }}
                 data-home-row=""
+                aria-label={`Review handover · ${title} · ${owner}`}
                 className={rowClass}
               >
-                <Repeat2Icon aria-hidden className="size-4 shrink-0 text-info-foreground" />
-                <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium">Review handover</span>
-                  <span className="truncate">{title}</span>
-                  <span className="truncate text-muted-foreground">{owner}</span>
-                </span>
-                <ArrowRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              </PantherLink>
-            </li>
-          ))}
-          {incoming > 0 ? (
-            <li>
-              <PantherLink
-                to="/sessions"
-                search={{ view: "handovers" }}
-                data-home-row=""
-                className={rowClass}
-              >
-                <Repeat2Icon aria-hidden className="size-4 shrink-0 text-info-foreground" />
-                <span className="min-w-0 flex-1 font-medium">
-                  {incoming === 1
-                    ? "Review a session handover"
-                    : `Review ${incoming} session handovers`}
-                </span>
-                <ArrowRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              </PantherLink>
-            </li>
-          ) : null}
-          {items.map(({ id, sessionId, title, action }) => (
-            <li key={id}>
-              <PantherLink
-                to="/sessions"
-                search={{ session: sessionId, question: id }}
-                data-home-row=""
-                className={rowClass}
-              >
-                <MessageCircleQuestionMarkIcon
-                  aria-hidden
-                  className="size-4 shrink-0 text-info-foreground"
-                />
-                <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium">{action}</span>
-                  <span className="truncate text-muted-foreground">
-                    {title || "Shared session"}
+                <SessionAvatar name={sessionName(owner)} />
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-2 font-medium wrap-anywhere">{title}</span>
+                  <span className="mt-0.5 flex items-center gap-2 text-muted-foreground text-xs">
+                    <SessionPerson email={owner} />
+                    <time className="shrink-0 tabular-nums" dateTime={updatedAt}>
+                      {workTime(updatedAt, now)}
+                    </time>
                   </span>
                 </span>
-                <ArrowRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               </PantherLink>
             </li>
           ))}
         </HomeList>
       ) : null}
-      <PageControls {...pagination} />
-    </section>
+    </HomeSection>
   );
 }

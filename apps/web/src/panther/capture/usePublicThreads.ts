@@ -8,6 +8,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { pantherTurnDigest } from "@t3tools/shared/panther/turnDigest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -53,7 +54,9 @@ const index = Schema.decodeUnknownSync(
     ).check(Schema.isMaxLength(3000)),
   }),
 );
-const receipt = Schema.decodeUnknownSync(Schema.Struct({ ok: Schema.Literal(true), id }));
+const receipt = Schema.decodeUnknownSync(
+  Schema.Struct({ ok: Schema.Literal(true), id, readItemKey: Schema.optionalKey(Schema.String) }),
+);
 
 function activityKey(shell: EnvironmentThreadShell) {
   return JSON.stringify([
@@ -93,6 +96,18 @@ async function publish(
   approvedPrivateVersion?: string,
 ) {
   const status = sessionActivity(shell)?.state ?? "idle";
+  const completed = status === "idle" && shell.latestRun?.status === "completed";
+  const turnDigest =
+    completed &&
+    shell.latestRun &&
+    snapshot.turn?.answered &&
+    snapshot.turn.usedIntegration &&
+    !shell.source.latestRunBackgroundWake
+      ? await pantherTurnDigest(
+          scopeThreadRef(shell.environmentId, shell.id),
+          shell.latestRun.runId,
+        )
+      : undefined;
   return receipt(
     await requestTitlecat<unknown>("/api/sessions/sync-thread", {
       method: "POST",
@@ -102,7 +117,8 @@ async function publish(
         title: snapshot.title,
         updatedAt,
         status,
-        completed: status === "idle" && shell.latestRun?.status === "completed",
+        completed,
+        ...(turnDigest ? { turnDigest } : {}),
         messages: snapshot.messages,
         omitted: snapshot.omitted,
         ...(approvedPrivateVersion ? { approvedPrivateVersion } : {}),
@@ -307,7 +323,7 @@ function start() {
             queued = true;
             continue;
           }
-          const snapshot = projectPublicTranscript(loaded.value);
+          const snapshot = projectPublicTranscript(loaded.value, latest.latestRun?.runId);
           if (snapshot.kind === "private") {
             makeItemSessionPrivate(ref);
             continue;
@@ -323,6 +339,46 @@ function start() {
           processed.set(key, stamp);
           retry.delete(key);
           setPublication({ ref, id: saved.id, updatedAt: Date.parse(updatedAt), status: "public" });
+          const prompts =
+            snapshot.turn?.prompts
+              .filter(
+                ({ timestamp }) => !entry.updatedAt || Date.parse(timestamp) > entry.updatedAt,
+              )
+              .map(({ text }) => text) ?? [];
+          const readKey =
+            snapshot.turn?.answered && snapshot.turn.usedIntegration
+              ? saved.readItemKey
+              : undefined;
+          if (
+            readKey ||
+            prompts.some((text) => /TIT-\d|\/(?:mail|crm|slack|me|archives)[/?]/i.test(text))
+          ) {
+            const valid = () => {
+              const published = readPublications().get(key);
+              return (
+                current() &&
+                published?.id === saved.id &&
+                published.status === "public" &&
+                !isPrivateItemSession(ref)
+              );
+            };
+            void import("../links/publishedItems")
+              .then(async ({ publishedItems }) => {
+                if (!valid()) return;
+                const items = await publishedItems(
+                  prompts,
+                  readKey,
+                  AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+                );
+                if (items.length && valid())
+                  linkItemsToSession(ref, items, {
+                    title: "Linked thread",
+                    status: "idle",
+                    automatic: true,
+                  });
+              })
+              .catch(() => undefined);
+          }
         } catch (error) {
           if (!active()) continue;
           const code = titlecatErrorCode(error);

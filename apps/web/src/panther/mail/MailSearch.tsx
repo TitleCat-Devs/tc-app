@@ -1,6 +1,17 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import { ListFilterIcon, MailIcon, SearchIcon, UserRoundIcon, XIcon } from "lucide-react";
-import { type Ref, type RefObject, useRef, useState } from "react";
+import {
+  ArrowDownLeftIcon,
+  ArrowUpRightIcon,
+  ListFilterIcon,
+  MailIcon,
+  MailOpenIcon,
+  PaperclipIcon,
+  SearchIcon,
+  TextIcon,
+  UserRoundIcon,
+  XIcon,
+} from "lucide-react";
+import { Fragment, type ReactNode, type RefObject, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -11,10 +22,58 @@ import {
   ComboboxStatus,
 } from "../../components/ui/combobox";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
+import { Kbd } from "../../components/ui/kbd";
+import { usePageShortcutLabel } from "../pageShortcuts";
 import { usePeople } from "../people/peopleDirectory";
-import { formatListDate, type ThreadPage } from "./mailModel";
+import { MailTime } from "./MailList";
+import type { ThreadPage } from "./mailModel";
 import { mailSearchIndex, mailSuggestions, type MailSuggestion } from "./mailSearchSuggestions";
 import { useThreadList } from "./mailStore";
+
+function useSearchDraft(
+  query: string,
+  inputRef: RefObject<HTMLInputElement | null>,
+  onSearch: (q: string) => void,
+) {
+  const [previousQuery, setPreviousQuery] = useState(query);
+  const [draft, setDraft] = useState(query);
+  if (previousQuery !== query) {
+    setPreviousQuery(query);
+    setDraft(query);
+  }
+  const clear = () => {
+    setDraft("");
+    if (query) onSearch("");
+    inputRef.current?.focus();
+  };
+  return { draft, setDraft, clear: draft || query ? clear : undefined };
+}
+
+function SearchEnd({ clear }: { readonly clear?: (() => void) | undefined }) {
+  const shortcut = usePageShortcutLabel("mail", "panther.mail.search");
+  if (!clear && !shortcut) return null;
+  return (
+    <InputGroupAddon align="inline-end">
+      {clear ? (
+        <span className="flex">
+          <Button
+            size="icon-xs"
+            type="button"
+            variant="ghost-muted"
+            aria-label="Clear search"
+            onClick={clear}
+          >
+            <XIcon />
+          </Button>
+        </span>
+      ) : (
+        <span className="flex max-w-24 overflow-hidden">
+          <Kbd>{shortcut}</Kbd>
+        </span>
+      )}
+    </InputGroupAddon>
+  );
+}
 
 export function MailSearch({
   query,
@@ -25,17 +84,18 @@ export function MailSearch({
 }: {
   readonly query: string;
   readonly label: string;
-  readonly inputRef: Ref<HTMLInputElement>;
+  readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly maxLength?: number;
   readonly onSearch: (q: string) => void;
 }) {
+  const { draft, setDraft, clear } = useSearchDraft(query, inputRef, onSearch);
   return (
     <form
       role="search"
-      className="min-w-0 flex-1 max-w-xl"
+      className="flex min-w-0"
       onSubmit={(event) => {
         event.preventDefault();
-        onSearch(new FormData(event.currentTarget).get("q")?.toString().trim() ?? "");
+        onSearch(draft.trim());
       }}
     >
       <InputGroup>
@@ -43,31 +103,24 @@ export function MailSearch({
           <SearchIcon />
         </InputGroupAddon>
         <InputGroupInput
-          key={query}
           ref={inputRef}
           name="q"
           type="search"
-          defaultValue={query}
+          value={draft}
+          autoComplete="off"
+          onChange={(event) => setDraft(event.currentTarget.value)}
           placeholder={label}
           aria-label={label}
           maxLength={maxLength}
           onKeyDown={(event) => {
-            if (event.key === "Escape") event.currentTarget.blur();
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(query);
+            event.currentTarget.blur();
           }}
         />
-        {query ? (
-          <InputGroupAddon align="inline-end">
-            <Button
-              size="icon-xs"
-              type="button"
-              variant="ghost"
-              aria-label="Clear search"
-              onClick={() => onSearch("")}
-            >
-              <XIcon />
-            </Button>
-          </InputGroupAddon>
-        ) : null}
+        <SearchEnd clear={clear} />
       </InputGroup>
     </form>
   );
@@ -77,7 +130,23 @@ function suggestionKey(row: MailSuggestion) {
   return row.kind === "thread" ? `thread:${row.thread.id}` : `${row.kind}:${row.query}`;
 }
 
-function Suggestion({ row, now }: { row: MailSuggestion; now: Date }) {
+const sectionNames = {
+  person: "People",
+  thread: "Conversations",
+  filter: "Filters",
+  subject: "Subjects",
+  search: "",
+};
+
+const filterIcons: Readonly<Record<string, ReactNode>> = {
+  "from:": <ArrowDownLeftIcon />,
+  "to:": <ArrowUpRightIcon />,
+  "subject:": <TextIcon />,
+  "has:attachment": <PaperclipIcon />,
+  "is:unread": <MailIcon />,
+};
+
+function Suggestion({ row }: { row: MailSuggestion }) {
   switch (row.kind) {
     case "person":
       return (
@@ -97,13 +166,13 @@ function Suggestion({ row, now }: { row: MailSuggestion; now: Date }) {
     case "thread":
       return (
         <>
-          <MailIcon />
+          <MailOpenIcon />
           <span className="min-w-0 flex-1">
             <span className="sr-only">Open conversation </span>
             <span className="block truncate">{row.thread.subject || "(no subject)"}</span>
             <span className="flex items-center gap-2 text-muted-foreground text-xs">
               <span className="min-w-0 flex-1 truncate">{row.thread.participants}</span>
-              <span className="shrink-0">{formatListDate(row.thread.date, now)}</span>
+              <MailTime timestamp={row.thread.date} />
             </span>
           </span>
         </>
@@ -111,7 +180,7 @@ function Suggestion({ row, now }: { row: MailSuggestion; now: Date }) {
     case "filter":
       return (
         <>
-          <ListFilterIcon />
+          {filterIcons[row.operator] ?? <ListFilterIcon />}
           <span className="min-w-0 flex-1 truncate">{row.label}</span>
           <span className="truncate text-muted-foreground text-xs">{row.operator}</span>
         </>
@@ -119,9 +188,8 @@ function Suggestion({ row, now }: { row: MailSuggestion; now: Date }) {
     case "subject":
       return (
         <>
-          <ListFilterIcon />
+          <TextIcon />
           <span className="truncate">{row.subject}</span>
-          <span className="ms-auto text-muted-foreground text-xs">Subject</span>
         </>
       );
     case "search":
@@ -138,16 +206,13 @@ function useMailSearchIndex(myEmail: string, page: ThreadPage | undefined) {
   const people = usePeople();
   const inbox = useThreadList(myEmail, { kind: "label", labelId: "INBOX" });
   const sent = useThreadList(myEmail, { kind: "label", labelId: "SENT" });
-  return {
-    index: mailSearchIndex(
-      myEmail,
-      people,
-      page?.threads ?? [],
-      inbox?.threads ?? [],
-      sent?.threads ?? [],
-    ),
-    now: new Date(page?.fetchedAt ?? inbox?.fetchedAt ?? sent?.fetchedAt ?? 0),
-  };
+  return mailSearchIndex(
+    myEmail,
+    people,
+    page?.threads ?? [],
+    inbox?.threads ?? [],
+    sent?.threads ?? [],
+  );
 }
 
 export function PersonalMailSearch({
@@ -169,16 +234,11 @@ export function PersonalMailSearch({
   readonly onSearch: (q: string) => void;
   readonly onOpen: (threadId: string) => void;
 }) {
-  const [previousQuery, setPreviousQuery] = useState(query);
-  const [draft, setDraft] = useState(query);
+  const { draft, setDraft, clear } = useSearchDraft(query, inputRef, onSearch);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLFormElement>(null);
-  const { index, now } = useMailSearchIndex(myEmail, page);
+  const index = useMailSearchIndex(myEmail, page);
   const rows = mailSuggestions(draft, index);
-  if (previousQuery !== query) {
-    setPreviousQuery(query);
-    setDraft(query);
-  }
   if (!active && open) setOpen(false);
 
   function submit(text: string) {
@@ -219,7 +279,7 @@ export function PersonalMailSearch({
       <form
         role="search"
         ref={anchor}
-        className="min-w-0 flex-1 max-w-xl"
+        className="flex min-w-0"
         onSubmit={(event) => {
           event.preventDefault();
           submit(draft.trim());
@@ -235,6 +295,7 @@ export function PersonalMailSearch({
             name="q"
             type="search"
             placeholder="Search mail"
+            autoComplete="off"
             aria-label="Search mail"
             onFocus={() => setOpen(true)}
             onKeyDown={(event) => {
@@ -244,23 +305,7 @@ export function PersonalMailSearch({
               if (!open) event.currentTarget.blur();
             }}
           />
-          {draft || query ? (
-            <InputGroupAddon align="inline-end">
-              <Button
-                size="icon-xs"
-                type="button"
-                variant="ghost"
-                aria-label="Clear search"
-                onClick={() => {
-                  setDraft("");
-                  if (query) onSearch("");
-                  inputRef.current?.focus();
-                }}
-              >
-                <XIcon />
-              </Button>
-            </InputGroupAddon>
-          ) : null}
+          <SearchEnd clear={clear} />
         </ComboboxPrimitive.InputGroup>
       </form>
       <ComboboxPopup anchor={anchor} className="w-(--anchor-width)">
@@ -272,10 +317,22 @@ export function PersonalMailSearch({
               : null}
         </ComboboxStatus>
         <ComboboxList aria-label="Mail suggestions">
-          {rows.map((row) => (
-            <ComboboxItem key={suggestionKey(row)} value={row} hideIndicator>
-              <Suggestion row={row} now={now} />
-            </ComboboxItem>
+          {rows.map((row, i) => (
+            <Fragment key={suggestionKey(row)}>
+              {row.kind !== "search" && row.kind !== rows[i - 1]?.kind ? (
+                <div
+                  aria-hidden
+                  className="px-2 pt-2 pb-1 font-medium text-muted-foreground text-xs"
+                >
+                  {sectionNames[row.kind]}
+                </div>
+              ) : null}
+              <ComboboxItem value={row} hideIndicator>
+                <span className="flex min-h-6 min-w-0 flex-1 items-center gap-2 text-sm">
+                  <Suggestion row={row} />
+                </span>
+              </ComboboxItem>
+            </Fragment>
           ))}
         </ComboboxList>
       </ComboboxPopup>

@@ -12,6 +12,8 @@ import {
 import { searchTitlecatRecords } from "./records/recordsApi";
 import { parseSlackSearch } from "./slack/slackRoute";
 
+export const WORKSPACE_SEARCH_QUERY = "titlecat:";
+
 export const SEARCH_SCOPES = {
   titlecat: "Search TitleCat",
   customers: "Companies and people",

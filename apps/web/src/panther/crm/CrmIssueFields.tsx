@@ -1,4 +1,4 @@
-import { CalendarIcon, HourglassIcon } from "lucide-react";
+import { CalendarIcon, ChevronDownIcon, HourglassIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -12,6 +12,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { weekStartsOn } from "../../timestampFormat";
 import { CompactCalendar } from "../CompactCalendar";
@@ -25,6 +26,7 @@ export function PropertyMenu({
   trigger,
   options,
   disabled,
+  active = false,
   onSelect,
 }: {
   readonly label: string;
@@ -32,16 +34,26 @@ export function PropertyMenu({
   readonly trigger: ReactNode;
   readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
   readonly disabled: boolean;
+  readonly active?: boolean;
   readonly onSelect: (value: string) => void;
 }) {
   return (
     <Menu>
-      <MenuTrigger
+      <SharedTooltipTrigger
+        label={label}
         disabled={disabled}
-        render={<Button size="xs" variant="outline" aria-label={label} />}
-      >
-        {trigger}
-      </MenuTrigger>
+        render={
+          <MenuTrigger
+            disabled={disabled}
+            render={
+              <Button size="sm" variant={active ? "secondary" : "ghost"} aria-label={label} />
+            }
+          >
+            {trigger}
+            <ChevronDownIcon aria-hidden />
+          </MenuTrigger>
+        }
+      />
       <MenuPopup align="start">
         <MenuRadioGroup
           value={value}
@@ -89,7 +101,7 @@ export function DueDateButton({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         disabled={disabled}
-        render={<Button size="xs" variant="outline" aria-label={dueDate ? label : undefined} />}
+        render={<Button size="sm" variant="ghost" aria-label={dueDate ? label : undefined} />}
       >
         <CalendarIcon />
         {overdue ? <span className="text-warning-foreground">{label}</span> : label}

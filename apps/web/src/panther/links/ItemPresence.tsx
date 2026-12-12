@@ -29,6 +29,7 @@ import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
+import { PersonAvatar } from "../people/PersonAvatar";
 import { usePerson } from "../people/peopleDirectory";
 import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession, SessionStatus } from "./itemSessionsApi";
@@ -94,29 +95,11 @@ function OwnerAvatar({
   readonly size: "sm" | "md";
 }) {
   const person = usePerson(session.owner);
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
   const { status } = sessionDisplay(session);
   const name = person?.name ?? session.ownerName ?? session.owner;
-  const photo = person?.photo;
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "relative flex shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground uppercase ring-2 ring-background",
-        size === "sm" ? "size-4 text-3xs" : "size-6 text-xs",
-      )}
-    >
-      {photo && photo !== failedPhoto ? (
-        <img
-          src={photo}
-          alt=""
-          loading="lazy"
-          onError={() => setFailedPhoto(photo)}
-          className="size-full rounded-full object-cover"
-        />
-      ) : (
-        name.slice(0, 1)
-      )}
+    <span aria-hidden className="relative flex shrink-0 rounded-full ring-2 ring-background">
+      <PersonAvatar name={name} photo={person?.photo} size={size} />
       {status === "idle" ? null : (
         <StatusDot
           status={status}

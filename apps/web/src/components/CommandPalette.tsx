@@ -303,9 +303,9 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useWorkspacePaletteItems } from "../panther/pantherPaletteItems";
-import { useWorkspaceSearchGroups } from "../panther/paletteSearch";
+import { useWorkspaceSearchGroups, workspaceSearchMenu } from "../panther/paletteSearch";
 import { scratchLabel } from "../panther/project/scratchLabel";
-import { isWorkspaceQuery } from "../panther/workspaceSearch";
+import { isWorkspaceQuery, WORKSPACE_SEARCH_QUERY } from "../panther/workspaceSearch";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -334,6 +334,9 @@ function openIntentView(
         groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
       };
     case "search":
+      return intent.query === WORKSPACE_SEARCH_QUERY && !intent.linkedThreads
+        ? workspaceSearchMenu("titlecat")
+        : null;
     case "change-workspace-folder":
     case undefined:
       return null;

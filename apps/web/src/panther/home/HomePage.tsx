@@ -27,7 +27,8 @@ import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
 import { HANDOVERS_KEY, QUESTIONS_KEY, reloadWork } from "./workApi";
 
 const VIEWS = Object.keys(HOME_VIEWS) as ReadonlyArray<keyof typeof HOME_VIEWS>;
-const FIRST = ["needs", "running", "waiting"] as const;
+const PRIMARY = ["needs", "running", "waiting"] as const;
+const MORE = ["tasks", "activity", "automations"] as const;
 
 export function HomePage() {
   const { searchParams } = usePantherLocation();
@@ -74,15 +75,15 @@ function HomeWorkspace({
   return (
     <div className="@container/home flex min-h-0 flex-1 flex-col" onKeyDown={moveFocus}>
       <div className="shrink-0 border-b bg-background">
-        <div className="mx-auto flex w-full max-w-5xl flex-col px-3 @md/home:px-5 @3xl/home:px-8">
-          <div className="flex min-h-12 items-center gap-1">
+        <div className="mx-auto flex w-full max-w-[74rem] flex-col px-3 @sm/home:px-4 @2xl/home:px-6 @4xl/home:px-8">
+          <div className="flex min-h-12 items-center gap-1.5">
             <HomeNavigation view={view} />
             <SharedTooltipTrigger
               label="Filter this view"
               side="bottom"
               render={
                 <Button
-                  size="icon-sm"
+                  size="icon"
                   variant={filtering ? "secondary" : "ghost-muted"}
                   aria-label={`Filter ${label}`}
                   aria-expanded={filtering}
@@ -115,7 +116,7 @@ function HomeWorkspace({
                 }}
               />
               <Button
-                size="icon-sm"
+                size="icon"
                 variant="ghost-muted"
                 aria-label="Clear filter"
                 onClick={clearFilter}
@@ -126,10 +127,10 @@ function HomeWorkspace({
           ) : null}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both @max-4xl/home:has-data-imminent:scroll-pb-28">
         <div
           key={revision}
-          className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-3 pt-4 pb-12 @md/home:px-5 @3xl/home:px-8"
+          className="mx-auto flex w-full max-w-[74rem] flex-col gap-5 px-2 pt-3 pb-12 @sm/home:px-2.5 @2xl/home:px-5 @2xl/home:pt-5 @4xl/home:px-8"
         >
           <h2 className="sr-only">{label}</h2>
           {view === "needs" ? (
@@ -153,7 +154,6 @@ function HomeWorkspace({
 
 function HomeNavigation({ view }: { readonly view: HomeView }) {
   const active = view === "decision" || view === "replies" ? "needs" : view;
-  const more = VIEWS.slice(FIRST.length);
   const item = (id: keyof typeof HOME_VIEWS) => (
     <PantherLink
       key={id}
@@ -162,13 +162,13 @@ function HomeNavigation({ view }: { readonly view: HomeView }) {
       data-home-view=""
       aria-current={id === active ? "page" : undefined}
       className={cn(
-        "flex h-12 items-center gap-1.5 border-b-2 text-sm whitespace-nowrap outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2",
+        "flex h-12 items-center gap-1.5 border-b-2 font-medium text-sm whitespace-nowrap outline-ring transition-colors focus-visible:-outline-offset-2 focus-visible:outline-2",
+        id === "today" && "ms-auto",
         id === active
-          ? "border-primary font-semibold text-foreground"
-          : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+          ? "border-primary text-info-foreground"
+          : "border-transparent text-muted-foreground hover:text-foreground",
       )}
     >
-      {id === "tasks" ? <ListChecksIcon aria-hidden className="size-4" /> : null}
       {id === "today" ? <CalendarIcon aria-hidden className="size-4" /> : null}
       {HOME_VIEWS[id]}
     </PantherLink>
@@ -177,14 +177,18 @@ function HomeNavigation({ view }: { readonly view: HomeView }) {
   const dropdown = (ids: typeof VIEWS) => (
     <Menu>
       <MenuTrigger
-        render={<Button size="sm" variant={ids.includes(active) ? "secondary" : "ghost-muted"} />}
+        data-home-view=""
+        render={<Button size="sm" variant={ids.includes(active) ? "ghost" : "ghost-muted"} />}
       >
         {ids.includes(active) ? HOME_VIEWS[active] : "More"}
         <ChevronDownIcon />
       </MenuTrigger>
       <MenuPopup align="start">
         {ids.map((id) => (
-          <MenuItem key={id} render={<PantherLink to="/home" search={{ view: id }} />}>
+          <MenuItem
+            key={id}
+            render={<PantherLink to="/home" search={{ view: id === "needs" ? undefined : id }} />}
+          >
             {HOME_VIEWS[id]}
             {active === id ? <CheckIcon /> : null}
           </MenuItem>
@@ -194,46 +198,33 @@ function HomeNavigation({ view }: { readonly view: HomeView }) {
   );
 
   return (
-    <nav aria-label="Home views" className="me-auto min-w-0">
-      <div className="hidden items-center gap-5 @3xl/home:flex">{VIEWS.map(item)}</div>
-      <div className="hidden items-center gap-3 @lg/home:flex @3xl/home:hidden">
-        {FIRST.map(item)}
-        {dropdown(more)}
+    <nav aria-label="Home views" className="min-w-0 flex-1">
+      <div className="hidden items-center gap-5 @xl/home:flex">
+        {PRIMARY.map(item)}
+        {dropdown(MORE)}
+        {item("today")}
       </div>
-      <div className="flex items-center gap-3 @lg/home:hidden">
-        {dropdown(VIEWS)}
-        {active !== "tasks" ? (
-          <SharedTooltipTrigger
-            label="Tasks"
-            side="bottom"
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label="Tasks"
-                render={<PantherLink to="/home" search={{ view: "tasks" }} />}
-              >
-                <ListChecksIcon />
-              </Button>
-            }
-          />
-        ) : null}
-        {active !== "today" ? (
-          <SharedTooltipTrigger
-            label="Today"
-            side="bottom"
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label="Today"
-                render={<PantherLink to="/home" search={{ view: "today" }} />}
-              >
-                <CalendarIcon />
-              </Button>
-            }
-          />
-        ) : null}
+      <div className="-ms-2 flex items-center gap-1.5 @xl/home:hidden">
+        <div className="me-auto">{dropdown(VIEWS)}</div>
+        {(["tasks", "today"] as const).map((id) =>
+          active === id ? null : (
+            <SharedTooltipTrigger
+              key={id}
+              label={HOME_VIEWS[id]}
+              side="bottom"
+              render={
+                <Button
+                  size="icon"
+                  variant="ghost-muted"
+                  aria-label={HOME_VIEWS[id]}
+                  render={<PantherLink to="/home" data-home-view="" search={{ view: id }} />}
+                >
+                  {id === "tasks" ? <ListChecksIcon /> : <CalendarIcon />}
+                </Button>
+              }
+            />
+          ),
+        )}
       </div>
     </nav>
   );

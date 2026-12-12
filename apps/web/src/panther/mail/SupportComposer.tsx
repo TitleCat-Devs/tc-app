@@ -1,6 +1,5 @@
 import { useBlocker } from "@tanstack/react-router";
-import { formatBytes } from "@t3tools/shared/formatBytes";
-import { PaperclipIcon, Trash2Icon, XIcon } from "lucide-react";
+import { PaperclipIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -13,7 +12,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
-import { Input } from "../../components/ui/input";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Textarea } from "../../components/ui/textarea";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
@@ -21,6 +20,7 @@ import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { AgentReply, mailReplySource } from "./AgentReply";
+import { ComposerAttachment, ComposerField, ComposerIconButton } from "./MailComposerFields";
 import { SharedMailError } from "./MailStates";
 import { supportRecipients, type SupportReply } from "./sharedMail";
 import {
@@ -288,21 +288,24 @@ function SupportEditor({
     setError(problem);
   };
   const input = (field: "to" | "cc" | "bcc" | "subject", label: string) => (
-    <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-      <span className="w-14 shrink-0 text-muted-foreground">{label}</span>
-      <Input
-        type="text"
-        inputMode={field === "subject" ? "text" : "email"}
-        autoComplete="off"
-        value={fields[field]}
-        disabled={locked}
-        maxLength={field === "subject" ? 998 : 5000}
-        onChange={(event) => {
-          setFields({ ...fields, [field]: event.target.value });
-          setError(null);
-        }}
-      />
-    </label>
+    <ComposerField
+      label={label}
+      inputMode={field === "subject" ? "text" : "email"}
+      autoComplete="off"
+      value={fields[field]}
+      disabled={locked}
+      maxLength={field === "subject" ? 998 : 5000}
+      onChange={(value) => {
+        setFields({ ...fields, [field]: value });
+        setError(null);
+      }}
+    >
+      {field === "to" && !copies && (
+        <Button size="compact" variant="ghost-muted" onClick={() => setCopies(true)}>
+          Cc / Bcc
+        </Button>
+      )}
+    </ComposerField>
   );
   const title = pending
     ? "Check Support delivery"
@@ -326,9 +329,11 @@ function SupportEditor({
       <DialogPopup className="sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>From {sender}</DialogDescription>
+          <DialogDescription>
+            From <span className="wrap-anywhere">{sender}</span>
+          </DialogDescription>
           {error ? (
-            <p role="alert" className="text-destructive-foreground text-sm">
+            <p role="alert" className="text-destructive-foreground text-sm wrap-anywhere">
               {error}
             </p>
           ) : null}
@@ -398,15 +403,8 @@ function SupportEditor({
         ) : (
           <>
             <DialogPanel>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  {input("to", "To")}
-                  {!copies ? (
-                    <Button size="xs" variant="ghost" onClick={() => setCopies(true)}>
-                      Cc / Bcc
-                    </Button>
-                  ) : null}
-                </div>
+              <div className="border-t">
+                {input("to", "To")}
                 {copies ? (
                   <>
                     {input("cc", "Cc")}
@@ -429,27 +427,30 @@ function SupportEditor({
                     }}
                   />
                 )}
-              <Textarea
-                aria-label="Message"
-                value={fields.body}
-                maxLength={100000}
-                placeholder="Write a message…"
-                disabled={locked}
-                rows={7}
-                onChange={(event) => {
-                  setFields({ ...fields, body: event.target.value });
-                  setError(null);
-                }}
-                onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                    event.preventDefault();
-                    void persist(true);
-                  }
-                }}
-              />
-              <ul className="space-y-1 empty:hidden" aria-label="Attachments">
+              <div className="-mx-2.5 rounded-lg text-sm leading-6 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/40">
+                <Textarea
+                  unstyled
+                  aria-label="Message"
+                  value={fields.body}
+                  maxLength={100000}
+                  placeholder="Write a message…"
+                  disabled={locked}
+                  rows={7}
+                  onChange={(event) => {
+                    setFields({ ...fields, body: event.target.value });
+                    setError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                      event.preventDefault();
+                      void persist(true);
+                    }
+                  }}
+                />
+              </div>
+              <ul className="divide-y divide-border empty:hidden" aria-label="Attachments">
                 {retained?.map((file) => (
-                  <Attachment
+                  <ComposerAttachment
                     key={file.id}
                     name={file.name}
                     size={file.size}
@@ -461,7 +462,7 @@ function SupportEditor({
                     <li className="truncate text-sm">{saved.files.join(", ")}</li>
                   ) : null)}
                 {files.map(({ file, id }) => (
-                  <Attachment
+                  <ComposerAttachment
                     key={id}
                     name={file.name}
                     size={file.size}
@@ -483,25 +484,23 @@ function SupportEditor({
             </DialogPanel>
             <DialogFooter>
               <div className="me-auto flex items-center gap-1">
-                <Button
-                  size="icon-sm"
+                <ComposerIconButton
+                  label="Attach files"
                   variant="ghost"
-                  aria-label="Attach files"
                   disabled={locked}
                   onClick={() => fileInput.current?.click()}
                 >
                   <PaperclipIcon />
-                </Button>
+                </ComposerIconButton>
                 {saved ? (
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="Discard draft"
+                  <ComposerIconButton
+                    label="Discard draft"
+                    variant="ghost-destructive"
                     disabled={locked}
                     onClick={() => setMode("discard")}
                   >
                     <Trash2Icon />
-                  </Button>
+                  </ComposerIconButton>
                 ) : null}
               </div>
               <Button
@@ -511,44 +510,16 @@ function SupportEditor({
               >
                 {retry ? "Retry save" : saved && !dirty ? "Close" : "Save and close"}
               </Button>
-              <Button disabled={locked} onClick={() => void persist(true)}>
+              <SharedTooltipTrigger
+                label="Save this draft and review it before sending. In the message, press ⌘ Enter or Ctrl Enter."
+                render={<Button disabled={locked} onClick={() => void persist(true)} />}
+              >
                 {busy ? "Saving…" : "Review and send"}
-              </Button>
+              </SharedTooltipTrigger>
             </DialogFooter>
           </>
         )}
       </DialogPopup>
     </Dialog>
-  );
-}
-
-function Attachment({
-  name,
-  size,
-  disabled,
-  onRemove,
-}: {
-  readonly name: string;
-  readonly size: number | null;
-  readonly disabled: boolean;
-  readonly onRemove: () => void;
-}) {
-  return (
-    <li className="flex items-center gap-1.5 text-xs">
-      <PaperclipIcon className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate">{name}</span>
-      {size !== null ? (
-        <span className="shrink-0 text-muted-foreground">{formatBytes(size)}</span>
-      ) : null}
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={`Remove ${name}`}
-        disabled={disabled}
-        onClick={onRemove}
-      >
-        <XIcon />
-      </Button>
-    </li>
   );
 }

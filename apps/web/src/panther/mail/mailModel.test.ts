@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { mailReference, resolveMailReference } from "../links/mailReference";
 import { requestTitlecat } from "../titlecat/titlecatAdmin";
 import { mailThreadObject } from "./agentPrompt";
 import type { GmailMessage, GmailThread } from "./gmailApi";
@@ -136,6 +137,185 @@ describe("Gmail conversation reads", () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow("couldn’t load a message");
+  });
+});
+
+describe("exact mail references", () => {
+  const request = vi.mocked(requestTitlecat);
+  const threadId = "18af693d3fe901bc";
+  const messageId = "18af693d3fe901bd";
+  const shared = "15bd7244-a158-4e2a-8ea9-2880bdf92a2a";
+  const reply = {
+    id: messageId,
+    threadId,
+    payload: {
+      headers: [
+        { name: "Message-Id", value: "<late@example.org>" },
+        { name: "References", value: "<root@example.org> <parent@example.org>" },
+      ],
+    },
+  };
+  const resolve = (key: string) => resolveMailReference(key, new AbortController().signal);
+
+  afterEach(() => {
+    request.mockReset();
+  });
+
+  it("matches the other recipient's reader using just the first non-draft message's identity headers", async () => {
+    const key = mailReference(
+      `https://mail.google.com/mail/?authuser=me%40example.org#all/${threadId}`,
+    )!;
+    expect(key).toBe(`gmail-thread:${threadId}`);
+    expect(mailReference(`https://mail.google.com/mail/u/0/#inbox/${threadId}`)).toBe(key);
+    expect(mailReference(`/mail?q=private&thread=${threadId}&signature=secret`)).toBe(key);
+    expect(mailReference(`users/me/threads/${threadId}`)).toBe(key);
+    const draft = { id: "dead", threadId, labelIds: ["DRAFT"] };
+    request.mockResolvedValueOnce({ id: threadId, messages: [draft, reply] });
+    const other = gmailThreadRef(
+      [{ messageId: "<root@example.org>", references: undefined }],
+      "other",
+    );
+    expect(await resolve(key)).toEqual([
+      {
+        kind: "email",
+        id: other!.id,
+        title: "Email conversation",
+        url: "/mail?thread=" + threadId,
+      },
+    ]);
+    expect(request.mock.calls.map(([path, options]) => [path, options?.body])).toEqual([
+      [
+        "/api/workspace",
+        {
+          service: "gmail",
+          path: `/gmail/v1/users/me/threads/${threadId}`,
+          query: {
+            format: "metadata",
+            metadataHeaders: ["Message-ID", "References"],
+            fields: "id,messages(id,threadId,labelIds,payload(headers))",
+          },
+        },
+      ],
+    ]);
+  });
+
+  it("requires the exact requested message to be a sent or received member of the returned thread", async () => {
+    const key = mailReference(`/gmail/v1/users/me/messages/${messageId}`)!;
+    const message = { id: messageId, threadId };
+    request
+      .mockResolvedValueOnce(message)
+      .mockResolvedValueOnce({ id: threadId, messages: [reply] });
+    expect(await resolve(key)).toEqual([
+      {
+        kind: "email",
+        id: "email:root@example.org",
+        title: "Email conversation",
+        url: "/mail?thread=" + threadId,
+      },
+    ]);
+    expect(request.mock.calls[0]?.[1]?.body).toEqual({
+      service: "gmail",
+      path: `/gmail/v1/users/me/messages/${messageId}`,
+      query: { format: "metadata", fields: "id,threadId" },
+    });
+    const other = { ...reply, id: "abcd" };
+    for (const messages of [
+      [other],
+      [other, { ...reply, labelIds: ["DRAFT"] }],
+      [{ ...reply, threadId: "abcd" }],
+    ]) {
+      request.mockResolvedValueOnce(message).mockResolvedValueOnce({ id: threadId, messages });
+      expect(await resolve(key)).toEqual([]);
+    }
+    request.mockResolvedValueOnce({ ...message, threadId: "../other" });
+    expect(await resolve(key)).toEqual([]);
+  });
+
+  it("ignores a different conversation or a first message without one clear RFC identity", async () => {
+    const key = mailReference(`/mail?thread=${threadId}`)!;
+    request.mockResolvedValueOnce({ id: "abcd", messages: [reply] });
+    expect(await resolve(key)).toEqual([]);
+    for (const headers of [
+      [{ name: "Message-ID", value: "private text" }],
+      [
+        { name: "Message-ID", value: "<one@example.org>" },
+        { name: "message-id", value: "<two@example.org>" },
+      ],
+    ]) {
+      request.mockResolvedValueOnce({
+        id: threadId,
+        messages: [{ ...reply, payload: { headers } }],
+      });
+      expect(await resolve(key)).toEqual([]);
+    }
+  });
+
+  it("stops a pending message lookup when the employee switches Google accounts", async () => {
+    const message = Promise.withResolvers<unknown>();
+    request.mockReturnValueOnce(message.promise);
+    const pending = resolve(mailReference(`users/me/messages/${messageId}`)!);
+    clearPersonalMailbox();
+    message.resolve({ id: messageId, threadId });
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("only verifies the staff-visible CRM copy and never follows pagination or loads text", async () => {
+    const key = mailReference(`/mail?mailbox=crm&thread=${shared}&q=secret`)!;
+    expect(mailReference(`/crm/threads/${shared}`)).toBe(key);
+    const message = {
+      id: "one",
+      from: "sender@example.org",
+      to: "other@example.org",
+      cc: "",
+      reply_to: "",
+      date: 1,
+      subject: "Sensitive subject",
+      snippet: "Confidential",
+    };
+    request.mockResolvedValueOnce({ id: shared, next_page: "more", messages: [message] });
+    expect(await resolve(key)).toEqual([
+      {
+        kind: "shared-mail",
+        id: `shared-mail:${shared}`,
+        title: "Shared conversation",
+        url: "/mail?mailbox=crm&thread=" + shared,
+      },
+    ]);
+    expect(request.mock.calls.map(([path, options]) => [path, options?.body])).toEqual([
+      [
+        "/api/crm",
+        { method: "GET", path: `/shared-mail/threads/${shared}`, query: { mailbox: "crm" } },
+      ],
+    ]);
+    request.mockResolvedValueOnce({ id: shared, next_page: "", messages: [] });
+    expect(await resolve(key)).toEqual([]);
+    request.mockRejectedValueOnce(new Error("Forbidden", { cause: { status: 403, code: null } }));
+    expect(await resolve(key)).toEqual([]);
+  });
+
+  it("rejects ambiguous, opaque and off-site links and prevents forged lookup keys from reaching the proxy", async () => {
+    for (const token of [
+      "Re: County",
+      "staff@example.org",
+      threadId,
+      `See /mail?thread=${threadId}`,
+      `https://mail.google.com.bad.example/mail/#all/${threadId}`,
+      `https://mail.google.com@other.example/mail/#all/${threadId}`,
+      "https://mail.google.com/mail/u/0/#inbox/FMfcgzQVfoo",
+      `https://mail.google.com/mail/u/0/?th=${messageId}#all/${threadId}`,
+      `https://mail.google.com/mail/#search/${threadId}`,
+      `/mail?thread=${threadId}&thread=${messageId}`,
+      `/mail?q=x#fragment&thread=${threadId}`,
+      `/mail?mailbox=crm&mailbox=support&thread=${shared}`,
+      `/mail?mailbox=support&thread=${shared}`,
+      `/mail?mailbox=crm&thread=${threadId}`,
+      `users/other/threads/${threadId}`,
+    ])
+      expect(mailReference(token), token).toBeNull();
+    expect(await resolve(`gmail-thread:${threadId}?q=extra`)).toEqual([]);
+    expect(await resolve("shared-mail:../other")).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

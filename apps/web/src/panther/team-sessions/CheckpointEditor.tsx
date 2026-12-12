@@ -1,5 +1,5 @@
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { ArrowRightLeftIcon, ShieldCheckIcon } from "lucide-react";
+import { ArrowRightLeftIcon, ListPlusIcon, ShieldCheckIcon, UsersRoundIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import {
@@ -11,6 +11,13 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../../components/ui/alert-dialog";
+import {
+  Autocomplete,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteList,
+  AutocompletePopup,
+} from "../../components/ui/autocomplete";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Input } from "../../components/ui/input";
@@ -28,7 +35,13 @@ import { HANDOVERS_KEY, QUESTIONS_KEY } from "../home/workApi";
 import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
 import { usePeople } from "../people/peopleDirectory";
 import { reloadSharedTitlecatQueries, useTitlecatQuery } from "../useTitlecatQuery";
-import { SessionBackLink, SIGN_IN_REASON } from "./SessionParts";
+import {
+  PersonOption,
+  SessionBackLink,
+  SessionPerson,
+  sessionName,
+  SIGN_IN_REASON,
+} from "./SessionParts";
 import {
   handoverSource,
   handoverTemplate,
@@ -60,7 +73,7 @@ export function ShareCheckpoint({
   const detail = useQuietThreadProjection(threadRef);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-4 @lg/sessions:px-6">
+      <div className="mx-auto flex max-w-2xl flex-col gap-3 px-2 pt-3 pb-8 @sm/sessions:px-3 @lg/sessions:gap-4 @lg/sessions:px-6">
         <div>
           <SessionBackLink filters={filters} />
         </div>
@@ -131,7 +144,9 @@ function ManualHandover({
               </div>
             ) : (
               <>
-                <h2 className="font-semibold text-lg leading-snug">New handover</h2>
+                <h2 className="font-semibold text-lg leading-snug tracking-tight @lg/sessions:text-xl">
+                  New handover
+                </h2>
                 <CheckpointEditor
                   threadRef={null}
                   session={null}
@@ -181,12 +196,13 @@ function CurrentCheckpoint({
       <TitlecatQueryView state={current} reason={SIGN_IN_REASON}>
         {({ session, checkpoint, viewer }) => (
           <>
-            <h2 className="font-semibold text-lg leading-snug wrap-anywhere">
+            <h2 className="font-semibold text-lg leading-snug tracking-tight @lg/sessions:text-xl wrap-anywhere">
               {session ? sessionTitle(session) : "Share a checkpoint"}
             </h2>
             {session && (!session.mine || session.owner !== viewer) ? (
               <p className="text-sm text-muted-foreground wrap-anywhere">
-                {session.owner} now owns this session. Only the current owner can update it.
+                <SessionPerson email={session.owner} /> now owns this session. Only the current
+                owner can update it.
               </p>
             ) : (
               <CheckpointEditor
@@ -337,13 +353,16 @@ export function CheckpointEditor({
         submit();
       }}
     >
-      <p className="text-sm leading-relaxed text-muted-foreground">
-        {session
-          ? "Everyone at TitleCat can read the checkpoint history. A new checkpoint keeps previous versions visible."
-          : separate
-            ? "Everyone at TitleCat can read the title, checkpoint and recipient you enter here. No thread is linked and no live status is shared."
-            : "Everyone at TitleCat will see this title, your checkpoint and live status until you stop sharing or someone accepts the handover. This doesn’t share the thread transcript or change the separate archive."}
-      </p>
+      <div className="flex items-start gap-2 text-xs leading-4.5 text-muted-foreground">
+        <UsersRoundIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+        <p>
+          {session
+            ? "Everyone at TitleCat can read this checkpoint and all earlier versions."
+            : separate
+              ? "Everyone at TitleCat can see the title and note. No thread is linked and no live status is shared."
+              : "Everyone at TitleCat sees the title, note and live status until you stop sharing or the handover is accepted. Sharing a checkpoint leaves the conversation and archive unchanged."}
+        </p>
+      </div>
       {!session ? (
         <div className="flex flex-col gap-1.5">
           <label className="text-sm font-medium" htmlFor={titleId}>
@@ -355,7 +374,7 @@ export function CheckpointEditor({
             autoComplete="off"
             disabled={busy}
             maxLength={MAX_TITLE}
-            placeholder="What are you working on?"
+            placeholder="What needs to be done?"
             onChange={(event) => {
               changedText();
               setTitle(event.currentTarget.value);
@@ -366,7 +385,7 @@ export function CheckpointEditor({
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-3">
           <label className="text-sm font-medium" htmlFor={bodyId}>
-            Checkpoint
+            Checkpoint note
           </label>
           <span className="text-xs text-muted-foreground tabular-nums">
             {body.length.toLocaleString()} / {MAX_CHECKPOINT.toLocaleString()}
@@ -375,10 +394,10 @@ export function CheckpointEditor({
         <Textarea
           id={bodyId}
           value={body}
-          rows={7}
+          rows={5}
           maxLength={MAX_CHECKPOINT}
           disabled={busy}
-          placeholder="Describe the goal, what’s done, key decisions and the next step. Leave out personal details and credentials."
+          placeholder="What’s done? What should happen next?"
           onChange={(event) => {
             changedText();
             setBody(event.currentTarget.value);
@@ -404,7 +423,7 @@ export function CheckpointEditor({
               }
             }}
           >
-            {beforeTemplate === null ? "Add handover template" : "Remove template"}
+            <ListPlusIcon /> {beforeTemplate === null ? "Add handover template" : "Remove template"}
           </Button>
           {blankTemplate ? (
             <span className="text-xs text-muted-foreground">
@@ -459,7 +478,7 @@ export function CheckpointEditor({
           />
         ) : session?.offeredTo ? (
           <p className="text-xs text-muted-foreground wrap-anywhere">
-            Saving will withdraw the offer to {session.offeredTo}.
+            Saving will withdraw the offer to <SessionPerson email={session.offeredTo} />.
           </p>
         ) : null}
         {samePerson ? (
@@ -468,7 +487,7 @@ export function CheckpointEditor({
           </p>
         ) : null}
       </div>
-      <div className="flex items-start gap-2 border-t pt-4">
+      <div className="flex items-start gap-2 border-t pt-3">
         <Checkbox
           id={consentId}
           checked={reviewed}
@@ -476,7 +495,7 @@ export function CheckpointEditor({
           onCheckedChange={setReviewed}
         />
         <label htmlFor={consentId} className="text-sm leading-snug">
-          I reviewed this checkpoint and it’s safe to share with everyone at TitleCat.
+          I reviewed this note. It’s safe to share with everyone at TitleCat.
         </label>
       </div>
       {privateText || error ? (
@@ -509,36 +528,58 @@ function RecipientField({
   readonly onChange: (email: string) => void;
 }) {
   const people = usePeople();
-  const id = useId();
+  const [open, setOpen] = useState(false);
+  const query = value.trim().toLowerCase();
+  const teammates = people
+    ? Array.from(people.keys())
+        .filter((email) => email !== viewer.toLowerCase())
+        .map((email) => ({ email, name: sessionName(email, people) }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    : [];
+  const matches = teammates.filter(
+    ({ name, email }) => email !== query && (name + " " + email).toLowerCase().includes(query),
+  );
   return (
     <>
-      <Input
-        nativeInput
-        type="email"
-        autoComplete="off"
-        required
-        maxLength={200}
+      <Autocomplete
+        items={teammates}
+        filteredItems={matches}
+        itemToStringValue={(item) => item.email}
+        open={open && matches.length > 0}
+        onOpenChange={setOpen}
+        modal={false}
         value={value}
-        aria-label="Teammate email"
-        placeholder="Teammate’s work email"
+        onValueChange={onChange}
         disabled={disabled}
-        list={id}
-        onChange={(event) => onChange(event.currentTarget.value)}
-      />
-      <datalist id={id}>
-        {people
-          ? Array.from(people, ([email, person]) =>
-              email === viewer ? null : (
-                <option key={email} value={email}>
-                  {person.name}
-                </option>
-              ),
-            )
-          : null}
-      </datalist>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        The team sees the recipient. Only this teammate can accept. Accepting clears private
-        questions and replies. Context they send in a new thread counts as fresh input on their
+        required
+        openOnInputClick
+      >
+        <AutocompleteInput
+          type="email"
+          onKeyDown={(event) => {
+            // Base UI uses setSelectionRange for these keys, which email inputs don't support.
+            if (event.key === "Home" || event.key === "End") event.preventBaseUIHandler();
+          }}
+          autoComplete="off"
+          maxLength={200}
+          aria-label="Teammate email"
+          placeholder={
+            teammates.length ? "Find a teammate by name or email" : "Teammate’s work email"
+          }
+        />
+        <AutocompletePopup className="w-(--anchor-width)">
+          <AutocompleteList>
+            {(item: (typeof teammates)[number]) => (
+              <AutocompleteItem key={item.email} value={item}>
+                <PersonOption name={item.name} email={item.email} />
+              </AutocompleteItem>
+            )}
+          </AutocompleteList>
+        </AutocompletePopup>
+      </Autocomplete>
+      <p className="text-xs leading-4.5 text-muted-foreground">
+        The team can see who you choose. Only that person can accept. Accepting clears private
+        questions and replies. Sending the note in a new thread uses fresh input tokens on their
         account.
       </p>
     </>

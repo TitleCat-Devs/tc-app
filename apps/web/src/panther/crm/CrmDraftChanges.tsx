@@ -45,13 +45,13 @@ export function CrmDraftChanges({
   return (
     <section
       aria-label="New mail"
-      className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm"
+      className="flex flex-col gap-3 rounded-md border-s-2 border-primary bg-accent/50 p-3 text-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">New mail since this draft was written</h3>
         {threadId ? (
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             render={<PantherLink to="/crm/threads/$threadId" params={{ threadId }} />}
           >

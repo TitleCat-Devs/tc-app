@@ -5,27 +5,20 @@ import {
   ArrowRightLeftIcon,
   BookmarkIcon,
   ChevronDownIcon,
-  SearchIcon,
-  UsersRoundIcon,
-  XIcon,
+  MessagesSquareIcon,
+  MonitorIcon,
+  NotebookPenIcon,
+  NotebookTextIcon,
+  type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
-import { Input } from "../../components/ui/input";
-import {
-  Menu,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuTrigger,
-} from "../../components/ui/menu";
-import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
+import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import {
   PantherLink,
   usePantherLocation,
@@ -33,11 +26,15 @@ import {
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { sessionRef, useMySessions } from "../links/itemSessionsStore";
+import { usePeople } from "../people/peopleDirectory";
+import { SessionToolbar } from "./SessionFilters";
 import { MyThreads, useMyThreads } from "./MyThreads";
 import { ShareCheckpoint } from "./CheckpointEditor";
 import { SessionDetail } from "./SessionDetail";
 import {
-  SessionOwner,
+  SessionAvatar,
+  SessionPerson,
+  sessionName,
   SessionPager,
   SessionStatus,
   SessionTime,
@@ -46,17 +43,13 @@ import {
   type SessionPages,
 } from "./SessionParts";
 import {
-  archiveTools,
   canAcceptHandover,
   parseSessionFilters,
   sessionSearch,
   sessionTitle,
-  sessionViews,
   type SessionFilters,
-  type SessionSource,
-  type SessionView,
 } from "./teamSessions";
-import { listTeamSessions, MAX_QUERY, type SessionSearchResult } from "./teamSessionsApi";
+import { listTeamSessions, type SessionSearchResult, type TeamSession } from "./teamSessionsApi";
 import { useSessionEpoch, useSessionQuery } from "./useSessionQuery";
 
 export function TeamSessionsPage() {
@@ -158,7 +151,6 @@ function SessionIndex({
   readonly canShare: boolean;
 }) {
   const navigate = usePantherNavigate();
-  const [query, setQuery] = useState(search);
   const archive = filters.source !== "panther";
   const request = sessionSearch({ ...filters, q: search }, pages.cursor);
   const result = useSessionQuery(
@@ -220,196 +212,51 @@ function SessionIndex({
       search: { ...filters, ...rest, q: q === undefined ? filters.q : "" },
     });
   };
-  const views: ReadonlyArray<SessionView> = archive
-    ? ["all", "following", "mine"]
-    : ["all", "live", "following", "mine", "handovers"];
   const filtered =
     !!search ||
     !!filters.owner ||
     filters.view !== "all" ||
     (archive && filters.source !== "archive");
 
+  const split =
+    conversations.length > 0 &&
+    (mine.length > 0 || (result.status === "ready" && result.data.sessions.length > 0));
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 px-3 pt-4 pb-10 @lg/sessions:px-5 @3xl/sessions:pt-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <ToggleGroup
-            aria-label="Session source"
-            value={[archive ? "archive" : "panther"]}
-            onValueChange={([next]) => {
-              if (next !== "archive" && next !== "panther") return;
-              change({
-                source: next,
-                owner: "",
-                view:
-                  filters.view === "following" || filters.view === "mine" ? filters.view : "all",
-              });
-            }}
-          >
-            <Toggle value="panther">
-              <UsersRoundIcon />
-              Panther
-            </Toggle>
-            <Toggle value="archive">
-              <ArchiveIcon />
-              Archive
-            </Toggle>
-          </ToggleGroup>
-          <div className="min-w-0 flex-1" />
-          {!archive && result.status === "ready" ? (
-            <Button
-              size="sm"
-              render={<PantherLink to="/sessions" search={{ ...filters, share: "handover" }} />}
-            >
-              <ArrowRightLeftIcon /> New handover
-            </Button>
-          ) : null}
-          {canShare ? (
-            <Button
-              size="sm"
-              variant="outline"
-              render={<PantherLink to="/sessions" search={{ ...filters, share: "1" }} />}
-            >
-              Share checkpoint
-            </Button>
-          ) : null}
-          <RefreshButton onClick={refresh} />
-        </div>
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          {archive
-            ? "Read-only transcripts from the existing archive. Tool calls are excluded."
-            : "New threads are visible to TitleCat teammates. Choose Make private or type [private] in a message to hide a thread."}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <form
-            role="search"
-            className="flex min-w-0 flex-auto basis-48 items-center gap-1"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (search === query.trim()) refresh();
-              else change({ q: query.trim() });
-            }}
-          >
-            <Input
-              nativeInput
-              size="sm"
-              type="search"
-              aria-label="Search sessions"
-              placeholder={archive ? "Search the archive" : "Search threads and checkpoints"}
-              autoComplete="off"
-              maxLength={MAX_QUERY}
-              value={query}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-            />
-            {query || search ? (
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label="Clear search"
-                onClick={() => {
-                  setQuery("");
-                  if (search) change({ q: "" });
-                }}
-              >
-                <XIcon />
-              </Button>
-            ) : null}
-            <Button type="submit" variant="outline" aria-label="Search" size="icon-sm">
-              <SearchIcon />
-            </Button>
-          </form>
-          <Menu>
-            <MenuTrigger
-              render={<Button size="sm" variant="outline" aria-label="Filter by owner" />}
-            >
-              <span className="max-w-36 truncate">
-                {filters.view === "mine" ? "You" : filters.owner || "All owners"}
-              </span>
-              <ChevronDownIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuRadioGroup
-                value={
-                  filters.view === "mine" && result.status === "ready"
-                    ? result.data.viewer
-                    : filters.owner
-                }
-                onValueChange={(owner: string) =>
-                  change({
-                    owner,
-                    view: filters.view === "mine" ? "all" : filters.view,
-                  })
-                }
-              >
-                <MenuRadioItem value="" closeOnClick>
-                  All owners
-                </MenuRadioItem>
-                {[...owners].sort().map((owner) => (
-                  <MenuRadioItem key={owner} value={owner} closeOnClick>
-                    {owner}
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuPopup>
-          </Menu>
-          {filters.source !== "panther" ? (
-            <Menu>
-              <MenuTrigger
-                render={<Button size="sm" variant="outline" aria-label="Filter by tool" />}
-              >
-                {filters.source === "archive" ? "All tools" : archiveTools[filters.source]}
-                <ChevronDownIcon />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                <MenuRadioGroup
-                  value={filters.source}
-                  onValueChange={(source: SessionSource) => change({ source })}
-                >
-                  <MenuRadioItem value="archive" closeOnClick>
-                    All tools
-                  </MenuRadioItem>
-                  {Object.entries(archiveTools).map(([key, name]) => (
-                    <MenuRadioItem key={key} value={key} closeOnClick>
-                      {name}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-              </MenuPopup>
-            </Menu>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-1">
-          {views.map((view) => (
-            <Button
-              key={view}
-              aria-pressed={filters.view === view}
-              size="compact"
-              variant={filters.view === view ? "secondary" : "ghost-muted"}
-              onClick={() => change({ view, owner: view === "mine" ? "" : filters.owner })}
-            >
-              {sessionViews[view]}
-            </Button>
-          ))}
-        </div>
-        {mine.length ? (
-          <section aria-label="Your threads">
-            <SessionHeading label="Your threads" total={mine.length} />
-            <div className="overflow-hidden rounded-xl border bg-card">
-              <MyThreads rows={mine} />
-            </div>
-          </section>
-        ) : null}
-        {browseThreads && threads.status !== "signed-out" ? (
-          <TitlecatQueryView state={threads} reason={SIGN_IN_REASON}>
-            {(data) =>
-              conversations.length > 0 || data.nextCursor !== null || threadPages.page > 1 ? (
-                <section aria-label="Team conversations">
-                  <SessionHeading label="Team conversations" />
-                  <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3 px-2 pt-3 pb-10 @sm/sessions:gap-4 @sm/sessions:px-3 @2xl/sessions:px-6 @2xl/sessions:pt-5 @5xl/sessions:px-8">
+        <SessionToolbar
+          filters={filters}
+          search={search}
+          owners={owners}
+          viewer={viewer}
+          canShare={canShare}
+          canOffer={!archive && result.status === "ready"}
+          change={change}
+          refresh={refresh}
+        />
+        <div
+          className={cn(
+            "grid min-w-0 grid-cols-1 gap-5",
+            split && "@5xl/sessions:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] @5xl/sessions:gap-8",
+          )}
+        >
+          {browseThreads && threads.status !== "signed-out" ? (
+            <TitlecatQueryView state={threads} reason={SIGN_IN_REASON}>
+              {(data) =>
+                conversations.length > 0 || data.nextCursor !== null || threadPages.page > 1 ? (
+                  <SessionGroup
+                    label={
+                      filters.view === "mine"
+                        ? "Your published conversations"
+                        : "Team conversations"
+                    }
+                    icon={MessagesSquareIcon}
+                  >
                     {conversations.length > 0 ? (
                       <SessionRows data={{ ...data, sessions: conversations }} filters={filters} />
                     ) : (
-                      <p className="px-3 py-4 text-sm text-muted-foreground">
+                      <p className="py-4 text-sm text-muted-foreground">
                         These conversations are already in Your threads.
                       </p>
                     )}
@@ -418,20 +265,32 @@ function SessionIndex({
                       next={data.nextCursor}
                       label="Conversation pages"
                     />
-                  </div>
-                </section>
-              ) : null
-            }
-          </TitlecatQueryView>
-        ) : null}
-        <TitlecatQueryView state={result} reason={SIGN_IN_REASON}>
-          {(data) =>
-            data.sessions.length === 0 &&
-            pages.page === 1 &&
-            (hasThreads || (browseThreads && threads.status !== "ready")) ? null : (
-              <section>
-                {data.sessions.length ? (
-                  <SessionHeading
+                  </SessionGroup>
+                ) : null
+              }
+            </TitlecatQueryView>
+          ) : null}
+          <div
+            className={cn(
+              "contents",
+              split &&
+                "@5xl/sessions:flex @5xl/sessions:min-w-0 @5xl/sessions:flex-col @5xl/sessions:gap-5 @5xl/sessions:border-s @5xl/sessions:ps-6",
+            )}
+          >
+            {mine.length ? (
+              <div className="order-first min-w-0">
+                <SessionGroup label="Your threads" icon={MonitorIcon} total={mine.length}>
+                  <MyThreads rows={mine} preview={split && filters.view !== "mine"} />
+                </SessionGroup>
+              </div>
+            ) : null}
+            <TitlecatQueryView state={result} reason={SIGN_IN_REASON}>
+              {(data) =>
+                data.sessions.length === 0 &&
+                pages.page === 1 &&
+                (hasThreads || (browseThreads && threads.status !== "ready")) ? null : data.sessions
+                    .length ? (
+                  <SessionGroup
                     label={
                       archive
                         ? "Archived conversations"
@@ -439,13 +298,20 @@ function SessionIndex({
                           ? "Handover offers"
                           : "Shared checkpoints"
                     }
+                    icon={
+                      archive
+                        ? ArchiveIcon
+                        : filters.view === "handovers"
+                          ? ArrowRightLeftIcon
+                          : NotebookPenIcon
+                    }
                     total={data.total}
-                  />
-                ) : null}
-                <div className="overflow-hidden rounded-xl border bg-card">
-                  {data.sessions.length > 0 ? (
+                  >
                     <SessionRows data={data} filters={filters} />
-                  ) : (
+                    <SessionPager label="Session pages" pages={pages} next={data.nextCursor} />
+                  </SessionGroup>
+                ) : (
+                  <div>
                     <Empty size="compact">
                       <EmptyHeader>
                         <EmptyTitle>
@@ -462,7 +328,7 @@ function SessionIndex({
                               : "Try a different owner or search term."
                             : archive
                               ? "Archived conversations will appear here after indexing."
-                              : "Start a thread or browse earlier conversations in Archive."}
+                              : "Start a thread or browse earlier conversations in the tool archive."}
                         </EmptyDescription>
                       </EmptyHeader>
                       {filtered ? (
@@ -490,27 +356,50 @@ function SessionIndex({
                         </Button>
                       ) : null}
                     </Empty>
-                  )}
-                  <SessionPager label="Session pages" pages={pages} next={data.nextCursor} />
-                </div>
-              </section>
-            )
-          }
-        </TitlecatQueryView>
+                    <SessionPager label="Session pages" pages={pages} next={data.nextCursor} />
+                  </div>
+                )
+              }
+            </TitlecatQueryView>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
-function SessionHeading({ label, total }: { readonly label: string; readonly total?: number }) {
+function SessionGroup({
+  label,
+  total,
+  icon: Icon,
+  children,
+}: {
+  readonly label: string;
+  readonly total?: number;
+  readonly icon: LucideIcon;
+  readonly children: ReactNode;
+}) {
   return (
-    <h2 className="mb-1.5 flex items-center gap-2 text-sm font-medium">
-      {label}
-      {total !== undefined ? (
-        <span className="text-muted-foreground text-xs tabular-nums">{total.toLocaleString()}</span>
-      ) : null}
-    </h2>
+    <details open className="group/list min-w-0" aria-label={label}>
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <Icon aria-hidden className="size-4 shrink-0" />
+        <h2 className="text-sm font-semibold text-foreground">{label}</h2>
+        {total !== undefined ? (
+          <span className="text-xs tabular-nums">{total.toLocaleString()}</span>
+        ) : null}
+        <ChevronDownIcon className="ms-auto size-4 shrink-0 -rotate-90 group-open/list:rotate-0" />
+      </summary>
+      {children}
+    </details>
   );
+}
+
+function entryCount(session: TeamSession) {
+  const count = session.messageCount.toLocaleString();
+  const plural = session.messageCount !== 1;
+  if (session.source === "thread") return count + (plural ? " messages" : " message");
+  if (session.source === "archive") return count + (plural ? " indexed entries" : " indexed entry");
+  return count + (plural ? " checkpoints" : " checkpoint");
 }
 
 function SessionRows({
@@ -520,57 +409,64 @@ function SessionRows({
   readonly data: SessionSearchResult;
   readonly filters: SessionFilters;
 }) {
+  const people = usePeople();
   return (
-    <ul className="divide-y">
+    <ul className="divide-y divide-border border-t border-border">
       {data.sessions.map((session) => {
-        const name =
-          session.source === "thread"
-            ? session.messageCount === 1
-              ? "message"
-              : "messages"
-            : session.source === "archive"
-              ? session.messageCount === 1
-                ? "indexed entry"
-                : "indexed entries"
-              : session.messageCount === 1
-                ? "checkpoint"
-                : "checkpoints";
+        const name = sessionName(session.owner, people);
         return (
           <li key={session.id}>
             <PantherLink
               to="/sessions"
               search={{ ...filters, session: session.id }}
-              className="flex items-start gap-3 px-3 py-3 hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @lg/sessions:px-4"
+              className="-mx-2 flex min-h-14 items-center gap-2.5 rounded-lg px-2 py-2.5 hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @sm/sessions:gap-3"
             >
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              {session.source === "panther" ? (
+                <span
+                  aria-hidden
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
+                >
+                  <NotebookTextIcon className="size-4.5" />
+                </span>
+              ) : (
+                <SessionAvatar name={name} mine={session.mine} />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  {session.following ? (
-                    <BookmarkIcon
-                      aria-label="Following"
-                      className="size-3.5 shrink-0 fill-current text-muted-foreground"
-                    />
-                  ) : null}
                   <span className="line-clamp-2 text-sm font-medium wrap-anywhere" dir="auto">
                     {sessionTitle(session)}
                   </span>
+                  {session.following ? (
+                    <BookmarkIcon
+                      aria-label="Following"
+                      className="size-4 shrink-0 fill-current text-info-foreground"
+                    />
+                  ) : null}
                 </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
-                  <SessionOwner session={session} />
-                  <span>
-                    {session.messageCount.toLocaleString()} {name}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground text-xs">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <SessionPerson email={session.owner} name={session.mine ? "You" : name} />
+                    <span aria-hidden>·</span>
+                    <span className="shrink-0">{entryCount(session)}</span>
                   </span>
-                  {canAcceptHandover(session, data.viewer) ? (
-                    <Badge variant="info">
-                      <ArrowRightLeftIcon /> Offered to you
-                    </Badge>
-                  ) : session.offeredTo ? (
-                    <span className="truncate">Offered to {session.offeredTo}</span>
+                  {session.offeredTo ? (
+                    <span className="flex min-w-0 items-center gap-1 font-medium text-info-foreground">
+                      <ArrowRightLeftIcon className="size-4 shrink-0" />
+                      {canAcceptHandover(session, data.viewer) ? (
+                        "Offered to you"
+                      ) : (
+                        <SessionPerson
+                          email={session.offeredTo}
+                          name={`Offered to ${sessionName(session.offeredTo, people)}`}
+                        />
+                      )}
+                    </span>
                   ) : null}
                 </div>
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-1.5 text-muted-foreground text-xs">
-                <SessionStatus session={session} />
+              <div className="flex shrink-0 flex-col items-end gap-1 text-muted-foreground text-xs">
                 <SessionTime value={session.updatedAt} />
+                <SessionStatus session={session} compact />
               </div>
             </PantherLink>
           </li>

@@ -213,6 +213,8 @@ export function useItemSessions(id: string | null): ReadonlyArray<ItemSession> {
 
 export type MySession = SessionReport;
 let mine: ReadonlyMap<string, MySession> = new Map();
+// An explicit unlink wins over a late lookup or the agent reading that same item again.
+const unlinked = new Map<string, Set<string>>();
 let liveStatuses: ReadonlyMap<string, SessionStatus> = new Map();
 let deletedThreads: ReadonlySet<string> = new Set();
 let loadingMine: Promise<void> | null = null;
@@ -624,15 +626,33 @@ function edit(
 export function linkItemsToSession(
   ref: ScopedThreadRef,
   items: ReadonlyArray<ItemRef>,
-  defaults: { readonly title: string; readonly status: SessionStatus },
+  defaults: {
+    readonly title: string;
+    readonly status: SessionStatus;
+    readonly automatic?: boolean;
+  },
 ) {
   if (!isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
   if (isPrivateMarker(defaults.title)) {
     makeItemSessionPrivate(ref);
     return;
   }
-  const activity = items.map(activityItem).filter((item) => item !== null);
-  if (activity.length) edit(ref, new Map(activity.map((item) => [item.id, item])));
+  const activity = new Map<string, ItemRef>();
+  const key = scopedThreadKey(ref);
+  const existing = mine.get(key)?.items ?? [];
+  for (const item of items) {
+    const link = activityItem(item);
+    if (!link || activity.has(link.id)) continue;
+    if (
+      defaults.automatic &&
+      (unlinked.get(key)?.has(link.id) ||
+        existing.some(({ id }) => id === link.id) ||
+        existing.length + activity.size >= MAX_SESSION_ITEMS)
+    )
+      continue;
+    activity.set(link.id, link);
+  }
+  if (activity.size) edit(ref, activity);
 }
 
 export async function confirmedTeamShare(ref: ScopedThreadRef) {
@@ -660,7 +680,11 @@ export function retryPrivateMarkers() {
 
 export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyArray<string>) {
   if (!itemIds.length || !isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
-  let base = mine.get(scopedThreadKey(ref));
+  const key = scopedThreadKey(ref);
+  const removed = unlinked.get(key) ?? new Set<string>();
+  for (const id of itemIds) removed.add(id);
+  unlinked.set(key, removed);
+  let base = mine.get(key);
   if (!base) {
     for (const id of itemIds) {
       const row = results
@@ -798,6 +822,7 @@ onTitlecatSessionReset(() => {
   liveStatuses = new Map();
   deletedThreads = new Set();
   mine = new Map();
+  unlinked.clear();
   restorePrivateMarkers();
   notify();
 });

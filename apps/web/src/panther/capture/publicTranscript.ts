@@ -35,6 +35,11 @@ type PublicTranscript =
       readonly title: string;
       readonly omitted: number;
       readonly messages: ReadonlyArray<PublicMessage>;
+      readonly turn?: {
+        readonly prompts: ReadonlyArray<PublicMessage>;
+        readonly answered: boolean;
+        readonly usedIntegration: boolean;
+      };
     };
 
 type UserMessage = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
@@ -210,6 +215,7 @@ function jsonBytes(value: unknown) {
 
 export function projectPublicTranscript(
   transcript: OrchestrationV2ThreadTranscript,
+  currentRun?: RunId,
 ): PublicTranscript {
   const { threadId, items } = transcript;
   // Only definite privacy revokes the native archive. A possible secret still blocks publishing.
@@ -220,6 +226,7 @@ export function projectPublicTranscript(
   const prose = new Map<OrchestrationV2TurnItem, string>();
   const attached = new Set<string>();
   const userRuns = new Set<RunId>();
+  let usedIntegration = false;
   const lastReply = new Map<RunId, OrchestrationV2TurnItem>();
   for (const { visibility, sourceThreadId, item } of items) {
     if (
@@ -229,6 +236,13 @@ export function projectPublicTranscript(
       unsafeWork(item)
     )
       return { kind: "skip" };
+    if (
+      currentRun &&
+      item.runId === currentRun &&
+      item.type === "dynamic_tool" &&
+      !item.parentItemId
+    )
+      usedIntegration = true;
     // Providers without phases may finish an interim message before starting more work.
     if (
       item.runId &&
@@ -261,6 +275,8 @@ export function projectPublicTranscript(
 
   const title = clip(transcript.title.trim().replace(/\s+/g, " "), 160) || "Untitled session";
   const messages: PublicMessage[] = [];
+  const prompts: PublicMessage[] = [];
+  let answered = false;
   // The maximum omitted count reserves room for its digits before walking newest to oldest.
   let remaining = MAX_BYTES - jsonBytes({ kind: "public", title, omitted: items.length, messages });
   let omitted = 0;
@@ -293,8 +309,20 @@ export function projectPublicTranscript(
     } satisfies PublicMessage;
     remaining -= jsonBytes(message) + (messages.length ? 1 : 0);
     if (remaining < 0) omitted++;
-    else messages.push(message);
+    else {
+      messages.push(message);
+      if (currentRun && item.runId === currentRun && !message.truncated) {
+        if (message.role === "user") prompts.push(message);
+        else if (!prompts.length) answered = true;
+      }
+    }
   }
   if (!messages.some((message) => message.role === "user")) return { kind: "skip" };
-  return { kind: "public", title, omitted, messages: messages.reverse() };
+  return {
+    kind: "public",
+    title,
+    omitted,
+    messages: messages.reverse(),
+    ...(prompts.length ? { turn: { prompts, answered, usedIntegration } } : {}),
+  };
 }

@@ -110,7 +110,7 @@ it("requires fresh consent after edits and clears the pending checkpoint when th
   await userEvent.click(screen.getByRole("button", { name: "Update or hand over" }));
   expect(screen.router!.state.location.href).not.toContain("customer-lookup");
 
-  const body = page.getByRole("textbox", { name: "Checkpoint" });
+  const body = page.getByRole("textbox", { name: "Checkpoint note" });
   const approval = page.getByRole("checkbox", { name: /I reviewed/ });
   const save = page.getByRole("button", { name: "Save changes" });
   await userEvent.fill(body, "Replacement queued.");
@@ -624,7 +624,7 @@ it("retains a separate handover while consulting another thread and drops it on 
     );
   };
   await using screen = await render(panel("one"));
-  const body = screen.getByRole("textbox", { name: "Checkpoint" });
+  const body = screen.getByRole("textbox", { name: "Checkpoint note" });
   const title = screen.getByRole("textbox", { name: "Shared title" });
   const recipientInput = screen.getByRole("combobox", { name: "Teammate email" });
   await userEvent.fill(title, "Parcel review");
@@ -682,7 +682,7 @@ it("offers only manually reviewed text without a device or thread association", 
   await using screen = await render(<TeamSessionsPage />, { router: "/sessions" });
   await userEvent.click(screen.getByRole("link", { name: "New handover" }));
   await expect.element(screen.getByText(/No thread is linked/)).toBeVisible();
-  const body = screen.getByRole("textbox", { name: "Checkpoint" });
+  const body = screen.getByRole("textbox", { name: "Checkpoint note" });
   const title = screen.getByRole("textbox", { name: "Shared title" });
   const offer = screen.getByRole("button", { name: "Share and offer" });
   const review = screen.getByRole("checkbox", { name: /I reviewed/ });
@@ -790,7 +790,7 @@ it("updates the original shared handover without sending any part of the private
   await expect.element(screen.getByText(/This thread stays private/)).toBeVisible();
   expect(calls).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: "Update handover" }));
-  const body = screen.getByRole("textbox", { name: "Checkpoint" });
+  const body = screen.getByRole("textbox", { name: "Checkpoint note" });
   await expect.element(body).toHaveValue("Shared status.");
   expect(screen.getByRole("button", { name: "Choose a reply" }).query()).toBeNull();
   await userEvent.fill(body, "Verified the queued order.");

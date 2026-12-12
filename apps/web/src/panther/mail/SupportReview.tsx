@@ -37,11 +37,11 @@ export function SupportPreview({
   ] as const;
   return (
     <div className="space-y-3">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-sm">
         {addresses.map(([key, value]) =>
           value ? (
             <div className="contents" key={key}>
-              <dt className="text-muted-foreground">{key}</dt>
+              <dt className="text-muted-foreground text-xs">{key}</dt>
               <dd className="wrap-anywhere">{value}</dd>
             </div>
           ) : null,
@@ -56,7 +56,9 @@ export function SupportPreview({
             })}
           />
         ) : (
-          <p className="whitespace-pre-wrap text-sm wrap-anywhere">{draft.body}</p>
+          <p className="max-w-[72ch] whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
+            {draft.body}
+          </p>
         )}
       </div>
     </div>
@@ -127,27 +129,33 @@ export function SupportReview({
             Checking the conversation…
           </p>
         ) : messages.length ? (
-          <div className="space-y-3">
-            <h3 className="font-medium text-sm">
+          <div className="divide-y divide-border">
+            <h3 className="pb-2 font-semibold text-sm">
               Conversation · {messages.length} {messages.length === 1 ? "message" : "messages"}
             </h3>
             {messages.map(({ message, content }) => (
-              <article key={message.id} className="space-y-2 rounded-lg border p-3">
-                <p className="font-medium text-sm wrap-anywhere">
-                  {message.id === draft.reply_to ? "Replying to" : "From"}{" "}
-                  {message.from || "unknown sender"}
-                </p>
-                <p className="text-muted-foreground text-xs wrap-anywhere">
-                  {formatMailDate(new Date(message.date))}
-                  {message.subject && ` · ${message.subject}`}
-                </p>
-                <div className="max-h-44 space-y-2 overflow-y-auto">
+              <article key={message.id} className="space-y-2 py-3">
+                <header className="space-y-0.5">
+                  <p className="font-medium text-sm wrap-anywhere">
+                    {message.id === draft.reply_to ? (
+                      <span className="text-info-foreground">Replying to </span>
+                    ) : (
+                      <span className="text-muted-foreground">From </span>
+                    )}
+                    {message.from || "unknown sender"}
+                  </p>
+                  <p className="text-muted-foreground text-xs wrap-anywhere">
+                    {formatMailDate(new Date(message.date))}
+                    {message.subject && ` · ${message.subject}`}
+                  </p>
+                </header>
+                <div className="space-y-2">
                   <SharedBodyContent content={content} />
                 </div>
               </article>
             ))}
             {messages.length > 1 ? (
-              <label className="flex items-start gap-2 text-sm">
+              <label className="flex min-h-12 cursor-pointer items-center gap-2.5 py-3 font-medium text-sm">
                 <Checkbox
                   checked={reviewed === messages}
                   disabled={busy}
@@ -156,7 +164,7 @@ export function SupportReview({
                 I reviewed all {messages.length} messages in this conversation.
               </label>
             ) : null}
-            <h3 className="font-medium text-sm">Your reply</h3>
+            <h3 className="pt-4 font-semibold text-base">Your reply</h3>
           </div>
         ) : null}
         <SupportPreview draft={draft} sender={sender} />

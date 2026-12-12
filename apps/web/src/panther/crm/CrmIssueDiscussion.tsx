@@ -51,7 +51,7 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
             {page.pageInfo.hasNextPage || after ? (
               <div className="flex items-center gap-2">
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   disabled={!page.pageInfo.hasNextPage || !page.pageInfo.endCursor}
                   onClick={() => {
@@ -62,7 +62,7 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
                   Older comments
                 </Button>
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   disabled={!after}
                   onClick={() => setHistory(history.slice(0, -1))}
@@ -74,15 +74,12 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
             {page.nodes.length === 0 ? (
               <p className="text-muted-foreground text-sm">No comments yet.</p>
             ) : (
-              <ol className="flex flex-col gap-3">
+              <ol className="divide-y divide-border/70 border-t border-border/70">
                 {/* The CRM lists a staff member's comments newest first. */}
                 {page.nodes.toReversed().map((comment) => (
-                  <li
-                    key={comment.id}
-                    className="flex flex-col gap-1 rounded-xl border bg-card px-4 py-3"
-                  >
-                    <p className="text-muted-foreground text-xs">
-                      <span className="font-medium text-foreground">
+                  <li key={comment.id} className="flex min-w-0 flex-col gap-2 py-3">
+                    <p className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 wrap-anywhere text-muted-foreground text-xs tabular-nums">
+                      <span className="font-medium text-foreground text-sm">
                         {comment.user?.name ?? "Someone"}
                       </span>{" "}
                       {formatTime(comment.createdAt)}
@@ -98,7 +95,7 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
       </TitlecatQueryView>
       {comments.status === "error" ? (
         <div>
-          <Button size="xs" variant="outline" onClick={comments.reload}>
+          <Button size="sm" variant="outline" onClick={comments.reload}>
             Retry
           </Button>
         </div>
@@ -221,7 +218,7 @@ export function IssueActivity({ issueId }: { readonly issueId: string }) {
             <ol className="flex flex-col gap-1.5">
               {events.slice(-RECENT_EVENTS).map((event) => (
                 <li key={event.id} className="flex items-baseline gap-2 text-sm">
-                  <span className="min-w-0 flex-1 text-muted-foreground">
+                  <span className="min-w-0 flex-1 wrap-anywhere text-muted-foreground">
                     <span className="text-foreground">{event.actor.name ?? "TitleCat"}</span>{" "}
                     {eventText(event)}
                   </span>

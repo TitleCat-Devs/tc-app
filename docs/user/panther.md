@@ -38,7 +38,8 @@ Open **Home → Needs you** to review questions, handovers, drafts and Support c
 **Running** for work already underway and **Automations** to see where Kit needs help. Check
 **Waiting** for follow-ups. A new customer reply can bring a case back for review.
 
-Press **⌘K** on Mac or **Ctrl+K** elsewhere. Try `customers: Harborlight`, `issues: invoice`,
+Use **Find** in the sidebar for a TitleCat search. You can also press **⌘K** on Mac or
+**Ctrl+K** elsewhere. Try `customers: Harborlight`, `issues: invoice`,
 `support: missing exhibit` or `archive: county index`. A regular search stays local until you
 choose **Search TitleCat**. Paste a TitleCat link or enter `commitment:8421` to open a record.
 Use **Choose fields** when your agent only needs part of it.
@@ -57,8 +58,15 @@ review it again. A new owner writes their own reply. Your unsent draft stays pri
 If delivery is uncertain, check the attempt before sending again.
 
 Use **Add to thread** to put an item in the open draft. Hold **Shift** as you click to start
-a separate thread with that item. Both actions leave it unsent. An avatar beside a message
-can take you to a teammate’s public conversation about it.
+a separate thread with that item. Both actions leave it unsent. After you send, teammates
+with access to the item can follow your avatar there to read your team conversation.
+Two people who received the same email can see the link in their own inboxes.
+
+Panther can also link an exact ticket number, CRM link, email link or public Slack permalink
+in your message. If your desktop agent uses your TitleCat sign-in to read one identifiable
+item, Panther can link it after the agent answers. A search result or a similar subject alone
+won’t create a link. Use the link count in the thread header to review or unlink items.
+Unlinking leaves the conversation visible. Use **Make private** to hide it.
 
 To move between open tabs, press **⌘⇧←** or **⌘⇧→** on Mac, or **Ctrl+Shift+Left/Right**
 elsewhere. Text selection takes priority while editing. For a page shortcut like **G then M**
@@ -76,9 +84,9 @@ Browse notes or search transcripts. Granola lists meetings once a summary is rea
 From **Home → Today**, use **Find notes** after a meeting to narrow the list to that date.
 Check the meeting title and time before attaching it.
 
-Choose **Add meeting reference to thread** for the title, date and a link that reopens the meeting
-in Panther. It leaves out the notes and transcript. Use **Add full transcript to thread** for the
-whole conversation, including passages outside a search result. You can also add a summary or selected passages. Private notes stay separate.
+Choose **Add full transcript** for the whole conversation, including passages outside a
+search result. **Link only** includes the title, date and a link that reopens the meeting in
+Panther. You can also add a summary or select individual passages. Private notes stay separate.
 Open the attachment in the draft to check what will go to the agent. Large sources travel as
 text files when you send. If a draft says **Reattach**, remove the expired chip and add the
 source again. Panther saves encrypted draft items on this device for the current sign-in.
@@ -88,7 +96,9 @@ attaches only what CRM has. Open the original meeting in Granola for the complet
 
 ## Share a conversation
 
-**Team sessions → Panther** lists your local threads, including settled and completed work.
+Open **Team sessions → Threads & checkpoints**. Expand **Your threads** to find your local
+conversations, including settled and completed work. Choose **Team conversations** to read
+what teammates are working on.
 New conversations you start while signed in are visible to TitleCat teammates by default.
 Teammates can read your messages and final replies. They can’t operate your agent. Older
 conversations marked **Only here** stay local unless you choose **Share with team**.
@@ -118,7 +128,7 @@ responsibility. **Accept and open draft** also opens a private draft with the ch
 link. The sender’s prompt cache stays with them. Review the fresh-input estimate and check
 outstanding actions before continuing. Acceptance does not stop a running agent.
 
-**Team sessions → Archive** retains access to the existing redacted archive. **Continue in new
+**Team sessions → Tool archive** retains access to the existing redacted archive. **Continue in new
 thread** starts with a short, editable exchange. You can substitute your own summary. Load
 earlier messages at the top of the conversation.
 

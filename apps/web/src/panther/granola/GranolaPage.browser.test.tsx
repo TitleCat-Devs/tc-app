@@ -281,13 +281,20 @@ it("keeps private notes and unselected speech out of a draft, including after pa
               type: "transcript",
               cursor: null,
               items: [
+                { text: "Can we go ahead?", speaker: "Alex", start: "2026-03-05T12:05:58Z" },
                 { text: "Approved for May. A private aside.", speaker: "Sam", start: started },
               ],
             }
           : {
               type: "transcript",
               cursor: "more",
-              items: [{ text: "Off the record", speaker: "Alex", start: started }],
+              items: [
+                {
+                  text: "Off the record. Back to May.",
+                  speaker: "Alex",
+                  start: "2026-03-05T12:05:50Z",
+                },
+              ],
             };
       default:
         return { type: "error", code: "invalid" };
@@ -333,6 +340,23 @@ it("keeps private notes and unselected speech out of a draft, including after pa
   expect(draft.objects[0]?.id).toBeUndefined();
   expect(JSON.stringify(draft)).not.toMatch(
     /Off the record|Handwritten aside|unrelated topic|private aside/,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Clear (1)" }));
+  const first = screen.getByText("Off the record. Back to May.").element();
+  const last = screen.getByText("Approved for May. A private aside.").element();
+  document
+    .getSelection()!
+    .setBaseAndExtent(
+      last.firstChild!,
+      "Approved".length,
+      first.firstChild!,
+      "Off the record. ".length,
+    );
+  first.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Add excerpt to thread" }));
+  expect(attach.mock.calls[1]![0].objects[0]?.body).toBe(
+    `Alex [2026-03-05T12:05:50Z]\nBack to May.\n\nAlex [2026-03-05T12:05:58Z]\nCan we go ahead?\n\nSam [${started}]\nApproved`,
   );
 });
 

@@ -5,11 +5,13 @@ import {
   ChevronRightIcon,
   MailIcon,
   NotebookPenIcon,
+  SendIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Toggle } from "../../components/ui/toggle";
 import { cn } from "../../lib/utils";
 import { ItemAsk } from "../ai/ItemAsk";
 import { hasGranolaBridge } from "../granola/granola";
@@ -58,7 +60,7 @@ function activitySummary(activity: CrmActivity) {
   return details.find((text) => text?.trim())?.trim() || null;
 }
 
-function activityLabel(activity: CrmActivity) {
+function activityLabel(activity: CrmActivity, includeTime = true) {
   const { data, kind, source, visibility } = activity;
   if (visibility === "metadata") return "Details hidden";
   let label = data.author || "Note";
@@ -72,7 +74,7 @@ function activityLabel(activity: CrmActivity) {
     const when =
       data.allDay === true || data.all_day === true
         ? "All day"
-        : Number.isFinite(date.getTime())
+        : includeTime && Number.isFinite(date.getTime())
           ? meetingTime.format(date)
           : null;
     label = [canceled && "Canceled", source?.includes("granola") ? "Granola" : "Meeting", when]
@@ -102,14 +104,17 @@ export function ActivityDisclosure({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <details className="min-w-0 flex-1" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details
+      className="group/activity min-w-0 flex-1"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary
         className={cn(CRM_ROW_CLASS, "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}
       >
         {children}
         <ChevronDownIcon
           aria-hidden
-          className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-180")}
+          className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-180")}
         />
       </summary>
       {open ? (
@@ -198,7 +203,7 @@ function ActivityDetails({
     getActivity(activityId, signal),
   );
   return (
-    <div className="flex flex-col gap-3 px-4 pt-1 pb-4 @lg/list:ps-11">
+    <div className="flex max-w-prose flex-col gap-3 px-1 pt-1 pb-5 @lg/list:ps-9">
       <TitlecatQueryView state={detail} reason={CRM_REASON}>
         {(activity) => {
           if (activity.visibility === "metadata") {
@@ -263,7 +268,7 @@ function ActivityDetails({
                 ) : null}
                 {note ? (
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="ghost"
                     render={
                       note.startsWith("not_") && hasGranolaBridge() ? (
@@ -300,7 +305,9 @@ function MeetingText({ text, label }: { readonly text: string; readonly label: s
   const [expanded, setExpanded] = useState(false);
   return (
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-sm">{label}</summary>
+      <summary className="cursor-pointer rounded-sm py-1 font-medium text-sm outline-ring hover:text-info-foreground focus-visible:outline-2">
+        {label}
+      </summary>
       {expanded ? (
         <p className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
           {text}
@@ -313,40 +320,79 @@ function MeetingText({ text, label }: { readonly text: string; readonly label: s
 function ActivityRow({
   activity,
   companyId,
+  showTime,
 }: {
   readonly activity: CrmActivity;
   readonly companyId?: string | undefined;
+  readonly showTime: boolean;
 }) {
-  const Icon = ICONS[activity.kind] ?? NotebookPenIcon;
   const body = activitySummary(activity);
   const thread = activity.kind === "email" ? activity.threadId : null;
   const restricted = activity.visibility === "metadata";
-  const label = activityLabel(activity);
+  const outbound =
+    !restricted && activity.kind === "email" && activity.data.direction === "outbound";
+  const Icon = outbound ? SendIcon : (ICONS[activity.kind] ?? NotebookPenIcon);
+  const date = new Date(activity.occurredAt);
+  const label = activityLabel(activity, !showTime);
+  const allDay =
+    activity.kind === "meeting" &&
+    (activity.data.allDay === true || activity.data.all_day === true);
   const title = restricted
     ? "Shared metadata only"
     : activity.subject || (activity.kind === "note" ? body : null) || "(No subject)";
   const content = (
     <>
-      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{title}</span>
-        <span className="block truncate text-muted-foreground text-xs">
-          {label}
-          {activity.data.hasTranscript ? " · Transcript" : null}
-          {body && title !== body ? ` · ${body}` : null}
+      <Icon
+        aria-hidden
+        className={cn(
+          "size-4 shrink-0 self-start",
+          !restricted && activity.kind === "email" && !outbound
+            ? "text-info-foreground"
+            : "text-muted-foreground",
+        )}
+      />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex items-start gap-2 text-muted-foreground text-xs">
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {label}
+            {!restricted && activity.data.hasTranscript ? " · Transcript" : null}
+          </span>
+          {showTime && (allDay || restricted) ? null : (
+            <time
+              dateTime={activity.occurredAt}
+              aria-label={date.toLocaleString()}
+
+              className="shrink-0 tabular-nums"
+            >
+              {showTime && Number.isFinite(date.getTime())
+                ? meetingTime.format(date)
+                : formatDay(activity.occurredAt)}
+            </time>
+          )}
         </span>
+        <span
+          className={cn(
+            "line-clamp-2 wrap-anywhere font-medium text-sm",
+            title !== body && "group-open/activity:line-clamp-none",
+          )}
+        >
+          {title}
+        </span>
+        {body && title !== body ? (
+          <span className="line-clamp-2 max-w-prose wrap-anywhere text-muted-foreground text-sm group-open/activity:hidden @2xl/list:line-clamp-1">
+            {body}
+          </span>
+        ) : null}
       </span>
-      <time
-        dateTime={activity.occurredAt}
-        aria-label={new Date(activity.occurredAt).toLocaleString()}
-        className="shrink-0 text-muted-foreground text-xs tabular-nums"
-      >
-        {formatDay(activity.occurredAt)}
-      </time>
     </>
   );
 
-  if (restricted) return <li className="flex items-center gap-3 px-4 py-2">{content}</li>;
+  if (restricted)
+    return (
+      <li className="flex items-center gap-2.5 py-2.5 ps-1 pe-8 @lg/list:ps-2 @lg/list:pe-9">
+        {content}
+      </li>
+    );
   return (
     <li className="flex min-w-0 items-center">
       {thread ? (
@@ -357,7 +403,7 @@ function ActivityRow({
           className={cn(CRM_ROW_CLASS, "min-w-0 flex-1")}
         >
           {content}
-          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         </PantherLink>
       ) : (
         <ActivityDisclosure activityId={activity.id} companyId={companyId}>
@@ -372,19 +418,36 @@ export function ActivityList({
   activities,
   companyId,
   empty,
+  byDay = false,
 }: {
   readonly activities: ReadonlyArray<CrmActivity>;
   readonly companyId?: string | undefined;
   readonly empty: string;
+  readonly byDay?: boolean;
 }) {
   if (activities.length === 0) return <CrmEmpty>{empty}</CrmEmpty>;
-  return (
-    <CrmList>
-      {activities.map((activity) => (
-        <ActivityRow key={activity.id} activity={activity} companyId={companyId} />
-      ))}
-    </CrmList>
-  );
+  const days = new Map<string, CrmActivity[]>();
+  for (const activity of activities) {
+    const day = byDay ? (formatDay(activity.occurredAt) ?? "Date unknown") : "";
+    const entries = days.get(day);
+    if (entries) entries.push(activity);
+    else days.set(day, [activity]);
+  }
+  return Array.from(days, ([day, entries]) => (
+    <div key={day} className="min-w-0">
+      {day ? <h3 className="pb-2 pt-1 font-semibold text-sm">{day}</h3> : null}
+      <CrmList>
+        {entries.map((activity) => (
+          <ActivityRow
+            key={activity.id}
+            activity={activity}
+            companyId={companyId}
+            showTime={byDay}
+          />
+        ))}
+      </CrmList>
+    </div>
+  ));
 }
 
 interface Timeline {
@@ -411,6 +474,7 @@ export function HistoryBrowser({
   const results = (data: Timeline) => (
     <>
       <ActivityList
+        byDay
         activities={data.activities}
         companyId={target.company?.id ?? target.person?.companyId ?? undefined}
         empty={
@@ -430,30 +494,29 @@ export function HistoryBrowser({
   );
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-x-4 gap-y-2 @3xl/crm:flex-row @3xl/crm:items-center">
         <CrmSearchForm
           initial={q ?? ""}
           label="Search emails, notes and transcripts"
+          placeholder="Search emails, notes, transcripts"
           onSearch={(query) => onChange({ kind, q: query || undefined })}
         />
-        {q ? (
-          <Button size="xs" variant="ghost-muted" onClick={() => onChange({ kind })}>
-            Clear search
-          </Button>
-        ) : null}
-      </div>
-      <div role="group" aria-label="Filter history" className="flex flex-wrap gap-1">
-        {Object.entries(HISTORY_KINDS).map(([value, label]) => (
-          <Button
-            key={value}
-            size="sm-pill"
-            variant={kind === value ? "secondary" : "ghost-muted"}
-            aria-pressed={kind === value}
-            onClick={() => onChange({ kind: value as keyof typeof HISTORY_KINDS, q })}
-          >
-            {label}
-          </Button>
-        ))}
+        <div
+          role="group"
+          aria-label="Filter history"
+          className="-mx-1.5 flex flex-wrap gap-y-1 @sm/crm:gap-x-1"
+        >
+          {Object.entries(HISTORY_KINDS).map(([value, label]) => (
+            <Toggle
+              key={value}
+              size="sm"
+              pressed={kind === value}
+              onPressedChange={() => onChange({ kind: value as keyof typeof HISTORY_KINDS, q })}
+            >
+              {label}
+            </Toggle>
+          ))}
+        </div>
       </div>
       {filtered ? (
         <FilteredHistory target={target} search={search}>

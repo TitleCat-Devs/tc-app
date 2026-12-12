@@ -15,7 +15,6 @@ import type { KeybindingCommand } from "@t3tools/contracts";
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Kbd } from "../../components/ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
@@ -59,6 +58,7 @@ import {
 } from "./crmModel";
 import { crmIssueItemRef, loadCrmIssueObject } from "./crmObject";
 import {
+  CRM_LINK_CLASS,
   CRM_REASON,
   CRM_ROW_CLASS,
   CrmList,
@@ -228,10 +228,14 @@ function IssueDetail({
   const assignee = issue.assignee?.name ?? issue.assignee?.email ?? null;
   const description = issueDescription(issue);
   const waitingUntil = closed ? null : formatDay(issue.checkpointAt);
+  const hasLinks = Boolean(
+    data.threadId || data.sourceActivityId || data.people.length || data.drafts.length,
+  );
   return (
     <>
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+      <div className="flex flex-col gap-2 border-b border-border/70 pb-4">
+        <IssueMeta issue={issue} companies={data.companies} />
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
           <h2 className="min-w-[min(100%,14rem)] flex-1 text-balance wrap-anywhere font-semibold text-xl tracking-tight">
             {issue.title}
           </h2>
@@ -266,7 +270,7 @@ function IssueDetail({
             )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="-mx-2 flex flex-wrap items-center gap-y-1 @lg/crm:gap-x-1">
           <PropertyMenu
             label="Status"
             value={issue.state.id ?? ""}
@@ -274,7 +278,7 @@ function IssueDetail({
             trigger={
               <>
                 <StateDot state={issue.state} />
-                {issue.state.name ?? "No status"}
+                <span className="max-w-40 truncate">{issue.state.name ?? "No status"}</span>
               </>
             }
             options={(team?.states ?? []).map((state) => ({ value: state.id, label: state.name }))}
@@ -303,7 +307,7 @@ function IssueDetail({
             trigger={
               <>
                 <CircleUserIcon />
-                {assignee ?? "Unassigned"}
+                <span className="max-w-40 truncate">{assignee ?? "Unassigned"}</span>
               </>
             }
             options={[
@@ -330,53 +334,68 @@ function IssueDetail({
             </span>
           ) : null}
         </div>
-        <IssueMeta issue={issue} companies={data.companies} />
         {waitingUntil ? (
-          <p className="flex items-center gap-1.5 text-muted-foreground text-sm">
-            <HourglassIcon className="size-3.5 shrink-0" />
-            <span className="min-w-0">
-              Waiting on {issue.waitingFor || "someone"} · check back {waitingUntil}
+          <p className="flex items-start gap-2 text-sm">
+            <HourglassIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 wrap-anywhere">
+              Waiting on {issue.waitingFor || "someone"} ·{" "}
+              <span className="text-muted-foreground">Check back {waitingUntil}</span>
             </span>
           </p>
         ) : null}
       </div>
 
-      <ItemAsk
-        noun="issue"
-        links={presentRefs([crmIssueItemRef(issue, data.companies)])}
-        loadObjects={async () => [await loadCrmIssueObject(issue, data.companies)]}
-      />
+      <div
+        className={
+          hasLinks
+            ? "grid min-w-0 items-start gap-5 @3xl/crm:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)] @3xl/crm:gap-x-8"
+            : "flex min-w-0 max-w-prose flex-col gap-5"
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-4">
+          <ItemAsk
+            noun="issue"
+            links={presentRefs([crmIssueItemRef(issue, data.companies)])}
+            loadObjects={async () => [await loadCrmIssueObject(issue, data.companies)]}
+          />
 
-      <MessageRecordLinks source="issue" text={description} />
-      {description ? (
-        <ChatMarkdown text={description} cwd={undefined} parseRawHtml={false} />
-      ) : null}
-
-      <LinkedRecords data={data} />
-      <IssueComments
-        issueId={issue.id}
-        saving={saving}
-        setSaving={setSaving}
-        onPosted={(previousVersion, nextVersion) => {
-          if (previousVersion === issue.version && nextVersion !== undefined) {
-            setEdited({ ...issue, version: nextVersion, staffWide: false });
-          } else if (nextVersion !== issue.version) {
-            reload();
-          }
-        }}
-      />
-      <div>
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          aria-expanded={showHistory}
-          onClick={() => setShowHistory((shown) => !shown)}
-        >
-          <HistoryIcon />
-          {showHistory ? "Hide change history" : "Show change history"}
-        </Button>
+          <MessageRecordLinks source="issue" text={description} />
+          {description ? (
+            <ChatMarkdown text={description} cwd={undefined} parseRawHtml={false} />
+          ) : null}
+        </div>
+        {hasLinks ? (
+          <div className="min-w-0 @3xl/crm:row-span-2 @3xl/crm:border-s @3xl/crm:ps-6">
+            <LinkedRecords data={data} />
+          </div>
+        ) : null}
+        <div className="flex min-w-0 flex-col gap-4">
+          <IssueComments
+            issueId={issue.id}
+            saving={saving}
+            setSaving={setSaving}
+            onPosted={(previousVersion, nextVersion) => {
+              if (previousVersion === issue.version && nextVersion !== undefined) {
+                setEdited({ ...issue, version: nextVersion, staffWide: false });
+              } else if (nextVersion !== issue.version) {
+                reload();
+              }
+            }}
+          />
+          <div>
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              aria-expanded={showHistory}
+              onClick={() => setShowHistory((shown) => !shown)}
+            >
+              <HistoryIcon />
+              {showHistory ? "Hide change history" : "Show change history"}
+            </Button>
+          </div>
+          {showHistory ? <IssueActivity key={issue.version} issueId={issue.id} /> : null}
+        </div>
       </div>
-      {showHistory ? <IssueActivity key={issue.version} issueId={issue.id} /> : null}
     </>
   );
 }
@@ -401,15 +420,15 @@ function IssueMeta({
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-muted-foreground text-sm">
       {companies.length > 0 ? (
         <span className="flex min-w-0 items-center gap-1.5">
-          <Building2Icon className="size-3.5 shrink-0" />
-          <span className="min-w-0">
+          <Building2Icon aria-hidden className="size-4 shrink-0 text-info-foreground" />
+          <span className="min-w-0 wrap-anywhere">
             {companies.map((company, index) => (
               <Fragment key={company.id}>
                 {index > 0 ? " · " : null}
                 <PantherLink
                   to="/crm/companies/$companyId"
                   params={{ companyId: company.id }}
-                  className="rounded-sm outline-ring hover:text-foreground hover:underline focus-visible:outline-2"
+                  className={CRM_LINK_CLASS}
                 >
                   {company.name}
                 </PantherLink>
@@ -418,27 +437,22 @@ function IssueMeta({
           </span>
         </span>
       ) : null}
-      {issue.project || labels.length > 0 ? (
-        <span className="flex flex-wrap items-center gap-1">
-          {issue.project ? (
-            <Badge
-              variant="outline"
-              render={
-                <PantherLink
-                  to="/crm/projects/$projectId"
-                  params={{ projectId: issue.project.id }}
-                />
-              }
-            >
-              <FolderKanbanIcon />
-              {issue.project.name ?? "Project"}
-            </Badge>
-          ) : null}
-          {labels.map((label) => (
-            <Badge key={label.id} variant="secondary">
-              {label.name}
-            </Badge>
-          ))}
+      {issue.project ? (
+        <PantherLink
+          to="/crm/projects/$projectId"
+          params={{ projectId: issue.project.id }}
+          className={CRM_LINK_CLASS}
+        >
+          <FolderKanbanIcon aria-hidden className="size-4 shrink-0" />
+          <span className="wrap-anywhere">{issue.project.name ?? "Project"}</span>
+        </PantherLink>
+      ) : null}
+      {labels.length ? (
+        <span className="wrap-anywhere text-xs">
+          {labels
+            .map((label) => label.name)
+            .filter(Boolean)
+            .join(" · ")}
         </span>
       ) : null}
     </div>
@@ -446,13 +460,6 @@ function IssueMeta({
 }
 
 function LinkedRecords({ data }: { readonly data: IssueBundle }) {
-  if (
-    !data.threadId &&
-    !data.sourceActivityId &&
-    data.people.length === 0 &&
-    data.drafts.length === 0
-  )
-    return null;
   return (
     <HomeSection title="Linked records">
       <CrmList>
@@ -463,7 +470,7 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
               params={{ threadId: data.threadId }}
               className={CRM_ROW_CLASS}
             >
-              <MailIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <MailIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="text-sm">Original conversation</span>
             </PantherLink>
           </li>
@@ -481,7 +488,7 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
               params={{ personId: person.id }}
               className={CRM_ROW_CLASS}
             >
-              <UserIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <UserIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-sm">{person.name || person.email}</span>
               {person.title ? (
                 <span className="max-w-1/2 truncate text-muted-foreground text-xs">
@@ -498,9 +505,11 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
               params={{ draftId: draft.id }}
               className={CRM_ROW_CLASS}
             >
-              <MailIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <MailIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{draft.subject || "(no subject)"}</span>
+                <span className="line-clamp-2 wrap-anywhere text-sm font-medium">
+                  {draft.subject || "(no subject)"}
+                </span>
                 {draft.to ? (
                   <span className="block truncate text-muted-foreground text-xs">
                     To {draft.to}
@@ -508,13 +517,13 @@ function LinkedRecords({ data }: { readonly data: IssueBundle }) {
                 ) : null}
               </span>
               {draft.status && draft.status.toLowerCase() !== "draft" ? (
-                <Badge variant="secondary">
+                <span className="text-muted-foreground text-xs">
                   {draft.status.slice(0, 1).toUpperCase() + draft.status.slice(1).toLowerCase()}
-                </Badge>
+                </span>
               ) : draft.placeholderCount ? (
-                <Badge variant="warning">Needs input</Badge>
+                <span className="font-medium text-warning-foreground text-xs">Needs input</span>
               ) : (
-                <Badge variant="info">Review draft</Badge>
+                <span className="font-medium text-info-foreground text-xs">Review draft</span>
               )}
             </PantherLink>
           </li>

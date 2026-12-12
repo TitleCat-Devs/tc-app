@@ -6,7 +6,7 @@ import { useWorkflowEnvironmentIds } from "../../components/workflows/useWorkflo
 import { PantherLink } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
 import { HomeEmpty, QueueRows, SourceError } from "./HomeParts";
-import { HomeCard, HomeSection } from "./HomeSection";
+import { HomeDetails, HomeSection } from "./HomeSection";
 import { HomeSessions, useHomeSessions } from "./HomeSessions";
 import { SupportCaseRow } from "./HomeSupport";
 import type { Automation, AutomationCase } from "./workApi";
@@ -60,7 +60,7 @@ function KitStatus({
   const next = workTime(automation.nextCheckAt, now);
   return (
     <HomeSection title="Kit support triage" description={KIT_STATES[automation.state]}>
-      <HomeCard>
+      <HomeDetails>
         <div className="flex flex-col gap-1">
           <p className="text-sm">
             {automation.state === "unavailable"
@@ -87,14 +87,14 @@ function KitStatus({
         </div>
         <div>
           <Button
-            size="sm"
-            variant="outline"
+            size="compact"
+            variant="secondary"
             render={<PantherLink to="/mail" search={{ mailbox: "support" }} />}
           >
             Open support inbox
           </Button>
         </div>
-      </HomeCard>
+      </HomeDetails>
     </HomeSection>
   );
 }
@@ -137,23 +137,27 @@ export function HomeAutomations({
       {running ? (
         <div>
           <Button
-            size="sm"
-            variant="outline"
+            size="compact"
+            variant="ghost-muted"
             render={<PantherLink to="/sessions" search={{ view: "live" }} />}
           >
-            <UsersIcon />
+            <UsersIcon className="size-4" />
             Team sessions
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" render={<Link to="/settings/scheduled-tasks" />}>
-            <CalendarClockIcon />
+          <Button
+            size="compact"
+            variant="ghost-muted"
+            render={<Link to="/settings/scheduled-tasks" />}
+          >
+            <CalendarClockIcon className="size-4" />
             Scheduled tasks
           </Button>
           {workflowsEnabled ? (
-            <Button size="sm" variant="outline" render={<Link to="/workflows" />}>
-              <WorkflowIcon />
+            <Button size="compact" variant="ghost-muted" render={<Link to="/workflows" />}>
+              <WorkflowIcon className="size-4" />
               Workflows
             </Button>
           ) : null}

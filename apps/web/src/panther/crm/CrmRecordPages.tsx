@@ -2,7 +2,6 @@ import { Building2Icon, MailIcon, NotebookTextIcon, PaperclipIcon } from "lucide
 import { useState } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { ItemAsk } from "../ai/ItemAsk";
 import { HomeSection } from "../home/HomeSection";
@@ -21,7 +20,7 @@ import { CrmIssueResults } from "./CrmIssueResults";
 import { addressList, HistoryBrowser } from "./CrmHistory";
 import { addressText, CLOSED_STATE_TYPES, type CrmCompanySearch } from "./crmModel";
 import { crmPersonObject } from "./crmObject";
-import { CRM_REASON, CrmPage, CrmPagination, Fact, formatDay } from "./CrmParts";
+import { CRM_LINK_CLASS, CRM_REASON, CrmPage, CrmPagination, Fact, formatDay } from "./CrmParts";
 import { RecordIssues } from "./CrmRecordTasks";
 import { NewIssueButton } from "./NewIssueButton";
 
@@ -77,7 +76,7 @@ function PersonView({ data }: { readonly data: Awaited<ReturnType<typeof getPers
               <PantherLink
                 to="/crm/companies/$companyId"
                 params={{ companyId: company.id }}
-                className="underline-offset-2 hover:underline"
+                className={CRM_LINK_CLASS}
               >
                 {company.name}
               </PantherLink>
@@ -95,7 +94,9 @@ function PersonView({ data }: { readonly data: Awaited<ReturnType<typeof getPers
           ) : null}
         </dl>
         {person.summary ? (
-          <p className="text-pretty wrap-anywhere text-sm">{person.summary}</p>
+          <p className="max-w-prose text-pretty wrap-anywhere text-sm leading-relaxed">
+            {person.summary}
+          </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <ItemAsk
@@ -111,7 +112,7 @@ function PersonView({ data }: { readonly data: Awaited<ReturnType<typeof getPers
           {emails[0] ? (
             <>
               <Button
-                size="xs"
+                size="sm"
                 variant="ghost-muted"
                 render={<PantherLink to="/mail" search={{ mailbox: "crm", q: emails[0] }} />}
               >
@@ -119,7 +120,7 @@ function PersonView({ data }: { readonly data: Awaited<ReturnType<typeof getPers
                 Search CRM mail
               </Button>
               <Button
-                size="xs"
+                size="sm"
                 variant="ghost-muted"
                 render={<PantherLink to="/granola" search={{ participant: emails[0] }} />}
               >
@@ -218,24 +219,19 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
             <>
               <div className="flex flex-wrap items-center gap-2">
                 {data.companies.map((record) => (
-                  <Badge
+                  <PantherLink
                     key={record.id}
-                    variant="outline"
-                    size="lg"
-                    render={
-                      <PantherLink
-                        to="/crm/companies/$companyId"
-                        params={{ companyId: record.id }}
-                      />
-                    }
+                    to="/crm/companies/$companyId"
+                    params={{ companyId: record.id }}
+                    className={CRM_LINK_CLASS}
                   >
-                    <Building2Icon />
-                    {record.name}
-                  </Badge>
+                    <Building2Icon aria-hidden className="size-4 shrink-0" />
+                    <span className="wrap-anywhere">{record.name}</span>
+                  </PantherLink>
                 ))}
                 {staff.some((message) => message.source === "gmail") ? (
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     render={
                       <PantherLink to="/mail" search={{ mailbox: "crm", thread: threadId }} />
@@ -247,7 +243,7 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
                 ) : null}
                 {data.messages.some((message) => message.visibility === "support") ? (
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     render={
                       <PantherLink to="/mail" search={{ mailbox: "support", thread: threadId }} />
@@ -285,7 +281,7 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
                   />
                 </div>
               ) : null}
-              <ol className="flex flex-col gap-3">
+              <ol className="divide-y divide-border/70 border-t border-border/70">
                 {data.messages.toReversed().map((message) => (
                   <ThreadMessage key={message.id} message={message} />
                 ))}
@@ -303,7 +299,7 @@ function ThreadMessage({ message }: { readonly message: CrmActivity }) {
   const cc = addressList(message.data.cc);
   const attachments = message.data.attachments ?? [];
   return (
-    <li className="flex flex-col gap-3 rounded-xl border bg-card px-4 py-3">
+    <li className="flex min-w-0 flex-col gap-3 py-5">
       <div className="flex flex-wrap items-baseline gap-2">
         <div className="min-w-[min(100%,14rem)] flex-1">
           <p className="wrap-anywhere font-medium text-sm">
@@ -331,7 +327,7 @@ function ThreadMessage({ message }: { readonly message: CrmActivity }) {
       ) : (
         <>
           <MessageRecordLinks source="email" text={message.data.text} />
-          <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
+          <p className="max-w-prose whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
             {message.data.text || "This message has no text."}
           </p>
         </>
@@ -339,11 +335,12 @@ function ThreadMessage({ message }: { readonly message: CrmActivity }) {
       {attachments.length > 0 ? (
         <ul className="flex flex-wrap gap-1.5">
           {attachments.map((file) => (
-            <li key={file.id}>
-              <Badge variant="outline" size="lg">
-                <PaperclipIcon />
-                {file.name}
-              </Badge>
+            <li
+              key={file.id}
+              className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs"
+            >
+              <PaperclipIcon aria-hidden className="size-4 shrink-0" />
+              <span className="wrap-anywhere">{file.name}</span>
             </li>
           ))}
         </ul>

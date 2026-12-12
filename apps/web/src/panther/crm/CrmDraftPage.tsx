@@ -495,7 +495,7 @@ function DraftReview({
                 onChange={(event) => setSubject(event.target.value)}
               />
             ) : (
-              <h2 className="font-medium">{subject || "(no subject)"}</h2>
+              <h2 className="text-lg font-semibold tracking-tight">{subject || "(no subject)"}</h2>
             )}
           </dd>
         </dl>
@@ -507,7 +507,7 @@ function DraftReview({
       {uncertain ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm"
+          className="flex flex-wrap items-center gap-2 rounded-md border-s-2 border-warning bg-warning/10 p-3 text-sm"
         >
           <span className="min-w-[min(100%,14rem)] flex-1">
             {attempt && employee && attempt.approvedBy !== employee
@@ -531,7 +531,7 @@ function DraftReview({
       {newer ? (
         <section
           aria-label="Draft conflict"
-          className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm"
+          className="flex flex-col gap-3 rounded-md border-s-2 border-warning bg-warning/10 p-3 text-sm"
         >
           <p role="alert">
             This draft changed. Your edits are still below. Review the saved version before
@@ -565,7 +565,7 @@ function DraftReview({
           title="Needs your input"
           description="Sending stays blocked until these are filled"
         >
-          <div className="flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-xs/5">
+          <div className="flex flex-col gap-3 border-t border-border/70 pt-3">
             {placeholders.map((placeholder) => (
               <PlaceholderField key={placeholder.marker} placeholder={placeholder} onFill={fill} />
             ))}

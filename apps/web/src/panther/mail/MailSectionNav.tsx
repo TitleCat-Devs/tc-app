@@ -1,5 +1,7 @@
 import {
   ArchiveIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   FileIcon,
   HeadsetIcon,
   InboxIcon,
@@ -8,7 +10,6 @@ import {
   OctagonAlertIcon,
   RotateCwIcon,
   SendIcon,
-  SquarePenIcon,
   StarIcon,
   TagIcon,
   Trash2Icon,
@@ -24,6 +25,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "../../components/ui/sidebar";
+import { cn } from "../../lib/utils";
 import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { SectionNavLabel, SectionNavCount } from "../PantherNavParts";
 import { useClosePageSidebar } from "../PantherPage";
@@ -65,7 +67,7 @@ function Teammates({
     .filter(({ email, name }) => `${name} ${email}`.toLowerCase().includes(query));
   return (
     <SidebarGroup>
-      <SectionNavLabel>CRM mail by teammate</SectionNavLabel>
+      <SectionNavLabel>CRM by teammate</SectionNavLabel>
       {accounts.length > 6 ? (
         <div className="mb-1.5">
           <Input
@@ -75,7 +77,13 @@ function Teammates({
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === "Enter" && matches[0]) onSelect(matches[0].email);
+              if (event.key === "Escape" && filter) {
+                event.preventDefault();
+                event.stopPropagation();
+                setFilter("");
+              }
             }}
           />
         </div>
@@ -108,20 +116,14 @@ function Teammates({
   );
 }
 
-export function MailSectionNav({
-  accounts,
-  onCompose,
-}: {
-  readonly accounts: MailAccountsQuery;
-  readonly onCompose?: (() => void) | undefined;
-}) {
+export function MailSectionNav({ accounts }: { readonly accounts: MailAccountsQuery }) {
   const navigate = usePantherNavigate();
   const { searchParams } = usePantherLocation();
   const folders = useMailFolders();
   const closePageSidebar = useClosePageSidebar();
   const mailbox = searchParams.get("mailbox")?.toLowerCase() || undefined;
   const personal = !mailbox;
-  const support = mailbox === "support" && accounts.status === "ready" && accounts.data.support;
+  const support = mailbox === "support" && accounts.status === "ready" && !!accounts.data.support;
   const crm = !!mailbox && mailbox !== "support";
   const selected =
     support && searchParams.get("supportDraft")
@@ -138,74 +140,89 @@ export function MailSectionNav({
     void navigate({ to: "/mail", search: { mailbox: next, label, q } });
   };
 
-  const row = (
-    id: string,
-    name: string,
-    Icon: LucideIcon,
-    active: boolean,
-    onClick: () => void,
-    badge?: string | null,
-  ) => (
-    <SidebarMenuItem key={id}>
-      <SidebarMenuButton
-        isActive={active}
-        aria-current={active ? "page" : undefined}
-        aria-label={badge ? `${name}, ${badge} unread` : undefined}
-        onClick={onClick}
-      >
-        <Icon />
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        <SectionNavCount value={badge} />
+  const folder = ({ id, name }: { id: string; name: string }) => {
+    const Icon = FOLDER_ICONS[id] ?? TagIcon;
+    const active = selected === id;
+    const badge = personal ? unreadBadge(folders?.unread.get(id)) : null;
+    return (
+      <SidebarMenuItem key={id}>
+        <SidebarMenuButton
+          isActive={active}
+          aria-current={active ? "page" : undefined}
+          aria-label={badge ? `${name}, ${badge} unread` : undefined}
+          onClick={() => open(mailbox, id)}
+        >
+          <span
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-2",
+              active && "text-info-foreground",
+            )}
+          >
+            <Icon className="size-4 shrink-0" />
+            <span className="truncate">{name}</span>
+          </span>
+          <SectionNavCount value={badge} />
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
+  };
+  const account = (route: string | undefined, name: string, Icon: LucideIcon, active: boolean) => (
+    <SidebarMenuItem>
+      <SidebarMenuButton onClick={() => open(route)} aria-current={active ? "location" : undefined}>
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2 font-semibold",
+            active && "text-sidebar-foreground",
+          )}
+        >
+          <Icon className={cn("size-4 shrink-0", active && "text-info-foreground")} />
+          <span className="flex-1 truncate">{name}</span>
+          {active ? (
+            <ChevronDownIcon className="size-4" />
+          ) : (
+            <ChevronRightIcon className="size-4" />
+          )}
+        </span>
       </SidebarMenuButton>
     </SidebarMenuItem>
   );
-  const folder = ({ id, name }: { id: string; name: string }) =>
-    row(
-      id,
-      name,
-      FOLDER_ICONS[id] ?? TagIcon,
-      selected === id,
-      () => open(mailbox, id),
-      personal ? unreadBadge(folders?.unread.get(id)) : undefined,
-    );
-
   return (
     <>
       <SidebarGroup>
-        <SectionNavLabel>Mailboxes</SectionNavLabel>
-        <SidebarMenu aria-label="Mailboxes">
-          {row("personal", "My mail", MailIcon, personal, () => open(undefined))}
+        <SidebarMenu aria-label="Personal mail">
+          {account(undefined, "My mail", MailIcon, personal)}
+        </SidebarMenu>
+        {personal ? (
+          <div className="mt-1 ms-3">
+            <SidebarMenu aria-label="Mail folders">{SYSTEM_FOLDERS.map(folder)}</SidebarMenu>
+          </div>
+        ) : null}
+      </SidebarGroup>
+      <SidebarGroup>
+        <div className="mt-1 mb-2 border-t border-sidebar-border" />
+        <SectionNavLabel>Shared mail</SectionNavLabel>
+        <SidebarMenu aria-label="Shared mail">
           {accounts.status === "ready" && accounts.data.support
-            ? row("support", "Support", HeadsetIcon, mailbox === "support", () => open("support"))
+            ? account("support", "Support", HeadsetIcon, support)
             : null}
-          {row("crm", "All CRM mail", UsersRoundIcon, mailbox === "crm", () => open("crm"))}
-          {accounts.status === "error"
-            ? row("retry", "Retry shared mail", RotateCwIcon, false, accounts.reload)
-            : null}
+          {support ? (
+            <SidebarMenuItem>
+              <div className="ms-3">
+                <SidebarMenu aria-label="Mail folders">{SUPPORT_FOLDERS.map(folder)}</SidebarMenu>
+              </div>
+            </SidebarMenuItem>
+          ) : null}
+          {account("crm", "All CRM mail", UsersRoundIcon, mailbox === "crm")}
+          {accounts.status === "error" ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton onClick={accounts.reload}>
+                <RotateCwIcon />
+                Retry shared mail
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
         </SidebarMenu>
       </SidebarGroup>
-      {personal || support ? (
-        <SidebarGroup>
-          <SectionNavLabel>{personal ? "Gmail" : "Support"}</SectionNavLabel>
-          <SidebarMenu aria-label="Mail folders">
-            {onCompose ? (
-              <SidebarMenuItem className="mb-1">
-                <SidebarMenuButton
-                  variant="outline"
-                  onClick={() => {
-                    closePageSidebar();
-                    onCompose();
-                  }}
-                >
-                  <SquarePenIcon />
-                  <span>{personal ? "Compose" : "Write as Support"}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ) : null}
-            {(personal ? SYSTEM_FOLDERS : SUPPORT_FOLDERS).map(folder)}
-          </SidebarMenu>
-        </SidebarGroup>
-      ) : null}
       {userLabels.length > 0 ? (
         <SidebarGroup>
           <SectionNavLabel>Labels</SectionNavLabel>

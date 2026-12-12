@@ -23,12 +23,20 @@ const CREDENTIAL_PATTERNS = [
   /\bbearer\s+\S+|\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s:/]+:[^\s@]+@/i,
   /\b(?:Basic\s+[A-Za-z\d+/]{20,}={0,2}|eyJ[\w-]+\.[\w-]+\.[\w-]+|ya29\.[\w.-]{10,})/,
   /--(?:password|passwd|api[-_]key|token|secret)\s+\S+|\b(?:password|api[ _-]?key|access token) is\s+\S+/i,
-  /\b(?:\d[ -]?){13,19}\b|\b\d{3}-\d{2}-\d{4}\b/,
+  /\b\d{3}-\d{2}-\d{4}\b/,
   /[a-z\d+/_=-]{100,}|data:[\w.+/-]+;base64,|\p{Bidi_Control}/iu,
 ];
 
+// A numeric section of a record UUID can look like a card number. Keep all other checks on the full text.
+const RECORD_UUID =
+  /(?:\/crm\/(?:people|issues|companies|threads)\/|[?&](?:issue|company|person|thread)=)[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/gi;
+const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/;
+
 export function containsLikelySecret(text: string) {
-  return CREDENTIAL_PATTERNS.some((pattern) => pattern.test(text));
+  return (
+    CREDENTIAL_PATTERNS.some((pattern) => pattern.test(text)) ||
+    (CARD_NUMBER.test(text) && CARD_NUMBER.test(text.replace(RECORD_UUID, " ")))
+  );
 }
 
 interface Message {

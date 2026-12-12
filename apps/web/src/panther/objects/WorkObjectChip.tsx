@@ -49,6 +49,7 @@ import {
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import {
+  chipTitle,
   estimateWorkObjectInput,
   readWorkObject,
   SESSION_NOTE_KIND,
@@ -142,12 +143,6 @@ function WorkObjectIcon({ kind, className }: { kind: ItemKind; className?: strin
     default:
       return <FileTextIcon className={className} />;
   }
-}
-
-function chipTitle(object: WorkObject) {
-  const meeting =
-    object.kind === "granola-note" && object.fields?.find((field) => field.label === "Meeting");
-  return meeting ? `${object.title} · ${meeting.value}` : object.title;
 }
 
 function WorkObjectChip({ object, draft = false }: { object: WorkObject; draft?: boolean }) {

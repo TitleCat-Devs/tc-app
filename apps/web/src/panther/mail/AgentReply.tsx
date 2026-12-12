@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
+import { PenLineIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -190,11 +191,17 @@ export function AgentReply({
   const reply = useAgentReply(source);
   if (!reply) return null;
   return (
-    <section aria-label="Agent suggestion" className="space-y-2 rounded-lg border bg-muted/40 p-3">
+    <section
+      aria-label="Agent suggestion"
+      className="space-y-2 border-y border-info/20 bg-info/5 px-3 py-2"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium">Agent suggestion</p>
+        <p className="flex items-center gap-1.5 font-medium text-sm">
+          <PenLineIcon aria-hidden className="size-4 text-info-foreground" />
+          Agent suggestion
+        </p>
         <Button
-          size="xs"
+          size="compact"
           variant="outline"
           onClick={() => {
             if (reply.isCurrent()) onInsert(reply.text, reply.markSaved);
@@ -203,7 +210,7 @@ export function AgentReply({
           Insert into reply
         </Button>
       </div>
-      <p className="max-h-44 overflow-y-auto whitespace-pre-wrap text-sm wrap-anywhere">
+      <p className="max-h-44 max-w-[72ch] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere">
         {reply.text}
       </p>
     </section>

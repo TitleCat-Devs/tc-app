@@ -91,7 +91,7 @@ function CalendarAgenda() {
   return (
     <PantherPage title="Calendar">
       <div className="@container/home min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-3 pt-4 pb-12 @md/home:px-5 @3xl/home:px-8">
+        <div className="mx-auto flex w-full max-w-[74rem] flex-col gap-5 px-2 pt-3 pb-12 @sm/home:px-2.5 @2xl/home:px-5 @2xl/home:pt-5 @4xl/home:px-8">
           <HomeToday now={now} query="" externalCalendarUrl={CALENDAR_EXTERNAL_URL} />
         </div>
       </div>

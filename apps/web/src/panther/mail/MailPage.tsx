@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
-import { ArrowLeftIcon, RotateCwIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
@@ -32,6 +32,7 @@ import {
   type MailView,
   SYSTEM_FOLDERS,
 } from "./mailModel";
+import { MailListSkeleton, useMailListFocus } from "./MailList";
 import { MailReader, type ThreadActions } from "./MailReader";
 import { PersonalMailSearch } from "./MailSearch";
 import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
@@ -44,7 +45,8 @@ import {
   mailboxConnectionVersion,
   subscribeMailboxConnection,
 } from "./mailSync";
-import { MailThreadList, MailThreadListSkeleton } from "./MailThreadList";
+import { MailThreadList } from "./MailThreadList";
+import { MailToolbar } from "./MailToolbar";
 import { displayName, type ParsedMessage, parseMessage } from "./mime";
 import { fetchSharedAccounts } from "./sharedMailApi";
 import { SharedMailPage } from "./SharedMailPage";
@@ -165,6 +167,7 @@ function MailClient({
     ? { kind: "search", q: search.q }
     : { kind: "label", labelId: search.label ?? "INBOX" };
   const threadId = search.thread;
+  const listRef = useMailListFocus(threadId, JSON.stringify(view));
   const mailbox = useMailbox({ view, threadId, myEmail });
   const [compose, setCompose] = useState<ComposeRequest | null>(null);
   const [hiddenDraftIds, setHiddenDraftIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -496,50 +499,34 @@ function MailClient({
   return (
     <PantherPage
       title="Mail"
-      sidebar={<MailSectionNav accounts={accounts} onCompose={newMessage} />}
+      sidebar={<MailSectionNav accounts={accounts} />}
       sidebarLabel="Mail folders"
       sidebarScrollKey="mail"
       actions={
         <span className="hidden truncate text-muted-foreground text-xs sm:inline">{myEmail}</span>
       }
     >
-      <div className="@container/mail flex shrink-0 items-center gap-2 border-b px-3 py-2 sm:px-4">
-        <PageSidebarToggleButton label="Mail folders" />
-        <PersonalMailSearch
-          query={search.q ?? ""}
-          inputRef={searchInput}
-          active={panelHost?.active !== false}
-          myEmail={myEmail}
-          page={mailbox.list.status === "ready" ? mailbox.list.data : undefined}
-          loading={mailbox.list.status === "loading"}
-          onSearch={(q) => setSearch(q ? { q } : { label: search.label })}
-          onOpen={openThread}
-        />
-        <div className="ms-auto flex shrink-0 items-center gap-2 text-muted-foreground text-xs">
-          {threadId === undefined && standalone === null ? (
-            <div className="hidden items-center gap-2 @xl/mail:flex">
-              <span className="max-w-[35cqi] truncate font-medium text-foreground">
-                {folderName}
-              </span>
-              {mailbox.list.status === "ready" && threads.length > 0 ? (
-                <span className="tabular-nums">
-                  1–{threads.length}
-                  {hasMore ? "+" : ""}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Refresh"
-            disabled={refreshing}
-            onClick={() => void refresh()}
-          >
-            <RotateCwIcon />
-          </Button>
-        </div>
-      </div>
+      <MailToolbar
+        title={view.kind === "search" ? "Search results" : folderName}
+        scope="My mail"
+        count={threadId === undefined && standalone === null ? threads.length : 0}
+        hasMore={hasMore}
+        refreshing={refreshing}
+        onRefresh={() => void refresh()}
+        onCompose={newMessage}
+        search={
+          <PersonalMailSearch
+            query={search.q ?? ""}
+            inputRef={searchInput}
+            active={panelHost?.active !== false}
+            myEmail={myEmail}
+            page={mailbox.list.status === "ready" ? mailbox.list.data : undefined}
+            loading={mailbox.list.status === "loading"}
+            onSearch={(q) => setSearch(q ? { q } : { label: search.label })}
+            onOpen={openThread}
+          />
+        }
+      />
 
       {standalone ? (
         <section aria-label="Compose" className="flex min-h-0 flex-1 flex-col">
@@ -610,9 +597,9 @@ function MailClient({
           )}
         </section>
       ) : (
-        <section aria-label={folderName} className="min-h-0 flex-1 overflow-y-auto">
+        <section ref={listRef} aria-label={folderName} className="min-h-0 flex-1 overflow-y-auto">
           {mailbox.list.status === "loading" ? (
-            <MailThreadListSkeleton />
+            <MailListSkeleton />
           ) : mailbox.list.status === "error" ? (
             <MailErrorState error={mailbox.list.error} onRetry={mailbox.reloadList} />
           ) : (
@@ -622,8 +609,8 @@ function MailClient({
               labels={labels}
               hasMore={hasMore}
               loadingMore={mailbox.loadingMore}
-              fetchedAt={mailbox.list.data.fetchedAt}
               onLoadMore={() => void mailbox.loadMore()}
+              onEditSearch={() => searchInput.current?.select()}
               onOpen={(thread) => openThread(thread.id)}
               onToggleStar={(thread) => actionsFor(thread.id).toggleStar()}
               onArchive={(thread) => actionsFor(thread.id).archive()}

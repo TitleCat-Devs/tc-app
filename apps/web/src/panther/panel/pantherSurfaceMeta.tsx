@@ -43,7 +43,7 @@ function launcherLabel(section: PantherLauncherSectionId): string {
 
 export function PantherSurfaceIcon({ section }: { readonly section: PantherSectionId }) {
   const Icon = SECTION_ICONS[section];
-  return <Icon className="size-3 shrink-0" />;
+  return <Icon className="size-3.5 shrink-0" />;
 }
 
 /** Workspace tabs appended to T3's right-panel `+` menu; kept inside `panther/` for English-only copy. */
@@ -86,13 +86,13 @@ export function PantherEmptyStateSection({
   readonly onAddPanther: (section: PantherLauncherSectionId) => void;
 }) {
   return (
-    <div className="mt-3 flex flex-col gap-1.5 border-t border-border/60 pt-3">
-      <div className="px-2 font-medium text-2xs text-muted-foreground">Workspace</div>
-      <div className="flex flex-wrap gap-1.5 px-1">
+    <div className="@container/launchers mt-3 flex flex-col gap-2 border-t pt-3">
+      <div className="px-2 font-medium text-xs text-muted-foreground">Workspace</div>
+      <div className="grid gap-1.5 px-1 @min-[260px]/launchers:grid-cols-2 @min-[430px]/launchers:grid-cols-3">
         {LAUNCHER_SECTIONS.map((section) => {
           const Icon = SECTION_ICONS[section];
           return (
-            <Button key={section} size="xs" variant="outline" onClick={() => onAddPanther(section)}>
+            <Button key={section} size="sm" variant="outline" onClick={() => onAddPanther(section)}>
               <Icon className="size-3.5" />
               {launcherLabel(section)}
             </Button>

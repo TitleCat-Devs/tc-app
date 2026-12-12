@@ -43,7 +43,7 @@ export function RecordList({
   if (!records.length) return <p className="text-muted-foreground text-sm">{empty}</p>;
   return (
     <div className="@container">
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5">
+      <ul className="divide-y border-y">
         {records.map((record) => {
           const Icon = icons[record.kind];
           return (
@@ -64,17 +64,19 @@ export function RecordList({
                     onOpen({ kind: record.kind, id: record.id });
                   }
                 }}
-                className="group flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                className="group flex min-h-14 min-w-0 items-center gap-2 px-1 py-3 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @sm:gap-3 @sm:px-2"
               >
                 <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate font-medium text-sm">{record.title}</span>
-                  <span className="truncate text-muted-foreground text-xs">
+                  <span className="line-clamp-2 font-medium text-sm wrap-anywhere">
+                    {record.title}
+                  </span>
+                  <span className="line-clamp-2 text-muted-foreground text-xs wrap-anywhere">
                     {[RECORD_LABELS[record.kind], record.subtitle].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {record.status ? (
-                  <Badge variant="secondary" className="hidden max-w-36 @sm:inline-flex">
+                  <Badge variant="secondary" className="hidden max-w-32 @sm:inline-flex">
                     <span className="truncate">{record.status}</span>
                   </Badge>
                 ) : null}
@@ -111,7 +113,7 @@ export function RecordSearch({
   return (
     <form
       role="search"
-      className="flex flex-col gap-2"
+      className="@container/search flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         const text = value.trim();
@@ -148,9 +150,9 @@ export function RecordSearch({
             }}
           />
         </div>
-        <Button type="submit" variant="outline">
+        <Button type="submit" aria-label="Search" variant={company ? "outline" : "default"}>
           <SearchIcon />
-          Search
+          <span className="hidden @sm/search:inline">Search</span>
         </Button>
       </div>
       {error ? (

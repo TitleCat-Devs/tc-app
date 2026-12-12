@@ -1,4 +1,5 @@
 import {
+  ChevronDownIcon,
   DownloadIcon,
   EllipsisIcon,
   ForwardIcon,
@@ -10,12 +11,15 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { formatBytes } from "@t3tools/shared/formatBytes";
 
+import { PersonAvatar } from "../people/PersonAvatar";
 import { usePerson } from "../people/peopleDirectory";
 import { MessageRecordLinks } from "../records/MessageRecordLinks";
 
 import { Button } from "../../components/ui/button";
 import { Group, GroupSeparator } from "../../components/ui/group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { cn } from "../../lib/utils";
 import { formatMailDate, type ReplyMode } from "./compose";
 import { getAttachment } from "./gmailApi";
 import { downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
@@ -43,41 +47,9 @@ interface LoadedParts {
   readonly html: string | null;
 }
 
-function initials(address: MailAddress | null) {
-  const source = address ? displayName(address) : "?";
-  const words = source
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .trim()
-    .split(/\s+/);
-  return (
-    (words[0]?.[0] ?? "?") + (words.length > 1 ? (words.at(-1)?.[0] ?? "") : "")
-  ).toUpperCase();
-}
-
 export function SenderAvatar({ address }: { readonly address: MailAddress | null }) {
   const photo = usePerson(address?.email)?.photo;
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
-  if (photo && photo !== failedPhoto) {
-    return (
-      <img
-        aria-hidden
-        alt=""
-        src={photo}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setFailedPhoto(photo)}
-        className="size-8 shrink-0 rounded-full bg-primary/12 object-cover"
-      />
-    );
-  }
-  return (
-    <span
-      aria-hidden
-      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 font-semibold text-primary text-xs"
-    >
-      {initials(address)}
-    </span>
-  );
+  return <PersonAvatar name={address ? displayName(address) : "?"} photo={photo} />;
 }
 
 function recipientLine(message: ParsedMessage, myEmail: string) {
@@ -85,7 +57,7 @@ function recipientLine(message: ParsedMessage, myEmail: string) {
     address.email.toLowerCase() === myEmail.toLowerCase() ? "me" : displayName(address);
   const to = message.to.map(name).join(", ");
   const cc = message.cc.map(name).join(", ");
-  return [to && `to ${to}`, cc && `cc ${cc}`].filter(Boolean).join(" · ");
+  return [to && `To ${to}`, cc && `Cc ${cc}`].filter(Boolean).join(" · ");
 }
 
 function needsFetch(message: ParsedMessage) {
@@ -125,6 +97,88 @@ async function loadParts(message: ParsedMessage, signal: AbortSignal): Promise<L
   return { messageId: message.id, inlineImages, text, html };
 }
 
+const briefDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+export function MessageHeader({
+  sender,
+  fallback,
+  date,
+  recipients,
+  snippet,
+  sources,
+  expanded,
+  onToggle,
+  children,
+}: {
+  readonly sender: MailAddress | null;
+  readonly fallback?: string;
+  readonly date: Date;
+  readonly recipients: string;
+  readonly snippet: string;
+  readonly sources?: readonly string[] | undefined;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly children?: ReactNode;
+}) {
+  const name = sender ? displayName(sender) : fallback || "Unknown sender";
+  const timestamp = formatMailDate(date);
+  return (
+    <header className="flex items-start gap-1">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={onToggle}
+        className="group/message flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-1.5 @sm/reader:gap-2.5 rounded-md text-start outline-ring hover:bg-accent/40 focus-visible:outline-2 @lg/reader:gap-3"
+      >
+        <span className="pt-0.5">
+          <SenderAvatar address={sender} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex flex-wrap items-baseline gap-x-1.5">
+            <span className={cn("text-sm font-semibold", expanded ? "wrap-anywhere" : "truncate")}>
+              {name}
+            </span>
+            {expanded && sender?.name && (
+              <span className="text-muted-foreground text-xs wrap-anywhere">{sender.email}</span>
+            )}
+          </span>
+          {expanded ? (
+            recipients && (
+              <span className="text-muted-foreground text-xs wrap-anywhere">{recipients}</span>
+            )
+          ) : (
+            <span className="truncate text-muted-foreground text-xs">{snippet}</span>
+          )}
+          {sources?.length ? (
+            <span className="text-muted-foreground text-xs wrap-anywhere">
+              Shared by {sources.join(", ")}
+            </span>
+          ) : null}
+          {expanded && (
+            <span className="text-balance text-muted-foreground text-xs tabular-nums @xl/reader:hidden">
+              {timestamp}
+            </span>
+          )}
+        </span>
+        <span
+          className={cn(
+            "shrink-0 pt-0.5 text-muted-foreground text-xs tabular-nums",
+            expanded && "hidden @xl/reader:block",
+          )}
+        >
+          <span className="hidden @xl/reader:inline">{timestamp}</span>
+          <span className="@xl/reader:hidden">{briefDate.format(date)}</span>
+        </span>
+        <ChevronDownIcon
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-muted-foreground group-aria-expanded/message:rotate-180 group-hover/message:text-foreground"
+        />
+      </button>
+      {children}
+    </header>
+  );
+}
+
 export function MailMessageView({
   children,
   message,
@@ -145,71 +199,69 @@ export function MailMessageView({
   readonly onReply: (mode: ReplyMode) => void;
   readonly onBlockedImages: (messageId: string, blocked: boolean) => void;
 }) {
-  const date = formatMailDate(message.date);
-  if (!expanded) {
-    return (
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/60"
-      >
-        <SenderAvatar address={message.from} />
-        <span className="min-w-0 truncate font-medium text-sm max-sm:flex-1 sm:w-40 sm:shrink-0">
-          {message.from ? displayName(message.from) : "Unknown sender"}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm max-sm:hidden">
-          {message.snippet}
-        </span>
-        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{date}</span>
-      </button>
-    );
-  }
   return (
-    <article className="px-4 py-3">
-      <header className="flex items-start gap-3">
-        <SenderAvatar address={message.from} />
-        <button type="button" onClick={onToggle} className="min-w-0 flex-1 text-left">
-          <span className="block truncate text-sm">
-            <span className="font-semibold">
-              {message.from ? displayName(message.from) : "Unknown sender"}
-            </span>
-            {message.from?.name ? (
-              <span className="text-muted-foreground"> &lt;{message.from.email}&gt;</span>
-            ) : null}
-          </span>
-          <span className="block truncate text-muted-foreground text-xs">
-            {recipientLine(message, myEmail)}
-          </span>
-        </button>
-        <span className="shrink-0 pt-0.5 text-muted-foreground text-xs tabular-nums">{date}</span>
-        <Button size="icon-xs" variant="ghost" aria-label="Reply" onClick={() => onReply("reply")}>
-          <ReplyIcon />
-        </Button>
-        <Menu>
-          <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label="More actions" />}>
-            <EllipsisIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem onClick={() => onReply("reply")}>
+    <article className="py-3 @lg/reader:py-4">
+      <MessageHeader
+        sender={message.from}
+        date={message.date}
+        recipients={recipientLine(message, myEmail)}
+        snippet={message.snippet}
+        expanded={expanded}
+        onToggle={onToggle}
+      >
+        {expanded && (
+          <div className="-mt-1 flex items-center">
+            <SharedTooltipTrigger
+              label="Reply to this message"
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  aria-label="Reply"
+                  onClick={() => onReply("reply")}
+                />
+              }
+            >
               <ReplyIcon />
-              Reply
-            </MenuItem>
-            <MenuItem onClick={() => onReply("replyAll")}>
-              <ReplyAllIcon />
-              Reply all
-            </MenuItem>
-            <MenuItem onClick={() => onReply("forward")}>
-              <ForwardIcon />
-              Forward
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </header>
-      <div className="mt-3 sm:ps-11">
-        <MessageBody message={message} showImages={showImages} onBlockedImages={onBlockedImages} />
-        <AttachmentList message={message} myEmail={myEmail} />
-        {children}
-      </div>
+            </SharedTooltipTrigger>
+            <Menu>
+              <SharedTooltipTrigger
+                label="Reply all or forward"
+                render={
+                  <MenuTrigger
+                    render={
+                      <Button size="icon-sm" variant="ghost-muted" aria-label="More actions" />
+                    }
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </SharedTooltipTrigger>
+              <MenuPopup align="end">
+                <MenuItem onClick={() => onReply("replyAll")}>
+                  <ReplyAllIcon />
+                  Reply all
+                </MenuItem>
+                <MenuItem onClick={() => onReply("forward")}>
+                  <ForwardIcon />
+                  Forward
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          </div>
+        )}
+      </MessageHeader>
+      {expanded && (
+        <div className="mt-3 @lg/reader:ps-11">
+          <MessageBody
+            message={message}
+            showImages={showImages}
+            onBlockedImages={onBlockedImages}
+          />
+          <AttachmentList message={message} myEmail={myEmail} />
+          {children}
+        </div>
+      )}
     </article>
   );
 }
@@ -291,23 +343,26 @@ export function MailText({
   const [showQuoted, setShowQuoted] = useState(false);
   const { body, quoted } = splitQuotedText(text);
   return (
-    <div className="space-y-2 whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere">
+    <div className="space-y-2 whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
       {inspectRecords ? <MessageRecordLinks source="email" text={body} /> : null}
-      <div>{body}</div>
+      <div className="max-w-[72ch]">{body}</div>
       {quoted ? (
         <>
           <div className="mt-2">
             <Button
-              size="micro"
-              variant="secondary"
+              size="compact"
+              variant="ghost-muted"
               aria-expanded={showQuoted}
               aria-label={showQuoted ? "Hide quoted text" : "Show quoted text"}
               onClick={() => setShowQuoted((value) => !value)}
             >
-              <EllipsisIcon />
+              <EllipsisIcon className="size-4" />
+              {showQuoted ? "Hide quoted text" : "Show quoted text"}
             </Button>
           </div>
-          {showQuoted ? <div className="mt-2 text-muted-foreground">{quoted}</div> : null}
+          {showQuoted ? (
+            <div className="max-w-[72ch] border-s-2 ps-3 text-muted-foreground">{quoted}</div>
+          ) : null}
         </>
       ) : null}
     </div>
@@ -333,20 +388,28 @@ function AttachmentList({
       <ul className="mt-4 flex flex-wrap gap-2" aria-label="Attachments">
         {files.map((attachment) => (
           <Group key={`${attachment.partId}:${attachment.filename}`} role="listitem">
-            <Button size="sm" variant="outline" onClick={() => setOpened(attachment)}>
+            <SharedTooltipTrigger
+              label={`Open ${attachment.filename}`}
+              render={<Button size="sm" variant="outline" onClick={() => setOpened(attachment)} />}
+            >
               <PaperclipIcon />
-              <span className="max-w-56 truncate">{attachment.filename}</span>
-              <span className="text-muted-foreground">{formatBytes(attachment.size)}</span>
-            </Button>
+              <span className="max-w-[min(14rem,42cqi)] truncate">{attachment.filename}</span>
+              <span className="text-muted-foreground text-xs">{formatBytes(attachment.size)}</span>
+            </SharedTooltipTrigger>
             <GroupSeparator />
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label={`Download ${attachment.filename}`}
-              onClick={() => void downloadAttachment(message.id, attachment)}
+            <SharedTooltipTrigger
+              label={`Download ${attachment.filename}`}
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="outline"
+                  aria-label={`Download ${attachment.filename}`}
+                  onClick={() => void downloadAttachment(message.id, attachment)}
+                />
+              }
             >
               <DownloadIcon />
-            </Button>
+            </SharedTooltipTrigger>
           </Group>
         ))}
       </ul>

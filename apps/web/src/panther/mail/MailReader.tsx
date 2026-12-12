@@ -1,8 +1,5 @@
 import {
   ArchiveIcon,
-  ArrowLeftIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   ForwardIcon,
   ImageIcon,
   InboxIcon,
@@ -17,8 +14,7 @@ import {
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
-import type { KeybindingCommand } from "@t3tools/contracts";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -30,20 +26,21 @@ import {
   MenuPopup,
   MenuTrigger,
 } from "../../components/ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { presentRefs, sentryIssueRef } from "../links/itemRef";
+import { usePantherLocation } from "../panel/pantherRouter";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
-import { MailAgentActions } from "./MailAgentActions";
-import { usePageShortcutLabel } from "../pageShortcuts";
 import { mailReplySource } from "./AgentReply";
 import { mailThreadObject } from "./agentPrompt";
 import type { ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
+import { MailAgentActions } from "./MailAgentActions";
 import { MailComposer } from "./MailComposer";
-import { gmailThreadRef } from "./mailModel";
-import type { ComposeRequest } from "./personalDraft";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
+import { gmailThreadRef } from "./mailModel";
+import { ReaderContent, ReaderToolbar, ToolbarButton } from "./MailReaderLayout";
 import { displayName, type ParsedMessage } from "./mime";
-import { presentRefs, sentryIssueRef } from "../links/itemRef";
+import type { ComposeRequest } from "./personalDraft";
 import { isSentryMail, sentryIssueFromMail } from "./sentryIssue";
 
 export interface ThreadActions {
@@ -55,43 +52,6 @@ export interface ThreadActions {
   readonly toggleRead: () => void;
   readonly toggleStar: () => void;
   readonly toggleLabel: (labelId: string) => void;
-}
-
-function ToolbarButton({
-  label,
-  command,
-  disabled,
-  onClick,
-  children,
-}: {
-  readonly label: string;
-  readonly command?: KeybindingCommand;
-  readonly disabled?: boolean;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}) {
-  const shortcut = usePageShortcutLabel("mail", command ?? null);
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup>
-        {label}
-        {shortcut ? <span className="ms-2 text-muted-foreground">{shortcut}</span> : null}
-      </TooltipPopup>
-    </Tooltip>
-  );
 }
 
 const threadsShowingImages = new Set<string>();
@@ -137,6 +97,8 @@ export function MailReader({
   readonly onComposerSaved: Parameters<typeof MailComposer>[0]["onSaved"];
   readonly onSent: () => void;
 }) {
+  const { searchParams } = usePantherLocation();
+  const inbox = !searchParams.get("q") && (searchParams.get("label") || "INBOX") === "INBOX";
   const visible = messages.filter(
     (message) => !(message.labelIds.includes("DRAFT") && hiddenDraftIds.has(message.id)),
   );
@@ -213,12 +175,17 @@ export function MailReader({
   ]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1.5">
-        <ToolbarButton label="Back to list" command="panther.mail.backToList" onClick={onBack}>
-          <ArrowLeftIcon />
-        </ToolbarButton>
-        <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+    <div className="@container/reader flex min-h-0 min-w-0 flex-1 flex-col">
+      <ReaderToolbar
+        inbox={inbox}
+        onBack={onBack}
+        onPrevious={onPrevious}
+        onNext={onNext}
+        position={
+          position && `${position.index + 1} of ${position.total}${position.hasMore ? "+" : ""}`
+        }
+      >
+        <span aria-hidden className="mx-1 hidden h-4 w-px bg-border @sm/reader:block" />
         {trashed ? (
           <ToolbarButton label="Restore from Trash" onClick={actions.restore}>
             <Undo2Icon />
@@ -255,9 +222,17 @@ export function MailReader({
           <StarIcon className={starred ? "fill-warning text-warning" : undefined} />
         </ToolbarButton>
         <Menu>
-          <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label="Labels" />}>
+          <SharedTooltipTrigger
+            label="Labels"
+            side="bottom"
+            render={
+              <MenuTrigger
+                render={<Button size="icon-sm" variant="ghost-muted" aria-label="Labels" />}
+              />
+            }
+          >
             <TagIcon />
-          </MenuTrigger>
+          </SharedTooltipTrigger>
           <MenuPopup align="start">
             <MenuGroup>
               <MenuGroupLabel>Label as</MenuGroupLabel>
@@ -277,42 +252,19 @@ export function MailReader({
             </MenuGroup>
           </MenuPopup>
         </Menu>
-        {position ? (
-          <div className="ms-auto flex items-center gap-1 pe-1">
-            <span className="text-muted-foreground text-xs tabular-nums">
-              {position.index + 1} of {position.total}
-              {position.hasMore ? "+" : ""}
+      </ReaderToolbar>
+      <ReaderContent
+        subject={subject}
+        conversationId={threadRef?.id ?? null}
+        labels={shownLabels.map((label) => (
+          <Badge key={label.id} variant={label.name === "CRM" ? "info" : "secondary"}>
+            <span className="max-w-[min(16rem,75cqi)] truncate">
+              {label.name === "CRM" ? "CRM · Shared with staff" : label.name}
             </span>
-            <ToolbarButton
-              label="Newer conversation"
-              command="panther.mail.previous"
-              disabled={!onPrevious}
-              onClick={() => onPrevious?.()}
-            >
-              <ChevronLeftIcon />
-            </ToolbarButton>
-            <ToolbarButton
-              label="Older conversation"
-              command="panther.mail.next"
-              disabled={!onNext}
-              onClick={() => onNext?.()}
-            >
-              <ChevronRightIcon />
-            </ToolbarButton>
-          </div>
-        ) : null}
-      </div>
-      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-        <div className="@container/reader mx-auto flex max-w-7xl flex-col gap-3 px-3 py-6 md:px-5">
-          <div className="flex flex-wrap items-center gap-2 @lg/reader:px-4">
-            <h2 className="min-w-0 flex-[1_1_16rem] text-balance font-medium text-xl wrap-anywhere">
-              {subject}
-            </h2>
-            {shownLabels.map((label) => (
-              <Badge key={label.id} variant="outline">
-                {label.name === "CRM" ? "CRM · Shared with staff" : label.name}
-              </Badge>
-            ))}
+          </Badge>
+        ))}
+        actions={
+          <>
             {lastSent && (
               <MailAgentActions
                 key={lastSent.id}
@@ -332,100 +284,92 @@ export function MailReader({
               />
             )}
             {!showImages && blockedImages.size > 0 ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      aria-label="Show images"
-                      onClick={revealImages}
-                    />
-                  }
-                >
-                  <ImageIcon />
-                  <span className="@max-sm/reader:sr-only">Show images</span>
-                </TooltipTrigger>
-                <TooltipPopup>
-                  Show remote images in this conversation. The sender may learn that you opened the
-                  email.
-                </TooltipPopup>
-              </Tooltip>
-            ) : null}
-          </div>
-          <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
-            {visible.map((message) =>
-              message.labelIds.includes("DRAFT") ? (
-                <div key={message.id} className="flex items-center gap-3 px-4 py-3">
-                  <SenderAvatar address={message.from} />
-                  <span className="font-medium text-destructive-foreground text-sm">Draft</span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
-                    {message.to.map(displayName).join(", ") || message.snippet}
-                  </span>
-                  <Button size="xs" variant="outline" onClick={() => onEditDraft(message)}>
-                    <PencilIcon />
-                    Edit
-                  </Button>
-                </div>
-              ) : (
-                <MailMessageView
-                  key={message.id}
-                  message={message}
-                  myEmail={myEmail}
-                  expanded={expanded.has(message.id)}
-                  showImages={showImages}
-                  onToggle={() => toggle(message.id)}
-                  onReply={(mode) => onReply(mode, message)}
-                  onBlockedImages={reportBlockedImages}
-                >
-                  {sent.length > 1 && expanded.has(message.id) && (
-                    <div className="mt-2">
-                      <MailAgentActions
-                        single
-                        personal
-                        links={presentRefs([threadRef])}
-                        load={(signal) =>
-                          mailThreadObject({ messages: [message], ref: threadRef, myEmail }, signal)
-                        }
-                      />
-                    </div>
-                  )}
-                </MailMessageView>
-              ),
-            )}
-          </div>
-          {inlineComposer ? (
-            <MailComposer
-              key={inlineComposer.key}
-              request={inlineComposer}
-              onClose={onCloseComposer}
-              onSaved={onComposerSaved}
-              onSent={onSent}
-            />
-          ) : replyTo ? (
-            <div className="overflow-hidden rounded-xl border bg-card">
-              <button
-                type="button"
-                onClick={() => onReply("reply")}
-                className="flex w-full items-center gap-2 px-4 py-3 text-left text-muted-foreground text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              <SharedTooltipTrigger
+                label="Show remote images in this conversation. The sender may learn that you opened the email."
+                render={
+                  <Button
+                    size="compact"
+                    variant="ghost-muted"
+                    aria-label="Show images"
+                    onClick={revealImages}
+                  />
+                }
               >
-                <ReplyIcon className="size-4 shrink-0" />
-                <span className="min-w-0 truncate">Reply to {displayName(replyTo)}…</span>
-              </button>
-              <div className="flex flex-wrap items-center gap-1.5 border-t px-3 py-2">
-                <Button size="sm" variant="ghost" onClick={() => onReply("replyAll")}>
-                  <ReplyAllIcon />
-                  Reply all
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => onReply("forward")}>
-                  <ForwardIcon />
-                  Forward
+                <ImageIcon className="size-4" />
+                <span className="@max-xl/reader:sr-only">Show images</span>
+              </SharedTooltipTrigger>
+            ) : null}
+          </>
+        }
+      >
+        <div className="divide-y divide-border">
+          {visible.map((message) =>
+            message.labelIds.includes("DRAFT") ? (
+              <div key={message.id} className="flex min-h-14 items-center gap-3 py-3">
+                <SenderAvatar address={message.from} />
+                <span className="font-medium text-destructive-foreground text-sm">Draft</span>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
+                  {message.to.map(displayName).join(", ") || message.snippet}
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => onEditDraft(message)}>
+                  <PencilIcon />
+                  Edit
                 </Button>
               </div>
-            </div>
-          ) : null}
+            ) : (
+              <MailMessageView
+                key={message.id}
+                message={message}
+                myEmail={myEmail}
+                expanded={expanded.has(message.id)}
+                showImages={showImages}
+                onToggle={() => toggle(message.id)}
+                onReply={(mode) => onReply(mode, message)}
+                onBlockedImages={reportBlockedImages}
+              >
+                {sent.length > 1 && expanded.has(message.id) && (
+                  <div className="mt-3">
+                    <MailAgentActions
+                      single
+                      personal
+                      links={presentRefs([threadRef])}
+                      load={(signal) =>
+                        mailThreadObject({ messages: [message], ref: threadRef, myEmail }, signal)
+                      }
+                    />
+                  </div>
+                )}
+              </MailMessageView>
+            ),
+          )}
         </div>
-      </div>
+        {inlineComposer ? (
+          <MailComposer
+            key={inlineComposer.key}
+            request={inlineComposer}
+            onClose={onCloseComposer}
+            onSaved={onComposerSaved}
+            onSent={onSent}
+          />
+        ) : replyTo ? (
+          <div className="flex flex-wrap items-center gap-1 border-t pt-4 @lg/reader:gap-2">
+            <Button size="sm" variant="outline" onClick={() => onReply("reply")}>
+              <ReplyIcon className="text-info-foreground" />
+              <span className="max-w-[min(16rem,40cqi)] truncate">
+                Reply<span className="@max-lg/reader:sr-only"> to {displayName(replyTo)}</span>
+              </span>
+            </Button>
+            <Button size="compact" variant="ghost" onClick={() => onReply("replyAll")}>
+              <ReplyAllIcon className="size-4" />
+              Reply all
+            </Button>
+            <Button size="compact" variant="ghost" onClick={() => onReply("forward")}>
+              <ForwardIcon className="size-4" />
+              Forward
+            </Button>
+          </div>
+        ) : null}
+      </ReaderContent>
     </div>
   );
 }

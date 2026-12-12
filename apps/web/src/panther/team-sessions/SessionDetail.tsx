@@ -47,7 +47,10 @@ import { CheckpointEditor, StopSharing } from "./CheckpointEditor";
 import { SessionDraft, TranscriptContinuation, useSessionDraftOpener } from "./SessionDraft";
 import { TeamSessionQuestions } from "./TeamSessionQuestions";
 import {
+  SessionAvatar,
   SessionBackLink,
+  SessionPerson,
+  sessionName,
   SessionPager,
   SessionStatus,
   SessionTime,
@@ -136,7 +139,7 @@ export function SessionDetail({
       <div
         className={
           source === "panther"
-            ? "mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 pt-3 pb-10 @lg/sessions:px-5"
+            ? "mx-auto flex w-full max-w-3xl flex-col gap-4 px-2 pt-3 pb-10 @sm/sessions:px-3 @2xl/sessions:px-6"
             : "flex min-h-0 flex-1 flex-col"
         }
       >
@@ -144,7 +147,7 @@ export function SessionDetail({
           className={
             source === "panther"
               ? "flex items-center justify-between gap-2"
-              : "flex items-center justify-between gap-2 px-3 pt-2 @lg/sessions:px-5"
+              : "mx-auto flex w-full max-w-[1120px] items-center justify-between gap-2 px-3 pt-2 @2xl/sessions:px-6"
           }
         >
           <SessionBackLink filters={filters} />
@@ -155,6 +158,8 @@ export function SessionDetail({
             const { session, checkpoint, viewer, messages, nextCursor } = data;
             const transcript = session.source !== "panther";
             const canTake = canAcceptHandover(session, viewer);
+            const owner =
+              session.source === "thread" ? session.author || session.owner : session.owner;
             const history =
               !transcript && nextCursor === null && messages.at(-1)?.text === checkpoint
                 ? messages.slice(0, -1)
@@ -165,40 +170,55 @@ export function SessionDetail({
                   className={cn(
                     "scrollbar-gutter-both",
                     transcript
-                      ? "flex max-h-[45%] shrink-0 flex-col gap-2 overflow-auto border-b px-3 py-2 @lg/sessions:px-5 @3xl/sessions:flex-row @3xl/sessions:items-center @3xl/sessions:justify-between"
-                      : "contents",
+                      ? "mx-auto flex max-h-[45%] w-full max-w-[1120px] shrink-0 flex-col gap-2.5 overflow-auto border-b px-2 pt-2 pb-3 @sm/sessions:px-3 @2xl/sessions:px-6 @3xl/sessions:flex-row @3xl/sessions:items-center @3xl/sessions:justify-between"
+                      : "flex flex-col gap-3",
                   )}
                 >
-                  <header className="flex min-w-0 flex-col gap-1">
-                    <h2
-                      className="text-base font-semibold leading-snug wrap-anywhere select-text"
-                      dir="auto"
-                    >
-                      {sessionTitle(session)}
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
-                      <SessionStatus session={session} />
-                      <span className="wrap-anywhere">
-                        {session.source === "panther"
-                          ? "Owned by " +
-                            (session.mine ? "you (" + session.owner + ")" : session.owner)
-                          : session.source === "thread"
-                            ? session.author
-                            : session.owner}
-                      </span>
-                      <span>
-                        {session.source === "thread"
-                          ? "Public within TitleCat"
-                          : session.source === "archive"
-                            ? sourceName(session) + " archive"
-                            : "Checkpoint"}
-                      </span>
-                      <SessionTime value={session.updatedAt} />
+                  <header className="flex min-w-0 flex-col gap-1.5">
+                    <div className="flex items-center gap-2.5">
+                      <SessionAvatar name={sessionName(owner)} mine={session.mine} />
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <h2
+                          className="text-lg font-semibold leading-snug tracking-tight wrap-anywhere select-text"
+                          dir="auto"
+                        >
+                          {sessionTitle(session)}
+                        </h2>
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
+                          <SessionPerson
+                            email={owner}
+                            name={
+                              transcript
+                                ? session.mine
+                                  ? "You"
+                                  : sessionName(owner)
+                                : session.mine
+                                  ? "Owned by you"
+                                  : "Owned by " + sessionName(owner)
+                            }
+                          />
+                          {session.source === "thread" ? (
+                            <span>Shared with TitleCat</span>
+                          ) : session.source === "archive" ? (
+                            <span>{sourceName(session)} archive</span>
+                          ) : null}
+                          {session.source !== "archive" || session.indexing ? (
+                            <SessionStatus session={session} />
+                          ) : null}
+                          <SessionTime value={session.updatedAt} />
+                        </div>
+                      </div>
                     </div>
-                    {!transcript && (session.detached || session.owner !== session.author) ? (
-                      <p className="text-xs text-muted-foreground wrap-anywhere">
-                        {session.owner !== session.author && "Shared by " + session.author + ". "}
-                        Updates are manual. No thread or live status is shared.
+                    {!transcript ? (
+                      <p className="text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                        {session.owner !== session.author && (
+                          <>
+                            Shared by <SessionPerson email={session.author} />.{" "}
+                          </>
+                        )}
+                        {session.detached || session.owner !== session.author
+                          ? "Only checkpoint notes are shared. Updates are manual."
+                          : "The team sees checkpoint notes and live status. The conversation is separate."}
                       </p>
                     ) : null}
                     {session.source === "thread" && session.omitted > 0 ? (
@@ -213,7 +233,7 @@ export function SessionDetail({
                       </p>
                     ) : null}
                   </header>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {canTake ? (
                       <Button size="sm" onClick={() => setDialog({ kind: "accept" })}>
                         <ArrowRightLeftIcon /> Review handover
@@ -259,15 +279,30 @@ export function SessionDetail({
                   </div>
                 </div>
                 {!transcript && session.offeredTo ? (
-                  <p className="text-sm text-info-foreground wrap-anywhere">
-                    {canTake
-                      ? "This session is offered to you. Review the checkpoint before accepting."
-                      : `Handover offered to ${session.offeredTo}. Ownership stays with ${session.owner} until they accept.`}
+                  <p className="flex items-start gap-2 text-sm text-info-foreground wrap-anywhere">
+                    <ArrowRightLeftIcon className="mt-0.5 size-4 shrink-0" />
+                    <span>
+                      {canTake ? (
+                        "Offered to you. Review the checkpoint before accepting."
+                      ) : (
+                        <>
+                          Offered to <SessionPerson email={session.offeredTo} />.{" "}
+                          {session.mine ? (
+                            "You keep ownership"
+                          ) : (
+                            <>
+                              <SessionPerson email={session.owner} /> keeps ownership
+                            </>
+                          )}{" "}
+                          until they accept.
+                        </>
+                      )}
+                    </span>
                   </p>
                 ) : null}
                 {!transcript && checkpoint ? (
-                  <section className="flex flex-col gap-2 rounded-xl border bg-card px-4 py-3">
-                    <h3 className="font-medium text-sm">Latest checkpoint</h3>
+                  <section className="flex flex-col gap-2.5 border-t pt-4 pb-2">
+                    <h3 className="font-semibold text-sm">Latest checkpoint</h3>
                     <p
                       className="select-text whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere"
                       dir="auto"
@@ -284,7 +319,7 @@ export function SessionDetail({
                   <TeamThreadTimeline data={data} onChanged={changed} />
                 ) : history.length || pages.page > 1 ? (
                   <section className="flex min-w-0 flex-col gap-3">
-                    <h3 className="border-b pb-2 font-medium text-sm">Earlier checkpoints</h3>
+                    <h3 className="border-b pb-2 font-semibold text-sm">Earlier checkpoints</h3>
                     {history.length ? (
                       <ol className="divide-y">
                         {history.map((message) => (
@@ -429,7 +464,9 @@ function SessionEntry({
   return (
     <li className="flex flex-col gap-2 py-4 first:pt-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
-        <span className="font-medium text-foreground wrap-anywhere">{author}</span>
+        <span className="font-medium text-foreground wrap-anywhere">
+          <SessionPerson email={author} />
+        </span>
         <SessionTime value={message.timestamp} />
         {message.truncated ? <span>Source truncated</span> : null}
       </div>
@@ -561,25 +598,23 @@ function ReviewHandover({
         <DialogHeader>
           <DialogTitle>Review handover</DialogTitle>
           <DialogDescription>
-            Accepting transfers the shared checkpoints to you and clears private questions and
-            replies.
-            {!session.detached ? ` Live updates from ${session.owner} will stop.` : ""} Declining
-            clears the offer.
+            <SessionPerson email={session.owner} /> offered you this handover. Accepting transfers
+            the checkpoints to you and clears private questions and replies.
+            {!session.detached ? " Live updates will stop." : ""} Declining clears the offer.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <p ref={heading} tabIndex={-1} className="text-sm font-medium wrap-anywhere outline-none">
             {sessionTitle(session)}
           </p>
-          <p className="text-sm text-warning-foreground">
-            Check pending actions before retrying anything, especially sends or changes to records.
-            Accepting won’t stop work already in progress.
-          </p>
           <p
-            className="select-text whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere"
+            className="border-s-2 border-border ps-3 select-text whitespace-pre-wrap text-sm leading-relaxed wrap-anywhere"
             dir="auto"
           >
             {checkpoint}
+          </p>
+          <p className="text-sm text-warning-foreground">
+            Check pending actions before retrying. Accepting won’t stop work already in progress.
           </p>
           {checkpoint ? (
             <p className="text-xs text-muted-foreground">

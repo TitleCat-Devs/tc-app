@@ -1,13 +1,6 @@
 import type { KeybindingCommand } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import {
-  ArrowLeftIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  PaperclipIcon,
-  ReplyAllIcon,
-  ReplyIcon,
-} from "lucide-react";
+import { PaperclipIcon, ReplyAllIcon, ReplyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -18,8 +11,8 @@ import { useTitlecatQuery } from "../useTitlecatQuery";
 import { mailReplySource } from "./AgentReply";
 import { MailContextError, sharedMailObject } from "./agentPrompt";
 import { MailAgentActions } from "./MailAgentActions";
-import { formatMailDate } from "./compose";
-import { MailText, SenderAvatar } from "./MailMessageView";
+import { MailText, MessageHeader } from "./MailMessageView";
+import { ReaderContent, ReaderToolbar } from "./MailReaderLayout";
 import { MailPaneSkeleton, SharedMailError, SharedMailMore } from "./MailStates";
 import { parseAddressList } from "./mime";
 import {
@@ -110,6 +103,7 @@ export function SharedMailReader({
   const drafts = thread.data?.replyDrafts;
   const messages = thread.data?.messages ?? [];
   const newest = messages.at(-1);
+  const conversation = sharedThreadRef(account, threadId);
   const replyState = (message: SharedMessage) =>
     account.support && !changing ? supportReplyState(item, drafts, message) : "blocked";
   const visible = showAll ? messages : messages.slice(-3);
@@ -128,43 +122,22 @@ export function SharedMailReader({
   useEffect(() => registerPageCommands("mail", (command) => onCommand(command)), []);
 
   return (
-    <section aria-label="Reading pane" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-        <Button
-          size={account.support ? "sm" : "icon-sm"}
-          variant="ghost"
-          aria-label="Back to list"
-          onClick={onBack}
-        >
-          <ArrowLeftIcon />
-          {account.support && "Back to list"}
-        </Button>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-          {!account.support && "Shared through the CRM label in Gmail"}
-        </span>
-        {onPrevious || onNext ? (
-          <>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Newer conversation"
-              disabled={!onPrevious}
-              onClick={onPrevious}
-            >
-              <ChevronLeftIcon />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Older conversation"
-              disabled={!onNext}
-              onClick={onNext}
-            >
-              <ChevronRightIcon />
-            </Button>
-          </>
-        ) : null}
-      </div>
+    <section
+      aria-label="Reading pane"
+      className="@container/reader flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <ReaderToolbar
+        inbox={account.folder === "inbox" && !account.search}
+        onBack={onBack}
+        onPrevious={onPrevious}
+        onNext={onNext}
+      >
+        {!account.support && (
+          <span className="min-w-0 flex-1 px-2 py-1 text-muted-foreground text-xs">
+            Shared through the CRM label in Gmail
+          </span>
+        )}
+      </ReaderToolbar>
       {thread.state.status === "loading" ? (
         <MailPaneSkeleton />
       ) : thread.state.status === "signed-out" ? (
@@ -191,87 +164,85 @@ export function SharedMailReader({
           ) : null}
         </>
       ) : (
-        <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-          <div className="@container/reader mx-auto flex max-w-7xl flex-col gap-3 px-3 py-5 @xl/mail:px-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="min-w-0 flex-[1_1_16rem] font-medium text-xl wrap-anywhere">
-                {newest.subject || "(no subject)"}
-              </h2>
-              <MailAgentActions
-                key={`${newest.id}:${item?.version}:${changing}`}
-                links={[sharedThreadRef(account, threadId)]}
-                reply={
-                  replyState(newest) === "available"
-                    ? {
-                        source: mailReplySource("support", account.mailbox, threadId, newest.id),
-                        check: async (signal) => {
-                          if (item)
-                            await checkSupportReply(
-                              account.mailbox,
-                              threadId,
-                              item,
-                              newest.id,
-                              signal,
-                            );
-                        },
-                        open: () =>
-                          onReply({
-                            message: newest,
+        <ReaderContent
+          subject={newest.subject ?? ""}
+          conversationId={conversation.id}
+          actions={
+            <MailAgentActions
+              key={`${newest.id}:${item?.version}:${changing}`}
+              links={[conversation]}
+              reply={
+                replyState(newest) === "available"
+                  ? {
+                      source: mailReplySource("support", account.mailbox, threadId, newest.id),
+                      check: async (signal) => {
+                        if (item)
+                          await checkSupportReply(
+                            account.mailbox,
                             threadId,
-                            latestId: newest.id,
-                            mode: "reply",
-                          }),
-                      }
-                    : undefined
-                }
-                load={(signal, progress) =>
-                  sharedMailObject({ account, threadId, selected: messages }, signal, progress)
-                }
-              />
-            </div>
-            {account.support && thread.data ? (
-              <SupportContext
-                item={item}
-                drafts={drafts}
-                onChange={onCaseChange}
-                onChanging={setChanging}
-                onReload={() => {
-                  setChanging(false);
-                  thread.state.reload();
-                }}
-                onResume={onResumeDraft}
+                            item,
+                            newest.id,
+                            signal,
+                          );
+                      },
+                      open: () =>
+                        onReply({
+                          message: newest,
+                          threadId,
+                          latestId: newest.id,
+                          mode: "reply",
+                        }),
+                    }
+                  : undefined
+              }
+              load={(signal, progress) =>
+                sharedMailObject({ account, threadId, selected: messages }, signal, progress)
+              }
+            />
+          }
+        >
+          {account.support && thread.data ? (
+            <SupportContext
+              item={item}
+              drafts={drafts}
+              onChange={onCaseChange}
+              onChanging={setChanging}
+              onReload={() => {
+                setChanging(false);
+                thread.state.reload();
+              }}
+              onResume={onResumeDraft}
+            />
+          ) : null}
+          <div className="divide-y divide-border">
+            {hidden > 0 ? (
+              <div className="flex justify-center p-2">
+                <Button size="xs" variant="ghost" onClick={() => setShowAll(true)}>
+                  Show {hidden} earlier {hidden === 1 ? "message" : "messages"}
+                </Button>
+              </div>
+            ) : thread.data?.next_page ? (
+              <SharedMailMore
+                label="Load earlier messages"
+                loading={thread.loadingMore}
+                error={thread.moreError}
+                onClick={thread.loadMore}
               />
             ) : null}
-            <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
-              {hidden > 0 ? (
-                <div className="flex justify-center p-2">
-                  <Button size="xs" variant="ghost" onClick={() => setShowAll(true)}>
-                    Show {hidden} earlier {hidden === 1 ? "message" : "messages"}
-                  </Button>
-                </div>
-              ) : thread.data?.next_page ? (
-                <SharedMailMore
-                  label="Load earlier messages"
-                  loading={thread.loadingMore}
-                  error={thread.moreError}
-                  onClick={thread.loadMore}
-                />
-              ) : null}
-              {visible.map((message) => (
-                <SharedMessageView
-                  key={message.id}
-                  account={account}
-                  threadId={threadId}
-                  message={message}
-                  offerSingle={messages.length > 1 || !!thread.data?.next_page}
-                  newest={newest.id === message.id}
-                  replyState={replyState(message)}
-                  onReply={(mode) => onReply({ mode, threadId, latestId: newest.id, message })}
-                />
-              ))}
-            </div>
+            {visible.map((message) => (
+              <SharedMessageView
+                key={message.id}
+                account={account}
+                threadId={threadId}
+                message={message}
+                offerSingle={messages.length > 1 || !!thread.data?.next_page}
+                newest={newest.id === message.id}
+                replyState={replyState(message)}
+                onReply={(mode) => onReply({ mode, threadId, latestId: newest.id, message })}
+              />
+            ))}
           </div>
-        </div>
+        </ReaderContent>
       )}
     </section>
   );
@@ -298,40 +269,21 @@ function SharedMessageView({
   const sender = parseAddressList(message.from)[0] ?? null;
   const sources = account.route === "crm" ? message.mailboxes : undefined;
   return (
-    <article>
-      <button
-        type="button"
-        className="flex w-full items-start gap-3 px-3 py-3 text-start outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <SenderAvatar address={sender} />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <span className="font-medium text-sm wrap-anywhere">
-              {message.from || "Unknown sender"}
-            </span>
-            <span className="text-muted-foreground text-xs">
-              {formatMailDate(new Date(message.date))}
-            </span>
-          </span>
-          {expanded ? (
-            <span className="text-muted-foreground text-xs wrap-anywhere">
-              {message.to ? `To ${message.to}` : ""}
-              {message.cc ? ` · Cc ${message.cc}` : ""}
-            </span>
-          ) : (
-            <span className="truncate text-muted-foreground text-xs">{message.snippet}</span>
-          )}
-          {sources?.length ? (
-            <span className="text-muted-foreground text-xs wrap-anywhere">
-              Shared by {sources.join(", ")}
-            </span>
-          ) : null}
-        </span>
-      </button>
+    <article className="py-3 @lg/reader:py-4">
+      <MessageHeader
+        sender={sender}
+        fallback={message.from}
+        date={new Date(message.date)}
+        recipients={[message.to && `To ${message.to}`, message.cc && `Cc ${message.cc}`]
+          .filter(Boolean)
+          .join(" · ")}
+        snippet={message.snippet}
+        sources={sources}
+        expanded={expanded}
+        onToggle={() => setExpanded(!expanded)}
+      />
       {expanded ? (
-        <div className="space-y-3 px-3 pb-4 @lg/mail:ps-14">
+        <div className="mt-3 space-y-3 @lg/reader:ps-11">
           <ExpandedMail
             account={account}
             threadId={threadId}
@@ -339,12 +291,12 @@ function SharedMessageView({
             offerSingle={offerSingle}
           />
           {replyState === "available" ? (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button size="sm" variant="outline" onClick={() => onReply("reply")}>
-                <ReplyIcon />
+                <ReplyIcon className="text-info-foreground" />
                 Reply
               </Button>
-              <Button size="sm" variant="outline" onClick={() => onReply("replyAll")}>
+              <Button size="sm" variant="ghost" onClick={() => onReply("replyAll")}>
                 <ReplyAllIcon />
                 Reply all
               </Button>
@@ -429,22 +381,24 @@ export function SharedBodyContent({
             return (
               <li
                 key={url ?? `${file.name}:${file.size}`}
-                className="flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs"
+                className="flex min-h-8 min-w-0 items-center gap-2 text-sm"
               >
-                <PaperclipIcon className="size-3 shrink-0" />
+                <PaperclipIcon className="size-4 shrink-0 text-muted-foreground" />
                 {url ? (
                   <a
                     href={url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="truncate underline underline-offset-2"
+                    className="text-info-foreground underline-offset-2 wrap-anywhere hover:underline focus-visible:underline"
                   >
                     {file.name}
                   </a>
                 ) : (
-                  <span className="truncate">{file.name} (unavailable)</span>
+                  <span className="wrap-anywhere">{file.name} (unavailable)</span>
                 )}
-                <span className="shrink-0 text-muted-foreground">{formatBytes(file.size)}</span>
+                <span className="shrink-0 text-muted-foreground text-xs">
+                  {formatBytes(file.size)}
+                </span>
               </li>
             );
           })}

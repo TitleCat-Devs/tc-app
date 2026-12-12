@@ -53,13 +53,13 @@ export function ContactEmail({
       ) : (
         <div className="min-w-0 wrap-anywhere [--inline-button-text-align:start] [--inline-button-white-space:normal]">
           <InlineButton {...write}>
-            <MailIcon aria-hidden className="me-1 size-3.5 shrink-0" />
+            <MailIcon aria-hidden className="me-1 size-4 shrink-0" />
             {email}
           </InlineButton>
         </div>
       )}
       <Button
-        size="icon-xs"
+        size="icon-sm"
         variant="ghost-muted"
         aria-label={isCopied ? "Address copied" : `Copy ${email}`}
         title={isCopied ? "Address copied" : "Copy email address"}

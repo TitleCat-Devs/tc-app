@@ -1,18 +1,16 @@
 import type { GranolaNoteRow } from "@t3tools/contracts";
-import {
-  ArrowUpRightIcon,
-  AudioLinesIcon,
-  NotebookPenIcon,
-  RotateCwIcon,
-  SearchIcon,
-  XIcon,
-} from "lucide-react";
+import { ArrowUpRightIcon, RotateCwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
-import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../../components/ui/select";
 import { useDebouncedValue } from "../../state/queries";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
@@ -36,55 +34,77 @@ import {
 } from "./GranolaFilters";
 import { GranolaPages } from "./GranolaQuery";
 import { GranolaReader, type MeetingSelection } from "./GranolaReader";
+import { GranolaSearch, PassageMatches, SearchMatch } from "./GranolaSearch";
+
+function groupMeetings(notes: readonly GranolaNoteRow[]) {
+  const today = new Date();
+  const todayKey = today.toDateString();
+  const yesterdayKey = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - 1,
+  ).toDateString();
+  const groups: { day: string; label: string; rows: [GranolaNoteRow, ...GranolaNoteRow[]] }[] = [];
+  for (const note of notes) {
+    const date = new Date(note.meetingAt);
+    const day = date.toDateString();
+    const previous = groups.at(-1);
+    if (previous?.day === day) {
+      previous.rows.push(note);
+      continue;
+    }
+    const label =
+      day === todayKey
+        ? "Today"
+        : day === yesterdayKey
+          ? "Yesterday"
+          : Number.isNaN(date.getTime())
+            ? "Undated"
+            : date.toLocaleDateString(undefined, {
+                weekday: "long",
+                month: "short",
+                day: "numeric",
+                ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+              });
+    groups.push({ day, label, rows: [note] });
+  }
+  return groups;
+}
 
 function MeetingRow({
   note,
   selected,
-  transcripts,
+  query,
   show,
 }: {
   readonly note: GranolaNoteRow;
   readonly selected: boolean;
-  readonly transcripts: boolean;
+  readonly query: NotesQuery;
   readonly show: (selection: MeetingSelection) => void;
 }) {
   const open = (at?: string) =>
-    show({ id: note.id, tab: transcripts ? "transcript" : "summary", at });
+    show({ id: note.id, tab: query.transcripts ? "transcript" : "summary", at });
   return (
-    <li className={selected ? "bg-accent" : "hover:bg-accent/50"}>
+    <li>
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => open(utcTime(note.passages[0]?.start))}
-        className="flex w-full min-w-0 flex-col gap-1 px-4 py-3 text-left -outline-offset-2 @xl/list:flex-row @xl/list:items-baseline @xl/list:gap-4"
+        className="-mx-2 grid min-h-12 w-[calc(100%+1rem)] cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-lg px-2 py-2.5 text-left text-muted-foreground text-xs -outline-offset-2 transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:bg-primary/10 @xl/list:grid-cols-[minmax(0,1fr)_9rem_4rem] @xl/list:items-center"
       >
-        <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere font-medium text-sm">
-          {note.title}
+        <span className="line-clamp-2 wrap-anywhere font-medium text-foreground text-sm">
+          <SearchMatch text={note.title} term={query.search ?? ""} />
         </span>
-        <span className="flex w-full min-w-0 items-center gap-2 text-muted-foreground text-xs @xl/list:w-auto @xl/list:gap-4">
-          <span className="min-w-0 flex-1 truncate @xl/list:max-w-36">{note.owner}</span>
-          <time className="shrink-0 tabular-nums" dateTime={note.meetingAt}>
-            {meetingTime(note.meetingAt, true)}
-          </time>
+        <span className="col-span-2 row-start-2 truncate @xl/list:col-span-1 @xl/list:row-start-auto">
+          {note.owner}
         </span>
+        <time className="text-right tabular-nums" dateTime={note.meetingAt}>
+          {meetingTime(note.meetingAt)}
+        </time>
       </button>
       {note.passages.length > 0 && (
-        <div className="flex flex-col gap-1 px-3 pb-3">
-          {note.passages.map((passage) => (
-            <button
-              type="button"
-              key={`${passage.start}:${passage.text}`}
-              onClick={() => open(utcTime(passage.start))}
-              className="rounded px-1 py-1 text-left text-muted-foreground text-xs leading-relaxed hover:bg-muted hover:text-foreground"
-            >
-              {passage.start && (
-                <span className="mr-2 font-medium text-foreground tabular-nums">
-                  {meetingTime(passage.start)}
-                </span>
-              )}
-              “{passage.text}”
-            </button>
-          ))}
+        <div className="pb-3">
+          <PassageMatches passages={note.passages} term={query.search ?? ""} jump={open} />
         </div>
       )}
     </li>
@@ -106,14 +126,12 @@ function Results({
 }) {
   const filtered = Object.keys(query).length > 1;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 @xl/list:px-7">
       {query.transcripts && !query.search ? (
         <Empty size="compact">
           <EmptyHeader>
-            <EmptyTitle>Find a conversation</EmptyTitle>
-            <EmptyDescription>
-              Search for words spoken in your meetings to jump to a passage.
-            </EmptyDescription>
+            <EmptyTitle>Search transcripts</EmptyTitle>
+            <EmptyDescription>Enter a phrase to jump to where someone said it.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -132,8 +150,8 @@ function Results({
                       <EmptyTitle>{filtered ? "No meetings found" : "No meetings yet"}</EmptyTitle>
                       <EmptyDescription>
                         {filtered
-                          ? "Try a different search. Recent meetings can take a little time to appear."
-                          : "Granola lists meetings once a summary is ready. Check that your key has Personal notes access."}
+                          ? "Try different words or clear the filters."
+                          : "Meetings appear once Granola has a summary. Check your key’s Personal notes access."}
                       </EmptyDescription>
                     </EmptyHeader>
                     {filtered ? (
@@ -145,20 +163,31 @@ function Results({
                     )}
                   </Empty>
                 ) : (
-                  <ul aria-label="Meetings" className="divide-y divide-border/70">
-                    {orderAgendaNotes(Array.from(notes.values()), meeting).map((note) => (
-                      <MeetingRow
-                        key={note.id}
-                        note={note}
-                        selected={note.id === selectedId}
-                        transcripts={!!query.transcripts}
-                        show={show}
-                      />
-                    ))}
+                  <ul aria-label="Meetings" className="space-y-5 pt-4">
+                    {groupMeetings(orderAgendaNotes(Array.from(notes.values()), meeting)).map(
+                      ({ label, rows }) => (
+                        <li key={rows[0].id}>
+                          <h3 className="mb-1 font-semibold text-muted-foreground text-xs">
+                            {label}
+                          </h3>
+                          <ul aria-label={label} className="divide-y divide-border/70">
+                            {rows.map((note) => (
+                              <MeetingRow
+                                key={note.id}
+                                note={note}
+                                selected={note.id === selectedId}
+                                query={query}
+                                show={show}
+                              />
+                            ))}
+                          </ul>
+                        </li>
+                      ),
+                    )}
                   </ul>
                 )}
                 {pages.at(-1)?.incomplete && (
-                  <p className="px-4 py-3 text-muted-foreground text-xs">
+                  <p className="py-3 text-muted-foreground text-xs">
                     Granola stopped this search early. Narrow the date range to see more matches.
                   </p>
                 )}
@@ -198,7 +227,8 @@ function Library({ initial }: { readonly initial: Seed }) {
   const meeting =
     agenda && filters.after === agenda.after && filters.before === agenda.before ? agenda : null;
   const [refresh, setRefresh] = useState(0);
-  const search = useDebouncedValue(input.trim(), 350);
+  const debounced = useDebouncedValue(input.trim(), 350);
+  const search = input.trim() ? debounced : "";
   const query = notesQuery(search, transcripts, filters);
   const activeFilters = transcripts ? { ...filters, space: null, folder: null } : filters;
   const filter = (next: Filters) => {
@@ -232,63 +262,39 @@ function Library({ initial }: { readonly initial: Seed }) {
             : "mx-auto flex w-full max-w-4xl"
         }`}
       >
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b p-3">
-          <InputGroup className="min-w-40 flex-1 basis-full @2xl/list:basis-auto">
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label="Search Granola"
-              placeholder={
-                transcripts ? "Search spoken words" : "Search meeting titles and summaries"
-              }
-              value={input}
-              maxLength={transcripts ? 100 : 200}
-              autoComplete="off"
-              onChange={(event) => setInput(event.target.value)}
-            />
-            {input && (
-              <InputGroupAddon align="inline-end">
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label="Clear search text"
-                  onClick={() => setInput("")}
-                >
-                  <XIcon />
-                </Button>
-              </InputGroupAddon>
-            )}
-          </InputGroup>
-          <ToggleGroup
-            aria-label="Search in"
-            value={[transcripts ? "transcripts" : "notes"]}
-            onValueChange={([next]) => {
-              if (!next) return;
-              setTranscripts(next === "transcripts");
-            }}
-          >
-            <Toggle value="notes">
-              <NotebookPenIcon />
-              Notes
-            </Toggle>
-            <Toggle value="transcripts">
-              <AudioLinesIcon />
-              Transcripts
-            </Toggle>
-          </ToggleGroup>
-          <div className="ml-auto flex items-center gap-0.5">
+        <header className="flex shrink-0 flex-col gap-2 px-4 pt-3 pb-2 @xl/list:px-7 @xl/list:pt-5">
+          <div className="flex items-center gap-1">
+            <h2 className="mr-auto font-semibold text-lg tracking-tight">Meetings</h2>
             <GranolaFilters value={activeFilters} transcripts={transcripts} onChange={filter} />
             <Button
-              size="icon-sm"
-              variant="ghost"
+              size="icon"
+              variant="ghost-muted"
               aria-label="Refresh meetings"
+              title="Refresh meetings"
               onClick={() => setRefresh((n) => n + 1)}
             >
               <RotateCwIcon />
             </Button>
           </div>
+          <GranolaSearch value={input} onChange={setInput} transcripts={transcripts}>
+            <Select
+              value={transcripts ? "transcripts" : "notes"}
+              onValueChange={(next) => setTranscripts(next === "transcripts")}
+            >
+              <SelectTrigger
+                aria-label="Search in"
+                title="Search notes or transcripts"
+                variant="ghost"
+                size="compact"
+              >
+                <SelectValue>{transcripts ? "Transcripts" : "Notes"}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="notes">Notes</SelectItem>
+                <SelectItem value="transcripts">Transcripts</SelectItem>
+              </SelectPopup>
+            </Select>
+          </GranolaSearch>
           {meeting ? (
             <div className="flex w-full min-w-0 items-center gap-2">
               <div className="min-w-0 flex-1 text-xs">
@@ -313,7 +319,7 @@ function Library({ initial }: { readonly initial: Seed }) {
               Transcript search covers all folders and spaces.
             </span>
           )}
-        </div>
+        </header>
         {transcripts && search.length > 100 ? (
           <p role="alert" className="p-4 text-muted-foreground text-sm">
             Use up to 100 characters to search transcripts.
@@ -345,7 +351,7 @@ function ConnectedLibrary() {
   };
   if (status.status === "error") {
     return (
-      <Empty>
+      <Empty size="compact">
         <EmptyHeader>
           <EmptyTitle>Couldn’t open Granola</EmptyTitle>
           <EmptyDescription>{status.message}</EmptyDescription>
@@ -363,7 +369,7 @@ function ConnectedLibrary() {
     >
       {(connected) =>
         connected && status.rejected ? (
-          <Empty>
+          <Empty size="compact">
             <EmptyHeader>
               <EmptyTitle>Reconnect to Granola</EmptyTitle>
               <EmptyDescription>
@@ -375,11 +381,11 @@ function ConnectedLibrary() {
         ) : connected ? (
           <Library key={`${status.generation}:${JSON.stringify(initial)}`} initial={initial} />
         ) : (
-          <Empty>
+          <Empty size="compact">
             <EmptyHeader>
               <EmptyTitle>Your Granola meetings</EmptyTitle>
               <EmptyDescription>
-                Add a full transcript, summary, excerpt or meeting reference to a thread.
+                Search notes and transcripts, then add a meeting to your thread.
               </EmptyDescription>
             </EmptyHeader>
             <ConnectGranolaButton />
@@ -395,12 +401,12 @@ export function GranolaPage() {
   return (
     <PantherPage title="Granola">
       {!hasGranolaBridge() ? (
-        <Empty>
+        <Empty size="compact">
           <EmptyHeader>
             <EmptyTitle>Open your meetings in Granola</EmptyTitle>
             <EmptyDescription>
-              Use Panther desktop to search your library here. Your personal key stays encrypted on
-              that device.
+              Search notes and transcripts in Panther desktop. Your key stays encrypted on that
+              device.
             </EmptyDescription>
           </EmptyHeader>
           <Button size="sm" variant="outline" onClick={() => openGranola()}>

@@ -13,7 +13,8 @@ import {
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
-import { useConnections } from "./connections/connections";
+import { useCachedEmployee, useConnections } from "./connections/connections";
+import { PersonAvatar } from "./people/PersonAvatar";
 import { useAgentAccessChoice } from "./connections/AgentAccessChoice";
 import { useTitlecatSignOut } from "./connections/DisconnectAgentTools";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
@@ -22,6 +23,7 @@ import { useTitlecatSignedIn } from "./useTitlecatQuery";
 /** The app's one place to see and change the TitleCat account; sits with the sidebar's footer icons. */
 export function PantherAccountMenu({ side = "top" }: { readonly side?: "top" | "right" }) {
   const signedIn = useTitlecatSignedIn();
+  const employee = useCachedEmployee();
   const returnTo = useLocation({ select: (location) => location.href });
   const navigate = useNavigate();
   const openAccounts = () => void navigate({ to: "/settings/accounts" });
@@ -56,10 +58,10 @@ export function PantherAccountMenu({ side = "top" }: { readonly side?: "top" | "
         <SharedTooltipTrigger
           render={
             <MenuTrigger render={<SidebarMenuButton size="icon" />} aria-label={label}>
-              <CircleUserRoundIcon />
+              {employee ? <PersonAvatar name={employee} size="md" /> : <CircleUserRoundIcon />}
             </MenuTrigger>
           }
-          label={label}
+          label={employee ?? label}
           side={side}
         />
         <MenuPopup side={side} align={side === "right" ? "end" : "start"} className="min-w-56">

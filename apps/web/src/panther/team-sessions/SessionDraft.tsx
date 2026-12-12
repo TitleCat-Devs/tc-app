@@ -39,6 +39,7 @@ import {
   type SessionMessage,
   type TeamSession,
 } from "./teamSessionsApi";
+import { SessionPerson } from "./SessionParts";
 import { sameEmployee, useSessionEpoch, useSessionQuery } from "./useSessionQuery";
 
 export function useSessionDraftOpener() {
@@ -187,7 +188,7 @@ export function SessionDraft(
           <DialogTitle>{latest ? "Continue in new thread" : "Prepare a new draft"}</DialogTitle>
           <DialogDescription>
             {destination
-              ? `The draft opens in ${destination} with only this snapshot and a link. You decide what to ask and when to send it.`
+              ? `Your draft in ${destination} includes only the text below and a link. Nothing runs until you send it.`
               : "Reconnect the project or choose where new threads should open."}
           </DialogDescription>
         </DialogHeader>
@@ -197,7 +198,14 @@ export function SessionDraft(
             <p className="font-medium text-sm wrap-anywhere" dir="auto">
               {sessionTitle(session)}
             </p>
-            <p className="text-muted-foreground text-xs wrap-anywhere">{session.owner}</p>
+            <p className="text-muted-foreground text-xs wrap-anywhere">
+              <SessionPerson email={session.owner} /> ·{" "}
+              {session.source === "panther"
+                ? "Checkpoint"
+                : session.source === "thread"
+                  ? "Team conversation"
+                  : "Archived conversation"}
+            </p>
           </div>
           {latest && !empty ? (
             <ToggleGroup
@@ -293,8 +301,8 @@ export function SessionDraft(
                     : "Add a short summary to estimate input"}
                 </p>
                 <p className="text-muted-foreground">
-                  Estimate for this attachment only. The new thread starts without the original
-                  conversation or its cached input. Actual usage depends on the model.
+                  Estimate for this attachment only. The original conversation and its cached input
+                  stay behind. Usage varies by model.
                 </p>
               </div>
             </>

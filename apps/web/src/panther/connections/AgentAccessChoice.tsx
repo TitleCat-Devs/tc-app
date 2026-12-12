@@ -6,6 +6,9 @@ import { withdrawPendingAgentConsent } from "../titlecat/titlecatAdmin";
 import { isLocalAgentHost } from "./PantherAgentSetup";
 import { titlecatMcpPlan } from "./titlecatMcp";
 
+export const GATEWAY_NOTICE =
+  "This enables the MCP gateway for all HTTP tools. Other tools may ask you to sign in again.";
+
 export function useAgentAccessChoice() {
   const primary = usePrimaryEnvironment();
   const [include, setInclude] = useState(true);
@@ -19,8 +22,9 @@ export function useAgentAccessChoice() {
     includeTools: available && include,
     available,
     choice: available ? (
-      <label className="inline-flex max-w-sm cursor-pointer items-start gap-2 text-left text-xs leading-5 text-muted-foreground">
+      <label className="inline-flex max-w-xl cursor-pointer items-start gap-2 text-left text-pretty text-xs leading-normal text-muted-foreground">
         <Checkbox
+          variant="contrast"
           checked={include}
           onCheckedChange={(checked) => {
             if (!checked) withdrawPendingAgentConsent();
@@ -28,13 +32,14 @@ export function useAgentAccessChoice() {
           }}
         />
         <span>
-          <span className="block font-medium text-foreground">
+          <span className="mb-0.5 block text-sm leading-4 font-medium text-foreground">
             Let agents on this computer use TitleCat
           </span>
-          Agents can ask Kit and work with company records as you.
-          {plan.kind === "enable" && plan.patch.mcpGatewayEnabled
-            ? " Turns on the MCP gateway for all HTTP tools. Other tools may ask you to sign in again."
-            : null}
+          With access, agents can ask Kit, use company records and act through your connected
+          accounts.
+          {plan.kind === "enable" && plan.patch.mcpGatewayEnabled ? (
+            <span className="block">{GATEWAY_NOTICE}</span>
+          ) : null}
         </span>
       </label>
     ) : null,

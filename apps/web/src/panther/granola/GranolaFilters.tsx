@@ -119,9 +119,12 @@ export function GranolaFilters({
   };
   return (
     <>
-      <Button size="sm" variant={active ? "secondary" : "ghost"} onClick={() => changeOpen(true)}>
-        <SlidersHorizontalIcon /> <span className="@max-sm/list:sr-only">Filters</span>{" "}
-        {active || ""}
+      <Button
+        size="sm"
+        variant={active ? "secondary" : "ghost-muted"}
+        onClick={() => changeOpen(true)}
+      >
+        <SlidersHorizontalIcon /> Filters {active || ""}
       </Button>
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogPopup>
@@ -220,7 +223,7 @@ export function ActiveFilters({
 }) {
   if (!Object.values(value).some(Boolean)) return null;
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className="flex min-w-0 flex-wrap gap-1">
       {(Object.keys(value) as (keyof Filters)[]).map((field) => {
         const filter = value[field];
         if (!filter) return null;

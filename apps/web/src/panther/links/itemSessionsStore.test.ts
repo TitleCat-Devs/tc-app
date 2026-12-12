@@ -327,6 +327,26 @@ describe("Panther item session synchronization", () => {
     expect(writes).toHaveLength(2);
   });
 
+  it("respects an unlink through a late automatic match, a repeated read and an explicit reattachment", async () => {
+    const store = await start();
+    const writes = api((_, count) => receipt(count === 2 ? [] : [company]));
+    const automatic = { ...defaults, automatic: true };
+    store.linkItemsToSession(ref, [company], defaults);
+    await vi.advanceTimersByTimeAsync(0);
+    store.linkItemsToSession(ref, [company], automatic);
+    expect(writes).toHaveLength(1);
+    store.unlinkItemsFromSession(ref, [company.id]);
+    store.linkItemsToSession(ref, [company], automatic);
+    await vi.advanceTimersByTimeAsync(0);
+    store.linkItemsToSession(ref, [company], automatic);
+    expect(writes).toHaveLength(2);
+    expect(store.readMySessions().has(key)).toBe(false);
+    store.linkItemsToSession(ref, [company], defaults);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes).toHaveLength(3);
+    expect(store.readMySessions().get(key)?.items).toEqual([company]);
+  });
+
   it("retries removal of the last known link as a delta and never resurrects it on a heartbeat", async () => {
     const store = await start();
     const writes = api((path, index) => {

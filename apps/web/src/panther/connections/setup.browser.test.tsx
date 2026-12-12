@@ -136,10 +136,8 @@ it("opens a local draft without company sign-in or an existing checkout", async 
   expect(document.body.innerText).not.toContain("No project");
 });
 
-function railNewThread() {
-  return page
-    .getByRole("navigation", { name: "Workspace" })
-    .getByRole("button", { name: "New thread" });
+function newThreadButton() {
+  return page.getByRole("button", { name: "New thread", exact: true });
 }
 
 it("starts from Home in General, reveals the composer from a maximized panel and offers project choices in split view", async () => {
@@ -162,7 +160,7 @@ it("starts from Home in General, reveals the composer from a maximized panel and
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await userEvent.click(page.getByRole("button", { name: "Skip for now" }));
-  const create = railNewThread();
+  const create = newThreadButton();
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
   await userEvent.click(create);
   const project = () => document.querySelector("[data-draft-project-trigger]")?.textContent;
@@ -192,7 +190,7 @@ it("starts a new thread in the active checkout when no default folder is availab
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText("delivery: question 0")).toBeVisible();
-  await userEvent.click(railNewThread());
+  await userEvent.click(newThreadButton());
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toMatch(/^\/draft\//));
   const draftId = DraftId.make(router.state.location.pathname.slice("/draft/".length));
   expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
@@ -226,7 +224,7 @@ it("offers separate agent access after workspace sign-in without opening agent s
   local.setItem(key, JSON.stringify({ clientId: "test", accessToken: "test" }));
   window.dispatchEvent(new StorageEvent("storage", { key }));
   await expect.element(page.getByText("Signed in as employee@example.test")).toBeVisible();
-  await expect.element(page.getByText(/Optional. Sign in separately/)).toBeVisible();
+  await expect.element(page.getByText(/Sign in separately to let agents/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Enable tools" })).toBeEnabled();
   expect(review.element().getAttribute("aria-expanded")).toBe("false");
   using _withoutAgent = installFakeEnvironment([], { providers: [] });

@@ -1,18 +1,8 @@
 import { PaperclipIcon, SendIcon, XIcon } from "lucide-react";
-import {
-  type ReactNode,
-  type Ref,
-  useEffect,
-  useEffectEvent,
-  useImperativeHandle,
-  useRef,
-  useState,
-} from "react";
-
-import { formatBytes } from "@t3tools/shared/formatBytes";
+import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { Input } from "../../components/ui/input";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Textarea } from "../../components/ui/textarea";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -22,6 +12,7 @@ import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmi
 import { AgentReply } from "./AgentReply";
 import type { ComposeSeed } from "./compose";
 import { type GmailDraft, sendDraft } from "./gmailApi";
+import { ComposerAttachment, ComposerField, ComposerIconButton } from "./MailComposerFields";
 import { formatAddress, parseAddressList } from "./mime";
 import {
   type ComposeRequest,
@@ -32,6 +23,10 @@ import {
 
 const AUTOSAVE_MS = 2500;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function revealInlineReply(editor: HTMLElement | null) {
+  if (editor?.contains(document.activeElement)) editor.scrollIntoView({ block: "nearest" });
+}
 
 function addressText(addresses: ComposeSeed["to"] | undefined) {
   return (addresses ?? []).map(formatAddress).join(", ");
@@ -323,9 +318,10 @@ export function MailComposer({
 
   return (
     <section
+      ref={request.placement === "inline" && !closeRef ? revealInlineReply : undefined}
       aria-label={request.title}
       className={cn(
-        "flex flex-col overflow-hidden rounded-xl border bg-card text-card-foreground",
+        "flex min-w-0 scroll-my-3 flex-col rounded-xl border bg-card text-card-foreground focus-within:border-ring/50",
         request.placement === "standalone" && "min-h-0 flex-1",
       )}
       onKeyDown={(event) => {
@@ -339,60 +335,62 @@ export function MailComposer({
         }
       }}
     >
-      <header className="flex items-center gap-2 border-b bg-muted px-3 py-1.5 text-muted-foreground text-xs">
-        <span className="min-w-0 flex-1 truncate font-medium">{request.title}</span>
+      <header className="flex min-h-11 items-center gap-2 border-b ps-4 pe-2 text-muted-foreground text-xs">
+        <span className="min-w-0 flex-1 truncate font-medium text-card-foreground text-sm">
+          {request.placement === "standalone" ? "Autosaves to Gmail" : request.title}
+        </span>
         <span aria-live="polite">{statusLabel}</span>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label="Close"
+        <ComposerIconButton
+          label="Close"
           disabled={status === "sending" || status === "closing"}
           onClick={() => void close()}
         >
           <XIcon />
-        </Button>
+        </ComposerIconButton>
       </header>
-      <ComposerField
-        label="To"
-        value={to}
-        autoFocus={request.seed.to.length === 0}
-        readOnly={busy}
-        onChange={(value) => edit({ to: value })}
-      >
-        {showCopies ? null : (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={busy}
-            onClick={() => setShowCopies(true)}
-          >
-            Cc Bcc
-          </Button>
-        )}
-      </ComposerField>
-      {showCopies ? (
-        <>
-          <ComposerField
-            label="Cc"
-            value={cc}
-            readOnly={busy}
-            onChange={(value) => edit({ cc: value })}
-          />
-          <ComposerField
-            label="Bcc"
-            value={bcc}
-            readOnly={busy}
-            onChange={(value) => edit({ bcc: value })}
-          />
-        </>
-      ) : null}
-      <ComposerField
-        label="Subject"
-        value={subject}
-        autoFocus={focusSubject}
-        readOnly={busy}
-        onChange={(value) => edit({ subject: value })}
-      />
+      <div className="px-3 @lg/reader:px-4">
+        <ComposerField
+          label="To"
+          value={to}
+          autoFocus={request.seed.to.length === 0}
+          readOnly={busy}
+          onChange={(value) => edit({ to: value })}
+        >
+          {showCopies ? null : (
+            <Button
+              size="compact"
+              variant="ghost-muted"
+              disabled={busy}
+              onClick={() => setShowCopies(true)}
+            >
+              Cc Bcc
+            </Button>
+          )}
+        </ComposerField>
+        {showCopies ? (
+          <>
+            <ComposerField
+              label="Cc"
+              value={cc}
+              readOnly={busy}
+              onChange={(value) => edit({ cc: value })}
+            />
+            <ComposerField
+              label="Bcc"
+              value={bcc}
+              readOnly={busy}
+              onChange={(value) => edit({ bcc: value })}
+            />
+          </>
+        ) : null}
+        <ComposerField
+          label="Subject"
+          value={subject}
+          autoFocus={focusSubject}
+          readOnly={busy}
+          onChange={(value) => edit({ subject: value })}
+        />
+      </div>
       {request.replySource &&
         !request.draftMessageId &&
         status === "idle" &&
@@ -400,7 +398,10 @@ export function MailComposer({
           <AgentReply source={request.replySource} onInsert={insertSuggestion} />
         )}
       <div
-        className={cn("flex min-h-0 flex-col p-2", request.placement === "standalone" && "flex-1")}
+        className={cn(
+          "flex min-h-0 flex-col px-0.5 py-2 text-sm leading-6 @lg/reader:px-1.5",
+          request.placement === "standalone" && "flex-1",
+        )}
       >
         <Textarea
           unstyled
@@ -408,6 +409,7 @@ export function MailComposer({
           value={text}
           autoFocus={request.seed.to.length > 0 && !focusSubject}
           aria-label="Message"
+          placeholder="Write a message…"
           readOnly={busy}
           onChange={(event) => edit({ text: event.target.value })}
           onFocus={(event) => {
@@ -416,53 +418,46 @@ export function MailComposer({
         />
       </div>
       {attachments.length > 0 ? (
-        <ul className="flex flex-wrap gap-1.5 px-3 pb-2" aria-label="Attachments">
+        <ul className="divide-y divide-border px-3 pb-2 @lg/reader:px-4" aria-label="Attachments">
           {attachments.map((attachment) => (
-            <li
+            <ComposerAttachment
               key={attachment.key}
-              className="flex items-center gap-1.5 rounded-md border bg-muted py-0.5 ps-2 pe-0.5 text-xs"
-            >
-              <PaperclipIcon className="size-3 text-muted-foreground" />
-              <span className="max-w-48 truncate">{attachment.filename}</span>
-              <span className="text-muted-foreground">{formatBytes(attachment.size)}</span>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={`Remove ${attachment.filename}`}
-                disabled={busy}
-                onClick={() =>
-                  edit({
-                    attachments: latest.current.attachments.filter(
-                      (entry) => entry.key !== attachment.key,
-                    ),
-                  })
-                }
-              >
-                <XIcon />
-              </Button>
-            </li>
+              name={attachment.filename}
+              size={attachment.size}
+              disabled={busy}
+              onRemove={() =>
+                edit({
+                  attachments: latest.current.attachments.filter(
+                    (entry) => entry.key !== attachment.key,
+                  ),
+                })
+              }
+            />
           ))}
         </ul>
       ) : null}
       {error ? (
-        <p role="alert" className="px-3 pb-2 text-destructive-foreground text-xs">
+        <p role="alert" className="px-3 pb-2 text-destructive-foreground text-xs wrap-anywhere">
           {error}
         </p>
       ) : null}
-      <footer className="flex items-center gap-1.5 border-t px-3 py-2">
-        <Button size="sm" disabled={busy} onClick={() => void send()}>
+      <footer className="flex min-h-14 flex-wrap items-center gap-1.5 border-t px-3 py-2 @lg/reader:px-4">
+        <SharedTooltipTrigger
+          label="Send with ⌘ Enter or Ctrl Enter"
+          render={<Button disabled={busy} onClick={() => void send()} />}
+        >
           <SendIcon />
           Send
-        </Button>
-        <Button
-          size="icon-sm"
+        </SharedTooltipTrigger>
+        <ComposerIconButton
+          label="Attach files"
+          hint="Attach files (12 MB total)"
           variant="ghost"
-          aria-label="Attach files"
           disabled={busy}
           onClick={() => fileInput.current?.click()}
         >
           <PaperclipIcon />
-        </Button>
+        </ComposerIconButton>
         <input
           ref={fileInput}
           type="file"
@@ -485,38 +480,5 @@ export function MailComposer({
         </Button>
       </footer>
     </section>
-  );
-}
-
-function ComposerField({
-  label,
-  value,
-  autoFocus,
-  readOnly,
-  onChange,
-  children,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly autoFocus?: boolean;
-  readonly readOnly: boolean;
-  readonly onChange: (value: string) => void;
-  readonly children?: ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-1 border-b ps-3 pe-2 text-sm">
-      <span className="w-14 shrink-0 text-muted-foreground">{label}</span>
-      <div className="min-w-0 flex-1">
-        <Input
-          unstyled
-          value={value}
-          autoFocus={autoFocus}
-          readOnly={readOnly}
-          aria-label={label}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      </div>
-      {children}
-    </div>
   );
 }

@@ -18,7 +18,13 @@ import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { QUESTIONS_KEY } from "../home/workApi";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
-import { SessionPager, SessionTime, SIGN_IN_REASON, useSessionPages } from "./SessionParts";
+import {
+  SessionPerson,
+  SessionPager,
+  SessionTime,
+  SIGN_IN_REASON,
+  useSessionPages,
+} from "./SessionParts";
 import { sessionTitle } from "./teamSessions";
 import {
   askSessionOwner,
@@ -109,7 +115,7 @@ export function TeamSessionQuestions({
               {sessionTitle(session)} · Current checkpoint
             </summary>
             <p className="pt-2 text-xs text-muted-foreground">
-              {session.owner} · Session version {session.version}
+              <SessionPerson email={session.owner} /> · Session version {session.version}
             </p>
             <p dir="auto" className="pt-1 whitespace-pre-wrap select-text">
               {checkpoint}
@@ -207,7 +213,9 @@ function QuestionEntry({
   return (
     <article className="flex flex-col gap-2 border-t pt-4 text-sm leading-relaxed wrap-anywhere">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">{incoming ? item.asker : "You"}</span>
+        <span className="font-medium text-foreground">
+          {incoming ? <SessionPerson email={item.asker} /> : "You"}
+        </span>
         <SessionTime value={item.createdAt} />
         <Badge variant={item.unread ? "info" : "secondary"}>{statuses[item.status]}</Badge>
       </div>
@@ -222,7 +230,9 @@ function QuestionEntry({
       {item.status === "answered" ? (
         <div className="flex flex-col gap-1 border-l-2 pl-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">{incoming ? "You" : item.owner}</span>
+            <span className="font-medium text-foreground">
+              {incoming ? "You" : <SessionPerson email={item.owner} />}
+            </span>
             <SessionTime value={item.updatedAt} />
           </div>
           <p dir="auto" className="whitespace-pre-wrap select-text">

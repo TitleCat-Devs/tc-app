@@ -9,7 +9,7 @@ export const ACCOUNT_SEARCH_ITEMS = [
     to: "/settings/accounts",
     searchTerms: [
       "Panther TitleCat sign in sign out login company setup welcome onboarding reopen connect disconnect",
-      "Google Gmail mail calendar Slack Granola notes permissions",
+      "Google Gmail mail calendar Slack permissions",
     ],
   },
   {
@@ -26,6 +26,13 @@ export const ACCOUNT_SEARCH_ITEMS = [
   },
   {
     id: "desktop-apps",
+    title: "On this device",
+    to: "/settings/accounts",
+    searchTerms: ["dictation voice microphone Granola notes"],
+  },
+  {
+    id: "desktop-logins",
+    targetId: "desktop-apps",
     title: "Desktop apps",
     to: "/settings/accounts",
     desktopOnly: true,

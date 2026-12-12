@@ -122,7 +122,15 @@ export function workspaceSearchMenu(
     kind: "submenu",
     value: initialQuery ? value + ":query" : value,
     title,
-    description: scope === "titlecat" ? "Customers, issues and files" : `${scope}:`,
+    ...(scope === "titlecat"
+      ? { description: "Companies, people, issues and files" }
+      : {
+          titleTrailingContent: (
+            <span aria-hidden className="ml-auto pl-2 font-mono text-2xs text-muted-foreground">
+              {scope}:
+            </span>
+          ),
+        }),
     searchTerms: [
       label,
       "find",
@@ -163,7 +171,7 @@ function statusGroup(label: string, warning = false): CommandPaletteGroup {
 function scopePicker(): CommandPaletteGroup {
   return {
     value: PREFIX + "scopes",
-    label: "Search a specific source",
+    label: "Search TitleCat or choose a source",
     items: Object.keys(SEARCH_SCOPES).flatMap((key) => {
       const scope = searchScope(key);
       return scope && scope !== "titlecat" ? [workspaceSearchMenu(scope)] : [];

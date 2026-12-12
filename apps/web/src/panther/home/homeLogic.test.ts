@@ -9,7 +9,7 @@ import {
   attentionTarget,
   isHomeView,
   groupAttention,
-  nextMeeting,
+  upcomingMeetings,
   startsIn,
   type CalendarEvent,
 } from "./homeLogic";
@@ -167,13 +167,13 @@ describe("calendar", () => {
     },
   ];
 
-  it("finds the next meeting today, else tomorrow's first within 36 hours", () => {
-    const next = nextMeeting(events, now);
-    expect(next?.id).toBe("meet");
-    expect(startsIn(next!.start!, now)).toBe("in 1h");
+  it("finds upcoming meetings today and tomorrow within 36 hours", () => {
+    const next = upcomingMeetings(events, now);
+    expect(next.map((event) => event.id)).toEqual(["meet", "tomorrow"]);
+    expect(startsIn(next[0]!.start!, now)).toBe("in 1h");
     const evening = new Date("2026-12-06T20:00:00Z");
-    expect(nextMeeting(events, evening)?.id).toBe("tomorrow");
-    expect(nextMeeting(events, new Date("2026-12-08T09:00:00Z"))).toBeNull();
+    expect(upcomingMeetings(events, evening)[0]?.id).toBe("tomorrow");
+    expect(upcomingMeetings(events, new Date("2026-12-08T09:00:00Z"))).toEqual([]);
   });
 });
 

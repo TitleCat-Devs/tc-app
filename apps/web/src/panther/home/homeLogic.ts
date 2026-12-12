@@ -387,17 +387,15 @@ export function agendaForToday(events: ReadonlyArray<CalendarEvent>, now: Date) 
 
 const NEXT_UP_WINDOW_MS = 36 * 3_600_000;
 
-/** The meeting in progress or starting next within 36 hours; all-day events aren't meetings. */
-export function nextMeeting(events: ReadonlyArray<CalendarEvent>, now: Date): TodayEvent | null {
+/** Current and upcoming meetings within 36 hours, excluding all-day events. */
+export function upcomingMeetings(events: ReadonlyArray<CalendarEvent>, now: Date) {
   const horizon = now.getTime() + NEXT_UP_WINDOW_MS;
-  return (
-    attendedEvents(events).find(
-      (event) =>
-        !event.allDay &&
-        event.start !== null &&
-        event.start.getTime() <= horizon &&
-        (event.end ?? event.start) > now,
-    ) ?? null
+  return attendedEvents(events).filter(
+    (event) =>
+      !event.allDay &&
+      event.start !== null &&
+      event.start.getTime() <= horizon &&
+      (event.end ?? event.start) > now,
   );
 }
 

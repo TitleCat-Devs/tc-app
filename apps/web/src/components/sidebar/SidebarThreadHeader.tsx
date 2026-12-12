@@ -70,7 +70,7 @@ export function SidebarThreadHeader({
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
           onKeyDown={onSearchKeyDown}
-          placeholder={gt({ context: "search field placeholder" })`Search`}
+          placeholder={gt`Search threads`}
           aria-label={gt`Search threads`}
           role="combobox"
           aria-autocomplete="list"

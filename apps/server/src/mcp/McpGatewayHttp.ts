@@ -19,6 +19,7 @@ import {
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { agentReadHeaders } from "../panther/agentReads.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -101,13 +102,11 @@ const makeHandler = Effect.gen(function* () {
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (threadId: ThreadId, upstream: McpGateway.McpGatewayUpstream) {
-      return gatewayStillAllows(
-        yield* settings.getSettings,
-        yield* projections.getThreadShell(threadId),
-        upstream,
-      );
+      const current = yield* settings.getSettings;
+      const shell = yield* projections.getThreadShell(threadId);
+      return gatewayStillAllows(current, shell, upstream) ? shell : null;
     },
-    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+    (effect) => effect.pipe(Effect.orElseSucceed(() => null)),
   );
 
   const notices = yield* McpSignInNotices.McpSignInNotices;
@@ -182,6 +181,8 @@ const makeHandler = Effect.gen(function* () {
       if (value !== undefined && isForwardedRequestHeader(header)) forwarded[header] = value;
     }
     if (sessionId !== undefined) forwarded[SESSION_HEADER] = sessionId;
+    if (method === "POST")
+      Object.assign(forwarded, yield* agentReadHeaders(scope, upstream, allowed));
     // Header names are case-insensitive; the configured Authorization must not outlive the token.
     const configured = Object.fromEntries(
       Object.entries(mcpServerVariableRecord(upstream.transport.headers)).filter(
@@ -230,7 +231,7 @@ const makeHandler = Effect.gen(function* () {
         current?.thread.providerSessionId === scope.thread.providerSessionId &&
         current.thread.threadId === scope.thread.threadId &&
         (yield* route.active) &&
-        (yield* stillAllowed(scope.thread.threadId, upstream))
+        (yield* stillAllowed(scope.thread.threadId, upstream)) !== null
       );
     });
     const revokedResponse = HttpServerResponse.empty({ status: 404 });

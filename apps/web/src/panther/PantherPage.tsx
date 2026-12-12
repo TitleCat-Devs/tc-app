@@ -46,7 +46,7 @@ export function PageSidebarToggleButton({ label }: { readonly label: string }) {
 const sidebarScrollPositions = new Map<string, number>();
 
 const SECTION_SIDEBAR_BASE_CLASS =
-  "flex-col overflow-y-auto py-1 [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0";
+  "flex-col overflow-y-auto bg-sidebar/45 py-2 [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0";
 
 function PageSidebarColumn({
   label,
@@ -78,8 +78,8 @@ function PageSidebarColumn({
       }}
       className={`${
         embedded
-          ? "hidden w-48 shrink-0 border-r bg-background @2xl:flex"
-          : "hidden w-52 shrink-0 border-r bg-background md:flex"
+          ? "hidden w-48 shrink-0 border-r @2xl:flex"
+          : "hidden w-52 shrink-0 border-r md:flex"
       } ${SECTION_SIDEBAR_BASE_CLASS}`}
     >
       {children}
@@ -175,7 +175,7 @@ export function PantherPage({
         ) : null}
         <WorkspaceBreadcrumb ariaLabel="Page">
           <WorkspaceBreadcrumbItem current>
-            <h1 className="truncate">{title}</h1>
+            <h1 className="truncate text-base font-semibold tracking-tight">{title}</h1>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
         <div className="min-w-0 flex-1" />
@@ -245,7 +245,7 @@ export function TitlecatQueryView<A>({
   reason,
   children,
 }: {
-  readonly state: TitlecatQueryState<A>;
+  readonly state: TitlecatQueryState<A> & { readonly reload?: () => void };
   readonly reason: string;
   readonly children: (data: A) => ReactNode;
 }) {
@@ -270,8 +270,13 @@ export function TitlecatQueryView<A>({
           </>
         ) : (
           <>
-            <EmptyTitle>Something went wrong</EmptyTitle>
-            <EmptyDescription>{state.message}</EmptyDescription>
+            <EmptyTitle>Couldn’t load this view</EmptyTitle>
+            <EmptyDescription role="alert">{state.message}</EmptyDescription>
+            {state.reload ? (
+              <Button variant="outline" size="sm" onClick={state.reload}>
+                Try again
+              </Button>
+            ) : null}
           </>
         )}
       </EmptyHeader>

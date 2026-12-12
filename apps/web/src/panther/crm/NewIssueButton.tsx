@@ -15,6 +15,7 @@ import {
 } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Textarea } from "../../components/ui/textarea";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
@@ -42,10 +43,25 @@ export function NewIssueButton(props: IssueContext) {
         if (!saving) setOpen(next);
       }}
     >
-      <DialogTrigger render={<Button size="sm" variant="outline" aria-label="New issue" />}>
-        <PlusIcon />
-        <span className="hidden sm:inline @max-sm/crm:hidden">New issue</span>
-      </DialogTrigger>
+      <SharedTooltipTrigger
+        label="New issue"
+        render={
+          <DialogTrigger
+            render={
+              <Button
+                size="sm"
+                variant={
+                  props.source?.sourceActivityId || props.source?.threadId ? "outline" : "default"
+                }
+                aria-label="New issue"
+              />
+            }
+          >
+            <PlusIcon />
+            <span className="hidden sm:inline @max-sm/crm:hidden">New issue</span>
+          </DialogTrigger>
+        }
+      />
       <DialogPopup showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle>New issue</DialogTitle>
@@ -165,7 +181,9 @@ function IssueForm({
               trigger={
                 <>
                   <CircleUserIcon />
-                  {assignees.find((option) => option.value === assignee)?.label ?? assignee}
+                  <span className="max-w-40 truncate">
+                    {assignees.find((option) => option.value === assignee)?.label ?? assignee}
+                  </span>
                 </>
               }
               onSelect={setAssignee}

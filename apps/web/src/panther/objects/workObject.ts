@@ -69,6 +69,19 @@ export const WorkObject = Schema.Struct({
 });
 export type WorkObject = typeof WorkObject.Type;
 
+export function chipTitle(object: WorkObject) {
+  if (object.kind === "titlecat-record" && !object.body && object.fields?.length) {
+    const fields =
+      object.fields.length === 1
+        ? object.fields[0]!.label
+        : String(object.fields.length) + " fields";
+    return object.title + " · " + fields;
+  }
+  const meeting =
+    object.kind === "granola-note" && object.fields?.find((field) => field.label === "Meeting");
+  return meeting ? `${object.title} · ${meeting.value}` : object.title;
+}
+
 export const readWorkObject = Schema.decodeUnknownOption(WorkObject);
 
 /** The parts of an object beyond its kind, title and body, as a loader knows them. */

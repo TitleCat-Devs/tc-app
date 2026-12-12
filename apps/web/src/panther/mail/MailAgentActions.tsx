@@ -2,6 +2,7 @@ import { MessageSquarePlusIcon, PenLineIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { NEW_THREAD_HINT } from "../keybindingLabels";
 import { ItemPresence } from "../links/ItemPresence";
@@ -43,7 +44,7 @@ export function MailAgentActions({
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
   const active = panel?.active !== false;
-  const conversation = links.find((link) => link.kind === "email" || link.kind === "shared-mail");
+  const conversation = staffOnly && links.find((link) => link.kind === "shared-mail");
   const label = single
     ? "Add this email to thread"
     : staffOnly
@@ -110,7 +111,7 @@ export function MailAgentActions({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={single || staffOnly ? "flex flex-wrap items-center gap-2" : "contents"}>
       {active && !single && conversation && <ItemPresence itemId={conversation.id} compact />}
       {progress !== null ? (
         <>
@@ -129,47 +130,47 @@ export function MailAgentActions({
         </>
       ) : (
         <>
-          <Button
-            size="xs"
-            variant={single ? "ghost-muted" : "outline"}
-            aria-label={label}
-            onClick={(event) => void attach(false, event.shiftKey)}
-            title={`${description} Attachments are listed by name. ${NEW_THREAD_HINT}`}
+          <SharedTooltipTrigger
+            label={`${description} Attachments are listed by name. ${NEW_THREAD_HINT}`}
+            render={
+              <Button
+                size="compact"
+                variant={single ? "ghost-muted" : "outline"}
+                aria-label={label}
+                onClick={(event) => void attach(false, event.shiftKey)}
+              />
+            }
           >
-            <MessageSquarePlusIcon />
-            {single || staffOnly ? (
-              label
-            ) : (
-              <span>
-                Add conversation<span className="hidden @lg/reader:inline"> to thread</span>
-              </span>
-            )}
-          </Button>
+            <MessageSquarePlusIcon className={single ? "size-4" : "size-4 text-info-foreground"} />
+            {label}
+          </SharedTooltipTrigger>
           {staffOnly && <span className="text-muted-foreground text-xs">Staff messages only</span>}
           {reply &&
             (suggestion ? (
-              <Button size="xs" variant="outline" onClick={reply.open}>
-                <PenLineIcon />
+              <Button size="compact" variant="outline" onClick={reply.open}>
+                <PenLineIcon className="size-4 text-info-foreground" />
                 Review agent reply
               </Button>
             ) : (
-              <Button
-                size="xs"
-                variant="outline"
-                aria-label="Draft with my agent"
-                onClick={() => void attach(true)}
-                title="Review a prompt with the full conversation. Panther opens a separate draft if the current thread already has context."
+              <SharedTooltipTrigger
+                label="Draft with my agent. Review a prompt with the full conversation. Panther opens a separate draft if the current thread already has context."
+                render={
+                  <Button
+                    size="compact"
+                    variant="ghost"
+                    aria-label="Draft with my agent"
+                    onClick={() => void attach(true)}
+                  />
+                }
               >
-                <PenLineIcon />
-                <span>
-                  Draft with <span className="hidden @lg/reader:inline">my </span>agent
-                </span>
-              </Button>
+                <PenLineIcon className="size-4" />
+                <span className="@max-md/reader:sr-only">Draft with my agent</span>
+              </SharedTooltipTrigger>
             ))}
         </>
       )}
       {error && (
-        <span role="alert" className="text-destructive text-xs">
+        <span role="alert" className="basis-full text-destructive-foreground text-xs wrap-anywhere">
           {error}
         </span>
       )}

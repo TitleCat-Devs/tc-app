@@ -1,26 +1,17 @@
-import { Link, useLocation } from "@tanstack/react-router";
-import {
-  CatIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  HashIcon,
-  MailIcon,
-  MicIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { HashIcon, MailIcon, MicIcon, PlugIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { GranolaAccountRow } from "../granola/GranolaAccountRow";
+import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { SLACK_WEB_HOME_URL } from "../slack/slackRoute";
-import { startTitlecatSignIn } from "../titlecat/titlecatAdmin";
 import type { ConnectionProvider, ConnectionStatus } from "../titlecat/workspaceApi";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
-import { useAgentAccessChoice } from "./AgentAccessChoice";
-import { useTitlecatSignOut } from "./DisconnectAgentTools";
 import { AgentSettings } from "./AgentSettings";
+import { ConnectionGroup, ConnectionRow, ConnectionStatus as Status } from "./ConnectionLayout";
+import { TitlecatAccount } from "./TitlecatAccount";
 import { WebAppSignInRows, signOutWebApp } from "./WebAppSignInRows";
 import { SlackSignIn, useDesktopLogins, type DesktopLogins } from "./slackSignIn";
 import {
@@ -35,102 +26,9 @@ import {
 type Mode = "setup" | "settings";
 
 const PROVIDER_USES: Readonly<Record<ConnectionProvider, string>> = {
-  google: "Read and send mail, look up contacts and prepare for meetings.",
-  slack: "Find conversations and send messages as you.",
+  google: "Read and send your own mail, find contacts and see your calendar.",
+  slack: "Search conversations and send messages as you.",
 };
-
-function RowTitle({
-  icon: Icon,
-  children,
-}: {
-  readonly icon: LucideIcon;
-  readonly children: ReactNode;
-}) {
-  return (
-    <span className="inline-flex items-center gap-2">
-      <Icon className="size-4 text-muted-foreground" />
-      {children}
-    </span>
-  );
-}
-
-function Status({
-  tone,
-  children,
-}: {
-  readonly tone: "ok" | "warn";
-  readonly children: ReactNode;
-}) {
-  return (
-    <span className="inline-flex items-center gap-1.5 wrap-anywhere" role="status">
-      {tone === "ok" ? (
-        <CircleCheckIcon className="size-3.5 shrink-0 text-success" />
-      ) : (
-        <CircleAlertIcon className="size-3.5 shrink-0 text-warning" />
-      )}
-      {children}
-    </span>
-  );
-}
-
-function TitlecatRow({
-  mode,
-  signedIn,
-  employee,
-}: {
-  readonly mode: Mode;
-  readonly signedIn: boolean;
-  readonly employee: string | null;
-}) {
-  const returnTo = useLocation({ select: (location) => location.href });
-  const [phase, setPhase] = useState<"idle" | "starting" | "external" | "failed">("idle");
-  const signOut = useTitlecatSignOut();
-  const { includeTools, choice } = useAgentAccessChoice();
-  const signIn = () => {
-    setPhase("starting");
-    startTitlecatSignIn(returnTo, includeTools).then(
-      (result) => setPhase(result === "external" ? "external" : "starting"),
-      () => setPhase("failed"),
-    );
-  };
-  return (
-    <SettingsRow
-      title={<RowTitle icon={CatIcon}>TitleCat</RowTitle>}
-      description={
-        !signedIn && choice
-          ? choice
-          : mode === "setup"
-            ? undefined
-            : signedIn
-              ? "Signing out also disconnects agents linked to this login. Separate sign-ins stay connected."
-              : "Sign in for Home, CRM and shared mail. Then choose which work accounts to connect."
-      }
-      status={
-        signedIn ? (
-          <Status tone="ok">{employee === null ? "Signed in" : `Signed in as ${employee}`}</Status>
-        ) : phase === "external" ? (
-          <span role="status">Complete sign-in in your browser, then return here.</span>
-        ) : phase === "failed" ? (
-          <Status tone="warn">Couldn't reach TitleCat. Check your connection and try again.</Status>
-        ) : null
-      }
-      control={
-        signedIn ? (
-          mode === "settings" ? (
-            <Button size="sm" variant="outline" onClick={signOut}>
-              Sign out
-            </Button>
-          ) : null
-        ) : (
-          <Button size="sm" disabled={phase === "starting"} onClick={signIn}>
-            {phase === "starting" ? <Spinner /> : null}
-            {phase === "external" ? "Reopen sign-in" : "Sign in with TitleCat"}
-          </Button>
-        )
-      }
-    />
-  );
-}
 
 function RetryButton() {
   return (
@@ -171,9 +69,12 @@ function ProviderRow({
         ? "Reconnect"
         : null;
   return (
-    <SettingsRow
-      title={<RowTitle icon={provider === "google" ? MailIcon : HashIcon}>{name}</RowTitle>}
-      description={PROVIDER_USES[provider]}
+    <ConnectionRow
+      icon={provider === "google" ? MailIcon : HashIcon}
+      title={name}
+      description={
+        !status.connected && !waiting && !status.unavailable ? PROVIDER_USES[provider] : null
+      }
       status={
         status.unavailable ? (
           <Status tone="warn">Couldn't check {name} right now.</Status>
@@ -189,7 +90,7 @@ function ProviderRow({
         status.unavailable ? (
           <RetryButton />
         ) : action === null ? null : (
-          <div className="flex flex-wrap gap-2">
+          <>
             {waiting ? <RetryButton /> : null}
             <Button
               size="sm"
@@ -219,7 +120,7 @@ function ProviderRow({
                 Disconnect
               </Button>
             ) : null}
-          </div>
+          </>
         )
       }
     />
@@ -250,7 +151,11 @@ function DesktopSlackRow({
   if (status.unavailable) {
     message = <Status tone="warn">Couldn't check Slack access right now.</Status>;
   } else if (checkFailed) {
-    message = <Status tone="warn">Couldn't check the Slack login on this device.</Status>;
+    message = (
+      <Status tone="warn">
+        {approved ? `${connected}. ` : ""}Couldn't check the Slack login on this device.
+      </Status>
+    );
   } else if (local === undefined) {
     message = <span role="status">Checking Slack on this device…</span>;
   } else if (ready) {
@@ -266,20 +171,21 @@ function DesktopSlackRow({
       <Status tone="warn">
         {local ? "Signed in on this device. " : ""}
         {status.connected
-          ? "Panther needs additional Slack permissions."
+          ? `Panther needs additional Slack permissions${status.email ? ` for ${status.email}` : ""}.`
           : "Approve access for Panther to read and send messages."}
       </Status>
     );
   }
 
   return (
-    <SettingsRow
-      title={<RowTitle icon={HashIcon}>Slack</RowTitle>}
-      description="Open Slack, join huddles and let Panther find and send messages as you."
+    <ConnectionRow
+      icon={HashIcon}
+      title="Slack"
+      description={message ? null : "Join huddles, search conversations and send messages as you."}
       status={message}
       control={
         ready && mode === "setup" ? null : (
-          <div className="flex max-w-xs flex-wrap justify-end gap-2">
+          <>
             {status.unavailable || checkFailed ? (
               <Button
                 size="sm"
@@ -341,9 +247,49 @@ function DesktopSlackRow({
                 Sign out on device
               </Button>
             ) : null}
-          </div>
+          </>
         )
       }
+    />
+  );
+}
+
+function ServiceRows({
+  mode,
+  connections,
+  logins,
+}: {
+  readonly mode: Mode;
+  readonly connections: ReturnType<typeof useConnections>;
+  readonly logins: DesktopLogins;
+}) {
+  if (connections.status === "ready") {
+    return (
+      <>
+        <ProviderRow mode={mode} provider="google" status={connections.data.google} />
+        {logins.supported ? (
+          <DesktopSlackRow mode={mode} status={connections.data.slack} logins={logins} />
+        ) : (
+          <ProviderRow mode={mode} provider="slack" status={connections.data.slack} />
+        )}
+      </>
+    );
+  }
+  if (connections.status === "loading") {
+    return (
+      <ConnectionRow icon={PlugIcon} title="Checking Google and Slack…" control={<Spinner />} />
+    );
+  }
+  return (
+    <ConnectionRow
+      icon={PlugIcon}
+      title="Google and Slack"
+      status={
+        <Status tone="warn">
+          {connections.status === "error" ? connections.message : "Couldn’t check your accounts."}
+        </Status>
+      }
+      control={<RetryButton />}
     />
   );
 }
@@ -352,66 +298,27 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
   const connections = useConnections();
   const logins = useDesktopLogins();
   const signedIn = useTitlecatSignedIn();
-  return (
+  const services = signedIn ? (
+    <ServiceRows mode={mode} connections={connections} logins={logins} />
+  ) : null;
+  const agents = <AgentSettings mode={mode} signedIn={signedIn} />;
+  const device = (
     <>
-      <SettingsSection
-        id="workspace-accounts"
-        title="Workspace accounts"
-        hideTitle={mode === "setup"}
-        headerAction={
-          <Button size="sm" variant="ghost-muted" render={<Link to="/setup" hash="accounts" />}>
-            Reopen setup
+      <ConnectionRow
+        icon={MicIcon}
+        title="Dictation"
+        description="Dictate with Apple Speech on supported Macs or download a local voice model."
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link to="/settings/voice" hash="voice-transcription-destination" />}
+          >
+            Voice settings
           </Button>
         }
-      >
-        <TitlecatRow
-          key={signedIn ? "in" : "out"}
-          mode={mode}
-          signedIn={signedIn}
-          employee={connections.status === "ready" ? connections.data.employee : null}
-        />
-        {signedIn ? (
-          connections.status === "ready" ? (
-            <>
-              <ProviderRow mode={mode} provider="google" status={connections.data.google} />
-              {logins.supported ? (
-                <DesktopSlackRow mode={mode} status={connections.data.slack} logins={logins} />
-              ) : (
-                <ProviderRow mode={mode} provider="slack" status={connections.data.slack} />
-              )}
-            </>
-          ) : connections.status === "loading" ? (
-            <SettingsRow title="Checking Google and Slack…" control={<Spinner />} />
-          ) : (
-            <SettingsRow
-              title="Google and Slack"
-              status={
-                <Status tone="warn">
-                  {connections.status === "error"
-                    ? connections.message
-                    : "Couldn't check your accounts."}
-                </Status>
-              }
-              control={<RetryButton />}
-            />
-          )
-        ) : null}
-        <GranolaAccountRow mode={mode} />
-        <SettingsRow
-          title={<RowTitle icon={MicIcon}>Dictation (optional)</RowTitle>}
-          description="Choose Apple Speech on supported Macs, or select your own computer and download Parakeet. Neither needs an API key."
-          control={
-            <Button
-              size="sm"
-              variant="outline"
-              render={<Link to="/settings/voice" hash="voice-transcription-destination" />}
-            >
-              Voice settings
-            </Button>
-          }
-        />
-      </SettingsSection>
-      <AgentSettings mode={mode} signedIn={signedIn} />
+      />
+      <GranolaAccountRow mode={mode} />
       {mode === "settings" || signedIn ? (
         <WebAppSignInRows
           mode={mode}
@@ -419,6 +326,49 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
           showSlack={!signedIn || connections.status === "error"}
         />
       ) : null}
+    </>
+  );
+
+  if (mode === "setup") {
+    return (
+      <ConnectionGroup
+        title="Optional setup"
+        action={
+          <span className="text-xs text-muted-foreground">Change later in Settings → Accounts</span>
+        }
+      >
+        {agents}
+        {services}
+        <TitlecatProjectRow mode={mode} />
+        {device}
+      </ConnectionGroup>
+    );
+  }
+
+  return (
+    <>
+      <ConnectionGroup
+        id="workspace-accounts"
+        title="Workspace accounts"
+        action={
+          <Button size="sm" variant="ghost-muted" render={<Link to="/setup" hash="accounts" />}>
+            Reopen setup
+          </Button>
+        }
+      >
+        <TitlecatAccount
+          signedIn={signedIn}
+          employee={connections.status === "ready" ? connections.data.employee : null}
+        />
+        {services}
+      </ConnectionGroup>
+      <ConnectionGroup id="agent-sessions" title="Agent sessions">
+        {agents}
+        <TitlecatProjectRow mode={mode} />
+      </ConnectionGroup>
+      <ConnectionGroup id="desktop-apps" title="On this device">
+        {device}
+      </ConnectionGroup>
     </>
   );
 }

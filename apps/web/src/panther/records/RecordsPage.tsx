@@ -1,17 +1,11 @@
 import { AuthOrchestrationOperateScope, AuthPreviewOperateScope } from "@t3tools/contracts";
-import { ArrowLeftIcon, ExternalLinkIcon, FileSearchIcon } from "lucide-react";
+import { ArrowLeftIcon, ExternalLinkIcon, ListChecksIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "../../components/ui/empty";
+import { cn } from "../../lib/utils";
 import { useEnvironmentScope } from "../../state/session";
 import { ItemAsk } from "../ai/ItemAsk";
 import { HomeSection } from "../home/HomeSection";
@@ -25,7 +19,6 @@ import { openTitlecatBrowserTab } from "../titlecat-site/openTitlecatBrowser";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
-  RECORD_LABELS,
   isRecordSearch,
   recordFromQuery,
   recordHref,
@@ -78,7 +71,12 @@ function RecordsWorkspace() {
         key={target ? recordId(target) : "search"}
         className="@container min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both"
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-5 px-4 pt-5 pb-12 @lg:px-7">
+        <div
+          className={cn(
+            "mx-auto flex min-w-0 flex-col gap-4 px-4 pt-4 pb-12 @lg:px-7 @lg:pt-6",
+            target ? "max-w-[70rem]" : "max-w-3xl @lg:pt-10",
+          )}
+        >
           {target ? (
             <RecordDetail
               target={target}
@@ -100,7 +98,7 @@ function RecordsWorkspace() {
             />
           ) : (
             <>
-              <h2 className="font-semibold text-lg tracking-tight">Find a TitleCat file</h2>
+              <h2 className="font-semibold text-xl tracking-tight">Find a TitleCat file</h2>
               <RecordSearch key={query} initial={query} onSearch={search} />
               {invalid ? (
                 <p role="alert" className="text-muted-foreground text-sm">
@@ -109,18 +107,10 @@ function RecordsWorkspace() {
               ) : query ? (
                 <SearchResults query={query} reset={() => search("")} />
               ) : (
-                <Empty size="compact">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <FileSearchIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>Inspect a record before sharing</EmptyTitle>
-                    <EmptyDescription>
-                      Open a commitment, order, recording, feedback review or Kit fix. Choose the
-                      fields you need to add to your draft.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
+                <p className="border-t pt-4 text-muted-foreground text-sm leading-relaxed">
+                  Search commitments, orders, recordings, feedback and Kit fixes. Open a file to see
+                  related records or add specific fields to a thread.
+                </p>
               )}
             </>
           )}
@@ -174,7 +164,7 @@ export function RecordDetail({
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <Button size="xs" variant="ghost-muted" onClick={onBack}>
+        <Button size="sm-multiline" variant="ghost-muted" onClick={onBack}>
           <ArrowLeftIcon />
           {backLabel}
         </Button>
@@ -201,7 +191,7 @@ function RecordContent({
   const canAttach = !host || canOperate;
   const source = recordSourceUrl(record);
   const ref = recordItemRef(record);
-  const [selected, setSelected] = useState<ReadonlySet<number> | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
   const details =
     selected || !record.details?.length
       ? [
@@ -218,14 +208,19 @@ function RecordContent({
           ...(record.details ?? []),
         ]
       : record.details;
-  const excerpt = selected ? details.filter((_, index) => selected.has(index)) : undefined;
+  const fields = new Map(
+    details.map((field) => [JSON.stringify([field.label, field.value]), field]),
+  );
+  const excerpt = selected
+    ? [...fields].filter(([key]) => selected.has(key)).map(([, field]) => field)
+    : undefined;
   return (
-    <>
+    <div className="@container/record flex min-w-0 flex-col gap-4">
       <header className="flex min-w-0 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-          <span>{RECORD_LABELS[record.kind]}</span>
+          <span className="font-medium">{recordLabel(record)}</span>
           {record.status ? <Badge variant="secondary">{record.status}</Badge> : null}
-          <div className="ms-auto flex flex-wrap items-center gap-1 empty:hidden">
+          <div className="flex flex-wrap items-center gap-1 empty:hidden @md/record:ms-auto">
             {source ? (
               <Button
                 size="xs"
@@ -240,69 +235,98 @@ function RecordContent({
             <TitlecatChromeButton record={record} />
           </div>
         </div>
-        <h2 className="font-semibold text-xl tracking-tight wrap-anywhere">{record.title}</h2>
+        <h2 className="font-semibold text-xl tracking-tight wrap-anywhere @lg/record:text-2xl">
+          {record.title}
+        </h2>
         {record.subtitle ? (
-          <p className="text-muted-foreground text-sm wrap-anywhere">{record.subtitle}</p>
+          <p className="text-muted-foreground text-sm leading-relaxed wrap-anywhere">
+            {record.subtitle}
+          </p>
         ) : null}
       </header>
       {canAttach ? (
-        <ItemAsk
-          links={[ref]}
-          noun={excerpt ? "selection" : "record"}
-          disabled={excerpt?.length === 0}
-          loadObjects={() => Promise.resolve([recordObject(record, excerpt)])}
-        />
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-2",
+            selected && "sticky top-0 z-10 border-b bg-background py-2",
+          )}
+        >
+          <ItemAsk
+            links={[ref]}
+            primary
+            noun={excerpt ? "selection" : "record"}
+            disabled={excerpt?.length === 0}
+            loadObjects={() => Promise.resolve([recordObject(record, excerpt)])}
+          />
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            onClick={() => setSelected(selected ? null : new Set())}
+          >
+            {selected ? (
+              "Cancel selection"
+            ) : (
+              <>
+                <ListChecksIcon /> Choose fields
+              </>
+            )}
+          </Button>
+        </div>
       ) : null}
-      <HomeSection
-        title={selected ? `Selected fields (${selected.size})` : "File details"}
-        action={
-          canAttach ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => setSelected(selected ? null : new Set())}
-            >
-              {selected ? "Cancel selection" : "Choose fields"}
-            </Button>
-          ) : null
-        }
+      <div
+        className={cn(
+          "mt-1 grid min-w-0 gap-6",
+          record.related?.length &&
+            "@4xl/record:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] @4xl/record:gap-10",
+        )}
       >
-        {selected ? (
-          <p className="text-muted-foreground text-xs">
-            Your draft will include the selected fields and a link back to this record.
-          </p>
-        ) : null}
-        <dl className="divide-y border-y text-sm">
-          {details.map((field, index) => (
-            <div
-              key={field.label}
-              className="grid gap-1 py-2.5 @sm:grid-cols-[minmax(7rem,32%)_1fr] @sm:gap-4"
-            >
-              <dt className="flex items-start gap-2 text-muted-foreground">
-                {selected ? (
-                  <Checkbox
-                    aria-label={`Include ${field.label}`}
-                    checked={selected.has(index)}
-                    onCheckedChange={(checked) => {
-                      const next = new Set(selected);
-                      if (checked) next.add(index);
-                      else next.delete(index);
-                      setSelected(next);
-                    }}
-                  />
-                ) : null}
-                {field.label}
-              </dt>
-              <dd className="whitespace-pre-wrap wrap-anywhere">{field.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </HomeSection>
-      {record.related?.length ? (
-        <HomeSection title="Related records">
-          <RecordList records={record.related} empty="" onOpen={onRelated} />
+        <HomeSection title={excerpt ? `Selected fields (${excerpt.length})` : "File details"}>
+          {selected ? (
+            <p className="text-muted-foreground text-xs" role="status">
+              Your draft will include the selected fields and a link back to this record.
+            </p>
+          ) : null}
+          <dl className="@container/details divide-y border-y text-sm">
+            {[...fields].map(([key, field]) => (
+              <div
+                key={key}
+                className={cn(
+                  "grid min-w-0 gap-1 py-3 @sm/details:grid-cols-[minmax(7rem,32%)_1fr] @sm/details:gap-4",
+                  selected?.has(key) && "bg-info/5",
+                )}
+              >
+                <dt className="min-w-0 text-muted-foreground wrap-anywhere">
+                  {selected ? (
+                    <label className="flex cursor-pointer items-start gap-2 font-medium hover:text-foreground">
+                      <Checkbox
+                        aria-label={`Include ${field.label}`}
+                        checked={selected.has(key)}
+                        onCheckedChange={(checked) => {
+                          const next = new Set(selected);
+                          if (checked) next.add(key);
+                          else next.delete(key);
+                          setSelected(next);
+                        }}
+                      />
+                      {field.label}
+                    </label>
+                  ) : (
+                    field.label
+                  )}
+                </dt>
+                <dd className="min-w-0 whitespace-pre-wrap leading-relaxed wrap-anywhere">
+                  {field.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
         </HomeSection>
-      ) : null}
-    </>
+        {record.related?.length ? (
+          <HomeSection title="Related records" description={record.related.length}>
+            <RecordList records={record.related} empty="" onOpen={onRelated} />
+          </HomeSection>
+        ) : null}
+      </div>
+    </div>
   );
 }

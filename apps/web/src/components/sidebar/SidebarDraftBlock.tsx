@@ -19,6 +19,7 @@ import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
+import { usePantherDraftTitle } from "~/panther/panel/pantherComposerContextStore";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -146,6 +147,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const resolve = useMessages();
   const terminalLabels = terminalContextDisplayLabels(composer.terminalContexts, resolve);
   const promptPreview =
+    usePantherDraftTitle(draftId, composer.prompt) ??
     assistantCitationsToPlainText(
       composerFileLinksToPlainText(
         replaceComposerContextReferences(
@@ -158,7 +160,8 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
       ),
     )
       .trim()
-      .split("\n", 1)[0] ?? "";
+      .split("\n", 1)[0] ??
+    "";
   // images mirrors persistedAttachments once rehydration finishes; before
   // that only the persisted list is populated, hence max not sum.
   const attachmentCount =

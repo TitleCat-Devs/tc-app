@@ -1,3 +1,4 @@
+import { isRecordUuid } from "../records/recordLinks";
 import { tsToParam } from "../slack/slackLogic";
 
 // Ids are shared with every employee who sees the item, so each one comes from data that is the
@@ -186,14 +187,31 @@ const KIND_NOUNS: Partial<Record<ItemKind, string>> = {
 /** How copy names an item of this kind, such as "Sentry issue". */
 export const itemKindNoun = (kind: ItemKind) => KIND_NOUNS[kind] ?? "item";
 
-/** Source access stays with the mailbox or channel. Only stable matching IDs belong in activity. */
+// The service returns this path only to its owner. Rebuild it without searches or draft ids.
+function ownerMailPath({ kind, id, url }: ItemRef) {
+  if (!url?.startsWith("/mail?")) return {};
+  const query = new URLSearchParams(url.slice(6));
+  const threads = query.getAll("thread");
+  const thread = threads[0];
+  if (!thread || threads.length !== 1) return {};
+  if (kind === "email" && !query.has("mailbox") && /^[0-9a-f]{1,16}$/i.test(thread))
+    return { url: "/mail?thread=" + thread };
+  if (kind === "shared-mail" && id === "shared-mail:" + thread && isRecordUuid(thread)) {
+    const mailbox = query.get("mailbox") === "support" ? "support" : "crm";
+    return { url: "/mail?" + new URLSearchParams({ mailbox, thread }) };
+  }
+  return {};
+}
+
+/** Only stable matching IDs and generic labels are visible to other mail and Slack readers. */
 export function activityItem(item: ItemRef): ItemRef | null {
   const { kind, id } = item;
   if (kind === "crm-company" || kind === "crm-person" || (kind === "crm-issue" && item.staffWide))
     return item;
-  if (kind === "email" && id.startsWith("email:")) return { id, kind, title: "Email conversation" };
+  if (kind === "email" && id.startsWith("email:"))
+    return { id, kind, title: "Email conversation", ...ownerMailPath(item) };
   if (kind === "shared-mail" && id.startsWith("shared-mail:"))
-    return { id, kind, title: "Shared conversation" };
+    return { id, kind, title: "Shared conversation", ...ownerMailPath(item) };
   if (kind === "slack-message" && /^slack:C[A-Z0-9]{1,31}:\d{1,15}\.\d{1,6}$/.test(id))
     return { id, kind, title: "Slack message" };
   return null;

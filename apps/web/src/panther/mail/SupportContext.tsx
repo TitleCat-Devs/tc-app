@@ -65,14 +65,14 @@ function ReplyDrafts({
   const [now] = useState(() => new Date());
   const shown = all ? drafts : drafts.slice(0, 2);
   return (
-    <section aria-label="Your Support drafts" className="divide-y rounded-xl border bg-muted/40">
+    <section aria-label="Your Support drafts" className="divide-y divide-border border-b">
       {shown.map((draft) => {
         const updated = workTime(draft.updatedAt, now);
         return (
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2" key={draft.id}>
+          <div className="flex min-h-14 flex-wrap items-center gap-2 py-2" key={draft.id}>
             <FilePenLineIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-24 flex-1 text-sm">
-              <p className="truncate font-medium">
+              <p className="font-medium wrap-anywhere">
                 {draft.pending ? "Delivery unconfirmed" : "Your draft reply"}
                 {updated ? (
                   <span className="font-normal text-muted-foreground text-xs"> · {updated}</span>
@@ -91,7 +91,7 @@ function ReplyDrafts({
         );
       })}
       {drafts.length > 2 ? (
-        <div className="px-2 py-1">
+        <div className="flex min-h-11 items-center">
           <Button size="xs" variant="ghost-muted" onClick={() => setAll(!all)}>
             {all ? "Show fewer drafts" : `Show all ${drafts.length} drafts`}
           </Button>
@@ -143,28 +143,30 @@ function CaseControls({
   return (
     <section
       aria-label="Support case"
-      className="flex flex-col gap-1.5 text-muted-foreground text-xs"
+      className="flex flex-col gap-1.5 border-b py-3 text-muted-foreground text-xs wrap-anywhere"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={current.mine ? "info" : "secondary"}>{supportStatusLabel(current)}</Badge>
-        <span className="wrap-anywhere">
-          {current.mine
-            ? "Assigned to you"
-            : current.ownerId
-              ? `Assigned to ${assignee?.name ?? current.ownerId}`
-              : "Unassigned"}
-        </span>
-        {due ? <span>Follow up {due}</span> : null}
+      <div className="flex min-h-8 flex-wrap items-center gap-2">
+        <div className="flex min-w-32 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <Badge variant={current.mine ? "info" : "secondary"}>{supportStatusLabel(current)}</Badge>
+          <span className="text-foreground text-sm wrap-anywhere">
+            {current.mine
+              ? "Assigned to you"
+              : current.ownerId
+                ? `Assigned to ${assignee?.name ?? current.ownerId}`
+                : "Unassigned"}
+          </span>
+          {due ? <span>Follow up {due}</span> : null}
+        </div>
         {only ? (
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => apply(only)}>
+          <Button size="sm" disabled={busy} onClick={() => apply(only)}>
             {supportActionLabel(current, only)}
           </Button>
         ) : actions.length > 0 ? (
           <Menu>
-            <MenuTrigger render={<Button size="xs" variant="outline" disabled={busy} />}>
+            <MenuTrigger render={<Button size="sm" variant="outline" disabled={busy} />}>
               Update case <ChevronDownIcon />
             </MenuTrigger>
-            <MenuPopup align="start">
+            <MenuPopup align="end">
               {actions.map((action) => (
                 <MenuItem key={action} onClick={() => apply(action)}>
                   {supportActionLabel(current, action)}
@@ -198,14 +200,14 @@ function CaseControls({
           </Button>
         </div>
       ) : null}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="-ms-2 flex flex-wrap items-center gap-x-1 gap-y-0.5">
         <CaseLinks item={current} />
         <Button
-          size="xs"
+          size="compact"
           variant="ghost-muted"
           render={<PantherLink to="/home" search={{ view: "automations" }} />}
         >
-          <WorkflowIcon /> Kit status
+          <WorkflowIcon className="size-4" /> Kit status
         </Button>
         <KitActivity item={current} />
       </div>
@@ -219,19 +221,27 @@ function KitReplyNote({ item }: { readonly item: SupportCase }) {
     return null;
   const earlier = note.version !== item.version;
   return (
-    <details className="rounded-xl border bg-muted/40 text-sm">
-      <summary className="cursor-pointer rounded-xl px-3 py-2 font-medium">
-        Review Kit’s proposed reply
-        <span className="font-normal text-muted-foreground text-xs">
-          {" · "}Unsent note{earlier ? " · Earlier case version" : ""}
+    <details className="group/note border-b text-sm">
+      <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-0.5 py-2 outline-ring hover:text-info-foreground focus-visible:outline-2">
+        <span className="flex items-center gap-1.5 font-medium">
+          <ChevronDownIcon
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground group-open/note:rotate-180"
+          />
+          Review Kit’s proposed reply
+        </span>
+        <span className="text-muted-foreground text-xs @max-sm/reader:ps-5.5">
+          Unsent note{earlier ? " · Earlier case version" : ""}
         </span>
       </summary>
-      <div className="space-y-2 px-3 pb-3">
+      <div className="space-y-2 pb-3 ps-5.5">
         <p className="text-muted-foreground text-xs">
           Saved as a case note on {new Date(note.createdAt).toLocaleString()}.
           {earlier ? " The case has changed since then. Check the latest messages first." : ""}
         </p>
-        <p className="max-h-64 overflow-y-auto whitespace-pre-wrap wrap-anywhere">{note.body}</p>
+        <p className="max-h-64 max-w-[72ch] overflow-y-auto whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
+          {note.body}
+        </p>
       </div>
     </details>
   );
@@ -244,24 +254,24 @@ function CaseLinks({ item }: { readonly item: SupportCase }) {
     <>
       {item.companyId ? (
         <Button
-          size="xs"
-          variant="outline"
+          size="compact"
+          variant="ghost"
           render={
             <PantherLink to="/crm/companies/$companyId" params={{ companyId: item.companyId }} />
           }
         >
-          <Building2Icon />
+          <Building2Icon className="size-4" />
           <span className="max-w-40 truncate">{item.companyName || "Open company"}</span>
         </Button>
       ) : null}
       {issues.map(({ id, identifier, title }, i) => (
         <Button
           key={id}
-          size="xs"
-          variant="outline"
+          size="compact"
+          variant="ghost"
           render={<PantherLink to="/crm/issues/$issueId" params={{ issueId: id }} />}
         >
-          <CircleDotIcon />
+          <CircleDotIcon className="size-4" />
           <span className="max-w-48 truncate">
             {[identifier, title].filter(Boolean).join(" · ") ||
               (issues.length === 1 ? "Open linked issue" : `Open linked issue ${i + 1}`)}

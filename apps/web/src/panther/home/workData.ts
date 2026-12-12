@@ -138,6 +138,7 @@ export function useHomeHandovers(reader: Reader = "page") {
           version: session.version,
           title: sessionTitle(session),
           owner: session.owner,
+          updatedAt: session.updatedAt,
         })),
     };
   });
@@ -148,11 +149,13 @@ export function useHomeQuestions(cursor: number, reader: Reader = "page") {
   return useSessionInbox(key, reader, async (signal) => {
     const { questions, nextCursor } = await listTeamQuestions({ cursor, limit: 3 }, signal);
     return {
-      items: questions.map(({ id, sessionId, title, status }) => ({
+      items: questions.map(({ id, sessionId, title, status, asker, owner, updatedAt }) => ({
         id,
         sessionId,
         title,
         status,
+        colleague: status === "open" ? asker : owner,
+        updatedAt,
         action:
           status === "open"
             ? "Answer a question"

@@ -1,123 +1,95 @@
-/* Panther's stock look: titlecat.com palette and Figtree, applied only when no built-in or custom
-   theme is selected (those set data-theme-id), so T3's theme picker keeps working unchanged.
-   Kept in its own file so upstream edits to index.css merge cleanly. */
+/* Keep the stock workspace palette out of T3's built-in and custom themes. */
 :root:not([data-theme-id]) {
   --font-sans:
     "Figtree Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-
-  --background: #fbfcfe;
-  --foreground: #142137;
+  --background: #ffffff;
+  --foreground: #192437;
   --card: #ffffff;
-  --card-foreground: #142137;
+  --card-foreground: var(--foreground);
   --popover: #ffffff;
-  --popover-foreground: #142137;
-  /* titlecat.com's #168dd8 deepened until white button text reaches WCAG AA (4.7:1). */
-  --primary: #1279bb;
+  --popover-foreground: var(--foreground);
+  --primary: #106faf;
   --primary-foreground: #ffffff;
-  --secondary: #f2f5fa;
-  --secondary-foreground: #1d2c45;
-  --muted: #f2f5fa;
-  --muted-foreground: #586880;
-  --accent: #eaf0f7;
-  --accent-foreground: #142137;
-  --border: #dde4ee;
-  --input: #cdd6e3;
-  /* Focus rings need 3:1 against the page and the sidebar. */
-  --ring: #0a86e0;
-  --info: #23a5ff;
-  --info-foreground: #0877be;
-  --message-surface: #e6edf6;
-  --update: #168dd8;
-  --update-foreground: #0877be;
-  --sidebar: #e9eef5;
-  --sidebar-foreground: #142137;
-  --sidebar-muted-foreground: #586880;
-  --sidebar-control-surface: #e1e8f1;
-  --sidebar-row-hover: rgb(20 33 55 / 4.5%);
-  --sidebar-row-active: #ffffff;
-  --sidebar-row-selected: #ffffff;
-  --sidebar-border: #dde4ee;
+  --secondary: #eef2f7;
+  --secondary-foreground: #25364e;
+  --muted: #f1f4f8;
+  --muted-foreground: #59667b;
+  --accent: #e8eef5;
+  --accent-foreground: var(--foreground);
+  --border: #e1e6ee;
+  --input: #cdd6e2;
+  --ring: #087cce;
+  --info: #168dd8;
+  --info-foreground: #065f9f;
+  --message-surface: #edf2f8;
+  --update: var(--info);
+  --update-foreground: var(--info-foreground);
+
+  --sidebar: #f3f6fa;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-muted-foreground: #55647a;
+  --sidebar-control-surface: #e8edf4;
+  --sidebar-row-hover: #e9eef5;
+  --sidebar-row-active: #deebfa;
+  --sidebar-row-selected: #e0eaf6;
+  --sidebar-border: #dee5ee;
   --sidebar-stage-fade: var(--sidebar);
 }
 
 :root:not([data-theme-id]).dark {
-  --background: #000000;
-  --foreground: #eef2f7;
-  --card: #0a0b0d;
-  --card-foreground: #eef2f7;
-  --popover: #0d0f12;
-  --popover-foreground: #eef2f7;
-  /* Keeps white button text and primary-on-black text both at 4.5:1. */
-  --primary: #177bbd;
-  --primary-foreground: #ffffff;
-  --secondary: rgb(255 255 255 / 3%);
-  --secondary-foreground: #eef2f7;
-  --muted: rgb(255 255 255 / 3%);
-  --muted-foreground: #9aa3b0;
-  --accent: rgb(255 255 255 / 5%);
-  --accent-foreground: #eef2f7;
-  --border: rgb(255 255 255 / 8%);
-  --input: rgb(255 255 255 / 12%);
-  --ring: #23a5ff;
-  --info-foreground: #6cc4ff;
-  --message-surface: #121418;
-  --update-foreground: #6cc4ff;
-  --sidebar: #0d0e11;
-  /* The light block's value would otherwise win here: the sidebar's outer wrapper sits outside
-     [data-app-sidebar] and passes this color down to rows that set none, like outline buttons. */
-  --sidebar-foreground: #eef2f7;
-  --sidebar-muted-foreground: #9aa3b0;
-  --sidebar-control-surface: rgb(255 255 255 / 3%);
-  --sidebar-row-hover: rgb(255 255 255 / 4.5%);
-  --sidebar-row-active: rgb(255 255 255 / 14%);
-  --sidebar-row-selected: rgb(255 255 255 / 11%);
-  --sidebar-border: rgb(255 255 255 / 8%);
-  --sidebar-stage-fade: #0d0e11;
+  --background: #121417;
+  --foreground: #eef1f6;
+  --card: #191c21;
+  --popover: #1c2026;
+  --primary: #54aff5;
+  --primary-foreground: #0b1724;
+  --secondary: #262b32;
+  --secondary-foreground: var(--foreground);
+  --muted: #20242a;
+  --muted-foreground: #a4afbf;
+  --accent: #282d35;
+  --border: rgb(203 218 239 / 11%);
+  --input: rgb(203 218 239 / 18%);
+  --ring: #68bafd;
+  --info: #389fea;
+  --info-foreground: #7ec5ff;
+  --message-surface: #222830;
+
+  --sidebar: #0e1013;
+  --sidebar-muted-foreground: #9da9ba;
+  --sidebar-control-surface: #1b1f26;
+  --sidebar-row-hover: #1a1e24;
+  --sidebar-row-active: #242f3b;
+  --sidebar-row-selected: #222c38;
+  --sidebar-border: rgb(203 218 239 / 10%);
 }
 
-/* index.css re-declares sidebar tokens on [data-app-sidebar]; mirror the overrides there. */
+/* T3 scopes a second palette to the thread list. Reuse the rail's tokens there. */
 :root:not([data-theme-id]) [data-app-sidebar] {
-  --background: #e9eef5;
-  --foreground: #142137;
-  --card: #ffffff;
-  --accent: #e1e8f1;
-  --muted: #f2f5fa;
-  --muted-foreground: #586880;
-  --border: #dde4ee;
-  --input: #cdd6e3;
-  --sidebar: #e9eef5;
-  --sidebar-foreground: #142137;
-  --sidebar-muted-foreground: #586880;
-  --sidebar-control-surface: #e1e8f1;
-  --sidebar-row-hover: rgb(20 33 55 / 4.5%);
-  --sidebar-row-active: #ffffff;
-  --sidebar-row-selected: #ffffff;
-  --sidebar-border: #dde4ee;
-}
-
-:root:not([data-theme-id]).dark [data-app-sidebar] {
-  --background: #0d0e11;
-  --foreground: #eef2f7;
-  --card: #0d0e11;
-  --accent: rgb(255 255 255 / 6%);
-  --muted: rgb(255 255 255 / 3%);
-  --muted-foreground: #9aa3b0;
-  --border: rgb(255 255 255 / 8%);
-  --input: rgb(255 255 255 / 14%);
-  --sidebar: #0d0e11;
-  --sidebar-foreground: #eef2f7;
-  --sidebar-muted-foreground: #9aa3b0;
-  --sidebar-control-surface: rgb(255 255 255 / 3%);
-  --sidebar-row-hover: rgb(255 255 255 / 4.5%);
-  --sidebar-row-active: rgb(255 255 255 / 14%);
-  --sidebar-row-selected: rgb(255 255 255 / 11%);
-  --sidebar-border: rgb(255 255 255 / 8%);
-  --sidebar-stage-fade: #0d0e11;
+  --background: var(--sidebar);
+  --foreground: var(--sidebar-foreground);
+  --card: inherit;
+  --card-foreground: inherit;
+  --accent: var(--sidebar-control-surface);
+  --accent-foreground: inherit;
+  --muted: inherit;
+  --muted-foreground: var(--sidebar-muted-foreground);
+  --border: var(--sidebar-border);
+  --input: inherit;
+  --sidebar: inherit;
+  --sidebar-foreground: inherit;
+  --sidebar-muted-foreground: inherit;
+  --sidebar-control-surface: inherit;
+  --sidebar-row-hover: inherit;
+  --sidebar-row-active: inherit;
+  --sidebar-row-selected: inherit;
+  --sidebar-border: inherit;
+  --sidebar-stage-fade: inherit;
 }
 
 [data-panther-tab] {
-  height: 1.75rem;
-  gap: 0.375rem;
-  padding-inline: 0.5rem 0.6875rem;
-  max-width: 11rem;
+  height: 1.875rem;
+  gap: 0.4375rem;
+  padding-inline: 0.625rem 0.75rem;
+  max-width: 12rem;
 }

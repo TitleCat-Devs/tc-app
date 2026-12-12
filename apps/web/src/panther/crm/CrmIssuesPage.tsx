@@ -148,71 +148,80 @@ function IssueBrowser({
 
   return (
     <>
-      <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-col gap-2">
         {saved && (saved.shared || scope) ? (
-          <span className="text-muted-foreground text-xs">
+          <span className="wrap-anywhere text-muted-foreground text-xs">
             {[saved.shared && `Shared by ${saved.owner}`, scope && `Saved filters · ${scope}`]
               .filter(Boolean)
               .join(" · ")}
           </span>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1 @md/crm:gap-2">
           <CrmSearchForm
             initial={state.search ?? ""}
             label="Search issues"
             maxLength={240}
             onSearch={submitSearch}
           />
-          <CrmViewActions saved={saved} state={state} dirty={dirty} />
-        </div>
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="Issue filters"
-        >
-          <FilterMenu
-            label="Status"
-            icon={CircleDotIcon}
-            value={selected.state}
-            labels={ISSUE_STATES}
-            onChange={(value) => update({ issueState: value })}
-          />
-          <FilterMenu
-            label="Assignee"
-            icon={CircleUserIcon}
-            value={selected.owner}
-            labels={owners}
-            onChange={(value) =>
-              update({
-                owner: value,
-                ...(!saved && search.view !== "all" && value !== "me" ? { view: "all" } : {}),
-              })
-            }
-          />
-          <FilterMenu
-            label="Priority"
-            icon={SignalHighIcon}
-            value={selected.priority}
-            labels={ISSUE_PRIORITIES}
-            onChange={(value) => update({ priority: value })}
-          />
-          <FilterMenu
-            label="Due date"
-            icon={CalendarIcon}
-            value={selected.due}
-            labels={ISSUE_DATES}
-            onChange={(value) => update({ due: value })}
-          />
           <FilterMenu
             label="Sort by"
+            compact
             icon={ArrowDownWideNarrowIcon}
             value={selected.sort}
             labels={ISSUE_SORTS}
             onChange={(value) => update({ issueSort: value })}
           />
+          <CrmViewActions saved={saved} state={state} dirty={dirty} />
+        </div>
+        <div
+          className="-mx-2 flex flex-wrap items-center gap-1"
+          role="group"
+          aria-label="Issue filters"
+        >
+          <div className="flex flex-wrap items-center gap-1">
+            <FilterMenu
+              label="Status"
+              active={selected.state !== "all"}
+              icon={CircleDotIcon}
+              value={selected.state}
+              labels={ISSUE_STATES}
+              onChange={(value) => update({ issueState: value })}
+            />
+            <FilterMenu
+              label="Assignee"
+              active={selected.owner !== "any"}
+              icon={CircleUserIcon}
+              value={selected.owner}
+              labels={owners}
+              onChange={(value) =>
+                update({
+                  owner: value,
+                  ...(!saved && search.view !== "all" && value !== "me" ? { view: "all" } : {}),
+                })
+              }
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <FilterMenu
+              label="Priority"
+              active={selected.priority !== "all"}
+              icon={SignalHighIcon}
+              value={selected.priority}
+              labels={ISSUE_PRIORITIES}
+              onChange={(value) => update({ priority: value })}
+            />
+            <FilterMenu
+              label="Due date"
+              active={selected.due !== "all"}
+              icon={CalendarIcon}
+              value={selected.due}
+              labels={ISSUE_DATES}
+              onChange={(value) => update({ due: value })}
+            />
+          </div>
           {dirty ? (
             <Button
-              size="xs"
+              size="sm"
               variant="ghost-muted"
               onClick={() =>
                 void navigate({
@@ -238,12 +247,16 @@ function IssueBrowser({
 
 function FilterMenu({
   label,
+  active = false,
+  compact = false,
   icon: Icon,
   value,
   labels,
   onChange,
 }: {
   readonly label: string;
+  readonly active?: boolean;
+  readonly compact?: boolean;
   readonly icon: LucideIcon;
   readonly value: string;
   readonly labels: Readonly<Record<string, string>>;
@@ -253,12 +266,13 @@ function FilterMenu({
   return (
     <PropertyMenu
       disabled={false}
+      active={active}
       label={`${label} · ${selected}`}
       value={value}
       trigger={
         <>
           <Icon />
-          <span className="max-w-40 truncate">{selected}</span>
+          <span className={compact ? "@max-md/crm:sr-only" : "max-w-40 truncate"}>{selected}</span>
         </>
       }
       options={Object.entries(labels).map(([id, name]) => ({ value: id, label: name }))}

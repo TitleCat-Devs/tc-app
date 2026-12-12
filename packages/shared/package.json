@@ -7,6 +7,10 @@
       "types": "./src/forkBrand.ts",
       "import": "./src/forkBrand.ts"
     },
+    "./panther/turnDigest": {
+      "types": "./src/panther/turnDigest.ts",
+      "import": "./src/panther/turnDigest.ts"
+    },
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"

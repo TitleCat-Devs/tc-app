@@ -15,12 +15,14 @@ import {
   fetchConnectLink,
   fetchConnections,
   type ConnectionProvider,
+  type WorkspaceConnections,
   type ConnectionStatus,
 } from "../titlecat/workspaceApi";
 import {
   forgetSharedTitlecatQuery,
   refreshSharedTitlecatQuery,
   reloadSharedTitlecatQueries,
+  useSharedTitlecatData,
   useSharedTitlecatQuery,
 } from "../useTitlecatQuery";
 
@@ -60,6 +62,9 @@ async function loadConnections(signal: AbortSignal) {
   }
   return connections;
 }
+
+export const useCachedEmployee = () =>
+  useSharedTitlecatData<WorkspaceConnections>(CONNECTIONS)?.employee;
 
 /** Google and Slack connection status, one shared request for every view that shows it. */
 export const useConnections = () => useSharedTitlecatQuery(CONNECTIONS, loadConnections);

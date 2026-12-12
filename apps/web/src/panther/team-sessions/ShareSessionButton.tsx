@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { UsersRoundIcon } from "lucide-react";
+import { HandshakeIcon } from "lucide-react";
+import { LinkedItemsButton } from "../links/PantherThreadLinkedItems";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -17,6 +18,12 @@ export function ShareSessionButton({
   const label = "Share a checkpoint or hand over work";
   return (
     <>
+      {!draft && (
+        <LinkedItemsButton
+          key={JSON.stringify([threadRef.environmentId, threadRef.threadId])}
+          threadRef={threadRef}
+        />
+      )}
       <ThreadVisibility threadRef={threadRef} header draft={draft} />
       {!draft ? (
         <SharedTooltipTrigger
@@ -34,7 +41,7 @@ export function ShareSessionButton({
                 })
               }
             >
-              <UsersRoundIcon />
+              <HandshakeIcon />
             </Button>
           }
         />

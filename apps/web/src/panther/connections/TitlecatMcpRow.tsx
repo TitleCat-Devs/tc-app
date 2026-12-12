@@ -1,16 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { CircleAlertIcon, CircleCheckIcon, PlugIcon } from "lucide-react";
+import { PlugIcon } from "lucide-react";
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 
 import { useMcpSignInDialog } from "../../components/chat/McpSignInDialog";
-import { SettingsRow } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { m } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
+import { GATEWAY_NOTICE } from "./AgentAccessChoice";
+import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
 import { DisconnectAgentTools } from "./DisconnectAgentTools";
 import { useTitlecatGateway } from "./PantherAgentSetup";
 import { agentToolsMessage, titlecatGatewayStatus, workspaceAgentGrant } from "./titlecatMcp";
@@ -24,15 +25,6 @@ interface RowProps {
 export function TitlecatMcpRow(props: RowProps) {
   const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
   return <SessionRow key={`${props.environmentId}:${epoch}`} {...props} />;
-}
-
-function Warn({ children }: { readonly children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <CircleAlertIcon className="size-3.5 shrink-0 text-warning" />
-      {children}
-    </span>
-  );
 }
 
 async function dialogStep<A>(action: () => Promise<A>) {
@@ -71,11 +63,12 @@ function SessionRow({ mode, environmentId, label }: RowProps) {
     `agent-tools:${environmentId}:${checkGrant}:${dataUpdatedAt}`,
     (signal) => (checkGrant ? workspaceAgentGrant(signal) : Promise.resolve(false)),
   );
-  const description = workspace
-    ? `Let agents on ${label} ask Kit and work with company records using your TitleCat account.`
-    : mode === "setup" && !ready
-      ? `Optional. Sign in separately to let agents on ${label} ask Kit and work with company records.`
-      : `Agents on ${label} use a separate TitleCat sign-in to ask Kit and work with company records.`;
+  const description =
+    !canEnable || server === "signed-in" || progress?.busy
+      ? `On ${label}`
+      : workspace
+        ? `Let agents on ${label} ask Kit and use company records as you.`
+        : `Sign in separately to let agents on ${label} ask Kit and use company records.`;
 
   const manage = (
     <Button
@@ -100,33 +93,41 @@ function SessionRow({ mode, environmentId, label }: RowProps) {
   } else if (!plan) {
     status = "Waiting for this machine to connect…";
   } else if (plan.kind === "custom") {
-    status = <Warn>This computer has a custom TitleCat configuration.</Warn>;
+    status = (
+      <ConnectionStatus tone="warn">
+        This computer has a custom TitleCat configuration.
+      </ConnectionStatus>
+    );
     control = manage;
   } else if (plan.kind === "locked") {
-    status = <Warn>Your organization has turned off the gateway or TitleCat tools.</Warn>;
+    status = (
+      <ConnectionStatus tone="warn">
+        Your organization has turned off the gateway or TitleCat tools.
+      </ConnectionStatus>
+    );
   } else if (plan.kind === "enable" || server === "signed-out") {
     if (!canEnable) {
-      status = <Warn>This connection can’t manage agent tools.</Warn>;
+      status = (
+        <ConnectionStatus tone="warn">This connection can’t manage agent tools.</ConnectionStatus>
+      );
     } else {
       status = progress?.error ? (
-        <Warn>{progress.error}</Warn>
+        <ConnectionStatus tone="warn">{progress.error}</ConnectionStatus>
       ) : ready ? (
-        <Warn>Agents are signed out of TitleCat.</Warn>
+        <ConnectionStatus tone="warn">Agents are signed out of TitleCat.</ConnectionStatus>
       ) : plan.patch.mcpGatewayEnabled ? (
-        "Turns on the MCP gateway for all HTTP tools. Other tools may ask you to sign in again."
-      ) : (
-        "TitleCat tools are turned off."
-      );
+        GATEWAY_NOTICE
+      ) : null;
       control = (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button size="sm" onClick={workspace ? activate : () => void begin()}>
+        <>
+          <Button size="sm" variant="outline" onClick={workspace ? activate : () => void begin()}>
             {progress?.error ? "Try again" : ready ? "Sign in for agents" : "Enable tools"}
           </Button>
           {(mode === "settings" && ready) ||
           (plan.kind === "enable" && plan.existing && progress?.error)
             ? manage
             : null}
-        </div>
+        </>
       );
     }
   } else if (isPending || (!data && !error) || (checkGrant && grant.status === "loading")) {
@@ -134,51 +135,48 @@ function SessionRow({ mode, environmentId, label }: RowProps) {
     control = <Spinner />;
   } else if (server === "signed-in" && (!workspace || (grant.status === "ready" && grant.data))) {
     status = (
-      <span className="inline-flex items-center gap-1.5">
-        <CircleCheckIcon className="size-3.5 shrink-0 text-success" />
+      <ConnectionStatus tone="ok">
         {workspace ? "Connected to your TitleCat account." : "Agents signed in separately."} Open
         threads may need an agent restart.
-      </span>
+      </ConnectionStatus>
     );
     if (workspace && mode === "settings") {
       control = (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <>
           {manage}
           <DisconnectAgentTools environmentId={environmentId} onDisconnected={refresh} />
-        </div>
+        </>
       );
     }
   } else if (server === "signed-in" && grant.status === "ready") {
     status = (
-      <Warn>This agent sign-in isn’t linked to your account. Sign out in Tools to connect it.</Warn>
+      <ConnectionStatus tone="warn">
+        This agent sign-in isn’t linked to your account. Sign out in Tools to connect it.
+      </ConnectionStatus>
     );
     control = manage;
   } else {
     status = (
-      <Warn>
+      <ConnectionStatus tone="warn">
         {progress?.error ??
           (server === "signed-in"
             ? "Couldn't verify agent access for this TitleCat account."
             : "Couldn't verify TitleCat sign-in on this computer.")}
-      </Warn>
+      </ConnectionStatus>
     );
     control = (
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <>
         {recheck}
         {mode === "settings" ? manage : null}
-      </div>
+      </>
     );
   }
 
   return (
     <>
-      <SettingsRow
-        title={
-          <span className="inline-flex items-center gap-2">
-            <PlugIcon className="size-4 text-muted-foreground" />
-            TitleCat tools for agents
-          </span>
-        }
+      <ConnectionRow
+        icon={PlugIcon}
+        title="TitleCat tools for agents"
         description={description}
         status={status}
         control={control}

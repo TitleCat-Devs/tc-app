@@ -8,7 +8,7 @@ import { useHomeCalendarEvents } from "./homeData";
 import { agendaForToday, matchesFilter } from "./homeLogic";
 import { MeetingList } from "./HomeNextUp";
 import { HomeEmpty, SourceError } from "./HomeParts";
-import { HomeCard, HomeSection } from "./HomeSection";
+import { HomeDetails, HomeSection } from "./HomeSection";
 
 export function HomeToday({
   now,
@@ -22,30 +22,34 @@ export function HomeToday({
   const events = useHomeCalendarEvents();
   return (
     <>
-      <div className="flex flex-wrap gap-2">
-        {externalCalendarUrl ? (
-          <Button
-            size="sm"
-            variant="outline"
-            render={<a href={externalCalendarUrl} target="_blank" rel="noreferrer" />}
-          >
-            Open Google Calendar <ExternalLinkIcon />
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <h3 className="me-auto min-w-0 font-semibold text-lg tracking-tight">
+          {now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
+        </h3>
+        <div className="flex items-center gap-1">
+          {externalCalendarUrl ? (
+            <Button
+              size="compact"
+              variant="ghost-muted"
+              aria-label="Open Google Calendar"
+              render={<a href={externalCalendarUrl} target="_blank" rel="noreferrer" />}
+            >
+              Google Calendar <ExternalLinkIcon className="size-4" />
+            </Button>
+          ) : (
+            <Button size="compact" variant="ghost-muted" render={<PantherLink to="/calendar" />}>
+              <CalendarIcon className="size-4" />
+              Calendar
+            </Button>
+          )}
+          <Button size="compact" variant="ghost-muted" render={<PantherLink to="/granola" />}>
+            <NotebookPenIcon className="size-4" />
+            Meeting notes
           </Button>
-        ) : (
-          <Button size="sm" variant="outline" render={<PantherLink to="/calendar" />}>
-            <CalendarIcon />
-            Calendar
-          </Button>
-        )}
-        <Button size="sm" variant="outline" render={<PantherLink to="/granola" />}>
-          <NotebookPenIcon />
-          Meeting notes
-        </Button>
-        {externalCalendarUrl && events.status === "ready" && events.data.connected ? (
-          <div className="ms-auto">
+          {externalCalendarUrl && events.status === "ready" && events.data.connected ? (
             <RefreshButton onClick={events.reload} />
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
       {events.status === "error" ? (
         <SourceError state={events} label="your calendar" />
@@ -57,7 +61,7 @@ export function HomeToday({
           {(calendar) => {
             if (!calendar.connected)
               return (
-                <HomeCard>
+                <HomeDetails>
                   <p className="text-muted-foreground text-sm">
                     Connect Google to see today’s meetings here. Your Calendar window has its own
                     sign-in.
@@ -74,7 +78,7 @@ export function HomeToday({
                       Check again
                     </Button>
                   </div>
-                </HomeCard>
+                </HomeDetails>
               );
             const agenda = agendaForToday(calendar.data, now).filter((event) =>
               matchesFilter(query, event.title, event.location, ...event.guests),
@@ -88,9 +92,9 @@ export function HomeToday({
             return (
               <>
                 {agenda.length ? (
-                  <HomeSection title="Today’s agenda" description={agenda.length}>
+                  <section aria-label="Today’s agenda" className="-mt-3">
                     <MeetingList events={agenda} now={now} />
-                  </HomeSection>
+                  </section>
                 ) : (
                   <HomeEmpty query={query}>No meetings today.</HomeEmpty>
                 )}

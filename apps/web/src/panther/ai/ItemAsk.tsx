@@ -25,12 +25,14 @@ export function ItemAsk({
   links = [],
   loadObjects,
   disabled = false,
+  primary = false,
   className,
 }: {
   readonly noun: string;
   readonly links?: ReadonlyArray<ItemRef>;
   readonly loadObjects: (signal: AbortSignal) => Promise<ReadonlyArray<WorkObject>>;
   readonly disabled?: boolean;
+  readonly primary?: boolean;
   readonly className?: string;
 }) {
   const panelHost = usePantherPanelHost();
@@ -84,8 +86,8 @@ export function ItemAsk({
   return (
     <div className={cn("flex flex-wrap items-center gap-2", className)}>
       <Button
-        size="xs"
-        variant="outline"
+        size={primary ? "default" : "xs"}
+        variant={primary ? "default" : "outline"}
         disabled={disabled || busy}
         onClick={(event) => void attach(event.shiftKey)}
         title={`${description} ${NEW_THREAD_HINT}`}

@@ -22,6 +22,7 @@ import { onAccountChange } from "../connections/accountChanges";
 import { activityItem, type ItemRef } from "../links/itemRef";
 import { linkItemsToSession, makeItemSessionPrivate } from "../links/itemSessionsStore";
 import {
+  chipTitle,
   isPrivateWorkItem,
   readWorkObject,
   workObjectPayload,
@@ -159,6 +160,35 @@ export function usePantherDraftContextRecord(contextId: string): ComposerContext
     () => attachments.get(contextId)?.record,
     () => undefined,
   );
+}
+
+// Render the local title of an attachment-only draft without putting it into T3's persisted preview.
+export function usePantherDraftTitle(target: ComposerThreadTarget, prompt: string) {
+  const refs = prompt.includes(WORK_OBJECT_KIND) ? collectComposerContextReferences(prompt) : [];
+  const first = refs[0];
+  const attachment = useSyncExternalStore(
+    subscribe,
+    () => first && attachments.get(first.contextId),
+    () => undefined,
+  );
+  if (
+    !attachment ||
+    !first ||
+    attachment.targetKey !== composerTargetKey(target) ||
+    attachment.environmentId !== draftEnvironment(target) ||
+    !("payload" in attachment.record)
+  )
+    return undefined;
+  let offset = 0;
+  for (const ref of refs) {
+    if (ref.kind !== WORK_OBJECT_KIND || prompt.slice(offset, ref.start).trim()) return undefined;
+    offset = ref.end;
+  }
+  if (prompt.slice(offset).trim()) return undefined;
+  const item = Option.getOrUndefined(readWorkObject(attachment.record.payload));
+  if (!item) return undefined;
+  const title = chipTitle(item).replace(/\s+/g, " ").trim();
+  return refs.length > 1 ? title + " +" + (refs.length - 1) : title;
 }
 
 /** Keep the body on this client until the employee sends the draft. No presence or prompt report. */

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Button, InlineButton } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { ItemPresence } from "../links/ItemPresence";
+import type { ItemSessionIds } from "../links/itemSessionsStore";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { usePageShortcutLabel } from "../pageShortcuts";
 
@@ -108,7 +109,7 @@ export function ReaderContent({
   children,
 }: {
   readonly subject: string;
-  readonly conversationId: string | null;
+  readonly conversationId: ItemSessionIds;
   readonly labels?: ReactNode;
   readonly actions: ReactNode;
   readonly children: ReactNode;

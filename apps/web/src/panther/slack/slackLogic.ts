@@ -10,6 +10,13 @@ import type {
 
 export const tsToDate = (ts: string) => new Date(Number(ts.split(".")[0]) * 1000);
 
+export const SLACK_MESSAGE_ID = /^slack:([CDG][A-Z0-9]{1,31}):([1-9]\d{0,11}\.\d{6})$/;
+
+export function slackMessageId(channel: string, ts: string | null) {
+  const id = `slack:${channel}:${ts}`;
+  return SLACK_MESSAGE_ID.test(id) ? id : null;
+}
+
 export function userDisplayName(user: SlackUser | undefined): string | undefined {
   if (user === undefined) return undefined;
   return user.profile?.display_name || user.profile?.real_name || user.real_name || user.name;

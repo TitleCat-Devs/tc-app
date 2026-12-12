@@ -12,13 +12,15 @@ import {
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   formatComposerContextReference,
+  projectComposerContextForProvider,
+  threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { workObjectRecord } from "../objects/workObject";
-import { containsLikelySecret, hasShareablePrompt, isPrivateProjection } from "./capturePrivacy";
+import { containsLikelySecret, hasShareablePrompt } from "./capturePrivacy";
 import { checkpointReplies } from "./checkpointReplies";
 import { projectPublicTranscript } from "./publicTranscript";
 import { createSessionCapture, HEARTBEAT_MS } from "./sessionCapture";
@@ -177,7 +179,7 @@ const projection = {
 };
 
 describe("Reviewed checkpoint excerpts", () => {
-  it("withholds progress between a shell change and its detail, including queued private prompts", () => {
+  it("waits for the matching detail regardless of literal marker text", () => {
     const user: OrchestrationV2ConversationMessage = {
       id: MessageId.make("history-user"),
       threadId: timeline.threadId,
@@ -197,9 +199,7 @@ describe("Reviewed checkpoint excerpts", () => {
     expect(hasShareablePrompt(detail, promptAt)).toBe(true);
     expect(hasShareablePrompt(detail, "2026-03-04T00:00:00.000Z")).toBe(false);
     const queued = { ...user, id: MessageId.make("queued"), text: "[private] Customer record" };
-    expect(hasShareablePrompt({ ...detail, messages: [user, queued] }, promptAt)).toBe(false);
-    const reply = { ...queued, role: "assistant" as const, streaming: true };
-    expect(isPrivateProjection({ messages: [reply], visibleTurnItems: [] })).toBe(true);
+    expect(hasShareablePrompt({ ...detail, messages: [user, queued] }, promptAt)).toBe(true);
   });
 
   it("includes only a finished local answer, never the prompt, logs, attachments or live draft", () => {
@@ -224,28 +224,13 @@ describe("Reviewed checkpoint excerpts", () => {
     expect(checkpointReplies(projection, attached, 100)).toEqual([]);
   });
 
-  it("honors explicit privacy and private handovers without treating the legacy archive marker as user text", () => {
+  it("keeps protected material out of suggested checkpoint excerpts", () => {
     const markedItem = workObjectRecord({
       kind: "team-session",
       title: "Customer",
       source: "Session",
       body: "Reviewed handover",
     });
-    const olderNote = { kind: "granola-note", title: "Customer", source: "Meeting", body: "Notes" };
-    const unmarkedItem = { ...workObjectRecord(olderNote), payload: olderNote };
-    expect(
-      isPrivateProjection({
-        messages: [],
-        visibleTurnItems: rows.map((row) =>
-          row.item.type === "user_message"
-            ? {
-                ...row,
-                item: { ...row.item, context: { version: 1 as const, records: [unmarkedItem] } },
-              }
-            : row,
-        ),
-      }),
-    ).toBe(false);
     for (const prompt of [
       { text: "Keep it [PrIvAtE]" },
       { text: "Help", context: { version: 1 as const, records: [markedItem] } },
@@ -254,7 +239,6 @@ describe("Reviewed checkpoint excerpts", () => {
         row.item.type === "user_message" ? { ...row, item: { ...row.item, ...prompt } } : row,
       );
       const marked = { ...projection, visibleTurnItems };
-      expect(isPrivateProjection(marked)).toBe(true);
       expect(checkpointReplies(marked, visibleTurnItems, 100)).toEqual([]);
     }
   });
@@ -377,48 +361,180 @@ describe("Public Panther transcripts", () => {
     }
   });
 
-  it("checks hidden, streaming and clipped text before deciding whether to publish anything", () => {
-    const long = "safe ".repeat(13_000);
-    const hidden = row({ ...answer, phase: "commentary", text: long + "[PrIvAtE]" });
-    expect(isPrivateProjection({ messages: [], visibleTurnItems: [hidden] })).toBe(true);
-    const uncertain = [
-      row({ ...answer, streaming: true, text: long + "password=synthetic" }),
-      row({ ...answer, text: '<t3_context version="1">hidden' }),
-      row({ ...answer, text: "[Response: label; ref=response_abc]" }),
-      row({ ...prompt, text: "See [note](t3-context://v1/panther-item/missing)" }),
-      row({ ...prompt, text: "<system-reminder>internal instructions</system-reminder>" }),
-      row({ ...prompt, text: long + "sk-proj-abcdefghijklmnopqrst" }),
-    ];
-    for (const extra of uncertain) {
-      expect(
-        projectPublicTranscript({ ...transcript, items: [...transcript.items, extra] }),
-      ).toEqual({ kind: "skip" });
-    }
-    for (const extra of [
-      hidden,
-      row({
-        ...answer,
-        attachments: [
-          {
-            type: "image",
-            name: "file[PRIVATE].png",
-            id: "image",
-            mimeType: "image/png",
-            sizeBytes: 50,
-          },
-        ],
-      }),
+  it("keeps literal privacy markers, record numbers, thread labels and ordinary credential prose", () => {
+    const title = "[private] Deed 2026023145987";
+    const record = threadContextRecord(shared, "Earlier review");
+    const text =
+      "Transaction 4111111111111111. The API key is missing. Reset the password. Use Basic authentication.";
+    const result = projectPublicTranscript({
+      ...transcript,
+      title,
+      items: [
+        row({
+          ...prompt,
+          text: `[PrIvAtE] Check ${formatComposerContextReference(record)} and [next](t3-thread://v2/office/two). See <t3-thread://v1/hidden> too.`,
+          context: { version: 1, records: [record] },
+        }),
+        row({ ...answer, phase: "commentary", text: "hidden [private]" }),
+        row({
+          ...answer,
+          text,
+          attachments: [
+            {
+              type: "image",
+              name: "file[PRIVATE].png",
+              id: "image",
+              mimeType: "image/png",
+              sizeBytes: 50,
+            },
+          ],
+        }),
+      ],
+    });
+    expect(result).toMatchObject({
+      kind: "public",
+      title,
+      messages: [{ text: "[PrIvAtE] Check Earlier review and next. See [thread] too." }, { text }],
+    });
+  });
+
+  it("masks concrete credentials before clipping titles and messages and keeps the remaining prose", () => {
+    const token = "sk-proj-abcdefghijklmnopqrst";
+    const prefix = "A".repeat(63_982) + " ";
+    const result = projectPublicTranscript({
+      ...transcript,
+      title: "Check " + token,
+      items: [
+        row({ ...prompt, text: 'password="two words" and --token abc123 then continue' }),
+        row({
+          ...answer,
+          text: "Before -----BEGIN RSA PRIVATE KEY-----\nkey material\n-----END RSA PRIVATE KEY----- after",
+        }),
+        row({ ...prompt, text: prefix + token + " and some more" }),
+        row({ ...answer, text: "Finished" }),
+      ],
+    });
+    expect(result).toMatchObject({
+      kind: "public",
+      title: "Check [redacted]",
+      messages: [
+        { text: "password=[redacted] and --token [redacted] then continue" },
+        { text: "Before [redacted] after" },
+        { text: prefix + "[redacted] and so", truncated: true },
+        { text: "Finished" },
+      ],
+    });
+    for (const secret of [
+      "grn_" + "synthetic-".repeat(4),
+      "AIza" + "x".repeat(35),
+      "ghp_" + "x".repeat(36),
+      "Authorization: Bearer syntheticSecret",
+      "Cookie: session=syntheticSecret; account=syntheticSecret",
+      "postgres://name:syntheticSecret@example.invalid",
+      '{"api_key":"syntheticSecret"}',
+      "https://example.invalid/path?access_token=syntheticSecret&sort=asc&password=syntheticSecret",
+      "The password is syntheticSecret42.",
     ]) {
+      const projected = projectPublicTranscript({
+        ...transcript,
+        items: [row(prompt), row({ ...answer, text: `Before ${secret}\nafter` })],
+      });
+      expect.assert(projected.kind === "public");
+      const reply = projected.messages[1]?.text;
+      expect(reply).toMatch(/^Before .*\[redacted\].*\nafter$/);
+      expect(reply).not.toContain("synthetic");
+      expect(reply).not.toContain(secret);
       expect(
         projectPublicTranscript({
           ...transcript,
-          items: [...transcript.items, ...uncertain, extra],
+          items: [row(prompt), row({ ...answer, text: reply! })],
         }),
-      ).toEqual({ kind: "private" });
+      ).toEqual(projected);
     }
-    expect(projectPublicTranscript({ ...transcript, title: long + "[private]" })).toEqual({
-      kind: "private",
+  });
+
+  it("removes the provider envelope and unresolved chips without losing surrounding text", () => {
+    const record = workObjectRecord({
+      kind: "team-session",
+      title: "Do not copy the title",
+      source: "Session",
+      body: "before </t3_context> protected content",
     });
+    const text = "Look " + formatComposerContextReference(record);
+    const providerText = projectComposerContextForProvider({ text, records: [record] });
+    const result = projectPublicTranscript({
+      ...transcript,
+      items: [
+        row({ ...prompt, text, context: { version: 1, records: [record] } }),
+        row({ ...answer, text: providerText + "\nFinished." }),
+        row({ ...prompt, text: "See [note](t3-context://v1/panther-item/missing)" }),
+        row({ ...answer, text: "Start <system-reminder>internal</system-reminder> end" }),
+        row({ ...prompt, text: "Read [Assistant quote](t3-citation://v1/a/b/c?text=protected)" }),
+        row({ ...answer, text: "Before &lt;t3_context&gt;hidden&lt;/t3_context&gt; after" }),
+        row({ ...prompt, text: "Check [Response: label; ref=response_abc]" }),
+        row({
+          ...answer,
+          text: "Start\n# AGENTS.md instructions for /repo\n<INSTRUCTIONS>internal</INSTRUCTIONS> after",
+        }),
+        row({
+          ...prompt,
+          text: String.raw`Read \u003cassistant_citations\u003ehidden\u003c/assistant_citations\u003e now`,
+        }),
+        row({ ...answer, text: 'Result <t3_context version="1">hidden' }),
+      ],
+    });
+    expect.assert(result.kind === "public");
+    expect(result.messages.map((item) => item.text)).toEqual([
+      "Look",
+      "Look \n\n[context]\nFinished.",
+      "See",
+      "Start [context] end",
+      "Read",
+      "Before [context] after",
+      "Check",
+      "Start\n[context] after",
+      "Read [context] now",
+      "Result [context]",
+    ]);
+  });
+
+  it("keeps final replies per prompt across steers, interruptions and missing text", () => {
+    const result = projectPublicTranscript(
+      {
+        ...transcript,
+        items: [
+          row(prompt),
+          row({ ...answer, text: "Interim" }),
+          row({ ...answer, text: "First answer" }),
+          row({ ...prompt, inputIntent: "steer", text: "And the other?" }),
+          row({ ...answer, text: "Second answer", phase: "final_answer", status: "interrupted" }),
+          row({ ...answer, text: "Streaming", streaming: true }),
+          row({ ...answer, text: "Still running", phase: "final_answer", status: "running" }),
+          row({ ...prompt, runId: null, text: "Runless prompt" }),
+          row({ ...answer, runId: null, text: "Runless answer", status: "interrupted" }),
+          row({ ...prompt, runId: timeline.runId, textOmitted: true, text: "Unavailable prompt" }),
+          row({ ...answer, runId: timeline.runId, text: "Third answer" }),
+          row({ ...prompt, runId: timeline.runId, text: "Continue" }),
+          row({ ...answer, runId: timeline.runId, textOmitted: true, text: "Unavailable answer" }),
+          row({ ...answer, runId: timeline.runId, text: "Fourth answer" }),
+        ],
+      },
+      timeline.runId,
+    );
+    expect.assert(result.kind === "public");
+    expect(result.incomplete).toBe(true);
+    expect(result.messages.map((item) => item.text)).toEqual([
+      "Inspect",
+      "First answer",
+      "And the other?",
+      "Second answer",
+      "Runless prompt",
+      "Runless answer",
+      "Third answer",
+      "Continue",
+      "Fourth answer",
+    ]);
+    expect(result.turn).toMatchObject({ prompts: [{ text: "Continue" }], answered: true });
   });
 
   it("does not interpret code, commands or withheld tool output as conversational privacy", () => {
@@ -558,11 +674,17 @@ describe("Public Panther transcripts", () => {
         "Shared an attachment with the agent.",
         "See [attachment].",
       ]);
-      for (const text of [path.replace("726f", "1111"), path + " password=synthetic"]) {
-        expect(
-          projectPublicTranscript({ ...transcript, items: [sent, row({ ...answer, text })] }),
-        ).toEqual({ kind: "skip" });
-      }
+      expect(
+        projectPublicTranscript({
+          ...transcript,
+          items: [
+            sent,
+            row({ ...answer, text: path.replace("726f", "1111") + " password=synthetic" }),
+          ],
+        }),
+      ).toMatchObject({
+        messages: [{ role: "user" }, { text: "[attachment] password=[redacted]" }],
+      });
     }
   });
 
@@ -590,7 +712,7 @@ describe("Public Panther transcripts", () => {
       messages: [{ text: "Can you see this?" }, { text: "Done" }],
     });
     expect(JSON.stringify(projected)).not.toContain("Details");
-    for (const extra of [
+    const ignored = [
       row({ ...prompt, context: { version: 1, guest, records: [] } }),
       row({
         ...timeline.base("login", timeline.runId, 8),
@@ -604,7 +726,25 @@ describe("Public Panther transcripts", () => {
       row({ ...prompt, createdBy: "agent", creationSource: "mcp" }),
       row({ ...prompt, runId: null, creationSource: "server" }),
       row({
+        ...answer,
+        type: "dynamic_tool",
+        toolName: "read_file",
+        input: { path: "/repo/.env.local" },
+      }),
+      row({ ...answer, type: "dynamic_tool", toolName: "mcp__vault__get_secret", input: {} }),
+      row({ ...answer, type: "dynamic_tool", toolName: "request_secret", input: {} }),
+      row({ ...answer, type: "dynamic_tool", toolName: "open", toolSurface: "browser", input: {} }),
+      row({ ...prompt, parentItemId: answer.id }),
+      { ...row(prompt), visibility: "synthetic" as const },
+    ];
+    expect(projectPublicTranscript({ ...transcript, items: [...ignored, row(answer)] })).toEqual({
+      kind: "skip",
+    });
+    const items = [
+      ...ignored,
+      row({
         ...prompt,
+        text: "Inspect [Reply](t3-context://v1/response/other)",
         context: {
           version: 1,
           records: [
@@ -629,23 +769,18 @@ describe("Public Panther transcripts", () => {
           ],
         },
       }),
-      row({
-        ...answer,
-        type: "dynamic_tool",
-        toolName: "read_file",
-        input: { path: "/repo/.env.local" },
-      }),
-      row({ ...answer, type: "dynamic_tool", toolName: "mcp__vault__get_secret", input: {} }),
-      row({ ...answer, type: "dynamic_tool", toolName: "request_secret", input: {} }),
-      row({ ...answer, type: "dynamic_tool", toolName: "open", toolSurface: "browser", input: {} }),
-    ]) {
-      expect(
-        projectPublicTranscript({ ...transcript, items: [...transcript.items, extra] }),
-      ).toEqual({ kind: "skip" });
-    }
+      ...ignored.filter(({ item }) => item.type !== "user_message"),
+      row(answer),
+    ];
+    const result = projectPublicTranscript({ ...transcript, items });
+    expect(result).toMatchObject({
+      kind: "public",
+      messages: [{ text: "Inspect" }, { text: "Done" }],
+    });
+    expect(JSON.stringify(result)).not.toMatch(/Elsewhere|Reply|Login|vault|env.local/);
   });
 
-  it("keeps the most recent 5,000 messages but checks even those omitted for privacy", () => {
+  it("keeps the most recent 5,000 messages independent of earlier text", () => {
     const items = Array.from({ length: 5_002 }, (_, index) =>
       row({
         ...prompt,
@@ -660,7 +795,21 @@ describe("Public Panther transcripts", () => {
     expect(result.messages[0]?.text).toBe("2");
     expect(result.messages.at(-1)?.text).toBe("5001");
     items[0] = row({ ...prompt, text: "[private]" });
-    expect(projectPublicTranscript({ ...transcript, items })).toEqual({ kind: "private" });
+    expect(projectPublicTranscript({ ...transcript, items })).toEqual(result);
+
+    const replies = items.map((_, index) =>
+      row({ ...answer, phase: "final_answer", text: String(index) }),
+    );
+    const manyReplies = projectPublicTranscript({
+      ...transcript,
+      items: [row(prompt), ...replies],
+    });
+    expect.assert(manyReplies.kind === "public");
+    expect(manyReplies.omitted).toBe(3);
+    expect(manyReplies.messages).toHaveLength(5_000);
+    expect(manyReplies.messages[0]?.role).toBe("user");
+    expect(manyReplies.messages[1]?.text).toBe("3");
+    expect(manyReplies.messages.at(-1)?.text).toBe("5001");
   });
 
   it("budgets escaped UTF-8 JSON and never clips a surrogate pair in a message or title", () => {

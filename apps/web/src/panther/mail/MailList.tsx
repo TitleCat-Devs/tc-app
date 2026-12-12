@@ -6,6 +6,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { formatRelativeElapsed } from "../../timestampFormat";
 import { ItemPresence } from "../links/ItemPresence";
+import type { ItemSessionIds } from "../links/itemSessionsStore";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { formatListDate } from "./mailModel";
 
@@ -117,7 +118,7 @@ export function MailListRow({
   readonly timestamp: number;
   readonly attachment?: boolean | undefined;
   readonly unread?: boolean;
-  readonly itemId: string | null;
+  readonly itemId: ItemSessionIds;
   readonly metadata?: ReactNode;
   readonly actions?: ReactNode;
   readonly quickActions?: ReactNode;

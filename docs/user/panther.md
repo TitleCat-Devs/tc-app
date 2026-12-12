@@ -27,6 +27,14 @@ Signing out also revokes tool access linked to that login. Browser and remote co
 a separate sign-in. If you’re switching people on a shared device, check **Settings → Tools**
 and the separate desktop windows for Google, Slack and TitleCat.
 
+Keep Slack connected and signed in on this Mac to receive huddle invitations while you work
+elsewhere in Panther. **Open Slack** lets you respond. When another app has focus, allow
+notifications for Panther in macOS to see the alert.
+
+To share a screen from a huddle, choose **Allow Once**, then pick a window or screen. If the
+macOS picker doesn’t open, try sharing again and check **Use Panther’s list until restart**.
+That option needs Screen Recording access for Panther in macOS **Privacy & Security**.
+
 For [dictation](voice-input.md), open **Voice settings** during setup or use **Settings → Voice**.
 Choose Apple Speech on a supported Mac or select your own computer and download a local
 model such as Parakeet for English. Both options work without a personal API key.
@@ -62,11 +70,12 @@ a separate thread with that item. Both actions leave it unsent. After you send, 
 with access to the item can follow your avatar there to read your team conversation.
 Two people who received the same email can see the link in their own inboxes.
 
-Panther can also link an exact ticket number, CRM link, email link or public Slack permalink
-in your message. If your desktop agent uses your TitleCat sign-in to read one identifiable
-item, Panther can link it after the agent answers. A search result or a similar subject alone
-won’t create a link. Use the link count in the thread header to review or unlink items.
-Unlinking leaves the conversation visible. Use **Make private** to hide it.
+Panther also recognizes exact ticket numbers, CRM links, email links and Slack permalinks in
+your messages. Linking a Slack reply also links its parent thread. A badge in a private channel
+or direct message requires access to the message. When your desktop agent reads individual
+items through TitleCat, Panther can link them after it answers. A search result or matching
+subject alone won’t create a link. Use the link count in the thread header to review or unlink
+items. Unlinking leaves the team conversation visible.
 
 To move between open tabs, press **⌘⇧←** or **⌘⇧→** on Mac, or **Ctrl+Shift+Left/Right**
 elsewhere. Text selection takes priority while editing. For a page shortcut like **G then M**
@@ -99,24 +108,30 @@ attaches only what CRM has. Open the original meeting in Granola for the complet
 Open **Team sessions → Threads & checkpoints**. Expand **Your threads** to find your local
 conversations, including settled and completed work. Choose **Team conversations** to read
 what teammates are working on.
-New conversations you start while signed in are visible to TitleCat teammates by default.
-Teammates can read your messages and final replies. They can’t operate your agent. Older
-conversations marked **Only here** stay local unless you choose **Share with team**.
-**Limited** means the latest content couldn’t be shared. Earlier messages may still be visible.
 
-Choose **Make private** in the thread header or include `[private]` anywhere in a message.
-This hides the entire conversation, including earlier replies, once Panther confirms the change.
-Attaching an email or other source keeps the normal team setting. Teammates can see your
-questions and the agent’s replies, including anything quoted. Opening the original item still
-requires access. Choose **Private → Share thread with team** to share a thread that was hidden
-by an earlier version. Messages containing the privacy marker stay private.
-If you see **Hiding…**, reconnect to finish. Open the original thread on its computer to let
-Panther find matching archive sessions. Older sessions without a matching identifier and copies
-other people already saved can remain.
+New threads you start while signed in are **Public** within TitleCat. Teammates can read
+your messages and final replies, including anything quoted from an attachment. They can’t
+operate your agent. Opening a linked record, email or Slack message still requires access.
+
+Choose **Private** in the thread header or send `/private` on its own to hide the whole
+conversation and its linked checkpoints. You can do this before your first message. Choose
+**Public** or send `/public` on its own to share the conversation again, including earlier
+messages. These commands stay in Panther. Writing `[private]` in a message has no effect on
+team visibility.
+
+If an earlier version marked a thread **Private**, choose **Public** to share it. Likewise,
+you can share an older local thread marked **Only here**. Panther checks previously shared
+threads for missing replies when you sign in on the original computer. **Sync failed** means
+Panther will retry. **Hiding…** means earlier messages may still be visible until TitleCat
+confirms the change. Reconnect if needed.
+
+Open the original thread on its computer to let Panther find matching tool archive sessions.
+Sharing again doesn’t restore withdrawn archive copies or checkpoints. Older sessions without
+a matching identifier and copies other people already saved can remain.
 
 ## Pick up someone else’s work
 
-Use **Continue in new thread** to review a short exchange and start your own private draft.
+Use **Continue in new thread** to review a short exchange and start your own unsent draft.
 For a handover, share a checkpoint. Everyone at TitleCat can read the checkpoint and its
 history, so leave private details out. Sharing a checkpoint
 can also show live status. **New handover** lets you write a separate summary without linking a
@@ -124,7 +139,7 @@ thread. Questions to the owner are private between the two of you and disappear 
 or when sharing stops.
 
 Reading a checkpoint or an archived transcript runs no model. **Accept only** transfers
-responsibility. **Accept and open draft** also opens a private draft with the checkpoint and a
+responsibility. **Accept and open draft** also opens an unsent draft with the checkpoint and a
 link. The sender’s prompt cache stays with them. Review the fresh-input estimate and check
 outstanding actions before continuing. Acceptance does not stop a running agent.
 

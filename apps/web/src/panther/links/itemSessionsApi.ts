@@ -63,6 +63,7 @@ export async function putItemSession(
   addItems: ReadonlyArray<ItemRef>,
   removeIds: ReadonlyArray<string>,
   signal: AbortSignal,
+  automaticIds: ReadonlyArray<string> = [],
 ) {
   // A full replacement could erase an agent's concurrent link. Require an explicit delta
   // acknowledgement even for heartbeats, so an older server can't silently lose an edit.
@@ -83,6 +84,7 @@ export async function putItemSession(
             ...(url ? { url } : {}),
           })),
       removeIds: report.private ? [] : removeIds,
+      ...(automaticIds.length && !report.private ? { automaticIds } : {}),
     },
     signal,
   });

@@ -3,6 +3,7 @@ import { ipcRenderer } from "electron";
 import {
   PANTHER_SLACK_ASK_CHANNEL,
   PANTHER_SLACK_CONTEXT_CHANNEL,
+  PANTHER_SLACK_HUDDLE_CHANNEL,
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
   PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
@@ -827,6 +828,35 @@ function install(): void {
     });
   };
 
+  // Slack labels its incoming invitation with this ID. Channel huddles, message links and
+  // outbound invite dialogs don't have this pair of controls. Never read the invitation text.
+  let ringingTeam: string | null = null;
+  let previousInvite: Element | null = null;
+  const reportHuddle = () => {
+    const invite = document.getElementById("huddle-invite-text")?.closest(".p-huddle_invite");
+    if (!invite && !previousInvite) return;
+    const teamId = invite ? parseUrlContext().teamId : null;
+    const enabled = (control: "join" | "declined") =>
+      invite?.querySelector(
+        `[data-qa="huddle_invite_${control}"]:not(:disabled, [aria-disabled="true"])`,
+      );
+    const ringing =
+      invite &&
+      !invite.closest(`${ROW_BOUNDARY}, [hidden], [aria-hidden="true"]`) &&
+      enabled("join") &&
+      enabled("declined");
+    if (ringingTeam && (!ringing || teamId !== ringingTeam)) {
+      sendToHost(PANTHER_SLACK_HUDDLE_CHANNEL, { teamId: ringingTeam, ringing: false });
+      ringingTeam = null;
+    }
+    // A previous workspace's DOM can linger briefly after a navigation.
+    if (ringing && teamId && !ringingTeam && invite !== previousInvite) {
+      ringingTeam = teamId;
+      sendToHost(PANTHER_SLACK_HUDDLE_CHANNEL, { teamId, ringing: true });
+    }
+    if (!invite || (ringing && teamId)) previousInvite = invite ?? null;
+  };
+
   const syncAddButtonLayout = (row: Element): void => {
     const gutterLeft = rowPart(row, ".c-message_kit__gutter__left");
     if (gutterLeft === null) return;
@@ -986,6 +1016,8 @@ function install(): void {
   };
 
   const scheduleScan = () => {
+    // A parked guest can receive the entire invitation between animation frames.
+    reportHuddle();
     if (scanScheduled) return;
     scanScheduled = true;
     window.requestAnimationFrame(scan);
@@ -1050,7 +1082,16 @@ function install(): void {
 
       // Typing indicators and unrelated Slack UI update often. Only re-parse rows
       // whose identity or contents may have changed, plus any moved virtual rows.
+      const inviteAttributes = ["disabled", "aria-disabled", "hidden", "aria-hidden"];
       const observer = new MutationObserver((mutations) => {
+        if (
+          mutations.every(
+            ({ attributeName }) => attributeName && inviteAttributes.includes(attributeName),
+          )
+        ) {
+          reportHuddle();
+          return;
+        }
         for (const { target, addedNodes, attributeName } of mutations) {
           if (!(target instanceof Element)) continue;
           const row = target.closest(ROW_SELECTOR);
@@ -1070,7 +1111,13 @@ function install(): void {
         observer.observe(document.body, {
           childList: true,
           subtree: true,
-          attributeFilter: ["data-item-key", "data-ts", "data-channel-id", "href"],
+          attributeFilter: [
+            "data-item-key",
+            "data-ts",
+            "data-channel-id",
+            "href",
+            ...inviteAttributes,
+          ],
         });
       }
       scheduleScan();

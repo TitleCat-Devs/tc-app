@@ -80,9 +80,11 @@ export function useSessionQuery<A>(
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
+    let refreshScheduled = false;
     let running = false;
     let missed = false;
     const run = () => {
+      refreshScheduled = false;
       if (signal.aborted || document.visibilityState === "hidden") return;
       if (running) {
         missed = true;
@@ -111,6 +113,8 @@ export function useSessionQuery<A>(
         missed = true;
         return;
       }
+      if (refreshScheduled) return;
+      refreshScheduled = true;
       window.clearTimeout(timer);
       timer = window.setTimeout(run, 150);
     };

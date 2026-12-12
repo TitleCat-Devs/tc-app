@@ -215,7 +215,7 @@ function ThreadRow({
       timestamp={thread.date}
       attachment={thread.hasAttachment}
       unread={unread}
-      itemId={thread.itemId}
+      itemId={panel?.active !== false && thread.itemIds?.length ? thread.itemIds : null}
       onOpen={() => onOpen(thread)}
       metadata={
         rowLabels.length > 0 &&

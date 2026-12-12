@@ -13,8 +13,13 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { requestPublication } from "../capture/publicThreads";
 import { accountChanged } from "../connections/accountChanges";
-import { linkItemsToSession, makeItemSessionPrivate } from "../links/itemSessionsStore";
+import {
+  isPrivateItemSession,
+  linkItemsToSession,
+  makeItemSessionPrivate,
+} from "../links/itemSessionsStore";
 import { estimateWorkObjectInput, workObjectRecord } from "../objects/workObject";
 import { planWorkItemFiles } from "./workItemFiles";
 import {
@@ -29,9 +34,11 @@ vi.mock("../../components/ui/toast", () => ({
   toastManager: { add: vi.fn() },
 }));
 vi.mock("../links/itemSessionsStore", () => ({
+  isPrivateItemSession: vi.fn(() => false),
   linkItemsToSession: vi.fn(),
   makeItemSessionPrivate: vi.fn(),
 }));
+vi.mock("../capture/publicThreads", () => ({ requestPublication: vi.fn() }));
 const session = vi.hoisted(() => {
   const resets = new Set<() => void>();
   let epoch = 0;
@@ -64,6 +71,7 @@ function setup() {
   const target = DraftId.make("draft");
   const store = useComposerDraftStore.getState();
   const projectId = ProjectId.make("project");
+  store.clearDraftThread(target);
   store.setProjectDraftThreadId(scopeProjectRef(local, projectId), target, {
     threadId: source.threadId,
   });
@@ -148,11 +156,53 @@ describe("Panther draft context", () => {
       expect.anything(),
     );
     expect(makeItemSessionPrivate).not.toHaveBeenCalled();
-    const privateSend = preparePantherDraftSend(target, newer + " Keep [private] please", local)!;
+    store.setDraftThreadContext(target, { pantherPrivate: true });
+    const privateSend = preparePantherDraftSend(target, newer, local)!;
     privateSend.acknowledge(first);
     privateSend.acknowledge(second);
     expect(vi.mocked(makeItemSessionPrivate).mock.calls).toEqual([[first], [second]]);
     expect(linkItemsToSession).toHaveBeenCalledTimes(3);
+  });
+
+  it("applies the draft choice to the acknowledged thread across machine changes and promotion", () => {
+    const { target, store, projectId } = setup();
+    const ref = scopeThreadRef(remote, source.threadId);
+    store.setPrompt(target, "An ordinary first turn");
+    store.setDraftThreadContext(target, { pantherPrivate: true });
+    store.setDraftThreadContext(target, { projectRef: scopeProjectRef(remote, projectId) });
+    expect(store.getDraftSessionByRef(ref)?.pantherPrivate).toBe(true);
+    expect(store.getComposerDraft(target)?.prompt).toBe("An ordinary first turn");
+    store.setDraftThreadContext(target, { pantherPrivate: false });
+    using send = preparePantherDraftSend(target, "An ordinary first turn", remote)!;
+    store.clearComposerContent(target);
+    // The employee changes visibility while the first message is being uploaded.
+    store.setDraftThreadContext(target, { pantherPrivate: true });
+    store.markDraftThreadPromoting(target, ref);
+    store.finalizePromotedDraftThread(target);
+    expect(makeItemSessionPrivate).not.toHaveBeenCalled();
+    send.acknowledge(source);
+    expect(makeItemSessionPrivate).not.toHaveBeenCalled();
+    send.acknowledge(ref);
+    expect(makeItemSessionPrivate).toHaveBeenCalledExactlyOnceWith(ref);
+    expect(requestPublication).not.toHaveBeenCalled();
+  });
+
+  it("shares first turns and follow-ups with literal markers or handovers unless explicitly private", () => {
+    const { target, store, attach } = setup();
+    const text = attach({ ...company, kind: "team-session" }) + " Explain [private]";
+    store.setDraftThreadContext(target, { pantherPrivate: true });
+    store.setDraftThreadContext(target, { pantherPrivate: false });
+    const send = preparePantherDraftSend(target, text, local)!;
+    expect(send.records).toMatchObject([{ payload: { archive: "[private]" } }]);
+    send.acknowledge(source);
+    expect(requestPublication).toHaveBeenCalledExactlyOnceWith(source);
+    const followup = preparePantherDraftSend(first, "[PRIVATE] is text", local)!;
+    vi.mocked(isPrivateItemSession).mockReturnValueOnce(true);
+    followup.acknowledge(first);
+    expect(requestPublication).toHaveBeenCalledTimes(1);
+    preparePantherDraftSend(first, "More", local)!.acknowledge(first);
+    expect(requestPublication).toHaveBeenLastCalledWith(first);
+    expect(makeItemSessionPrivate).not.toHaveBeenCalled();
   });
 
   it("moves only the newer draft into a promoted thread and drops evidence when a draft is discarded", () => {
@@ -278,13 +328,15 @@ describe("Panther draft context", () => {
     const { attach, target } = setup();
     const text = attach();
     const send = preparePantherDraftSend(target, text, local)!;
-    const privateSend = preparePantherDraftSend(target, "[PRIVATE] No attachment", local)!;
+    useComposerDraftStore.getState().setDraftThreadContext(target, { pantherPrivate: true });
+    const privateSend = preparePantherDraftSend(target, "No attachment", local)!;
     session.signOut();
     expect(send.isCurrent()).toBe(false);
     expect(privateSend.isCurrent()).toBe(false);
     expect(preparePantherDraftSend(target, text, local)).toBeNull();
     send.acknowledge(first);
     privateSend.acknowledge(second);
+    expect(requestPublication).not.toHaveBeenCalled();
     expect(makeItemSessionPrivate).not.toHaveBeenCalled();
     expect(linkItemsToSession).not.toHaveBeenCalled();
   });

@@ -28,6 +28,10 @@ import {
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
 import type { ComposerTrigger } from "../../composer-logic";
+import {
+  isVisibilityCommand,
+  visibilityCommandItems,
+} from "../../panther/team-sessions/visibilityCommands";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
 import {
@@ -66,6 +70,7 @@ const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<Pull
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
   composerTrigger,
+  visibilityPrompt,
   environmentId,
   linkedEnvironments,
   gitCwd,
@@ -86,6 +91,7 @@ export function useComposerMenuItems({
   modelMentions,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
+  readonly visibilityPrompt: string | null;
   readonly environmentId: EnvironmentId;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
@@ -302,6 +308,7 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...visibilityCommandItems(visibilityPrompt, composerTrigger),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
         selectedProviderSkills,
@@ -333,6 +340,7 @@ export function useComposerMenuItems({
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
+          !isVisibilityCommand(item.command.name) &&
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );

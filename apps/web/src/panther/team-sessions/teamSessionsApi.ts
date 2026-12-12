@@ -108,8 +108,7 @@ function verifySession(
     sessionSource(session.id) !== source ||
     (id !== undefined && session.id !== id) ||
     (session.source === "thread" &&
-      (isPrivateMarker(session.title) ||
-        (session.mine && session.author !== viewer) ||
+      ((session.mine && session.author !== viewer) ||
         (!session.mine && (session.environmentId !== undefined || session.threadId !== undefined))))
   ) {
     throw invalidSession();
@@ -173,9 +172,6 @@ export async function readTeamSession(id: string, cursor: SessionCursor, signal?
     typeof cursor === "number" ? { cursor } : cursor === "latest" ? { latest: true } : cursor;
   const result = await post("read", { id, ...page, limit: 20 }, ReadResult, { read: true, signal });
   verifySession(result.session, source, id, result.viewer);
-  if (source === "thread" && result.messages.some((item) => isPrivateMarker(item.text))) {
-    throw invalidSession();
-  }
   return result;
 }
 

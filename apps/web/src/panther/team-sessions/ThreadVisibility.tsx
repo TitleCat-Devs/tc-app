@@ -1,34 +1,33 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { ChevronDownIcon, CloudOffIcon, LockIcon, MonitorIcon, UsersRoundIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../../components/ui/alert-dialog";
 import { Button } from "../../components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
-import { useQuietThreadShell } from "../../state/entities";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+  MenuTrigger,
+} from "../../components/ui/menu";
 import { useEnvironmentScope } from "../../state/session";
-import { isPrivateMarker } from "../capture/capturePrivacy";
 import { usePublication } from "../capture/publicThreads";
-import { reviewTeamShare } from "../capture/usePublicThreads";
 import {
   isPrivateWithdrawalPending,
-  makeItemSessionPrivate,
   retryPrivateMarkers,
   useMySessions,
 } from "../links/itemSessionsStore";
 import { usePrivateDraft } from "../panel/pantherComposerContextStore";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { useSessionEpoch } from "./useSessionQuery";
+import {
+  setThreadVisibility,
+  useSharingThread,
+  type ThreadVisibilityCommand,
+} from "./visibilityCommands";
 
 export function ThreadVisibility({
   threadRef,
@@ -62,174 +61,82 @@ function VisibilityControl({
   readonly draft: boolean;
   readonly header: boolean;
 }) {
-  const shell = useQuietThreadShell(threadRef);
   const mine = useMySessions();
   const publication = usePublication(threadRef);
-  const hidden =
-    mine.get(scopedThreadKey(threadRef))?.private || isPrivateMarker(shell?.title ?? "");
-  const pending = isPrivateWithdrawalPending(threadRef);
-  const privateDraft = usePrivateDraft(header ? threadRef : null);
-  const [dialog, setDialog] = useState<"publish" | "hide" | null>(null);
-  const [review, setReview] = useState<Awaited<ReturnType<typeof reviewTeamShare>> | null>(null);
-  const [busy, setBusy] = useState(false);
-  const pendingReview = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard consent when the thread or login changes
-  useEffect(() => () => pendingReview.current?.abort(), []);
-  function close() {
-    pendingReview.current?.abort();
-    pendingReview.current = null;
-    setDialog(null);
-    setReview(null);
-  }
-  function prepare() {
-    close();
-    const controller = new AbortController();
-    pendingReview.current = controller;
-    setDialog("publish");
-    void reviewTeamShare(threadRef, controller.signal).then(
-      (result) => {
-        if (!controller.signal.aborted) setReview(result);
-      },
-      () => {
-        if (!controller.signal.aborted)
-          setReview({ message: "Couldn’t load the conversation. Reconnect and try again." });
-      },
-    );
-  }
-  async function share() {
-    if (busy || !review?.share) return;
-    setBusy(true);
-    try {
-      await review.share();
-      close();
-    } catch {
-      setReview({
-        message:
-          "Couldn’t confirm sharing. Check your connection and review the current conversation again.",
-      });
-    }
-    setBusy(false);
-  }
-  const onlyHere = !draft && !publication;
-  const withheld = publication?.status === "withheld";
-  const failed = publication?.status === "retry";
-  const Icon =
-    hidden || privateDraft
-      ? LockIcon
-      : withheld || failed
-        ? CloudOffIcon
-        : onlyHere
-          ? MonitorIcon
-          : UsersRoundIcon;
-  const label = pending
-    ? "Hiding…"
+  const privateDraft = usePrivateDraft(draft ? threadRef : null);
+  const hidden = draft ? privateDraft : mine.get(scopedThreadKey(threadRef))?.private === true;
+  const sharing = useSharingThread(threadRef);
+  const pending = !sharing && !draft && isPrivateWithdrawalPending(threadRef);
+  const onlyHere = !hidden && !draft && !publication;
+  const failed = !hidden && publication?.status === "retry";
+  const { Icon, label } = sharing
+    ? { Icon: UsersRoundIcon, label: "Sharing…" }
     : hidden
-      ? "Private"
-      : privateDraft
-        ? "Private on send"
-        : onlyHere
-          ? "Only here"
-          : withheld
-            ? "Limited"
-            : failed
-              ? "Sync failed"
-              : publication?.status === "pending"
-                ? "Syncing…"
-                : "Team";
+      ? { Icon: LockIcon, label: pending ? "Hiding…" : "Private" }
+      : onlyHere
+        ? { Icon: MonitorIcon, label: "Only here" }
+        : failed
+          ? { Icon: CloudOffIcon, label: "Sync failed" }
+          : {
+              Icon: UsersRoundIcon,
+              label: publication?.status === "pending" ? "Syncing…" : "Public",
+            };
 
-  function markDraft() {
-    const store = useComposerDraftStore.getState();
-    const id = store.getDraftIdByRef(threadRef);
-    if (!id) return;
-    const prompt = store.getComposerDraft(id)?.prompt ?? "";
-    if (!isPrivateMarker(prompt)) store.setPrompt(id, "[private] " + prompt);
+  function change(visibility: ThreadVisibilityCommand) {
+    void setThreadVisibility(threadRef, draft, visibility);
   }
 
   return (
-    <>
-      <Menu>
-        <MenuTrigger
-          aria-label={"Thread visibility, " + label}
-          render={
-            <Button size="xs" variant="ghost-muted" className="[-webkit-app-region:no-drag]" />
-          }
-        >
-          <Icon /> {label} <ChevronDownIcon />
-        </MenuTrigger>
-        <MenuPopup align="end" className="max-w-72">
-          <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
-            {pending
-              ? "Waiting for TitleCat to confirm. Earlier messages may still be visible."
-              : hidden
-                ? "Only you can see this thread. You can review it for sharing unless a message contains [private]."
-                : privateDraft
-                  ? "Sending this message will make the whole thread private, including earlier replies."
-                  : onlyHere
-                    ? "This conversation hasn’t been shared in Panther. The separate archive may have a copy."
-                    : failed || withheld
-                      ? "Panther couldn’t share the latest messages. Earlier messages may still be visible."
-                      : "Your TitleCat teammates can read your messages and final replies. Type [private] anywhere in a message to hide the whole thread."}
-          </div>
-          {pending ? <MenuItem onClick={retryPrivateMarkers}>Retry hiding</MenuItem> : null}
-          {!pending && !(draft && privateDraft) ? (
-            <>
-              <MenuSeparator />
-              {!privateDraft && (hidden || onlyHere || failed || withheld) ? (
-                <MenuItem onClick={prepare}>
-                  <UsersRoundIcon />{" "}
-                  {hidden || onlyHere ? "Share thread with team" : "Retry sharing"}
-                </MenuItem>
-              ) : null}
-              {!hidden ? (
-                <MenuItem onClick={() => (draft ? markDraft() : setDialog("hide"))}>
-                  <LockIcon /> Make private
-                </MenuItem>
-              ) : null}
-            </>
-          ) : null}
-        </MenuPopup>
-      </Menu>
-      <AlertDialog
-        open={dialog !== null}
-        onOpenChange={(open) => {
-          if (!open && !busy) close();
-        }}
+    <Menu>
+      <MenuTrigger
+        aria-label={"Thread visibility, " + label}
+        render={<Button size="xs" variant="ghost-muted" className="[-webkit-app-region:no-drag]" />}
       >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {dialog === "publish"
-                ? "Share the conversation with TitleCat?"
-                : "Make this thread private?"}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {dialog === "publish"
-                ? !review
-                  ? "Checking the conversation…"
-                  : (review.message ??
-                    String(review.count) +
-                      " messages will be visible to TitleCat, including any details quoted in replies. Future replies are also shared. Attachment contents and tool calls stay out of the team view." +
-                      (review.omitted ? " Earlier messages were omitted." : ""))
-                : "This hides this conversation and removes its linked checkpoints from the team view. Panther also requests removal of matching archive copies. Copies others already saved will remain."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button disabled={busy} variant="outline" />}>
-              Cancel
-            </AlertDialogClose>
-            <Button
-              disabled={busy || (dialog === "publish" && !review?.share)}
-              onClick={() => {
-                if (dialog === "publish") return void share();
-                makeItemSessionPrivate(threadRef);
-                close();
-              }}
-            >
-              {dialog === "publish" ? "Share with team" : "Make private"}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-    </>
+        <Icon /> {label} <ChevronDownIcon />
+      </MenuTrigger>
+      <MenuPopup align="end" className="max-w-72">
+        <MenuRadioGroup
+          value={sharing ? "public" : hidden ? "private" : onlyHere ? null : "public"}
+          onValueChange={change}
+        >
+          <MenuRadioItem value="public" disabled={sharing} closeOnClick>
+            <span className="flex items-center gap-2">
+              <UsersRoundIcon /> Public{" "}
+              {header ? (
+                <span className="ml-auto text-xs text-muted-foreground">/public</span>
+              ) : null}
+              <MenuRadioItemIndicator />
+            </span>
+          </MenuRadioItem>
+          <MenuRadioItem value="private" closeOnClick>
+            <span className="flex items-center gap-2">
+              <LockIcon /> Private{" "}
+              {header ? (
+                <span className="ml-auto text-xs text-muted-foreground">/private</span>
+              ) : null}
+              <MenuRadioItemIndicator />
+            </span>
+          </MenuRadioItem>
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
+          {pending
+            ? "Waiting for TitleCat to confirm. Earlier messages may still be visible."
+            : failed
+              ? "Panther couldn’t share the latest messages. Earlier messages may still be visible."
+              : onlyHere
+                ? "This thread hasn’t been shared yet. Choose Public to share now or Private to keep it hidden when you send."
+                : draft
+                  ? "Public threads share your messages and final replies with your TitleCat team once you send."
+                  : "Public lets your TitleCat team read all past and future messages and final replies. Private hides the whole thread and its linked checkpoints."}
+        </div>
+        {pending ? <MenuItem onClick={retryPrivateMarkers}>Retry hiding</MenuItem> : null}
+        {failed ? (
+          <MenuItem disabled={sharing} onClick={() => change("public")}>
+            Retry sharing
+          </MenuItem>
+        ) : null}
+      </MenuPopup>
+    </Menu>
   );
 }

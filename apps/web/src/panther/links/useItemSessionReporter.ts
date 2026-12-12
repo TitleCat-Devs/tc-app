@@ -4,14 +4,12 @@ import { useEffect, useSyncExternalStore } from "react";
 import { appAtomRegistry, subscribeAtomChanges } from "../../rpc/atomRegistry";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
-import { isPrivateMarker } from "../capture/capturePrivacy";
 import { sessionActivity } from "../home/homeLogic";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import type { SessionStatus } from "./itemSessionsApi";
 import {
   loadMySessions,
-  makeItemSessionPrivate,
   reportLiveSessions,
   retryPrivateMarkers,
   sendHeartbeats,
@@ -28,10 +26,7 @@ function reportShells() {
     if (!live.has(shell.environmentId)) continue;
     const ref = scopeThreadRef(shell.environmentId, shell.id);
     const key = scopedThreadKey(ref);
-    const latest = shell.source.latestVisibleMessage;
-    if (isPrivateMarker(shell.title) || (latest && isPrivateMarker(latest.text))) {
-      makeItemSessionPrivate(ref);
-    } else if (shell.deletedAt !== null) {
+    if (shell.deletedAt !== null) {
       deleted.add(key);
     } else {
       visible.set(
@@ -57,8 +52,6 @@ export function useItemSessionReporter() {
     };
     const stopThreads = subscribeAtomChanges(environmentThreadShells.quietThreadShellsAtom, update);
     const stopEnvironments = subscribeAtomChanges(liveShellEnvironmentIdsAtom, update);
-    // Load confirmed markers before walking history, so opening Panther doesn't
-    // repost every private thread. New shell events still take effect immediately.
     void loadMySessions().then(update);
     const timer = setInterval(() => {
       if (epoch !== titlecatSessionEpoch()) return;

@@ -71,6 +71,7 @@ it("restores private email and full transcripts only for the original login and 
     });
   });
   panther.attachWorkObjectsToComposer({ target, threadRef, objects });
+  store.setDraftThreadContext(target, { pantherPrivate: true });
   const prompt = store.getComposerDraft(target)!.prompt;
   const original = panther.readPantherDraftContextRecords(target, prompt);
   expect(original).toMatchObject(
@@ -104,6 +105,7 @@ it("restores private email and full transcripts only for the original login and 
   expect(stored).not.toContain("Final line");
 
   const restored = await restart(frame, "employee-A");
+  expect(restored.store.getDraftSession(target)?.pantherPrivate).toBe(true);
   expect(restored.store.getComposerDraft(target)?.prompt).toBe(prompt);
   expect(restored.panther.readPantherDraftContextRecords(target, prompt)).toEqual(original);
   using send = restored.panther.preparePantherDraftSend(target, prompt, local)!;
@@ -115,7 +117,10 @@ it("restores private email and full transcripts only for the original login and 
     restored.panther.preparePantherDraftSend(target, prompt, EnvironmentId.make("remote")),
   ).toBeNull();
 
+  restored.store.setDraftThreadContext(target, { pantherPrivate: false });
+  frame.contentWindow!.dispatchEvent(new Event("beforeunload"));
   const other = await restart(frame, "employee-B");
+  expect(other.store.getDraftSession(target)?.pantherPrivate).toBeUndefined();
   expect(other.store.getComposerDraft(target)?.prompt).toBe(prompt);
   for (const chip of collectComposerContextReferences(prompt)) {
     expect(other.panther.preparePantherDraftSend(target, chip.source, local)).toBeNull();

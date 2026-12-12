@@ -198,9 +198,9 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
       {draft ? (
         <p className="text-xs text-muted-foreground">
-          {object.kind === "team-session"
-            ? "This handover opens a private conversation."
-            : "The attachment goes to your agent. Teammates can read your prompt and the agent’s reply. Use [private] to keep the thread private."}
+          Your agent gets the attachment. In a public thread, teammates can read your messages and
+          final replies, including anything quoted. Choose Private before sending to hide the
+          thread.
         </p>
       ) : null}
       {preview ? (

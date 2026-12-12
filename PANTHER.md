@@ -30,8 +30,9 @@ on top of T3 Code and merges upstream every week
 - Treat unsent company material as device-local. A persisted chip is only a reference. A missing
   reference must block sending rather than silently dropping the source or using another account.
   Keep archive privacy markers in both the payload and envelope while older collectors are in use.
-  Those markers protect the source in the legacy archive. Team conversation visibility follows the
-  employee's choice and message text. Strip attachments before publishing prompts and replies.
+  Those markers protect the source in the legacy archive. Only an explicit visibility choice in
+  the header or a standalone `/private` or `/public` command changes team visibility. Strip
+  attachments and redact individual credentials before publishing prompts and final replies.
 - The desktop can approve a distinct, revocable agent grant during workspace sign-in. Only the
   embedded primary server can use that path. T3 owns the gateway credentials. Never copy a
   workspace token into a provider, server setting, URL or prompt. A remote machine needs its

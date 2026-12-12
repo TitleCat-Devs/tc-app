@@ -10,6 +10,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { LinkedItemRow } from "./ItemPresence";
 import { unlinkItemsFromSession, useMySessions } from "./itemSessionsStore";
 import type { ItemRef } from "./itemRef";
+import { distinctSessionItems } from "./sessionItems";
 
 type ThreadProps = { readonly threadRef: ScopedThreadRef };
 
@@ -38,8 +39,8 @@ function LinkedItems({
 
 export function LinkedItemsButton({ threadRef }: ThreadProps) {
   const [open, setOpen] = useState(false);
-  const items = useMySessions().get(scopedThreadKey(threadRef))?.items;
-  if (!items?.length) return null;
+  const items = distinctSessionItems(useMySessions().get(scopedThreadKey(threadRef))?.items ?? []);
+  if (!items.length) return null;
   const label = items.length === 1 ? "1 linked item" : items.length + " linked items";
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -79,7 +80,7 @@ export function PantherThreadLinkedItems({ threadRef }: { readonly threadRef: Sc
   const headingId = useId();
   const mySessions = useMySessions();
   const session = mySessions.get(scopedThreadKey(threadRef));
-  const items = session?.items ?? [];
+  const items = distinctSessionItems(session?.items ?? []);
   if (items.length === 0) return null;
 
   return (

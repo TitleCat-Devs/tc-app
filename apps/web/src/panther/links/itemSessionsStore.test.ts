@@ -347,6 +347,24 @@ describe("Panther item session synchronization", () => {
     expect(store.readMySessions().get(key)?.items).toEqual([company]);
   });
 
+  it("unlinks every verified Gmail copy together and ignores late automatic aliases", async () => {
+    const store = await start();
+    const mail = { kind: "email", title: "Email", url: "/mail?thread=14d" };
+    const root = { ...mail, id: "email:root@example.test" };
+    const reply = { ...mail, id: "email:reply@example.test" };
+    const writes = api((_, count) => receipt(count === 1 ? [root, reply] : []));
+    const automatic = { ...defaults, automatic: true };
+    store.linkItemsToSession(ref, [root, reply], automatic);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes[0]).toMatchObject({ automaticIds: [root.id, reply.id] });
+    store.unlinkItemsFromSession(ref, [reply.id]);
+    await vi.advanceTimersByTimeAsync(0);
+    store.linkItemsToSession(ref, [{ ...mail, id: "email:late@example.test" }], automatic);
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toMatchObject({ removeIds: [reply.id, root.id] });
+    expect(store.readMySessions().has(key)).toBe(false);
+  });
+
   it("retries removal of the last known link as a delta and never resurrects it on a heartbeat", async () => {
     const store = await start();
     const writes = api((path, index) => {
@@ -377,6 +395,8 @@ describe("Panther item session synchronization", () => {
     store.linkItemsToSession(ref, [company], defaults);
     await vi.advanceTimersByTimeAsync(0);
     store.linkItemsToSession(ref, [], { ...defaults, title: "[private] personal" });
+    expect(store.isPrivateItemSession(ref)).toBe(false);
+    store.makeItemSessionPrivate(ref);
     await vi.advanceTimersByTimeAsync(0);
     gate.resolve(receipt([agent, company]));
     await vi.advanceTimersByTimeAsync(0);

@@ -16,11 +16,15 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { isPrivateMarker, privateRecord } from "../capture/capturePrivacy";
+import { isPrivateMarker } from "../capture/capturePrivacy";
 import { requestPublication } from "../capture/publicThreads";
 import { onAccountChange } from "../connections/accountChanges";
 import { activityItem, type ItemRef } from "../links/itemRef";
-import { linkItemsToSession, makeItemSessionPrivate } from "../links/itemSessionsStore";
+import {
+  isPrivateItemSession,
+  linkItemsToSession,
+  makeItemSessionPrivate,
+} from "../links/itemSessionsStore";
 import {
   chipTitle,
   isPrivateWorkItem,
@@ -332,18 +336,9 @@ export function hasPantherDraftContext(prompt: string | undefined) {
 }
 
 export function usePrivateDraft(ref: ScopedThreadRef | null) {
-  return useComposerDraftStore((state) => {
-    if (!ref) return false;
-    const prompt = state.getComposerDraft(state.getDraftIdByRef(ref) ?? ref)?.prompt;
-    if (!prompt) return false;
-    if (isPrivateMarker(prompt)) return true;
-    if (!prompt.includes(WORK_OBJECT_KIND)) return false;
-    for (const id of referencedItems(prompt)) {
-      const record = attachments.get(id)?.record;
-      if (!record || privateRecord(record)) return true;
-    }
-    return false;
-  });
+  return useComposerDraftStore(
+    (state) => ref !== null && state.getDraftSessionByRef(ref)?.pantherPrivate === true,
+  );
 }
 
 export function useHasPantherDraftContext(target: ComposerThreadTarget | null) {
@@ -449,8 +444,18 @@ export function preparePantherDraftSend(
     return unavailable("Too much context for one message", "Send these items in smaller groups.");
   const { records, files } = plan;
   const receipt = preparePantherReceipt(records);
-  const draft =
-    typeof target === "string" ? useComposerDraftStore.getState().getDraftSession(target) : null;
+  const store = useComposerDraftStore.getState();
+  const draftId = typeof target === "string" ? target : store.getDraftIdByRef(target);
+  // A visibility change during upload must survive promotion, which can remove the draft before acknowledgement.
+  let draft = draftId && store.getDraftSession(draftId);
+  const stop =
+    draftId && draft
+      ? useComposerDraftStore.subscribe((state) => {
+          const current = state.draftThreadsByThreadKey[draftId];
+          if (current) draft = current;
+          else stop?.();
+        })
+      : undefined;
   const releasable = [...records];
   if (attachments.size) {
     const key = composerTargetKey(target);
@@ -462,13 +467,10 @@ export function preparePantherDraftSend(
     }
   }
   const epoch = titlecatSessionEpoch();
-  const isPrivate = isPrivateMarker(text) || records.some(privateRecord);
-  const links = isPrivate
-    ? []
-    : records.flatMap((record) => attachments.get(record.contextId)?.links ?? []);
+  const links = records.flatMap((record) => attachments.get(record.contextId)?.links ?? []);
   const sameSession = () => epoch === titlecatSessionEpoch();
   const isCurrent = (destination = environmentId) => {
-    if (!records.length) return !isPrivate || sameSession();
+    if (!records.length) return !draft?.pantherPrivate || sameSession();
     return (
       sameSession() &&
       environmentId === destination &&
@@ -478,19 +480,26 @@ export function preparePantherDraftSend(
       )
     );
   };
+  const uploads = workItemUploads(files, environmentId, isCurrent, subscribe, recovered);
   return {
-    ...workItemUploads(files, environmentId, isCurrent, subscribe, recovered),
+    ...uploads,
+    [Symbol.dispose]() {
+      stop?.();
+      uploads[Symbol.dispose]();
+    },
     records,
     isCurrent,
     acknowledge(ref: ScopedThreadRef) {
       if (!sameSession() || ref.environmentId !== environmentId) return;
       receipt(ref);
-      if (isPrivate) makeItemSessionPrivate(ref);
-      else {
-        if (draft && !draft.promotedTo) requestPublication(ref);
-        if (links.length > 0)
-          linkItemsToSession(ref, links, { title: "Linked thread", status: "working" });
+      if (draft?.pantherPrivate) {
+        makeItemSessionPrivate(ref);
+        return;
       }
+      if (isPrivateItemSession(ref)) return;
+      requestPublication(ref);
+      if (links.length > 0)
+        linkItemsToSession(ref, links, { title: "Linked thread", status: "working" });
     },
     release() {
       if (!releasable.length || !sameSession()) return;

@@ -7,7 +7,7 @@ import { Button } from "../../components/ui/button";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
-import { presentRefs } from "../links/itemRef";
+import { workObjectRefs } from "../objects/workObject";
 import { registerPageCommands } from "../pageShortcuts";
 import {
   usePantherLocation,
@@ -410,7 +410,7 @@ function MailClient({
       if (request.aborted) return;
       await addToThread({
         objects: [object],
-        links: presentRefs([ref]),
+        links: workObjectRefs(object),
         newThread,
         isCurrent: () => !account.aborted,
       });

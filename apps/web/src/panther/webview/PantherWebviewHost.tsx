@@ -19,7 +19,7 @@ import { cn } from "../../lib/utils";
 import { useItemSessions } from "../links/itemSessionsStore";
 import { usePeople } from "../people/peopleDirectory";
 import { SLACK_WEB_HOME_URL } from "../slack/slackRoute";
-import { isPublicSlackChannel, useSlackState } from "../slack/slackStore";
+import { isCurrentSlackWorkspace, useSlackState } from "../slack/slackStore";
 import {
   attachPantherWebviewElement,
   handleSlackWebviewIpcMessage,
@@ -138,6 +138,8 @@ function HostedPantherWebviewFrame({
     webview.addEventListener("dom-ready", onDomReady);
     if (attachSlackIpc) {
       webview.addEventListener("did-navigate", resetSlackDocument);
+      webview.addEventListener("render-process-gone", resetSlackDocument);
+      webview.addEventListener("destroyed", resetSlackDocument);
       webview.addEventListener("page-title-updated", onTitle);
       webview.addEventListener("ipc-message", onIpcMessage);
     }
@@ -145,6 +147,8 @@ function HostedPantherWebviewFrame({
       webview.removeEventListener("dom-ready", onDomReady);
       if (attachSlackIpc) {
         webview.removeEventListener("did-navigate", resetSlackDocument);
+        webview.removeEventListener("render-process-gone", resetSlackDocument);
+        webview.removeEventListener("destroyed", resetSlackDocument);
         webview.removeEventListener("page-title-updated", onTitle);
         webview.removeEventListener("ipc-message", onIpcMessage);
       }
@@ -219,12 +223,10 @@ function SlackPresenceRelay() {
     };
   }, [enabled, visibleKeys, teamId, directory, people, scheduleFlush]);
 
-  if (!enabled) return null;
-  return visibleKeys.map((id) =>
-    isPublicSlackChannel(directory, teamId, id.split(":")[1]!) ? (
-      <SlackPresenceWatcher key={id} id={id} onChange={scheduleFlush} />
-    ) : null,
-  );
+  if (!enabled || !isCurrentSlackWorkspace(directory, teamId)) return null;
+  return visibleKeys.map((id) => (
+    <SlackPresenceWatcher key={id} id={id} onChange={scheduleFlush} />
+  ));
 }
 
 function SlackPresenceWatcher({

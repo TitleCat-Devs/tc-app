@@ -7,7 +7,14 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 
-import { itemKindNoun, type ItemKind, type ItemRef } from "../links/itemRef";
+import {
+  activityItem,
+  isEmailItemId,
+  itemKindNoun,
+  MAX_EMAIL_IDS,
+  type ItemKind,
+  type ItemRef,
+} from "../links/itemRef";
 
 // A work item travels in a session as a T3 context record of its own kind: the message shows it as
 // a chip that opens the item, and the agent reads the same record as data in its context envelope.
@@ -49,6 +56,8 @@ export const WorkObject = Schema.Struct({
   source: Schema.String,
   /** The shared item id, such as `slack:C123:1700000000.000100`; absent when Panther can't name it. */
   id: Schema.optional(Schema.String),
+  /** Other delivered messages in this selection. The primary ID stays on the chip. */
+  emailIds: Schema.optional(Schema.Array(Schema.String)),
   /** The item's in-app path or http(s) page, as its `ItemRef` has it. */
   url: Schema.optional(Schema.String),
   /** A link to the item in its own app, such as a Slack permalink. */
@@ -116,6 +125,20 @@ export function workObjectRef(object: WorkObject): ItemRef | null {
     title: object.title,
     ...(object.url ? { url: object.url } : {}),
   };
+}
+
+export function workObjectRefs(object: WorkObject): ItemRef[] {
+  const ref = workObjectRef(object);
+  if (!ref) return [];
+  if (ref.kind !== "email") return [ref];
+  const item = activityItem(ref);
+  if (!item || !isEmailItemId(item.id)) return [];
+  const ids = new Set([ref.id]);
+  for (const id of object.emailIds ?? []) {
+    if (ids.size >= MAX_EMAIL_IDS) break;
+    if (isEmailItemId(id)) ids.add(id);
+  }
+  return [...ids].map((id) => ({ ...item, id }));
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

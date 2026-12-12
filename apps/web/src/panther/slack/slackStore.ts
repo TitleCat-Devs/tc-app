@@ -73,12 +73,17 @@ export function readSlackDirectory(): SlackDirectory | null {
   return state.directory.status === "ready" ? state.directory.directory : null;
 }
 
+// Directory membership is incomplete for deep links. The service authorizes each viewer's badges.
+export function isCurrentSlackWorkspace(directory: SlackDirectory | null, teamId: string | null) {
+  return !!teamId && !!directory?.verified && directory.identity.team_id === teamId;
+}
+
 export function isPublicSlackChannel(
   directory: SlackDirectory | null,
   teamId: string | null,
   channel: string,
 ) {
-  if (!directory?.verified || !teamId || directory.identity.team_id !== teamId) return false;
+  if (!directory || !isCurrentSlackWorkspace(directory, teamId)) return false;
   const conversation = directory.conversationsById.get(channel);
   return (
     /^C[A-Z0-9]{1,31}$/.test(channel) &&
@@ -235,7 +240,8 @@ export async function requireSlackDirectory(signal: AbortSignal) {
   ensureSlackDirectory();
   await directoryRequest;
   signal.throwIfAborted();
-  if (state.directory.status === "ready") return state.directory.directory;
+  if (state.directory.status === "ready" && state.directory.directory.verified)
+    return state.directory.directory;
   if (state.directory.status === "error" && state.directory.needsConnection)
     throw new Error("Connect Slack to add a conversation to your draft.");
   throw new Error("Couldn’t load your Slack workspace. Check the connection and try again.");
@@ -286,7 +292,7 @@ async function loadFullDirectory(signal: AbortSignal) {
   } catch (error) {
     if (signal.aborted) return;
     const needsConnection = needsSlackConnection(error);
-    if (!needsConnection && previous !== null && previous.users.size > 0) return;
+    if (!needsConnection && previous?.verified && previous.users.size > 0) return;
     setState((current) => ({
       ...current,
       directory: { status: "error", message: errorMessage(error), needsConnection },

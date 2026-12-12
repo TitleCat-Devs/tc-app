@@ -171,20 +171,41 @@ function ManualHandover({
 }
 
 function CurrentCheckpoint({
-  target,
+  target: initialTarget,
   filters,
 }: {
   readonly target: ScopedThreadRef | string;
   readonly filters: SessionFilters;
 }) {
   const navigate = usePantherNavigate();
+  const [selected, setSelected] = useState<ScopedThreadRef | string>();
+  const target = selected ?? initialTarget;
   const threadRef = typeof target === "string" ? null : target;
+  const detail = useQuietThreadProjection(threadRef);
   const current = useTitlecatQuery(JSON.stringify(["team-session", target]), (signal) =>
     typeof target === "string"
       ? readTeamSession(target, 0, signal)
       : currentTeamSession(target, signal),
   );
   const close = () => void navigate({ to: "/sessions", search: { ...filters } });
+
+  if (!selected && threadRef && detail && current.status === "ready") {
+    const source = handoverSource(detail.projection, current.data.viewer);
+    if (source && source !== current.data.session?.id) {
+      return (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => setSelected(source)}>
+            Update handover
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setSelected(threadRef)}>
+            {current.data.session
+              ? "Update this thread’s checkpoint"
+              : "Share a checkpoint for this thread"}
+          </Button>
+        </div>
+      );
+    }
+  }
 
   return (
     <>

@@ -1,7 +1,7 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 
-import { containsLikelySecret, isPrivateMarker, isPrivateProjection } from "./capturePrivacy";
+import { containsLikelySecret, isPrivateMarker } from "./capturePrivacy";
 
 const MAX_REPLIES = 6;
 const MAX_EXCERPT = 1_600;
@@ -15,12 +15,7 @@ function sensitiveText(text: string) {
 }
 
 export function checkpointReplies(
-  {
-    thread,
-    runs,
-    messages,
-    visibleTurnItems,
-  }: Pick<ThreadStructure, "thread" | "runs" | "messages" | "visibleTurnItems">,
+  { thread, runs }: Pick<ThreadStructure, "thread" | "runs">,
   rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   maxLength: number,
 ) {
@@ -31,9 +26,7 @@ export function checkpointReplies(
     thread.lineage.parentThreadId ||
     thread.linkOrigin ||
     thread.delegatedFrom ||
-    thread.historyOrigin === "v1_import" ||
-    isPrivateMarker(thread.title) ||
-    isPrivateProjection({ messages, visibleTurnItems })
+    thread.historyOrigin === "v1_import"
   )
     return [];
 

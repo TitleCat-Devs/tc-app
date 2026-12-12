@@ -116,7 +116,8 @@ export function sourceName(session: TeamSession) {
 }
 
 export function sessionTitle(session: TeamSession) {
-  if (sensitiveCheckpoint(session.title, "")) return `${sourceName(session)} session`;
+  if (session.source !== "thread" && sensitiveCheckpoint(session.title, ""))
+    return `${sourceName(session)} session`;
   return session.title.trim().replace(/\s+/g, " ").slice(0, MAX_TITLE) || "Untitled session";
 }
 
@@ -126,7 +127,7 @@ export function canAcceptHandover(session: TeamSession, viewer: string) {
 
 export async function readSessionPage(id: string, cursor: SessionCursor, signal?: AbortSignal) {
   const page = await readTeamSession(id, cursor, signal);
-  if (page.session.source === "panther") return page;
+  if (page.session.source !== "archive") return page;
   const latestPlausibleTime = Date.now() + 5 * 60_000;
   const privateSession = isPrivateMarker(page.session.title);
   // Keep the turn boundary even when its text cannot be used. An earlier question may be unrelated.
@@ -167,8 +168,30 @@ export function groupCursorLines(session: TeamSession, messages: ReadonlyArray<S
   return rows;
 }
 
-// The service only preserves historyVersion across appends and status changes.
-// Overlapping page positions alone cannot establish that earlier text is still shared.
+// A thread can advance while an earlier page is loading. Only an unchanged historyVersion
+// guarantees that the prefix is still shared across appends and status updates.
+export function sameTranscriptHistory(previous: ReadSessionResult, page: ReadSessionResult) {
+  const { session: before } = previous;
+  const { session: now } = page;
+  if (before.source === "thread" && now.source === "thread") {
+    if (before.historyVersion !== now.historyVersion || before.omitted !== now.omitted)
+      return false;
+    if (before.historyVersion !== undefined)
+      return (
+        !!previous.viewer &&
+        previous.viewer === page.viewer &&
+        before.id === now.id &&
+        before.owner === now.owner &&
+        before.author === now.author
+      );
+  }
+  return (
+    sameDraftSession(previous, page) &&
+    before.updatedAt === now.updatedAt &&
+    before.messageCount === now.messageCount
+  );
+}
+
 export function refreshedTranscript(
   previous: ReadSessionResult,
   page: ReadSessionResult,
@@ -176,12 +199,9 @@ export function refreshedTranscript(
   const { session: before } = previous;
   const { session: now } = page;
   if (
-    previous.viewer !== page.viewer ||
-    !previous.viewer ||
-    before.id !== now.id ||
-    before.owner !== now.owner ||
-    before.author !== now.author ||
-    before.source !== now.source
+    !sameTranscriptHistory(previous, page) ||
+    now.version < before.version ||
+    now.messageCount < before.messageCount
   )
     return page;
   if (
@@ -197,16 +217,7 @@ export function refreshedTranscript(
       ? previous
       : page;
   }
-  if (
-    before.source !== "thread" ||
-    now.source !== "thread" ||
-    before.historyVersion === undefined ||
-    before.historyVersion !== now.historyVersion ||
-    before.omitted !== now.omitted ||
-    now.version <= before.version ||
-    now.messageCount < before.messageCount
-  )
-    return page;
+  if (now.version === before.version) return page;
   const start = Number(page.messages[0]?.id);
   const end = Number(previous.messages.at(-1)?.id);
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end + 1) return page;

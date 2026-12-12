@@ -3,7 +3,8 @@ import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contract
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../../components/ui/toast";
-import { isPrivateMarker } from "../capture/capturePrivacy";
+import { forgetPublication } from "../capture/publicThreads";
+import { sessionItemGroup } from "./sessionItems";
 import type { LiveEvent } from "../liveEvents";
 import { onCheckpointChange } from "../team-sessions/teamSessionsApi";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
@@ -204,11 +205,45 @@ export function readItemSessions(id: string | null): ReadonlyArray<ItemSession> 
   return id === null || unavailable ? EMPTY : (results.get(id) ?? EMPTY);
 }
 
-/** Every session linked to the item, newest first; empty while unknown or unavailable. */
-export function useItemSessions(id: string | null): ReadonlyArray<ItemSession> {
+export type ItemSessionIds = string | readonly string[] | null;
+
+function sessionSnapshot(ids: ItemSessionIds) {
+  if (typeof ids === "string" || ids === null) return () => readItemSessions(ids);
+  if (ids.length === 1) return () => readItemSessions(ids[0]!);
+  let previous: ReadonlyArray<ReadonlyArray<ItemSession>> = [];
+  let snapshot = EMPTY;
+  return () => {
+    if (ids.every((id, i) => previous[i] === readItemSessions(id))) return snapshot;
+    previous = ids.map(readItemSessions);
+    const sessions = new Map<string | ItemSession, ItemSession>();
+    for (const rows of previous) {
+      for (const row of rows) {
+        // The same query shares a row object even when a teammate's thread ID is withheld.
+        const key = ownKey(row) ?? row.publicThreadId ?? row.sharedSessionId ?? row;
+        const existing = sessions.get(key);
+        if (!existing || row.updatedAt > existing.updatedAt) sessions.set(key, row);
+      }
+    }
+    snapshot = sessions.size ? [...sessions.values()] : EMPTY;
+    return snapshot;
+  };
+}
+
+/** Multiple independently authorized IDs may point to the same linked thread. */
+export function useItemSessions(id: ItemSessionIds): ReadonlyArray<ItemSession> {
+  const single = typeof id === "string" ? id : null;
+  // IDs are printable ASCII without spaces. Equal selections must keep their subscriptions.
+  const group = id !== null && typeof id !== "string" ? id.join(" ") : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the item with the batched presence query while it is on screen
-  useEffect(() => (id === null ? undefined : holdItem(id)), [id]);
-  return useSyncExternalStore(subscribe, () => readItemSessions(id));
+  useEffect(() => {
+    if (single !== null) return holdItem(single);
+    if (!group) return;
+    const releases = group.split(" ").map(holdItem);
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [single, group]);
+  return useSyncExternalStore(subscribe, sessionSnapshot(id));
 }
 
 export type MySession = SessionReport;
@@ -255,7 +290,7 @@ interface Write {
   readonly epoch: number;
   readonly ref: ScopedThreadRef;
   action: "edit" | "private" | "delete";
-  readonly changes: Map<string, { readonly item: ItemRef | null }>;
+  readonly changes: Map<string, { readonly item: ItemRef | null; readonly automatic: boolean }>;
   base: MySession | undefined;
   request: AbortController | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -376,7 +411,10 @@ function setLocal(ref: ScopedThreadRef, session: MySession | undefined) {
   if (session) next.set(key, session);
   else next.delete(key);
   mine = next;
-  if (session?.private) hidePrivateRows();
+  if (session?.private) {
+    forgetPublication(ref);
+    hidePrivateRows();
+  }
   let activated = false;
   for (const { id } of previous?.items ?? []) {
     const current = results.get(id);
@@ -570,6 +608,7 @@ function send(write: Write) {
         batch.flatMap(([, { item }]) => (item ? [item] : [])),
         batch.flatMap(([id, { item }]) => (item ? [] : [id])),
         signal,
+        batch.flatMap(([id, change]) => (change.automatic && change.item ? [id] : [])),
       );
       if (!current()) return;
       write.request = null;
@@ -610,12 +649,13 @@ function edit(
   ref: ScopedThreadRef,
   changes: ReadonlyMap<string, ItemRef | null>,
   base?: MySession,
+  automatic = false,
 ) {
   const key = scopedThreadKey(ref);
   if (!isTitlecatSignedIn() || isPrivateItemSession(ref) || deletedThreads.has(key)) return;
   const write = writes.get(key) ?? begin(ref, "edit", base);
   if (write.action !== "edit") return;
-  for (const [id, item] of changes) write.changes.set(id, { item });
+  for (const [id, item] of changes) write.changes.set(id, { item, automatic });
   if (write.timer !== null) clearTimeout(write.timer);
   write.timer = null;
   write.retries = 0;
@@ -633,38 +673,64 @@ export function linkItemsToSession(
   },
 ) {
   if (!isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
-  if (isPrivateMarker(defaults.title)) {
-    makeItemSessionPrivate(ref);
-    return;
-  }
   const activity = new Map<string, ItemRef>();
   const key = scopedThreadKey(ref);
   const existing = mine.get(key)?.items ?? [];
   for (const item of items) {
     const link = activityItem(item);
-    if (!link || activity.has(link.id)) continue;
+    if (!link || activity.has(link.id) || !/^[!-~]{1,300}$/.test(link.id)) continue;
     if (
       defaults.automatic &&
       (unlinked.get(key)?.has(link.id) ||
+        unlinked.get(key)?.has(sessionItemGroup(link)) ||
         existing.some(({ id }) => id === link.id) ||
         existing.length + activity.size >= MAX_SESSION_ITEMS)
     )
       continue;
+    if (!defaults.automatic) {
+      unlinked.get(key)?.delete(link.id);
+      unlinked.get(key)?.delete(sessionItemGroup(link));
+    }
     activity.set(link.id, link);
   }
-  if (activity.size) edit(ref, activity);
+  if (activity.size) edit(ref, activity, undefined, defaults.automatic);
 }
 
-export async function confirmedTeamShare(ref: ScopedThreadRef) {
+export function confirmThreadPrivate(ref: ScopedThreadRef) {
+  const key = scopedThreadKey(ref);
+  if (!isTitlecatSignedIn() || pendingPrivate.has(key)) return;
+  stopWrite(key);
+  setLocal(ref, privateMarker(ref));
+}
+
+export async function awaitPrivateWithdrawal(ref: ScopedThreadRef, signal: AbortSignal) {
+  if (!isPrivateWithdrawalPending(ref)) return;
+  const aborted = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+  aborted.throwIfAborted();
+  const waiting = Promise.withResolvers<void>();
+  const cancel = () => waiting.reject(aborted.reason);
+  const stop = subscribe(() => {
+    if (!isPrivateWithdrawalPending(ref)) waiting.resolve();
+  });
+  aborted.addEventListener("abort", cancel);
+  try {
+    await waiting.promise;
+  } finally {
+    aborted.removeEventListener("abort", cancel);
+    stop();
+  }
+}
+
+export async function confirmedTeamShare(ref: ScopedThreadRef, signal?: AbortSignal) {
   // A stale /mine read must settle before clearing the previous private marker.
   const epoch = titlecatSessionEpoch();
   if (loadingMine) await loadingMine;
-  if (!isCurrent(epoch) || isPrivateWithdrawalPending(ref)) return;
+  if (signal?.aborted || !isCurrent(epoch) || isPrivateWithdrawalPending(ref)) return;
   if (isPrivateItemSession(ref)) setLocal(ref, undefined);
 }
 
 export function makeItemSessionPrivate(ref: ScopedThreadRef) {
-  if (isPrivateItemSession(ref) || !isTitlecatSignedIn()) return;
+  if (isPrivateWithdrawalPending(ref) || !isTitlecatSignedIn()) return;
   rememberPrivate(ref);
   const write = begin(ref, "private");
   setLocal(ref, privateMarker(ref));
@@ -682,8 +748,6 @@ export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyAr
   if (!itemIds.length || !isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
   const key = scopedThreadKey(ref);
   const removed = unlinked.get(key) ?? new Set<string>();
-  for (const id of itemIds) removed.add(id);
-  unlinked.set(key, removed);
   let base = mine.get(key);
   if (!base) {
     for (const id of itemIds) {
@@ -707,7 +771,15 @@ export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyAr
       }
     }
   }
-  edit(ref, new Map(itemIds.map((id) => [id, null])), base);
+  const ids = new Set(itemIds);
+  const groups = new Set(base?.items.filter((item) => ids.has(item.id)).map(sessionItemGroup));
+  for (const item of base?.items ?? []) {
+    if (groups.has(sessionItemGroup(item))) ids.add(item.id);
+  }
+  for (const id of ids) removed.add(id);
+  for (const group of groups) removed.add(group);
+  unlinked.set(key, removed);
+  edit(ref, new Map([...ids].map((id) => [id, null])), base);
 }
 
 export function reportLiveSessions(

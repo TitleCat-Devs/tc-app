@@ -6,7 +6,12 @@ import type { ItemSession } from "../links/itemSessionsApi";
 import { readItemSessions, sessionRef, unlinkItemsFromSession } from "../links/itemSessionsStore";
 import { sessionDisplay, visibleItemSessions, type SessionDisplay } from "../links/presenceDisplay";
 import type { Person } from "../people/peopleDirectory";
-import { isPublicSlackChannel, readSlackDirectory } from "../slack/slackStore";
+import { SLACK_MESSAGE_ID } from "../slack/slackLogic";
+import {
+  isCurrentSlackWorkspace,
+  readSlackDirectory,
+  slackAccountSignal,
+} from "../slack/slackStore";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 
@@ -43,6 +48,12 @@ export interface SlackWebviewContext {
   readonly channelId: string | null;
 }
 
+export interface SlackHuddle {
+  readonly teamId: string;
+  readonly account: AbortSignal;
+  readonly startedAt: number;
+}
+
 export interface SlackActionHandlers {
   readonly showSessions: boolean;
   readonly onAsk: (
@@ -56,13 +67,13 @@ export interface SlackActionHandlers {
 
 // Mirrors PANTHER_SLACK_* channels in apps/desktop/src/panther/channels.ts.
 const SLACK_CONTEXT_CHANNEL = "panther:slack-context";
+const SLACK_HUDDLE_CHANNEL = "panther:slack-huddle";
 const SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
 const SLACK_ASK_CHANNEL = "panther:slack-ask";
 const SLACK_OPEN_SESSION_CHANNEL = "panther:slack-open-session";
 const SLACK_UNLINK_SESSION_CHANNEL = "panther:slack-unlink-session";
 const SLACK_PRESENCE_CHANNEL = "panther:slack-presence";
 const MAX_WATCHED_VISIBLE_MESSAGES = 120;
-const SLACK_KEY = /^slack:([CDG][A-Z0-9]{1,31}):\d{1,12}\.\d{6}$/;
 const SLACK_TS = /^\d{1,12}\.\d{6}$/;
 
 export function pantherWebviewTabId(id: PantherWebviewId): string {
@@ -74,6 +85,7 @@ interface PantherWebviewStoreState {
   readonly domReady: Partial<Record<PantherWebviewId, boolean>>;
   readonly slackContext: SlackWebviewContext;
   readonly unreadSlackTeam: string | null;
+  readonly slackHuddle: SlackHuddle | null;
   readonly showSlackSessions: boolean;
   readonly slackVisibleKeys: ReadonlyArray<string>;
   readonly activate: (id: PantherWebviewId, initialUrl?: string) => void;
@@ -87,6 +99,7 @@ export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) =
   domReady: {},
   slackContext: { teamId: null, channelId: null },
   unreadSlackTeam: null,
+  slackHuddle: null,
   showSlackSessions: false,
   slackVisibleKeys: [],
   activate: (id, initialUrl) =>
@@ -108,7 +121,12 @@ export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) =
       state.slackContext.teamId === slackContext.teamId &&
       state.slackContext.channelId === slackContext.channelId
         ? state
-        : { slackContext, slackVisibleKeys: [] },
+        : {
+            slackContext,
+            slackVisibleKeys: [],
+            slackHuddle:
+              state.slackHuddle?.teamId === slackContext.teamId ? state.slackHuddle : null,
+          },
     ),
   setSlackVisibleKeys: (slackVisibleKeys) =>
     set((state) => {
@@ -187,10 +205,27 @@ export function notifyPantherWebviewDomReady(id: PantherWebviewId): void {
 export function resetSlackDocument() {
   latestSlackPresence = {};
   usePantherWebviewStore.getState().setSlackContext({ teamId: null, channelId: null });
-  usePantherWebviewStore.setState({ unreadSlackTeam: null });
+  usePantherWebviewStore.setState({ unreadSlackTeam: null, slackHuddle: null });
 }
 
 onTitlecatSessionReset(resetSlackDocument);
+
+export function isCurrentSlackHuddle(invite: SlackHuddle) {
+  const view = elements.get("slack");
+  return (
+    !invite.account.aborted &&
+    isTitlecatSignedIn() &&
+    usePantherWebviewStore.getState().slackHuddle === invite &&
+    view !== undefined &&
+    slackClientContext(view)?.teamId === invite.teamId
+  );
+}
+
+export function dismissSlackHuddle(invite: SlackHuddle) {
+  usePantherWebviewStore.setState((state) =>
+    state.slackHuddle === invite ? { slackHuddle: null } : state,
+  );
+}
 
 // The persistent Slack tab already updates its title for new notifications. Keep only the
 // workspace marker. Channel names and private titles never enter the workspace tab state.
@@ -242,7 +277,11 @@ function presenceBadge(session: ItemSession, person: Person | undefined): SlackP
     ...(person?.photo ? { photo: person.photo } : {}),
     status: display.status,
     statusLabel: display.statusLabel,
-    title: display.title,
+    title: display.publicThreadId
+      ? "Team conversation"
+      : display.checkpointId
+        ? "Shared checkpoint"
+        : "Linked thread",
   };
 }
 
@@ -260,11 +299,15 @@ export function pushSlackPresence(people: ReadonlyMap<string, Person> | undefine
     return;
 
   const items: Record<string, ReadonlyArray<SlackPresenceBadge>> = {};
-  if (showSlackSessions && isTitlecatSignedIn()) {
-    const directory = readSlackDirectory();
+  if (
+    showSlackSessions &&
+    isTitlecatSignedIn() &&
+    isCurrentSlackWorkspace(readSlackDirectory(), context.teamId)
+  ) {
     for (const id of slackVisibleKeys) {
-      if (!isPublicSlackChannel(directory, context.teamId, id.split(":")[1]!)) continue;
-      const sessions = visibleItemSessions(readItemSessions(id));
+      const sessions = visibleItemSessions(readItemSessions(id)).filter((session) =>
+        session.items.some((item) => item.kind === "slack-message" && item.id === id),
+      );
       if (!sessions.length) continue;
       items[id] = sessions.map((session) =>
         presenceBadge(session, people?.get(session.owner.toLowerCase())),
@@ -291,13 +334,32 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
     resetSlackDocument();
     return;
   }
-  if (channel === SLACK_CONTEXT_CHANNEL) {
+  // A parked guest can ring before its first overlay paint. Confirm the workspace at
+  // the same time so the later context message doesn't look like an account switch.
+  if (channel === SLACK_CONTEXT_CHANNEL || channel === SLACK_HUDDLE_CHANNEL) {
     if (
       context.teamId !== state.slackContext.teamId ||
       context.channelId !== state.slackContext.channelId
     ) {
       latestSlackPresence = {};
       state.setSlackContext(context);
+    }
+    if (channel === SLACK_CONTEXT_CHANNEL) return;
+    if (data.ringing === false && state.slackHuddle && data.teamId === state.slackHuddle.teamId) {
+      dismissSlackHuddle(state.slackHuddle);
+    } else if (
+      data.ringing === true &&
+      data.teamId === context.teamId &&
+      isTitlecatSignedIn() &&
+      state.slackHuddle?.teamId !== context.teamId
+    ) {
+      usePantherWebviewStore.setState({
+        slackHuddle: {
+          teamId: context.teamId,
+          account: slackAccountSignal(),
+          startedAt: Date.now(),
+        },
+      });
     }
     return;
   }
@@ -312,7 +374,7 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
       if (!Array.isArray(data.keys)) return;
       const keys = data.keys
         .slice(0, MAX_WATCHED_VISIBLE_MESSAGES)
-        .filter((key): key is string => typeof key === "string" && SLACK_KEY.test(key));
+        .filter((key): key is string => typeof key === "string" && SLACK_MESSAGE_ID.test(key));
       state.setSlackVisibleKeys([...new Set(keys)]);
       return;
     }
@@ -338,7 +400,7 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
         typeof itemId !== "string" ||
         typeof badgeId !== "string" ||
         !state.slackVisibleKeys.includes(itemId) ||
-        !isPublicSlackChannel(readSlackDirectory(), context.teamId, itemId.split(":")[1]!) ||
+        !isCurrentSlackWorkspace(readSlackDirectory(), context.teamId) ||
         !latestSlackPresence[itemId]?.some((badge) => badge.badgeId === badgeId)
       )
         return;
@@ -378,6 +440,7 @@ export function forgetPantherWebview(id: PantherWebviewId): void {
             slackContext: { teamId: null, channelId: null },
             slackVisibleKeys: [],
             unreadSlackTeam: null,
+            slackHuddle: null,
           }
         : {}),
     };

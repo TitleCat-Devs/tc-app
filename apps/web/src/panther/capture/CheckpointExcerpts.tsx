@@ -102,7 +102,7 @@ function SummaryRequest({ threadRef }: { readonly threadRef: ScopedThreadRef }) 
             ? "Your thread has an unsent draft. Review it before adding another request."
             : status === "unavailable"
               ? "Check that this thread is connected and editable, then try again."
-              : "Adds an editable request to this thread. You choose when to send it and what to share."}
+              : "Adds an editable request. If you send it, the request and reply follow this thread’s visibility."}
       </span>
     </>
   );

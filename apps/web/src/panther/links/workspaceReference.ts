@@ -6,8 +6,8 @@ import {
 
 import { getCompany, getIssueLinks, getPerson } from "../crm/crmApi";
 import { isRecordUuid } from "../records/recordLinks";
-import { fetchConversation, fetchIdentity } from "../slack/slackApi";
-import { tsFromParam } from "../slack/slackLogic";
+import { fetchIdentity, fetchMessageIdentity } from "../slack/slackApi";
+import { slackMessageId, tsFromParam } from "../slack/slackLogic";
 import { parseSlackSearch } from "../slack/slackRoute";
 import {
   isPublicSlackChannel,
@@ -20,24 +20,39 @@ import {
   crmCompanyRef,
   crmIssueRef,
   crmPersonRef,
-  presentRefs,
-  slackMessageRef,
+  slackMessageLinks,
   type ItemRef,
 } from "./itemRef";
 
 const ISSUE = /^TIT-[1-9]\d{0,11}$/i;
-const CHANNEL = /^C[A-Z0-9]{1,31}$/;
-const TIMESTAMP = /^[1-9]\d{0,11}\.\d{6}$/;
+
+function slackKey(channel: string, ts: string | null, team?: string) {
+  const id = slackMessageId(channel, ts);
+  if (!id || (team !== undefined && !/^[TE][A-Z0-9]{1,31}$/.test(team))) return null;
+  return team ? `${id}:${team}` : id;
+}
+
+// A batch of references can arrive before the full directory. Share only the workspace check.
+let identityCheck: ReturnType<typeof fetchIdentity> | undefined;
+function referenceIdentity() {
+  if (identityCheck) return identityCheck;
+  const signal = AbortSignal.any([slackAccountSignal(), AbortSignal.timeout(15_000)]);
+  const request = fetchIdentity(signal);
+  const clear = () => {
+    if (identityCheck === request) identityCheck = undefined;
+  };
+  identityCheck = request;
+  signal.addEventListener("abort", clear, { once: true });
+  void request.catch((error: unknown) => {
+    if (!needsSlackConnection(error)) clear();
+  });
+  return request;
+}
 
 function crmKey(kind: string, id: string) {
   if (kind === "crm-issue" && ISSUE.test(id)) return `crm-issue:${id.toUpperCase()}`;
   if (kind !== "crm-issue" && kind !== "crm-company" && kind !== "crm-person") return null;
   return isRecordUuid(id) ? `${kind}:${id.toLowerCase()}` : null;
-}
-
-function slackKey(channel: string, ts: string | null) {
-  if (!ts || !CHANNEL.test(channel) || !TIMESTAMP.test(ts)) return null;
-  return `slack:${channel}:${ts}`;
 }
 
 /** Match one whole token. Only the exact IDs survive, even when a URL contains a signature. */
@@ -51,14 +66,19 @@ export function workspaceReference(value: string): string | null {
   const host = url[1]?.toLowerCase();
   const path = url[2]!.replace(/\/$/, "");
   const query = new URLSearchParams(url[3]);
-  if (host === TITLECAT_SLACK_HOSTNAME) {
-    const message = /^\/archives\/([^/]+)\/(p\d+)$/.exec(path);
+  if (host === TITLECAT_SLACK_HOSTNAME || host === "app.slack.com") {
+    const message =
+      host === TITLECAT_SLACK_HOSTNAME
+        ? /^\/archives\/(?<channel>[^/]+)\/(?<timestamp>p\d+)$/.exec(path)?.groups
+        : /^\/client\/(?<team>[^/]+)\/(?<channel>[^/]+)\/(?:thread\/\k<channel>-)?(?<timestamp>[^/]+)$/.exec(
+            path,
+          )?.groups;
     if (!message) return null;
-    const channel = message[1]!;
+    const channel = message.channel!;
     const cid = query.getAll("cid");
     if (cid.length > 1 || (cid.length === 1 && cid[0] !== channel)) return null;
     // A pasted thread_ts is only a navigation hint. Only Slack can confirm a parent.
-    return slackKey(channel, tsFromParam(message[2]));
+    return slackKey(channel, tsFromParam(message.timestamp), message.team);
   }
   if (host === TITLECAT_ADMIN_HOSTNAME && path === "/internal/crm") {
     const targets = [...query].filter(
@@ -74,7 +94,7 @@ export function workspaceReference(value: string): string | null {
     const messages = [...query.getAll("at"), ...query.getAll("msg")];
     if (channels.length !== 1 || messages.length !== 1) return null;
     const { c, at } = parseSlackSearch({ c: channels[0], at: messages[0] });
-    return c ? slackKey(c, tsFromParam(at)) : null;
+    return c ? slackMessageId(c, tsFromParam(at)) : null;
   }
   const crm = /^\/crm\/(issues|companies|people)\/([^/]+)$/.exec(path);
   if (!crm) return null;
@@ -83,45 +103,28 @@ export function workspaceReference(value: string): string | null {
   return crmKey(kind, crm[2]!);
 }
 
-async function publicChannel(channel: string, signal: AbortSignal) {
-  const directory = readSlackDirectory();
-  const identity = directory?.verified ? directory.identity : await fetchIdentity(signal);
-  signal.throwIfAborted();
-  if (identity.url.replace(/\/?$/, "/") !== TITLECAT_SLACK_WORKSPACE_URL) return false;
-  if (directory?.verified && directory.conversationsById.has(channel)) {
-    return isPublicSlackChannel(directory, identity.team_id, channel);
-  }
-  // A cold directory would load all users and conversations. Verify just this channel instead.
-  const conversation = await fetchConversation(channel, signal);
-  signal.throwIfAborted();
-  return isPublicSlackChannel(
-    {
-      verified: true,
-      identity,
-      users: new Map(),
-      bots: new Map(),
-      conversations: [conversation],
-      conversationsById: new Map([[conversation.id, conversation]]),
-    },
-    identity.team_id,
-    channel,
-  );
-}
-
 async function lookup(key: string, signal: AbortSignal): Promise<ReadonlyArray<ItemRef>> {
-  const [kind, id, ts] = key.split(":");
+  const [kind, id, ts, team] = key.split(":");
   if (!kind || !id) return [];
   if (kind === "slack") {
-    if (!ts || slackKey(id, ts) !== key) return [];
+    if (!ts || slackKey(id, ts, team) !== key) return [];
     const current = AbortSignal.any([signal, slackAccountSignal()]);
-    if (!(await publicChannel(id, current))) return [];
+    const directory = readSlackDirectory();
+    const identity = directory?.verified ? directory.identity : await referenceIdentity();
     current.throwIfAborted();
-    return presentRefs([slackMessageRef(id, ts, "Slack message")]).map(({ id, kind, title }) => ({
+    if (
+      identity.url.replace(/\/?$/, "/") !== TITLECAT_SLACK_WORKSPACE_URL ||
+      (team && team !== identity.team_id)
+    )
+      return [];
+    const message = await fetchMessageIdentity(id, ts, current);
+    if (!message) return [];
+    return slackMessageLinks(
       id,
-      kind,
-      title,
-      staffWide: true,
-    }));
+      ts,
+      message.thread_ts,
+      isPublicSlackChannel(directory, identity.team_id, id),
+    );
   }
   if (crmKey(kind, id) !== key) return [];
   if (kind === "crm-issue") {
@@ -152,6 +155,15 @@ export async function resolveWorkspaceReference(
   const refs = await lookup(key, signal).catch((error: unknown) => {
     const status = titlecatErrorStatus(error);
     if (status === 403 || status === 404 || needsSlackConnection(error)) return [];
+    if (
+      key.startsWith("slack:") &&
+      status === 400 &&
+      error instanceof Error &&
+      /^Slack request failed: (channel_not_found|message_not_found|not_in_channel|missing_scope|no_permission)$/.test(
+        error.message,
+      )
+    )
+      return [];
     throw error;
   });
   signal.throwIfAborted();

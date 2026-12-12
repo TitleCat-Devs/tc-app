@@ -35,7 +35,13 @@ import { PersonAvatar } from "../people/PersonAvatar";
 import { usePerson } from "../people/peopleDirectory";
 import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession, SessionStatus } from "./itemSessionsApi";
-import { sessionRef, unlinkItemsFromSession, useItemSessions } from "./itemSessionsStore";
+import {
+  sessionRef,
+  unlinkItemsFromSession,
+  useItemSessions,
+  type ItemSessionIds,
+} from "./itemSessionsStore";
+import { distinctSessionItems, sessionItemGroup } from "./sessionItems";
 import {
   presenceSummary,
   sessionDisplay,
@@ -282,7 +288,11 @@ function SessionDetails({
 }) {
   const display = useInvestigationDisplay(session);
   const thread = display.thread;
-  const related = thread ? session.items.filter((item) => item.id !== currentItemId) : [];
+  const current = session.items.find((item) => item.id === currentItemId);
+  const group = current && sessionItemGroup(current);
+  const related = thread
+    ? distinctSessionItems(session.items).filter((item) => sessionItemGroup(item) !== group)
+    : [];
   return (
     <div className="flex w-64 flex-col gap-2">
       <div className="flex items-center gap-2">
@@ -367,20 +377,25 @@ function sessionKey(session: ItemSession, index: number) {
   return `${session.owner}:${session.updatedAt}:${index}`;
 }
 
+function matchedItemId(session: ItemSession, ids: ItemSessionIds) {
+  if (typeof ids === "string" || ids === null) return ids;
+  return session.items.find((item) => ids.includes(item.id))?.id ?? null;
+}
+
 export function LinkedSessionRows({
   sessions,
   currentItemId = null,
   onOpen,
 }: {
   readonly sessions: ReadonlyArray<ItemSession>;
-  readonly currentItemId?: string | null;
+  readonly currentItemId?: ItemSessionIds;
   readonly onOpen?: (() => void) | undefined;
 }) {
   return sessions.map((session, index) => (
     <LinkedSessionRow
       key={sessionKey(session, index)}
       session={session}
-      currentItemId={currentItemId}
+      currentItemId={matchedItemId(session, currentItemId)}
       onOpen={onOpen}
     />
   ));
@@ -433,7 +448,7 @@ function SessionOverflow({
   itemId,
 }: {
   readonly sessions: ReadonlyArray<ItemSession>;
-  readonly itemId: string | null;
+  readonly itemId: ItemSessionIds;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -475,7 +490,7 @@ export function ItemPresence({
   compact = false,
   className,
 }: {
-  readonly itemId: string | null;
+  readonly itemId: ItemSessionIds;
   /** Faces only, for tight spots such as a Slack message. */
   readonly compact?: boolean;
   readonly className?: string;
@@ -490,7 +505,7 @@ export function ItemPresence({
           <SessionAvatar
             key={sessionKey(session, index)}
             session={session}
-            currentItemId={itemId}
+            currentItemId={matchedItemId(session, itemId)}
             size={compact ? "sm" : "md"}
           />
         ))}

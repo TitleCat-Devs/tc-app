@@ -13,6 +13,7 @@ export const PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL = "panther:web-app-import-co
 
 /** Overlay bridge channels between Slack's guest preload and the host renderer's `<webview>`. */
 export const PANTHER_SLACK_CONTEXT_CHANNEL = "panther:slack-context";
+export const PANTHER_SLACK_HUDDLE_CHANNEL = "panther:slack-huddle";
 export const PANTHER_SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
 export const PANTHER_SLACK_ASK_CHANNEL = "panther:slack-ask";
 export const PANTHER_SLACK_OPEN_SESSION_CHANNEL = "panther:slack-open-session";

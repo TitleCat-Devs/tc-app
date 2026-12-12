@@ -58,6 +58,7 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
+import { draftVisibility } from "./panther/panel/draftVisibility";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -404,6 +405,7 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyV2StoreFields;
 
 const PersistedDraftThreadState = Schema.Struct({
+  pantherPrivate: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   environmentId: Schema.String,
   projectId: ProjectId,
@@ -505,6 +507,7 @@ export function composerDraftHasUserContent(
 }
 
 export interface DraftSessionState {
+  pantherPrivate?: true;
   threadId: ThreadId;
   environmentId: EnvironmentId;
   projectId: ProjectId;
@@ -624,6 +627,7 @@ interface ComposerDraftStoreState {
   setDraftThreadContext: (
     threadRef: ComposerThreadTarget,
     options: {
+      pantherPrivate?: boolean;
       branch?: string | null;
       worktreePath?: string | null;
       projectRef?: ScopedProjectRef;
@@ -1783,6 +1787,7 @@ function createDraftThreadState(
   return {
     threadId,
     environmentId: projectRef.environmentId,
+    ...draftVisibility(existingThread?.pantherPrivate),
     projectId: projectRef.projectId,
     logicalProjectKey,
     ...(environmentSelection ? { environmentSelection } : {}),
@@ -2010,6 +2015,7 @@ function normalizePersistedDraftThreads(
       }
       const normalizedEnvironmentId = environmentId as EnvironmentId;
       draftThreadsByThreadKey[threadKey] = {
+        ...draftVisibility(candidateDraftThread.pantherPrivate),
         threadId,
         environmentId: normalizedEnvironmentId,
         projectId: projectId as ProjectId,
@@ -2808,6 +2814,7 @@ function toHydratedDraftThreadState(
   persistedDraftThread: PersistedDraftThreadState,
 ): DraftThreadState {
   return {
+    ...draftVisibility(persistedDraftThread.pantherPrivate),
     threadId: persistedDraftThread.threadId,
     environmentId: persistedDraftThread.environmentId as EnvironmentId,
     projectId: persistedDraftThread.projectId,
@@ -3113,6 +3120,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   : existing.worktreeRepositories
                 : (options.worktreeRepositories ?? undefined);
             const nextDraftThread: DraftThreadState = {
+              ...draftVisibility(options.pantherPrivate ?? existing.pantherPrivate),
               threadId: existing.threadId,
               environmentId: nextProjectRef.environmentId,
               projectId: nextProjectRef.projectId,
@@ -3143,6 +3151,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               promotedTo: existing.promotedTo ?? null,
             };
             const isUnchanged =
+              nextDraftThread.pantherPrivate === existing.pantherPrivate &&
               nextDraftThread.environmentId === existing.environmentId &&
               nextDraftThread.projectId === existing.projectId &&
               nextDraftThread.logicalProjectKey === existing.logicalProjectKey &&

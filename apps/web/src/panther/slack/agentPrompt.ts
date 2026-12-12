@@ -1,6 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 
-import { presentRefs, slackMessageRef } from "../links/itemRef";
+import { slackMessageLinks, slackMessageRef } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
 import {
   fetchMessageThread,
@@ -137,10 +137,6 @@ export async function resolveSlackMessagePayload(input: {
           .join("\n\n");
   if (new Blob([body]).size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) throw new Error(THREAD_TOO_LARGE);
   const root = messages[0]!;
-  const rootRef =
-    staffWide && position > 0
-      ? slackMessageRef(channel, root.ts, `Thread in ${channelTitle}`)
-      : null;
   const suffix =
     root.ts === ts ? "" : `?${new URLSearchParams({ thread_ts: root.ts, cid: channel })}`;
   const object = workObject({
@@ -160,6 +156,6 @@ export async function resolveSlackMessagePayload(input: {
         `${identity.url.replace(/\/$/, "")}/archives/${channel}/${tsToParam(ts)}${suffix}`,
     },
   });
-  const links = presentRefs([ref, rootRef && { ...rootRef, staffWide: true }]);
+  const links = slackMessageLinks(channel, ts, root.ts, staffWide);
   return { ref, links, object, replyCount: count };
 }

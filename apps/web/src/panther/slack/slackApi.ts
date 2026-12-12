@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { workspaceRequest } from "../titlecat/workspaceApi";
+import { slackMessageId } from "./slackLogic";
 
 // Read methods go as GET query strings because Slack ignores JSON bodies on them.
 
@@ -142,11 +143,18 @@ const SlackAttachment = Schema.Struct({
 });
 export type SlackAttachment = typeof SlackAttachment.Type;
 
-const SlackMessage = Schema.Struct({
+const messageIdentity = {
   type: optionalString,
   subtype: optionalString,
   hidden: optionalBoolean,
+  deleted_ts: optionalString,
+  channel: optionalString,
   ts: Schema.String,
+  thread_ts: optionalString,
+};
+
+const SlackMessage = Schema.Struct({
+  ...messageIdentity,
   user: optionalString,
   bot_id: optionalString,
   app_id: optionalString,
@@ -163,7 +171,6 @@ const SlackMessage = Schema.Struct({
   ),
   icons: Schema.optionalKey(Schema.Struct({ image_48: optionalString })),
   text: optionalString,
-  thread_ts: optionalString,
   reply_count: optionalNumber,
   reply_users: optionalStrings,
   edited: Schema.optionalKey(Schema.Struct({ user: Schema.String, ts: Schema.String })),
@@ -270,6 +277,44 @@ export async function fetchConversation(channel: string, signal?: AbortSignal) {
   return (await slackGet("conversations.info", ChannelResponse, { channel }, signal)).channel;
 }
 
+function visibleMessage(channel: string, row: SlackMessage) {
+  return (
+    (row.channel === undefined || row.channel === channel) &&
+    (row.type === undefined || row.type === "message") &&
+    !row.hidden &&
+    !row.deleted_ts &&
+    row.subtype !== "message_deleted" &&
+    row.subtype !== "tombstone"
+  );
+}
+
+const MessageResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  type: Schema.String,
+  channel: Schema.String,
+  message: Schema.Struct(messageIdentity),
+});
+
+/** reactions.get reads one exact message, including a reply, without paging through its thread. */
+export async function fetchMessageIdentity(channel: string, ts: string, signal: AbortSignal) {
+  const result = await slackGet(
+    "reactions.get",
+    MessageResponse,
+    { channel, timestamp: ts },
+    signal,
+  );
+  signal.throwIfAborted();
+  const { message } = result;
+  return result.ok &&
+    result.type === "message" &&
+    result.channel === channel &&
+    message.type === "message" &&
+    message.ts === ts &&
+    visibleMessage(channel, message)
+    ? message
+    : null;
+}
+
 const RepliesPage = Schema.Struct({
   ...pagedFields,
   messages: Schema.Array(SlackMessage),
@@ -316,7 +361,7 @@ export async function fetchMessageThread(
     bytes += new Blob([JSON.stringify(page.messages)]).size;
     if (bytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) throw new Error(THREAD_TOO_LARGE);
     for (const row of page.messages) {
-      if (row.hidden || row.subtype === "message_deleted" || row.subtype === "tombstone") {
+      if (!visibleMessage(channel, row)) {
         rows.delete(row.ts);
       } else {
         rows.set(row.ts, row);
@@ -331,11 +376,13 @@ export async function fetchMessageThread(
 
   const message = rows.get(ts);
   if (!message) throw new Error(MISSING_SLACK_MESSAGE);
-  const rootTs = threadTs ?? message.thread_ts ?? ts;
+  const rootTs = message.thread_ts ?? ts;
   const root = rows.get(rootTs);
   const messages = [...rows.values()].toSorted((a, b) => Number(a.ts) - Number(b.ts));
   if (
     !root ||
+    !slackMessageId(channel, rootTs) ||
+    (threadTs !== null && threadTs !== rootTs) ||
     messages[0] !== root ||
     (root.reply_count ?? 0) > messages.length - 1 ||
     messages.some((row) => row.thread_ts !== undefined && row.thread_ts !== rootTs)

@@ -288,10 +288,11 @@ export function SessionToolbar({
           <>
             <LockKeyholeIcon className="size-4 shrink-0" />
             <p>
-              New threads are shared with TitleCat. Choose{" "}
-              <strong className="font-medium text-foreground">Make private</strong> or type{" "}
-              <strong className="font-medium text-foreground">[private]</strong> in a message to
-              hide the whole thread.
+              New threads are shared with TitleCat. Choose Private to hide a thread or Public to
+              share it again. You can also use{" "}
+              <strong className="font-medium text-foreground">/private</strong> or{" "}
+              <strong className="font-medium text-foreground">/public</strong> as a standalone
+              command.
             </p>
           </>
         )}

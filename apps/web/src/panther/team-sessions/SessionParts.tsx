@@ -47,7 +47,7 @@ export function ThreadActivity({
       />
     );
   }
-  const live = status === "Running" || status === "Live" || status === "Working";
+  const live = status === "Running" || status === "Working";
   const waiting = status === "Needs you" || status === "Waiting on owner" || status === "Indexing";
   if (!live && !waiting && status !== "Failed") return <span className="shrink-0">{status}</span>;
   return (
@@ -76,13 +76,12 @@ export function ThreadActivity({
 }
 
 function activityLabel(session: TeamSession) {
-  if (session.source === "thread" && session.completed) return "Completed";
-  if (session.source === "thread" && session.status === "working") return "Live";
   if (session.indexing) return "Indexing";
   if (session.source === "archive") return sourceName(session);
   if (session.detached) return "Summary only";
   if (session.status === "working") return "Working";
   if (session.status === "needs-you") return session.mine ? "Needs you" : "Waiting on owner";
+  if (session.source === "thread" && session.completed) return "Completed";
   return "Idle";
 }
 

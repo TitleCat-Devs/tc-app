@@ -165,6 +165,7 @@ function SessionIndex({
     JSON.stringify(threadRequest),
     (signal) => listTeamSessions(threadRequest, signal),
     browseThreads ? "live" : "off",
+    browseThreads,
   );
   const viewer =
     result.status === "ready"

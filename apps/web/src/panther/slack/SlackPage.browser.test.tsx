@@ -1,20 +1,25 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render, stubGlobal } from "../../../test/render";
-import { toastManager } from "../../components/ui/toast";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { acquireBrowserSurface } from "../../browser/browserSurfaceStore";
+import { toastManager, ToastProvider } from "../../components/ui/toast";
 import { createMemoryStorage } from "../../lib/storage";
 import { workObjectRecord } from "../objects/workObject";
 import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
 import { planWorkItemFiles } from "../panel/workItemFiles";
+import { WorkspaceBadges } from "../panel/workspaceBadges";
+import { PantherWebviewHost } from "../webview/PantherWebviewHost";
 import {
   attachPantherWebviewElement,
   forgetPantherWebview,
   handleSlackWebviewIpcMessage,
+  pantherWebviewTabId,
   type PantherWebviewElement,
+  usePantherWebviewStore,
 } from "../webview/pantherWebviewStore";
 import { SlackPage } from "./SlackPage";
 import { readSlackDirectory } from "./slackStore";
@@ -24,6 +29,202 @@ vi.mock(import("../sessions/newThread"), async (load) => ({
   ...(await load()),
   useOpenPantherDraft: () => async () => null,
 }));
+
+it("receives only current Slack huddle invites off-page and opens the same guest without joining", async () => {
+  const local = createMemoryStorage();
+  const auth = "panther:titlecat-auth";
+  local.setItem(auth, JSON.stringify({ clientId: "huddle-test", accessToken: "fixture" }));
+  using _storage = stubGlobal("localStorage", local);
+  window.dispatchEvent(new StorageEvent("storage", { key: auth }));
+  using _reset = {
+    [Symbol.dispose]() {
+      forgetPantherWebview("slack");
+      local.removeItem(auth);
+      window.dispatchEvent(new StorageEvent("storage", { key: auth }));
+    },
+  };
+  const revealWindow = vi.fn(async () => {});
+  let login: string | null = null;
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentBootstraps: () => [],
+    getLocalEnvironmentEnabled: () => false,
+    getSlackWebviewConfig: async () => ({ partition: "fixture", webPreferences: "" }),
+    signInWebApp: vi.fn(),
+    getWebAppSignInStatus: async () => ({
+      slack: login !== null,
+      google: false,
+      loginIds: { slack: login, google: null },
+    }),
+    revealWindow,
+  });
+  using _fetch = stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (url.pathname.endsWith("/connections"))
+      return Response.json({
+        employee: "employee@example.test",
+        google: { connected: false },
+        slack: { connected: true },
+      });
+    const request = JSON.parse(String(init.body)) as { path: string };
+    if (request.path === "users.list") return Response.json({ members: [] });
+    if (request.path === "auth.test")
+      return Response.json({
+        user_id: "U1",
+        user: "ana",
+        team_id: "T1",
+        team: "Work",
+        url: "https://work.slack.com/",
+      });
+    throw new Error("Unexpected request");
+  });
+  class Alert extends EventTarget {
+    static permission = "granted";
+    static sent: Alert[] = [];
+    close = vi.fn();
+    constructor() {
+      super();
+      Alert.sent.push(this);
+    }
+  }
+  using _notification = stubGlobal("Notification", Alert);
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using _show = vi.spyOn(window, "focus").mockImplementation(() => {});
+  await using screen = await render(
+    <ToastProvider>
+      <WorkspaceBadges>{null}</WorkspaceBadges>
+      <PantherWebviewHost />
+    </ToastProvider>,
+    { router: "/mail" },
+  );
+  const selector = '[data-panther-webview-host="slack"] webview';
+  expect(screen.container.querySelector(selector)).toBeNull();
+  login = "first";
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(screen.container.querySelector(selector)).not.toBeNull());
+  let team = "T1";
+  const guest = Object.assign(screen.container.querySelector(selector)!, {
+    getURL: () => `https://app.slack.com/client/${team}/C1`,
+    loadURL: vi.fn(),
+    send: vi.fn(),
+  });
+  const ring = (ringing: boolean, teamId = team) =>
+    guest.dispatchEvent(
+      Object.assign(new Event("ipc-message"), {
+        channel: "panther:slack-huddle",
+        args: [{ teamId, ringing }],
+      }),
+    );
+  const action = browserPage.getByRole("button", { name: "Open Slack" });
+  const incomingAlert = async () => {
+    const index = Alert.sent.length;
+    ring(false);
+    ring(true);
+    await vi.waitFor(() => expect(Alert.sent).toHaveLength(index + 1));
+    return Alert.sent[index]!;
+  };
+  const invite = () => usePantherWebviewStore.getState().slackHuddle;
+  const slot = acquireBrowserSurface(pantherWebviewTabId("slack"));
+  using _slot = { [Symbol.dispose]: slot.release };
+  const rect = { x: 0, y: 0, width: 640, height: 480 };
+  await act(() => {
+    slot.present(rect, true);
+    ring(true);
+  });
+  await vi.waitFor(() => expect(invite()).toBeNull());
+  await expect.element(action).not.toBeInTheDocument();
+  await act(() => {
+    ring(false);
+    slot.present(rect, false);
+    ring(true, "T2");
+  });
+  expect(invite()).toBeNull();
+  ring(true);
+  ring(true);
+  await expect.element(action).toBeVisible();
+  await act(() => {
+    guest.dispatchEvent(
+      Object.assign(new Event("ipc-message"), {
+        channel: "panther:slack-context",
+        args: [{ teamId: team, channelId: "C1" }],
+      }),
+    );
+  });
+  await screen.router!.navigate({ to: "/calendar" });
+  expect(invite()?.teamId).toBe("T1");
+  expect(Alert.sent).toHaveLength(0);
+  await userEvent.click(browserPage.getByRole("button", { name: "Dismiss notification" }));
+  await expect.element(action).not.toBeInTheDocument();
+  expect(screen.router?.state.location.pathname).toBe("/calendar");
+  ring(false);
+  ring(true);
+  await expect.element(action).toBeVisible();
+  ring(false);
+  await expect.element(action).not.toBeInTheDocument();
+  ring(true);
+  await userEvent.click(action);
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/slack"));
+  expect(screen.container.querySelector(selector)).toBe(guest);
+  expect(guest.loadURL).not.toHaveBeenCalled();
+  expect(guest.send).not.toHaveBeenCalled();
+
+  await screen.router!.navigate({ to: "/mail" });
+  focus.mockReturnValue(false);
+  const first = await incomingAlert();
+  login = "second";
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(first.close).toHaveBeenCalled());
+  await act(() => {
+    first.dispatchEvent(new Event("click"));
+  });
+  expect(screen.router?.state.location.pathname).toBe("/mail");
+  expect(Alert.sent).toHaveLength(1);
+  const oldAccount = await incomingAlert();
+  window.dispatchEvent(new StorageEvent("storage", { key: "panther:provider-change:slack" }));
+  await vi.waitFor(() => expect(oldAccount.close).toHaveBeenCalled());
+  expect(invite()).toBeNull();
+  team = "T2";
+  ring(true);
+  await vi.waitFor(() => expect(invite()).toBeNull());
+  expect(Alert.sent).toHaveLength(2);
+  team = "T1";
+  const current = await incomingAlert();
+  current.dispatchEvent(new Event("click"));
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/slack"));
+  expect(revealWindow).toHaveBeenCalledTimes(2);
+  await screen.router!.navigate({ to: "/mail" });
+  Alert.permission = "denied";
+  ring(false);
+  ring(true);
+  await expect.element(action).toBeVisible();
+  guest.dispatchEvent(new Event("did-navigate"));
+  await expect.element(action).not.toBeInTheDocument();
+  expect(Alert.sent).toHaveLength(3);
+
+  Alert.permission = "granted";
+  const returning = await incomingAlert();
+  focus.mockReturnValue(true);
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(action).toBeVisible();
+  expect(returning.close).toHaveBeenCalledOnce();
+  slot.present(rect, true);
+  await expect.element(action).not.toBeInTheDocument();
+  slot.present(rect, false);
+
+  focus.mockReturnValue(false);
+  using _timers = fakeTimers();
+  const expired = await incomingAlert();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(expired.close).toHaveBeenCalled();
+  expect(invite()).toBeNull();
+  await act(() => {
+    expired.dispatchEvent(new Event("click"));
+  });
+  expect(screen.router?.state.location.pathname).toBe("/mail");
+  const signedOut = await incomingAlert();
+  local.removeItem(auth);
+  window.dispatchEvent(new StorageEvent("storage", { key: auth }));
+  await vi.waitFor(() => expect(signedOut.close).toHaveBeenCalled());
+  expect(invite()).toBeNull();
+});
 
 it("connects Slack in the panel, confirms only attached replies and cancels work on account change", async () => {
   const local = createMemoryStorage();

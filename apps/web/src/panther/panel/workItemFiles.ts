@@ -141,6 +141,11 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
       title: item.title.slice(0, 160),
       source: item.source.slice(0, 100),
       body: `The ${item.complete ? "full" : "selected"} text is in the attached UTF-8 file ${name}.`,
+      ...(item.id ? { id: item.id } : {}),
+      ...(item.staffWide ? { staffWide: true } : {}),
+      ...(item.kind === "email" || item.kind === "shared-mail"
+        ? { url: item.url, emailIds: item.emailIds }
+        : {}),
       completeFile: name,
       archive: "[private]",
     };

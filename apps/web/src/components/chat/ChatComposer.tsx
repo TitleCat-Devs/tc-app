@@ -139,6 +139,7 @@ import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ComposerRecordLinks } from "../../panther/records/ComposerRecordLinks";
+import { selectVisibilityCommand } from "../../panther/team-sessions/visibilityCommands";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
@@ -1296,6 +1297,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
     composerTrigger,
+    visibilityPrompt: canOperateThread && !activePendingProgress ? prompt : null,
     environmentId,
     linkedEnvironments,
     gitCwd,
@@ -2183,6 +2185,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
+      if (
+        selectVisibilityCommand(
+          item.command,
+          promptRef.current,
+          trigger,
+          applyPromptReplacement,
+          onSend,
+        )
+      )
+        return;
       if (item.command === "model") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),

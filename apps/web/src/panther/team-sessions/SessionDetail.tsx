@@ -44,7 +44,12 @@ import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
 import { CheckpointEditor, StopSharing } from "./CheckpointEditor";
-import { SessionDraft, TranscriptContinuation, useSessionDraftOpener } from "./SessionDraft";
+import {
+  SessionDraft,
+  sessionDraftDescription,
+  TranscriptContinuation,
+  useSessionDraftOpener,
+} from "./SessionDraft";
 import { TeamSessionQuestions } from "./TeamSessionQuestions";
 import {
   SessionAvatar,
@@ -619,7 +624,7 @@ function ReviewHandover({
           {checkpoint ? (
             <p className="text-xs text-muted-foreground">
               {destination
-                ? `Your draft in ${destination} includes only this checkpoint and a link. Nothing runs until you send it.`
+                ? sessionDraftDescription(destination)
                 : "You can accept without a draft, or choose where new threads should open."}{" "}
               Sending the checkpoint costs about{" "}
               {estimateFreshTokens({ ...session, owner: viewer }, checkpoint).toLocaleString()}{" "}

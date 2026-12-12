@@ -81,11 +81,14 @@ export function useSessionDraftOpener() {
     const threadRef = scopeThreadRef(project.environmentId, opened.threadId);
     useRightPanelStore.getState().setMaximized(threadRef, false);
     revealPantherThread(threadRef);
-    // Presence links are team-visible. The user asked for a private, unsent snapshot.
     attachWorkObjectsToComposer({ target: opened.draftId, threadRef, objects: [object] });
     return true;
   };
   return { destination, openDraft };
+}
+
+export function sessionDraftDescription(destination: string) {
+  return `Your draft in ${destination} includes this text and a link. Once you send, teammates can read your messages and final replies unless you choose Private first.`;
 }
 
 interface DraftProps {
@@ -188,7 +191,7 @@ export function SessionDraft(
           <DialogTitle>{latest ? "Continue in new thread" : "Prepare a new draft"}</DialogTitle>
           <DialogDescription>
             {destination
-              ? `Your draft in ${destination} includes only the text below and a link. Nothing runs until you send it.`
+              ? sessionDraftDescription(destination)
               : "Reconnect the project or choose where new threads should open."}
           </DialogDescription>
         </DialogHeader>

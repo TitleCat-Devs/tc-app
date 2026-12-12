@@ -2,8 +2,8 @@ import { TITLECAT_ADMIN_HOSTNAME, TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMemoryStorage } from "../../lib/storage";
-import type { SlackConversation } from "../slack/slackApi";
 import * as slack from "../slack/slackStore";
+import { activityItem } from "./itemRef";
 import { publishedItems } from "./publishedItems";
 import { resolveWorkspaceReference, workspaceReference } from "./workspaceReference";
 
@@ -11,8 +11,15 @@ const uuid = "12345678-9abc-4def-9123-456789abcdef";
 const other = "abcdef01-2345-4678-9012-3456789abcde";
 const crm = `https://${TITLECAT_ADMIN_HOSTNAME}/internal/crm`;
 const permalink = `${TITLECAT_SLACK_WORKSPACE_URL}archives/C123/p1712345680000200`;
+const client = "https://app.slack.com/client/T1/C123";
 const root = "1712345678.000100";
 const reply = "1712345680.000200";
+const selected = {
+  ok: true,
+  channel: "C123",
+  type: "message",
+  message: { type: "message", ts: reply, thread_ts: root, text: "Confidential text" },
+};
 const identity = {
   team_id: "T1",
   user_id: "U1",
@@ -30,7 +37,7 @@ const directory = {
   conversationsById: new Map([[channel.id, channel]]),
 };
 
-function fixture(response: (path: string) => Response | Promise<Response>) {
+function fixture(response: (path: string, query: unknown) => Response | Promise<Response>) {
   const storage = createMemoryStorage();
   storage.setItem(
     "panther:titlecat-auth",
@@ -39,14 +46,17 @@ function fixture(response: (path: string) => Response | Promise<Response>) {
   vi.stubGlobal("localStorage", storage);
   const requests: string[] = [];
   vi.stubGlobal("fetch", (_url: URL, init: RequestInit) => {
-    const body = JSON.parse(String(init.body)) as { path: string };
+    const body = JSON.parse(String(init.body)) as { path: string; query: unknown };
     requests.push(body.path);
-    return response(body.path);
+    return response(body.path, body.query);
   });
   return requests;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  slack.clearSlackWorkspace();
+  vi.unstubAllGlobals();
+});
 
 const resolve = (token: string) =>
   resolveWorkspaceReference(workspaceReference(token)!, new AbortController().signal);
@@ -92,8 +102,12 @@ describe("exact workspace references", () => {
       permalink.replace("https:", "http:"),
       permalink.replace("https://", "https://user@"),
       permalink.replace(".com/", ".com.example.test/"),
-      permalink.replace("C123", "D123"),
+      permalink.replace("C123", "U123"),
       `${permalink}?cid=C456`,
+      client,
+      `${client}/thread/C456-${root}`,
+      `${client}/thread/C123-${root}/${reply}`,
+      `${client}/${reply}?cid=C456`,
       `${permalink}?token=${"x".repeat(4096)}`,
       "/slack?c=C123",
       `/slack?c=C123&c=C456&at=${reply}`,
@@ -104,13 +118,15 @@ describe("exact workspace references", () => {
       "crm-issue:../TIT-123",
       `crm-company:${uuid}:secret`,
       `slack:C123:${reply}:secret`,
+      "slack:D123:1712345680.12",
+      "slack:G123:01712345680.000200",
     ]) {
       expect(await resolveWorkspaceReference(key, new AbortController().signal)).toEqual([]);
     }
     expect(requests).toEqual([]);
   });
 
-  it("combines exact employee mentions and a read receipt without probing quotes, duplicates, pasted lists or ambiguous links", async () => {
+  it("combines exact employee mentions and a read receipt without probing quotes, duplicates or ambiguous links", async () => {
     const readKey = "crm-company:" + uuid;
     const calls = fixture(() => Response.json({ company: { id: uuid, name: "Sensitive name" } }));
     const signal = new AbortController().signal;
@@ -122,16 +138,42 @@ describe("exact workspace references", () => {
       "~~~js\nTIT-42\n~~~",
       "https://example.test/\u0060",
     ];
-    expect(await publishedItems(examples, undefined, signal)).toEqual([]);
-    expect(await publishedItems(["TIT-1 TIT-2 TIT-3 TIT-4"], undefined, signal)).toEqual([]);
+    expect(await publishedItems(examples, [], signal)).toEqual([]);
     expect(calls).toHaveLength(0);
-    expect(await publishedItems([note, ...examples], readKey, signal)).toEqual([
+    expect(await publishedItems([note, ...examples], [readKey], signal)).toEqual([
       { id: readKey, kind: "crm-company", title: "CRM company" },
     ]);
     expect(calls).toEqual(["/companies/" + uuid]);
-    expect(await publishedItems([], readKey, signal)).toHaveLength(1);
-    expect(await publishedItems([], readKey, AbortSignal.abort())).toEqual([]);
+    expect(await publishedItems([], [readKey], signal)).toHaveLength(1);
+    expect(await publishedItems([], [readKey], AbortSignal.abort())).toEqual([]);
     expect(calls).toHaveLength(2);
+  });
+
+  it("keeps all verified references beyond the first three and retries only unavailable lookups", async () => {
+    const ids = ["1", "2", "3", "4", "5"].map((n) => uuid.slice(0, -1) + n);
+    const calls = fixture((path) => {
+      const id = path.split("/").at(-1);
+      return id === ids[2]
+        ? new Response("", { status: 503 })
+        : Response.json({ company: { id, name: "Customer" } });
+    });
+    const retry = vi.fn();
+    const refs = await publishedItems(
+      [
+        ids
+          .slice(0, 4)
+          .map((id) => "/crm/companies/" + id)
+          .join(" "),
+      ],
+      ["crm-company:" + ids[4], "crm-company:" + ids[0]],
+      new AbortController().signal,
+      retry,
+    );
+    expect(calls).toHaveLength(5);
+    expect(refs.map((ref) => ref.id).sort()).toEqual(
+      ids.filter((id) => id !== ids[2]).map((id) => "crm-company:" + id),
+    );
+    expect(retry).toHaveBeenCalledWith(["crm-company:" + ids[2]]);
   });
 
   it("links only a staff-wide issue whose ID or identifier matches the request", async () => {
@@ -201,58 +243,129 @@ describe("exact workspace references", () => {
     expect(await resolve(`/crm/companies/${other}`)).toEqual([]);
   });
 
-  it("links only the public Slack message addressed by the permalink, ignoring unverified parent IDs", async () => {
-    using cached = vi.spyOn(slack, "readSlackDirectory").mockReturnValue(directory);
-    const requests = fixture(() => Response.json({}));
+  it("links an exact Slack reply and only the parent Slack confirms, even without a pasted hint", async () => {
+    using _cached = vi.spyOn(slack, "readSlackDirectory").mockReturnValue(directory);
+    const requests = fixture((_path, query) => {
+      expect(query).toEqual({ channel: channel.id, timestamp: reply });
+      return Response.json(selected);
+    });
     const message = (ts: string) => ({
       id: `slack:C123:${ts}`,
       kind: "slack-message",
       title: "Slack message",
       staffWide: true,
     });
-    expect(await resolve(`${permalink}?thread_ts=${root}&cid=C123&token=secret`)).toEqual([
-      message(reply),
-    ]);
-    for (const invalid of ["secret", reply, "1712345680.000201", `${root}&thread_ts=${reply}`]) {
-      expect(await resolve(`${permalink}?thread_ts=${invalid}`)).toEqual([message(reply)]);
+    const forged = `${permalink}?thread_ts=1700000000.123456&cid=C123&token=secret`;
+    expect(await resolve(forged)).toEqual([message(reply), message(root)]);
+    expect(await resolve(permalink)).toEqual([message(reply), message(root)]);
+    expect(requests).toEqual(["reactions.get", "reactions.get"]);
+    for (const thread_ts of [undefined, reply, "secret", "1712345680.000201"]) {
+      fixture(() => Response.json({ ...selected, message: { ...selected.message, thread_ts } }));
+      expect(await resolve(forged)).toEqual([message(reply)]);
     }
-    cached.mockReturnValue({
-      ...directory,
-      conversationsById: new Map([[channel.id, { ...channel, is_private: true }]]),
-    });
-    expect(await resolve(permalink)).toEqual([]);
-    expect(requests).toEqual([]);
   });
 
-  it("checks only the current workspace and channel on a cold start and fails closed on unknown visibility", async () => {
+  it("checks a batch of Slack client message and thread links against the connected team once", async () => {
+    using _cached = vi.spyOn(slack, "readSlackDirectory").mockReturnValue(null);
+    const calls = fixture((path, query) => {
+      if (path === "auth.test") return Response.json(identity);
+      const { timestamp } = query as { timestamp: string };
+      return Response.json({ ...selected, message: { ...selected.message, ts: timestamp } });
+    });
+    const signal = new AbortController().signal;
+    const links = [
+      `${client}/${reply}`,
+      `${client}/thread/C123-${root}`,
+      `${client.replace("T1", "T2")}/${reply}`,
+    ];
+    const refs = await publishedItems([links.join(" ")], [], signal);
+    expect(refs.map(({ id }) => id).sort()).toEqual([`slack:C123:${root}`, `slack:C123:${reply}`]);
+    expect(calls).toEqual(["auth.test", "reactions.get", "reactions.get"]);
+  });
+
+  it.each(["C123", "D123", "G123"])(
+    "keeps an authorized non-public link generic (%s)",
+    async (id) => {
+      using _cached = vi.spyOn(slack, "readSlackDirectory").mockReturnValue({
+        ...directory,
+        conversationsById: new Map([[id, { id, name: "Sensitive channel", is_private: true }]]),
+      });
+      const requests = fixture(() => Response.json({ ...selected, channel: id }));
+      const refs = await resolve(permalink.replace("C123", id));
+      expect(refs).toEqual(
+        [reply, root].map((ts) => ({
+          id: `slack:${id}:${ts}`,
+          kind: "slack-message",
+          title: "Slack message",
+        })),
+      );
+      expect(
+        refs.map((ref) =>
+          activityItem({ ...ref, title: "Hidden", url: "/secret", snippet: "Hidden" }),
+        ),
+      ).toEqual(refs);
+      expect(requests).toEqual(["reactions.get"]);
+    },
+  );
+
+  it("checks the exact message on cold start and fails closed on deleted or mismatched rows", async () => {
     using cached = vi
       .spyOn(slack, "readSlackDirectory")
       .mockReturnValue({ ...directory, verified: false });
-    const serve = (info: SlackConversation) =>
-      fixture((path) =>
-        path === "auth.test" ? Response.json(identity) : Response.json({ channel: info }),
-      );
-    for (const info of [
-      { id: "C123" },
-      { ...channel, is_private: true },
-      { ...channel, is_im: true },
-      { ...channel, id: "C456" },
+    const serve = (result: unknown) =>
+      fixture((path) => (path === "auth.test" ? Response.json(identity) : Response.json(result)));
+    for (const result of [
+      { ...selected, channel: "C456" },
+      { ...selected, message: { ...selected.message, ts: root } },
+      { ...selected, message: { ...selected.message, channel: "C456" } },
+      { ...selected, message: { ...selected.message, hidden: true } },
+      { ...selected, message: { ...selected.message, subtype: "tombstone" } },
+      { ...selected, message: { ...selected.message, deleted_ts: reply } },
     ]) {
-      serve(info);
+      serve(result);
       expect(await resolve(permalink)).toEqual([]);
     }
     cached.mockReturnValue(null);
-    const requests = serve(channel);
-    expect(await resolve(permalink)).toMatchObject([{ id: `slack:C123:${reply}` }]);
-    expect(requests).toEqual(["auth.test", "conversations.info"]);
+    slack.clearSlackWorkspace();
+    const requests = serve(selected);
+    expect(await resolve(permalink)).toMatchObject([
+      { id: `slack:C123:${reply}` },
+      { id: `slack:C123:${root}` },
+    ]);
+    expect(requests).toEqual(["auth.test", "reactions.get"]);
     cached.mockReturnValue({
       ...directory,
       identity: { ...identity, url: "https://other.slack.com/" },
     });
     expect(await resolve(permalink)).toEqual([]);
+    expect(requests).toHaveLength(2);
   });
 
-  it("discards a delayed channel check if Slack reconnects", async () => {
+  it("distinguishes an inaccessible message from a retryable failure", async () => {
+    using _cached = vi.spyOn(slack, "readSlackDirectory").mockReturnValue(directory);
+    fixture(() =>
+      Response.json({ error: "Slack request failed: message_not_found" }, { status: 400 }),
+    );
+    expect(await resolve(permalink)).toEqual([]);
+    fixture(() => Response.json({ error: "Slack request failed: ratelimited" }, { status: 400 }));
+    await expect(resolve(permalink)).rejects.toThrow("ratelimited");
+  });
+
+  it("stops a disconnected account from probing each link and rechecks after reconnect", async () => {
+    const calls = fixture(() =>
+      Response.json({ code: "not_connected", error: "Connect Slack" }, { status: 409 }),
+    );
+    const retry = vi.fn();
+    const keys = ["C1", "D1", "G1", "C2"].map((id) => `slack:${id}:${reply}`);
+    expect(await publishedItems([], keys, new AbortController().signal, retry)).toEqual([]);
+    expect(calls).toEqual(["auth.test"]);
+    expect(retry).not.toHaveBeenCalled();
+    slack.clearSlackWorkspace();
+    fixture((path) => Response.json(path === "auth.test" ? identity : selected));
+    expect(await resolve(permalink)).toHaveLength(2);
+  });
+
+  it("discards a delayed message check if Slack reconnects", async () => {
     const started = Promise.withResolvers<void>();
     const pending = Promise.withResolvers<Response>();
     fixture((path) => {
@@ -263,7 +376,7 @@ describe("exact workspace references", () => {
     const lookup = resolve(permalink);
     await started.promise;
     slack.clearSlackWorkspace();
-    pending.resolve(Response.json({ channel }));
+    pending.resolve(Response.json(selected));
     await expect(lookup).rejects.toMatchObject({ name: "AbortError" });
   });
 });

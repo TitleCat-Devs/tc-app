@@ -15,6 +15,7 @@ import {
   sessionContext,
   sessionExcerpt,
   sessionSearch,
+  sessionTitle,
   withHandoverTemplate,
   withoutHandoverTemplate,
 } from "./teamSessions";
@@ -159,6 +160,12 @@ describe("Team sessions", () => {
     ]);
     const edited = { ...page, session: { ...page.session, historyVersion: 3 } };
     expect(refreshedTranscript(previous, edited)).toBe(edited);
+    const replaced = {
+      ...previous,
+      session: { ...previous.session, historyVersion: 3 },
+      messages: page.messages.slice(0, 1),
+    };
+    expect(refreshedTranscript(previous, replaced)).toBe(replaced);
     const changed = { ...previous, messages: [{ ...passage, id: "10", text: "Updated" }] };
     expect(refreshedTranscript(previous, changed)).toBe(changed);
     const gap = { ...page, messages: [{ ...passage, id: "14" }] };
@@ -190,6 +197,7 @@ describe("Team sessions", () => {
       id: `thread:${"d".repeat(32)}`,
       owner: teammate,
       author: teammate,
+      title: "[private] Deed 2026023145987",
       mine: false,
     };
     const page = {
@@ -233,23 +241,38 @@ describe("Team sessions", () => {
     expect(sameLatestExchange(latest, { ...latest, session: { ...mine, omitted: 9 } })).toBe(false);
   });
 
-  it("rejects a whole thread on a privacy marker or a mismatched author reference", async () => {
+  it("reads literal markers, deed numbers and future timestamps but rejects mismatched author references", async () => {
+    const title = "[private] Deed 2026023145987";
+    const reply = {
+      ...passage,
+      id: "2",
+      timestamp: "2999-01-01T00:00:00Z",
+      text: "[PRIVATE] See Earlier review for deed 2026023145987.",
+    };
     const page = {
-      session: thread,
+      session: { ...thread, title },
       viewer: owner,
-      messages: [passage],
+      messages: [reply],
       checkpoint: null,
       nextCursor: null,
     };
     const calls = respond(
-      { ...page, messages: [passage, { ...passage, id: "2", text: "[PRIVATE] hidden" }] },
-      { ...page, session: { ...thread, title: "[private] hidden" } },
+      page,
+      { ...page, viewer: teammate },
       { ...page, viewer: teammate, session: { ...thread, mine: false, threadId: "hidden" } },
     );
     expect(sessionSource(thread.id)).toBe("thread");
     expect(sessionSource(`thread:${"C".repeat(32)}`)).toBeNull();
     await expect(readTeamSession(thread.id + "0", 0)).rejects.toThrow("verify");
-    await expect(readSessionPage(thread.id, 0)).rejects.toThrow("verify");
+    const latest = await readSessionPage(thread.id, { endingAt: "latest" });
+    expect(sessionTitle(latest.session)).toBe(title);
+    expect(latest.messages).toEqual([reply]);
+    expect(
+      sessionContext(latest.session, latestSessionExchange(latest.messages).body),
+    ).toMatchObject({
+      title,
+      body: "Assistant: " + reply.text,
+    });
     await expect(readSessionPage(thread.id, "latest")).rejects.toThrow("verify");
     await expect(readSessionPage(thread.id, 0)).rejects.toThrow("verify");
     await expect(publishCheckpoint({ session: thread }, update)).rejects.toThrow();
@@ -331,6 +354,9 @@ describe("Team sessions", () => {
     await expect(publishCheckpoint(request, { ...update, reviewed: false })).rejects.toThrow();
     await expect(
       publishCheckpoint({ ...request, title: "[PRIVATE] order" }, update),
+    ).rejects.toThrow();
+    await expect(
+      publishCheckpoint(request, { ...update, checkpoint: "[private] order" }),
     ).rejects.toThrow();
     await expect(
       publishCheckpoint({ session: native }, { ...update, checkpoint: "api_key = sensitive" }),

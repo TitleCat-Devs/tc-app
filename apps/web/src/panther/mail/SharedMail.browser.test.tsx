@@ -18,6 +18,7 @@ import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../..
 import { accountChanged } from "../connections/accountChanges";
 import { LinkedItemRow } from "../links/ItemPresence";
 import { activityItem } from "../links/itemRef";
+import { queryItemSessions } from "../links/itemSessionsApi";
 import { workObjectRecord } from "../objects/workObject";
 import { preparePantherReceipt } from "../panel/pantherSendReceipts";
 import { workQueryKey } from "../home/workApi";
@@ -59,7 +60,7 @@ vi.mock(import("../people/peopleDirectory"), () => ({
 }));
 vi.mock(import("../links/itemSessionsApi"), async (load) => ({
   ...(await load()),
-  queryItemSessions: async () => [],
+  queryItemSessions: vi.fn<typeof queryItemSessions>().mockResolvedValue([]),
 }));
 const timeline = vi.hoisted(() => ({
   projection: vi.fn<typeof import("../../state/entities").useQuietThreadProjection>(),
@@ -80,6 +81,7 @@ vi.mock(import("../sessions/newThread"), async (load) => ({
 }));
 
 function setup() {
+  vi.mocked(queryItemSessions).mockReset().mockResolvedValue([]);
   timeline.projection.mockReset().mockReturnValue(null);
   timeline.rows.mockReset().mockReturnValue([]);
   openDraft.mockReset().mockResolvedValue(null);
@@ -722,6 +724,75 @@ it("keeps background refresh to the inbox on a changed Gmail history ID", async 
       query: expect.objectContaining({ labelIds: ["INBOX"] }),
     },
   ]);
+  clearPersonalMailbox();
+});
+
+it("shows one linked thread in both Gmail views when only replies are accessible", async () => {
+  const { request } = setup();
+  const id = "aabbcc";
+  const messages = ["late", "latest"].map((name, index) => ({
+    id: String(index + 1),
+    threadId: id,
+    labelIds: ["INBOX"],
+    payload: {
+      headers: [
+        { name: "Subject", value: "County inquiry" },
+        { name: "From", value: "customer@example.org" },
+        { name: "References", value: "<root@example.org> <unseen@example.org>" },
+        { name: "Message-ID", value: `<${name}@example.org>` },
+      ],
+      mimeType: "text/plain",
+      body: { data: btoa("Private body") },
+    },
+  }));
+  request.mockImplementation(async (route, options) => {
+    if (route === "/api/crm") return { accounts: [], support: null };
+    const body = options?.body as { path: string; query?: { q?: string } };
+    if (body.path.endsWith("/profile")) return { emailAddress: "me@example.org", historyId: "1" };
+    if (body.path.endsWith("/labels")) return { labels: [] };
+    if (body.path.endsWith("/threads")) return { threads: body.query?.q ? [] : [{ id }] };
+    if (body.path.endsWith("/threads/" + id)) return { id, historyId: "1", messages };
+    throw new Error("Unexpected request");
+  });
+  const query = vi.mocked(queryItemSessions).mockResolvedValue([
+    {
+      owner: "ana@example.org",
+      ownerName: "Ana",
+      mine: false,
+      private: false,
+      status: "idle",
+      updatedAt: "2026-03-04T12:34:56Z",
+      title: null,
+      publicThreadId: "thread:" + "a".repeat(32),
+      publicThreadTitle: "Check county",
+      threadId: null,
+      environmentId: null,
+      items: ["late", "latest"].map((name) => ({
+        kind: "email",
+        id: `email:${name}@example.org`,
+        title: "Email",
+      })),
+    },
+  ]);
+  await using screen = await render(
+    <SidebarProvider>
+      <MailPage />
+    </SidebarProvider>,
+    { router: "/mail" },
+  );
+  const linked = screen.getByRole("button", { name: "Ana: Check county (Idle)" });
+  await expect.element(linked).toBeVisible();
+  expect(query).toHaveBeenCalledExactlyOnceWith([
+    "email:root@example.org",
+    "email:latest@example.org",
+    "email:late@example.org",
+  ]);
+  await userEvent.click(screen.getByRole("button", { name: /County inquiry/ }));
+  await expect.element(screen.getByText("1 linked thread")).toBeVisible();
+  await expect.element(linked).toBeVisible();
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(query.mock.calls[1]).toEqual(query.mock.calls[0]);
+  await screen.unmount();
   clearPersonalMailbox();
 });
 

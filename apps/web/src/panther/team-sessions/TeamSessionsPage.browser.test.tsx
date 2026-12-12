@@ -15,12 +15,18 @@ import { createMemoryStorage } from "../../lib/storage";
 import { useQuietThreadProjection } from "../../state/entities";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { CheckpointExcerpts } from "../capture/CheckpointExcerpts";
+import {
+  confirmedTeamShare,
+  isPrivateWithdrawalPending,
+  makeItemSessionPrivate,
+} from "../links/itemSessionsStore";
 import { workObjectRecord } from "../objects/workObject";
 import { PantherPanelHostContext } from "../panel/pantherRouter";
 import { ShareCheckpoint } from "./CheckpointEditor";
 import { estimateFreshTokens, handoverSource, sessionContext } from "./teamSessions";
 import { TeamSessionsPage } from "./TeamSessionsPage";
 import type { TeamQuestion, TeamSession } from "./teamSessionsApi";
+import { refreshTeamThreads } from "./useSessionQuery";
 
 vi.mock("../sessions/sessionProject", () => ({
   useSessionProject: () => ({
@@ -481,8 +487,89 @@ const queued: TeamQuestion = {
 const sessionLink = `/sessions?session=${encodeURIComponent(shared.id)}`;
 const questionLink = `${sessionLink}&question=${encodeURIComponent(queued.id)}`;
 
+it("keeps all loaded turns when a public reply arrives during pagination and clears them on withdrawal", async () => {
+  const local = createMemoryStorage();
+  local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
+  using _storage = stubGlobal("localStorage", local);
+  const thread = {
+    ...shared,
+    source: "thread",
+    id: `thread:${"8".repeat(32)}`,
+    title: "[private] Deed 2026023145987",
+    offeredTo: null,
+    completed: false,
+    omitted: 0,
+    historyVersion: 1,
+  };
+  const turns = [
+    "Check the deed",
+    "Deed located",
+    "Review [private] annotation",
+    "Review done",
+    "Confirm the number",
+    "Confirmed 2026023145987",
+  ].map((text, index) => ({
+    id: String(index),
+    role: index % 2 ? "assistant" : "user",
+    timestamp: "2999-01-01T00:00:00Z",
+    truncated: false,
+    text,
+  }));
+  let count = 5;
+  const earlier = Promise.withResolvers<void>();
+  const loading = Promise.withResolvers<void>();
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    if (!url.pathname.endsWith("/api/sessions/read")) return Response.json({}, { status: 404 });
+    if (!count) return Response.json({ code: "private_session" }, { status: 403 });
+    const { endingAt } = JSON.parse(String(init?.body));
+    if (endingAt === 3) {
+      loading.resolve();
+      await earlier.promise;
+    }
+    const end = endingAt === "latest" ? count : Number(endingAt);
+    const start = Math.max(0, end - 2);
+    return Response.json({
+      session: {
+        ...thread,
+        version: count,
+        messageCount: count,
+        status: count === 5 ? "working" : "idle",
+      },
+      messages: turns.slice(start, end),
+      viewer: sender,
+      checkpoint: null,
+      nextCursor: start || null,
+    });
+  });
+  await using screen = await render(
+    <div className="flex h-[900px] flex-col">
+      <TeamSessionsPage />
+    </div>,
+    { router: `/sessions?session=${thread.id}` },
+  );
+  await expect.element(screen.getByText("Live", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Confirm the number")).toBeVisible();
+  const load = screen.getByRole("button", { name: "Load earlier turns" });
+  await userEvent.click(load);
+  await loading.promise;
+  count = 6;
+  refreshTeamThreads();
+  await expect.element(screen.getByText("Confirmed 2026023145987")).toBeVisible();
+  await expect.element(screen.getByText("Idle", { exact: true })).toBeVisible();
+  earlier.resolve();
+  await expect.element(screen.getByText("Deed located")).toBeVisible();
+  await userEvent.click(load);
+  await expect.element(screen.getByText("Check the deed")).toBeVisible();
+  expect(load.query()).toBeNull();
+  for (const turn of turns) expect(screen.getByText(turn.text).elements()).toHaveLength(1);
+  count = 0;
+  refreshTeamThreads();
+  await expect.element(screen.getByText(/session is unavailable/)).toBeVisible();
+  for (const turn of turns) expect(screen.getByText(turn.text).query()).toBeNull();
+});
+
 it.each([true, false])(
-  "accepts the offer and opens only a matching, privately marked checkpoint (matches %s)",
+  "accepts the offer and opens only a matching checkpoint with its archive marker (matches %s)",
   async (matches) => {
     const local = createMemoryStorage();
     local.setItem(
@@ -714,7 +801,7 @@ it("offers only manually reviewed text without a device or thread association", 
   ]);
 });
 
-it("updates the original shared handover without sending any part of the private continuation", async () => {
+it("keeps a continuation shareable and updates its original handover without copying the conversation", async () => {
   const local = createMemoryStorage();
   local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
   using _storage = stubGlobal("localStorage", local);
@@ -732,7 +819,7 @@ it("updates the original shared handover without sending any part of the private
             ...row,
             item: {
               ...row.item,
-              text: "A private instruction",
+              text: "A literal [private] instruction",
               context: { version: 1 as const, records: [record] },
             },
           }
@@ -766,8 +853,16 @@ it("updates the original shared handover without sending any part of the private
         slack: { connected: false },
       });
     }
-    if (path.includes("/api/sessions/") || path.endsWith("/api/item-sessions")) {
+    if (path.endsWith("/api/item-sessions")) {
+      const { private: hidden } = JSON.parse(String(init?.body));
+      calls.push({ operation: "visibility", hidden });
+      return Response.json({ ok: true, delta: true, private: hidden, items: [] });
+    }
+    if (path.includes("/api/sessions/")) {
       calls.push({ operation: path.split("/").at(-1), body: JSON.parse(String(init?.body)) });
+    }
+    if (path.endsWith("/api/sessions/current")) {
+      return Response.json({ viewer: recipient, session: null, checkpoint: null });
     }
     if (path.endsWith("/api/sessions/read")) {
       return Response.json({
@@ -787,8 +882,15 @@ it("updates the original shared handover without sending any part of the private
       filters={{ source: "panther", owner: "", q: "", view: "all" }}
     />,
   );
+  const share = screen.getByRole("button", { name: "Share a checkpoint for this thread" });
+  await expect.element(share).toBeVisible();
+  await act(() => makeItemSessionPrivate(threadRef));
   await expect.element(screen.getByText(/This thread stays private/)).toBeVisible();
-  expect(calls).toEqual([]);
+  expect(share.query()).toBeNull();
+  await vi.waitFor(() => expect(isPrivateWithdrawalPending(threadRef)).toBe(false));
+  await act(() => confirmedTeamShare(threadRef));
+  await expect.element(share).toBeVisible();
+  expect(screen.getByText(/This thread stays private/).query()).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Update handover" }));
   const body = screen.getByRole("textbox", { name: "Checkpoint note" });
   await expect.element(body).toHaveValue("Shared status.");
@@ -798,6 +900,9 @@ it("updates the original shared handover without sending any part of the private
   await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await vi.waitFor(() =>
     expect(calls).toEqual([
+      { operation: "current", body: threadRef },
+      { operation: "visibility", hidden: true },
+      { operation: "current", body: threadRef },
       { operation: "read", body: { id: shared.id, cursor: 0, limit: 20 } },
       {
         operation: "update",

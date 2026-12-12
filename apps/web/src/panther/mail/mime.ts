@@ -43,6 +43,20 @@ export function getHeader(
   return part?.headers?.find((header) => header.name.toLowerCase() === lower)?.value;
 }
 
+/** Match only unambiguous original headers, without decoding an encoded word into an ID. */
+export function gmailIdentity(message: GmailMessage) {
+  const headers = message.payload?.headers;
+  const unique = (name: string) => {
+    const matches = headers?.filter((header) => header.name.toLowerCase() === name);
+    return matches?.length === 1 ? matches[0]!.value : undefined;
+  };
+  return {
+    labelIds: message.labelIds ?? [],
+    messageId: unique("message-id")?.replace(/^[ \t]+|[ \t]+$/g, ""),
+    references: unique("references")?.trim(),
+  };
+}
+
 /** Splits `type/subtype; key=value; key="quoted value"` into its type and lowercased params. */
 function parseHeaderParams(value: string | undefined): {
   readonly value: string;
@@ -289,7 +303,7 @@ export function parseMessage(message: GmailMessage): ParsedMessage {
   return {
     id: message.id,
     threadId: message.threadId,
-    labelIds: message.labelIds ?? [],
+    ...gmailIdentity(message),
     snippet: decodeHtmlEntities(message.snippet ?? ""),
     date,
     from: parseAddressList(header("From"))[0] ?? null,
@@ -298,9 +312,7 @@ export function parseMessage(message: GmailMessage): ParsedMessage {
     bcc: parseAddressList(header("Bcc")),
     replyTo: parseAddressList(header("Reply-To")),
     subject: header("Subject") ?? "",
-    messageId: header("Message-ID")?.trim(),
     inReplyTo: header("In-Reply-To")?.trim(),
-    references: header("References")?.trim(),
     content: extractMessageContent(payload),
   };
 }

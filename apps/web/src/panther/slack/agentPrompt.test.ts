@@ -150,12 +150,21 @@ describe("Slack to draft", () => {
     { id: "C1", is_private: false, is_mpim: true },
     { id: "C1", is_private: false, is_group: true },
     { id: "C1", is_private: false, is_channel: false },
-  ])("keeps a non-public Slack conversation private (%j)", async (channel) => {
-    const slack = await fixture(() => Response.json({ messages: [root, reply] }), channel);
-    const { object, links } = await slack.add();
-    expect(object.staffWide).not.toBe(true);
-    expect(links.some((link) => link.staffWide)).toBe(false);
-  });
+  ])(
+    "links both messages without exposing a non-public Slack conversation (%j)",
+    async (channel) => {
+      const slack = await fixture(() => Response.json({ messages: [root, reply] }), channel);
+      const { object, links } = await slack.add();
+      expect(object.staffWide).not.toBe(true);
+      expect(links).toEqual(
+        [reply, root].map(({ ts }) => ({
+          id: `slack:${channel.id}:${ts}`,
+          kind: "slack-message",
+          title: "Slack message",
+        })),
+      );
+    },
+  );
 
   it("adds an unthreaded message without requesting channel history", async () => {
     const slack = await fixture(() => Response.json({ messages: [root] }));
@@ -177,6 +186,8 @@ describe("Slack to draft", () => {
   it.each([
     { messages: [root, reply], has_more: true },
     { messages: [{ ...root, reply_count: 3 }, reply] },
+    { messages: [root, { ...reply, thread_ts: undefined }] },
+    { messages: [root, { ...reply, thread_ts: latest.ts }] },
   ])("rejects an incomplete conversation instead of attaching an excerpt", async (page) => {
     const slack = await fixture(() => Response.json(page));
     await expect(slack.add()).rejects.toThrow("whole thread");

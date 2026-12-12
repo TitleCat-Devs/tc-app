@@ -1,7 +1,7 @@
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import type { ItemRef } from "../links/itemRef";
+import { emailItemIds, type ItemRef } from "../links/itemRef";
 import { mapLimit } from "../mapLimit";
 import { workObject, type WorkObject } from "../objects/workObject";
 import { messageText } from "./compose";
@@ -138,7 +138,14 @@ export async function mailThreadObject(
     body: checkSize(await gmailText(message, signal)),
   }));
   signal.throwIfAborted();
-  return mailConversation({ messages, ref: input.ref, mailbox: input.myEmail, source: "Gmail" });
+  const ids = emailItemIds(input.ref, sent);
+  const object = mailConversation({
+    messages,
+    ref: ids.length ? input.ref : null,
+    mailbox: input.myEmail,
+    source: "Gmail",
+  });
+  return ids.length > 1 ? { ...object, emailIds: ids.slice(1) } : object;
 }
 
 async function sharedEntry(

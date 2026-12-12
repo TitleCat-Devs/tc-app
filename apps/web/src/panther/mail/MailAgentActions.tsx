@@ -7,7 +7,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { NEW_THREAD_HINT } from "../keybindingLabels";
 import { ItemPresence } from "../links/ItemPresence";
 import type { ItemRef } from "../links/itemRef";
-import type { WorkObject } from "../objects/workObject";
+import { workObjectRefs, type WorkObject } from "../objects/workObject";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
@@ -86,7 +86,7 @@ export function MailAgentActions({
         action.opening = true;
         const thread = await addToThread({
           objects: [object],
-          links,
+          links: personal ? [...workObjectRefs(object), ...links] : links,
           prompt: draft ? MAIL_DRAFT_PROMPT : undefined,
           singleSource: draft,
           newThread,

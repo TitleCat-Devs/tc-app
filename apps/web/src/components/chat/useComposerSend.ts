@@ -148,6 +148,10 @@ import {
   preparePantherDraftSend,
 } from "../../panther/panel/pantherComposerContextStore";
 import {
+  consumeVisibilityCommand,
+  parseVisibilityCommand,
+} from "../../panther/team-sessions/visibilityCommands";
+import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
@@ -606,6 +610,8 @@ export function useComposerSend(input: ComposerSendInput) {
         };
       }
     }
+    // Panther: never dispatch a command introduced by detached dictation or an edit during upload.
+    if (parseVisibilityCommand(promptAtSend)) return;
     const startDraftAttachmentUploads = (
       attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
     ) => {
@@ -2008,6 +2014,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
+    if (consumeVisibilityCommand(input)) return;
     const workspaceDefault =
       draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
     if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);

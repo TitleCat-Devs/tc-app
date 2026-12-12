@@ -1,5 +1,5 @@
 import { isRecordUuid } from "../records/recordLinks";
-import { tsToParam } from "../slack/slackLogic";
+import { SLACK_MESSAGE_ID, slackMessageId, tsToParam } from "../slack/slackLogic";
 
 // Ids are shared with every employee who sees the item, so each one comes from data that is the
 // same in every mailbox and workspace, never from a per-account id such as Gmail's threadId.
@@ -78,26 +78,61 @@ export const companyGroup = (companyId: string | null | undefined) =>
   companyId ? `company:${companyId}` : null;
 const channelGroup = (channel: string) => `channel:${channel}`;
 
-const bare = (messageId: string) => messageId.trim().replace(/^<|>$/g, "");
+// The Gmail presence check compares the delivered header verbatim, including case.
+const EMAIL_ID = /^email:[\w!#$%&'*+/=?^`~-]+(?:\.[\w!#$%&'*+/=?^`~-]+)*@[\w-]+(?:\.[\w-]+)*$/;
+export const isEmailItemId = (id: string) => id.length <= MAX_ID && EMAIL_ID.test(id);
+
+function messageId(value: string | undefined) {
+  const id = value?.match(/^[ \t]*<([^<>\s]+)>[ \t]*$/)?.[1];
+  return id && isEmailItemId("email:" + id) ? id : null;
+}
+
+interface EmailIdentity {
+  readonly messageId: string | undefined;
+  readonly references: string | undefined;
+  readonly labelIds?: readonly string[];
+}
+
+function deliveredMessageId(message: EmailIdentity) {
+  if (
+    message.labelIds?.some(
+      (label) => !label || label.trim() !== label || label.toUpperCase() === "DRAFT",
+    )
+  )
+    return null;
+  return messageId(message.messageId);
+}
+
+// A 25-row Gmail page fits in a single 200-item presence query.
+export const MAX_EMAIL_IDS = 8;
+
+/** Keep the legacy root, then the newest delivered messages. References alone never add aliases. */
+export function emailItemIds(ref: ItemRef | null, messages: readonly EmailIdentity[]) {
+  if (!ref || !isEmailItemId(ref.id)) return [];
+  const ids = new Set<string>();
+  for (let i = messages.length - 1; i >= 0 && ids.size < MAX_EMAIL_IDS; i--) {
+    const id = deliveredMessageId(messages[i]!);
+    if (!id) continue;
+    ids.add(ref.id);
+    ids.add("email:" + id);
+  }
+  return [...ids];
+}
 
 /**
  * The thread's root RFC Message-ID. A mailbox that joined the thread late lacks its first message,
  * but the first entry of its earliest message's References still names the root.
  */
-export function rootMessageId(
-  messages: ReadonlyArray<{
-    readonly messageId: string | undefined;
-    readonly references: string | undefined;
-  }>,
-): string | null {
-  const first = messages[0];
-  if (first === undefined) return null;
-  const root = first.references?.match(/<[^<>\s]+>/)?.[0] ?? first.messageId;
-  return root ? bare(root) || null : null;
+function rootMessageId(messages: readonly EmailIdentity[]): string | null {
+  for (const message of messages) {
+    const own = deliveredMessageId(message);
+    if (own) return messageId(message.references?.match(/<[^<>\s]+>/)?.[0]) ?? own;
+  }
+  return null;
 }
 
 export function emailItemRef(
-  messages: Parameters<typeof rootMessageId>[0],
+  messages: readonly EmailIdentity[],
   gmailThreadId: string,
   subject: string,
   details?: ItemDetails,
@@ -113,16 +148,37 @@ export function emailItemRef(
   );
 }
 
-export const slackMessageRef = (
+export function slackMessageRef(
   channel: string,
   ts: string,
   title: string,
   snippet?: string | null,
-) =>
-  itemRef("slack-message", `slack:${channel}:${ts}`, title, undefined, {
+) {
+  const id = slackMessageId(channel, ts);
+  if (!id) return null;
+  return itemRef("slack-message", id, title, undefined, {
     group: channelGroup(channel),
     snippet,
   });
+}
+
+/** Only the selected message and its Slack-confirmed parent, with no draft metadata. */
+export function slackMessageLinks(
+  channel: string,
+  ts: string,
+  threadTs: string | undefined,
+  staffWide: boolean,
+): ItemRef[] {
+  const id = slackMessageId(channel, ts);
+  if (!id) return [];
+  const root = threadTs && Number(threadTs) < Number(ts) && slackMessageId(channel, threadTs);
+  return (root ? [id, root] : [id]).map((id) => ({
+    id,
+    kind: "slack-message",
+    title: "Slack message",
+    ...(staffWide ? { staffWide: true } : {}),
+  }));
+}
 
 /** `details.group` is `companyGroup` of the record's company, when known. */
 export const crmIssueRef = (id: string, title: string, details?: ItemDetails) =>
@@ -189,6 +245,10 @@ export const itemKindNoun = (kind: ItemKind) => KIND_NOUNS[kind] ?? "item";
 
 // The service returns this path only to its owner. Rebuild it without searches or draft ids.
 function ownerMailPath({ kind, id, url }: ItemRef) {
+  if (kind === "shared-mail" && url?.startsWith("/crm/threads/")) {
+    const thread = url.slice("/crm/threads/".length);
+    return isRecordUuid(thread) && id === "shared-mail:" + thread ? { url } : {};
+  }
   if (!url?.startsWith("/mail?")) return {};
   const query = new URLSearchParams(url.slice(6));
   const threads = query.getAll("thread");
@@ -212,7 +272,7 @@ export function activityItem(item: ItemRef): ItemRef | null {
     return { id, kind, title: "Email conversation", ...ownerMailPath(item) };
   if (kind === "shared-mail" && id.startsWith("shared-mail:"))
     return { id, kind, title: "Shared conversation", ...ownerMailPath(item) };
-  if (kind === "slack-message" && /^slack:C[A-Z0-9]{1,31}:\d{1,15}\.\d{1,6}$/.test(id))
+  if (kind === "slack-message" && SLACK_MESSAGE_ID.test(id))
     return { id, kind, title: "Slack message" };
   return null;
 }
@@ -241,7 +301,7 @@ export function itemHref(ref: ItemRef): string | null {
       return prefix === "slack" ? `/slack?${new URLSearchParams({ c: value })}` : null;
     case "slack-message": {
       const [channel, ts] = rest;
-      if (prefix !== "slack" || !channel || !ts) return null;
+      if (!SLACK_MESSAGE_ID.test(ref.id) || !channel || !ts) return null;
       return `/slack?${new URLSearchParams({ c: channel, at: tsToParam(ts) })}`;
     }
     case "calendar-event":

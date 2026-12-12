@@ -14,7 +14,7 @@ const thread: ThreadSummary = {
   snippet: "Confidential memo",
   messageCount: 1,
   historyId: "1",
-  itemId: null,
+  itemIds: [],
   lastMessageId: "a",
   hasAttachment: false,
 };

@@ -1,9 +1,11 @@
-import { FORK_APP_NAME } from "@t3tools/shared/forkBrand";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { installDisplayCapture, isScreenSharingView } from "./WebAppDisplayCapture.ts";
+
+export { registerScreenSharingView } from "./WebAppDisplayCapture.ts";
 
 type MediaDevice = "camera" | "microphone";
 
@@ -24,15 +26,6 @@ const TRUSTED_WEB_APP_PERMISSIONS: ReadonlySet<string> = new Set([
 
 const installedSessions = new WeakSet<Electron.Session>();
 const inflightMediaAccess = new Map<MediaDevice, Promise<boolean>>();
-const screenSharingViews = new WeakMap<Electron.WebContents, string>();
-
-// Sign-in windows and Calendar share the same sessions as Slack and Meet.
-export function registerScreenSharingView(
-  contents: Electron.WebContents,
-  origin: "https://app.slack.com" | "https://meet.google.com",
-) {
-  screenSharingViews.set(contents, origin);
-}
 
 const parseOrigin = (rawUrl: string | undefined): URL | null => {
   if (!rawUrl) return null;
@@ -94,59 +87,6 @@ const hostWindowFor = (
   return Electron.BrowserWindow.fromWebContents(host) ?? undefined;
 };
 
-function isScreenSharingView(
-  contents: Electron.WebContents | null,
-  origin: string,
-  details: Electron.PermissionCheckHandlerHandlerDetails,
-) {
-  return (
-    details.isMainFrame &&
-    contents !== null &&
-    !contents.isDestroyed() &&
-    screenSharingViews.get(contents) === origin &&
-    (details.requestingUrl === undefined ||
-      parseOrigin(details.requestingUrl)?.origin === origin) &&
-    (details.securityOrigin === undefined ||
-      parseOrigin(details.securityOrigin)?.origin === origin) &&
-    !contents.mainFrame.detached &&
-    contents.mainFrame.origin === origin
-  );
-}
-
-async function confirmScreenSharing(contents: Electron.WebContents, supportsPicker: boolean) {
-  const owner = hostWindowFor(contents);
-  if (!owner || !contents.isFocused()) return false;
-  const frame = contents.mainFrame;
-  const origin = frame.origin;
-  const app = origin === "https://app.slack.com" ? "Slack" : "Google Meet";
-  if (!supportsPicker) {
-    await Electron.dialog.showMessageBox(owner, {
-      type: "info",
-      message: `Screen sharing in ${FORK_APP_NAME} requires macOS 15 or later`,
-      detail: `Open ${app} in Chrome to share your screen on this device.`,
-      buttons: ["OK"],
-    });
-    return false;
-  }
-
-  // Electron also uses this permission for legacy capture requests that skip the picker.
-  // Require consent for each request before letting getDisplayMedia reach the native picker.
-  const { response } = await Electron.dialog.showMessageBox(owner, {
-    type: "question",
-    message: `Allow ${app} to share your screen?`,
-    buttons: ["Allow Once", "Cancel"],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  return (
-    response === 0 &&
-    !contents.isDestroyed() &&
-    contents.mainFrame === frame &&
-    !frame.detached &&
-    frame.origin === origin
-  );
-}
-
 const blockedDevicesMessage = (devices: ReadonlyArray<MediaDevice>): string =>
   devices.length === 2
     ? "macOS blocked Panther from using your camera and microphone"
@@ -178,12 +118,8 @@ export const prepareWebAppPermissions = Effect.fn("panther.prepareWebAppPermissi
   const supportsPicker =
     platform === "darwin" && Number.parseInt(yield* HostProcess.KernelRelease, 10) >= 24;
   let recoveryDialogOpen = false;
-  let sharingPromptOpen = false;
-
-  // With the system picker Electron skips this callback. Never supply a source ourselves.
-  session.setDisplayMediaRequestHandler((_request, callback) => callback(null), {
-    useSystemPicker: true,
-  });
+  const explainedDevices = new Set<MediaDevice>();
+  const requestDisplayCapture = installDisplayCapture(session, platform, supportsPicker);
 
   session.setPermissionRequestHandler((webContents, permission, callback, details) => {
     // External protocol links (e.g. slack://) stay blocked; web links use setWindowOpenHandler.
@@ -204,17 +140,11 @@ export const prepareWebAppPermissions = Effect.fn("panther.prepareWebAppPermissi
     // Electron 44 reports getDisplayMedia as media with an empty list. Electron 45+
     // reports display-capture, even when the display stream includes audio.
     if (permission === "display-capture" || (permission === "media" && mediaTypes?.length === 0)) {
-      if (!trusted || sharingPromptOpen || !isScreenSharingView(webContents, url.origin, details)) {
+      if (!trusted || !isScreenSharingView(webContents, url.origin, details)) {
         callback(false);
         return;
       }
-      sharingPromptOpen = true;
-      void confirmScreenSharing(webContents, supportsPicker)
-        .catch(() => false)
-        .then((allowed) => {
-          sharingPromptOpen = false;
-          callback(allowed);
-        });
+      requestDisplayCapture(webContents, callback);
       return;
     }
 
@@ -230,8 +160,12 @@ export const prepareWebAppPermissions = Effect.fn("panther.prepareWebAppPermissi
             callback(false);
             return;
           }
-          if (blocked.length > 0 && !recoveryDialogOpen) {
+          for (const device of devices) {
+            if (!blocked.includes(device)) explainedDevices.delete(device);
+          }
+          if (!recoveryDialogOpen && blocked.some((device) => !explainedDevices.has(device))) {
             recoveryDialogOpen = true;
+            for (const device of blocked) explainedDevices.add(device);
             const owner = hostWindowFor(webContents);
             const messageOptions: Electron.MessageBoxOptions = {
               type: "info",

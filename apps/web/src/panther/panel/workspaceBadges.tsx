@@ -1,9 +1,11 @@
 import { useLocation } from "@tanstack/react-router";
 import { createContext, use, type ReactNode } from "react";
 
+import { isElectron } from "../../env";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useHomeUnseen } from "../home/homeData";
 import { useMailUnseen } from "../mail/mailStore";
+import { SlackHuddleNotifications } from "../slack/SlackHuddleNotifications";
 import { useSlackState } from "../slack/slackStore";
 import { usePantherWebviewStore } from "../webview/pantherWebviewStore";
 import { parseHrefParts } from "./pantherRouter";
@@ -45,6 +47,9 @@ export function WorkspaceBadges({ children }: { readonly children: ReactNode }) 
         ...(slack ? { slack: "Unread Slack notifications" } : {}),
       }}
     >
+      {isElectron && window.desktopBridge?.getSlackWebviewConfig ? (
+        <SlackHuddleNotifications />
+      ) : null}
       {children}
     </Badges>
   );

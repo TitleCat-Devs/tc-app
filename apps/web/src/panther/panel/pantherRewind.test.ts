@@ -40,6 +40,7 @@ vi.mock("../../components/ui/toast", () => ({
   toastManager: { add: vi.fn() },
 }));
 vi.mock("../links/itemSessionsStore", () => ({
+  isPrivateItemSession: () => false,
   linkItemsToSession: vi.fn(),
   makeItemSessionPrivate: vi.fn(),
 }));

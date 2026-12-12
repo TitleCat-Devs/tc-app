@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   PANTHER_SLACK_ASK_CHANNEL,
+  PANTHER_SLACK_HUDDLE_CHANNEL,
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
 } from "./channels.ts";
@@ -10,7 +11,7 @@ const sendToHost = vi.hoisted(() => vi.fn());
 const on = vi.hoisted(() => vi.fn());
 vi.mock("electron", () => ({ ipcRenderer: { on, sendToHost } }));
 
-it("attaches the clicked Slack row, ignoring quoted links, nested replies and recycled identities", async () => {
+it("binds Slack actions to their original rows and reports incoming huddles even while parked", async () => {
   const frames: FrameRequestCallback[] = [];
   using _frame = vi
     .spyOn(window, "requestAnimationFrame")
@@ -153,4 +154,46 @@ it("attaches the clicked Slack row, ignoring quoted links, nested replies and re
   redraw();
   expect(buttons("nested")).toHaveLength(1);
   expect(buttons("reply")).toHaveLength(1);
+
+  // Park the guest: no more animation frames, only Slack's own DOM updates.
+  const huddles = () =>
+    sendToHost.mock.calls
+      .filter(([channel]) => channel === PANTHER_SLACK_HUDDLE_CHANNEL)
+      .map(([, payload]) => payload);
+  const invite = document.createElement("section");
+  invite.className = "p-huddle_invite";
+  invite.innerHTML = `
+    <div id="huddle-invite-text">Join huddle with Private Sender</div>
+    <button data-qa="huddle_invite_join">Join</button>
+    <button data-qa="huddle_invite_declined">Decline</button>
+  `;
+  document.body.innerHTML = `
+    <div data-qa="message_container">Join huddle with me<button>Join</button></div>
+    <button data-qa="huddle_invite_join_go">Join</button>
+    <button data-qa="huddle_invite_join_cancel">Not now</button>
+  `;
+  document.body.firstElementChild!.append(invite);
+  await Promise.resolve();
+  expect(huddles()).toEqual([]);
+  document.body.append(invite);
+  await Promise.resolve();
+  invite.append("Private topic");
+  await Promise.resolve();
+  const ringing = { teamId: "T1", ringing: true };
+  const ended = { teamId: "T1", ringing: false };
+  expect(huddles()).toEqual([ringing]);
+  // Slack disables both buttons on acceptance, then removes the invitation.
+  invite.querySelector("button")!.disabled = true;
+  await Promise.resolve();
+  invite.remove();
+  await Promise.resolve();
+  expect(huddles()).toEqual([ringing, ended]);
+  invite.querySelector("button")!.disabled = false;
+  document.body.append(invite);
+  await Promise.resolve();
+  window.history.replaceState(null, "", "/client/T2/C2");
+  window.dispatchEvent(new Event("popstate"));
+  invite.append("Still from T1");
+  await Promise.resolve();
+  expect(huddles()).toEqual([ringing, ended, ringing, ended]);
 });

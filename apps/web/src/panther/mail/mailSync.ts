@@ -150,8 +150,8 @@ async function loadPage(email: string, view: MailView, pageToken?: string) {
 async function refreshList(email: string, view: MailView) {
   // After a restart the cached list's summaries are the newest known.
   for (const thread of readThreadList(email, view)?.threads ?? []) {
-    // Older cached rows lack the Message-ID headers needed for linked sessions.
-    if (thread.itemId !== undefined && !summaries.has(thread.id)) summaries.set(thread.id, thread);
+    // Older cached rows only identify the root, which a later recipient may not have.
+    if (thread.itemIds !== undefined && !summaries.has(thread.id)) summaries.set(thread.id, thread);
   }
   const fresh = await loadPage(email, view);
   const previous = readThreadList(email, view);

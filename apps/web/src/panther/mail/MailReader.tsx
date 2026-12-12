@@ -27,7 +27,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { presentRefs, sentryIssueRef } from "../links/itemRef";
+import { emailItemIds, presentRefs, sentryIssueRef } from "../links/itemRef";
 import { usePantherLocation } from "../panel/pantherRouter";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { mailReplySource } from "./AgentReply";
@@ -169,8 +169,8 @@ export function MailReader({
         })
       : null;
   const threadRef = gmailThreadRef(sent, thread.id);
+  const itemIds = emailItemIds(threadRef, sent);
   const links = presentRefs([
-    threadRef,
     sentry && sentryIssueRef(sentry.groupId, sentry.title, sentry.url, sentry.project),
   ]);
 
@@ -255,7 +255,7 @@ export function MailReader({
       </ReaderToolbar>
       <ReaderContent
         subject={subject}
-        conversationId={threadRef?.id ?? null}
+        conversationId={itemIds.length ? itemIds : null}
         labels={shownLabels.map((label) => (
           <Badge key={label.id} variant={label.name === "CRM" ? "info" : "secondary"}>
             <span className="max-w-[min(16rem,75cqi)] truncate">
@@ -332,7 +332,7 @@ export function MailReader({
                     <MailAgentActions
                       single
                       personal
-                      links={presentRefs([threadRef])}
+                      links={[]}
                       load={(signal) =>
                         mailThreadObject({ messages: [message], ref: threadRef, myEmail }, signal)
                       }

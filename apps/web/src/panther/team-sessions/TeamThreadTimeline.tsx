@@ -17,7 +17,7 @@ import {
   groupCursorLines,
   readSessionPage,
   refreshedTranscript,
-  sameDraftSession,
+  sameTranscriptHistory,
   sessionTitle,
 } from "./teamSessions";
 import type { ReadSessionResult, SessionMessage, TeamSession } from "./teamSessionsApi";
@@ -124,14 +124,6 @@ function projectTranscript(
   };
 }
 
-function sameTranscript(a: ReadSessionResult, b: ReadSessionResult) {
-  return (
-    sameDraftSession(a, b) &&
-    a.session.updatedAt === b.session.updatedAt &&
-    a.session.messageCount === b.session.messageCount
-  );
-}
-
 export function TeamThreadTimeline({
   data,
   onChanged,
@@ -139,11 +131,11 @@ export function TeamThreadTimeline({
   readonly data: ReadSessionResult;
   readonly onChanged: () => void;
 }) {
-  const [history, setHistory] = useState<ReadSessionResult>();
+  const [history, setHistory] = useState(data);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const page = history ? refreshedTranscript(history, data) : data;
-  if (history && page !== history) setHistory(page === data ? undefined : page);
+  const page = history.session === data.session ? history : refreshedTranscript(history, data);
+  if (page !== history) setHistory(page);
   const { session, nextCursor } = page;
   const messages = groupCursorLines(session, page.messages);
   const projection = projectTranscript(session, messages);
@@ -153,7 +145,7 @@ export function TeamThreadTimeline({
     setError(null);
     try {
       const earlier = await readSessionPage(session.id, { endingAt: nextCursor });
-      if (!sameTranscript(data, earlier)) {
+      if (!sameTranscriptHistory(data, earlier)) {
         onChanged();
         return;
       }
@@ -161,7 +153,15 @@ export function TeamThreadTimeline({
         setError("Couldn’t load earlier messages. Try again.");
         return;
       }
-      setHistory({ ...earlier, messages: [...earlier.messages, ...page.messages] });
+      setHistory((current) =>
+        current.nextCursor === nextCursor && sameTranscriptHistory(current, earlier)
+          ? {
+              ...current,
+              messages: [...earlier.messages, ...current.messages],
+              nextCursor: earlier.nextCursor,
+            }
+          : current,
+      );
     } catch (failure) {
       const status = titlecatErrorStatus(failure);
       const code = titlecatErrorCode(failure);

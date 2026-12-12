@@ -5,29 +5,14 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { environmentThreadShells, environmentThreadStateAtom } from "../../state/threads";
 import { isPrivateItemSession, useMySessions } from "../links/itemSessionsStore";
-import {
-  hasCompleteHistory,
-  hasShareablePrompt,
-  isPrivateMarker,
-  isPrivateProjection,
-} from "./capturePrivacy";
+import { hasCompleteHistory, hasShareablePrompt } from "./capturePrivacy";
 
 export function usePrivatePantherThread(threadRef: ScopedThreadRef | null) {
   const sessions = useMySessions();
-  const thread = useQuietThreadShell(threadRef);
-  const detail = useQuietThreadProjection(threadRef);
-  return (
-    threadRef !== null &&
-    (sessions.get(scopedThreadKey(threadRef))?.private === true ||
-      isPrivateMarker(thread?.title ?? "") ||
-      (detail !== null &&
-        (isPrivateMarker(detail.projection.thread.title) ||
-          isPrivateProjection(detail.projection))))
-  );
+  return threadRef !== null && sessions.get(scopedThreadKey(threadRef))?.private === true;
 }
 
 /** Recheck at submit time. A handwritten checkpoint may cover a thread with older pages unloaded. */
@@ -42,8 +27,7 @@ export function canSharePantherThread(ref: ScopedThreadRef, automatic = false) {
     shell.environmentId !== ref.environmentId ||
     shell.id !== ref.threadId ||
     shell.archivedAt !== null ||
-    shell.deletedAt !== null ||
-    isPrivateMarker(shell.title)
+    shell.deletedAt !== null
   )
     return false;
 

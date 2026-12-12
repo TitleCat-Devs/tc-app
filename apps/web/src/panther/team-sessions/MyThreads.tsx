@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   scopedProjectKey,
   scopedThreadKey,
@@ -15,6 +16,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
+import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { matchesFilter, sessionActivity } from "../home/homeLogic";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
@@ -37,6 +39,7 @@ function threadStatus(thread: EnvironmentThreadShell) {
 
 export function useMyThreads(filters: SessionFilters, search: string, viewer: string | undefined) {
   const shells = useQuietThreadShells();
+  const liveEnvironments = useAtomValue(liveShellEnvironmentIdsAtom);
   const delegatedUnderParent = useDelegatedUnderParent();
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
@@ -59,7 +62,9 @@ export function useMyThreads(filters: SessionFilters, search: string, viewer: st
   const rows = [];
   const threads = shells.filter((thread) => thread.deletedAt === null);
   for (const thread of filterVisibleThreadListThreads(threads, { delegatedUnderParent })) {
-    const status = threadStatus(thread);
+    const status = liveEnvironments.has(thread.environmentId)
+      ? threadStatus(thread)
+      : "Status unavailable";
     if (filters.view === "live" && status !== "Running" && status !== "Needs you") continue;
     const project = projectNames.get(
       scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),

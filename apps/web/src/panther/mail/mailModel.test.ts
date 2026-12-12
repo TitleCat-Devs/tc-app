@@ -1,6 +1,10 @@
+import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { mailReference, resolveMailReference } from "../links/mailReference";
+import { activityItem } from "../links/itemRef";
+import { publishedItems } from "../links/publishedItems";
+import { readWorkObject, workObjectRecord, workObjectRefs } from "../objects/workObject";
 import { requestTitlecat } from "../titlecat/titlecatAdmin";
 import { mailThreadObject } from "./agentPrompt";
 import type { GmailMessage, GmailThread } from "./gmailApi";
@@ -148,6 +152,7 @@ describe("exact mail references", () => {
   const reply = {
     id: messageId,
     threadId,
+    labelIds: ["INBOX"],
     payload: {
       headers: [
         { name: "Message-Id", value: "<late@example.org>" },
@@ -155,13 +160,30 @@ describe("exact mail references", () => {
       ],
     },
   };
+  const root = {
+    id: "abcdef",
+    threadId,
+    labelIds: ["SENT"],
+    payload: { headers: [{ name: "Message-ID", value: "<root@example.org>" }] },
+  };
+  const later = {
+    ...reply,
+    id: "abcd",
+    payload: { headers: [{ name: "Message-ID", value: "<Final@example.org>" }] },
+  };
+  const expectedEmail = (id: string) => ({
+    kind: "email",
+    id: "email:" + id + "@example.org",
+    title: "Email conversation",
+    url: "/mail?thread=" + threadId,
+  });
   const resolve = (key: string) => resolveMailReference(key, new AbortController().signal);
 
   afterEach(() => {
     request.mockReset();
   });
 
-  it("matches the other recipient's reader using just the first non-draft message's identity headers", async () => {
+  it("matches the delivered reply when a late recipient cannot prove access to the root", async () => {
     const key = mailReference(
       `https://mail.google.com/mail/?authuser=me%40example.org#all/${threadId}`,
     )!;
@@ -169,20 +191,15 @@ describe("exact mail references", () => {
     expect(mailReference(`https://mail.google.com/mail/u/0/#inbox/${threadId}`)).toBe(key);
     expect(mailReference(`/mail?q=private&thread=${threadId}&signature=secret`)).toBe(key);
     expect(mailReference(`users/me/threads/${threadId}`)).toBe(key);
-    const draft = { id: "dead", threadId, labelIds: ["DRAFT"] };
+    const draft = { ...later, id: "dead", labelIds: ["DRAFT"] };
     request.mockResolvedValueOnce({ id: threadId, messages: [draft, reply] });
-    const other = gmailThreadRef(
-      [{ messageId: "<root@example.org>", references: undefined }],
-      "other",
+    const links = await resolve(key);
+    expect(links).toEqual([expectedEmail("root"), expectedEmail("late")]);
+    const other = summarizeThread(
+      { id: "cafe", messages: [root, reply].map((message) => ({ ...message, threadId: "cafe" })) },
+      "other@example.org",
     );
-    expect(await resolve(key)).toEqual([
-      {
-        kind: "email",
-        id: other!.id,
-        title: "Email conversation",
-        url: "/mail?thread=" + threadId,
-      },
-    ]);
+    expect(other.itemIds).toEqual(links.map((link) => link.id));
     expect(request.mock.calls.map(([path, options]) => [path, options?.body])).toEqual([
       [
         "/api/workspace",
@@ -199,20 +216,45 @@ describe("exact mail references", () => {
     ]);
   });
 
+  it("recovers only the attached Gmail messages from sent chips, without titles or sibling IDs", async () => {
+    const draft = {
+      ...later,
+      id: "dead",
+      labelIds: ["DRAFT"],
+      payload: { headers: [{ name: "Message-ID", value: "<draft@example.org>" }] },
+    };
+    const messages = [root, reply, later, draft].map((message) => ({
+      ...parseMessage(message),
+      subject: "Private subject",
+      from: { name: "Sender", email: "sender@example.org" },
+    }));
+    const ref = gmailThreadRef(messages, threadId);
+    const attach = async (selected: typeof messages) => {
+      const object = await mailThreadObject(
+        { messages: selected, myEmail: "private@example.org", ref },
+        new AbortController().signal,
+      );
+      const record = workObjectRecord(object);
+      if (!("payload" in record)) throw new Error("Missing message");
+      return workObjectRefs(Option.getOrThrow(readWorkObject(record.payload)));
+    };
+    expect(await attach(messages)).toEqual([
+      expectedEmail("root"),
+      expectedEmail("Final"),
+      expectedEmail("late"),
+    ]);
+    expect(await attach([messages[1]!])).toEqual([expectedEmail("root"), expectedEmail("late")]);
+    expect(await attach([{ ...messages[1]!, messageId: undefined }])).toEqual([]);
+  });
+
   it("requires the exact requested message to be a sent or received member of the returned thread", async () => {
     const key = mailReference(`/gmail/v1/users/me/messages/${messageId}`)!;
     const message = { id: messageId, threadId };
-    request
-      .mockResolvedValueOnce(message)
-      .mockResolvedValueOnce({ id: threadId, messages: [reply] });
-    expect(await resolve(key)).toEqual([
-      {
-        kind: "email",
-        id: "email:root@example.org",
-        title: "Email conversation",
-        url: "/mail?thread=" + threadId,
-      },
-    ]);
+    request.mockResolvedValueOnce(message).mockResolvedValueOnce({
+      id: threadId,
+      messages: [root, { ...reply, payload: { headers: [reply.payload.headers[0]!] } }, later],
+    });
+    expect(await resolve(key)).toEqual([expectedEmail("root"), expectedEmail("late")]);
     expect(request.mock.calls[0]?.[1]?.body).toEqual({
       service: "gmail",
       path: `/gmail/v1/users/me/messages/${messageId}`,
@@ -222,6 +264,8 @@ describe("exact mail references", () => {
     for (const messages of [
       [other],
       [other, { ...reply, labelIds: ["DRAFT"] }],
+      [root, { ...reply, labelIds: ["draft"] }],
+      [root, { ...reply, payload: { headers: [reply.payload.headers[1]!] } }],
       [{ ...reply, threadId: "abcd" }],
     ]) {
       request.mockResolvedValueOnce(message).mockResolvedValueOnce({ id: threadId, messages });
@@ -237,6 +281,9 @@ describe("exact mail references", () => {
     expect(await resolve(key)).toEqual([]);
     for (const headers of [
       [{ name: "Message-ID", value: "private text" }],
+      [{ name: "Message-ID", value: "private@example.org" }],
+      [{ name: "Message-ID", value: "<not..valid@example.org>" }],
+      [{ name: "References", value: "<private@example.org>" }],
       [
         { name: "Message-ID", value: "<one@example.org>" },
         { name: "message-id", value: "<two@example.org>" },
@@ -248,6 +295,36 @@ describe("exact mail references", () => {
       });
       expect(await resolve(key)).toEqual([]);
     }
+  });
+
+  it("bounds a page of long conversations to one presence batch and keeps the newest delivered replies", async () => {
+    const messages = [
+      root,
+      ...Array.from({ length: 60 }, (_, i) => ({
+        ...reply,
+        id: String(i),
+        payload: { headers: [{ name: "Message-ID", value: `<reply${i}@example.org>` }] },
+      })),
+      { ...reply, id: "dead", labelIds: ["DRAFT"] },
+      {
+        ...reply,
+        id: "bad",
+        payload: { headers: [...reply.payload.headers, ...later.payload.headers] },
+      },
+    ];
+    const thread = { id: threadId, messages };
+    const row = summarizeThread(thread, "owner@example.org");
+    request.mockResolvedValueOnce(thread);
+    const links = await resolve(`gmail-thread:${threadId}`);
+    expect(links.map((link) => link.id)).toEqual(row.itemIds);
+    expect(row.itemIds.length * 25).toBeLessThanOrEqual(200);
+    expect(links.slice(0, 3)).toEqual([
+      expectedEmail("root"),
+      expectedEmail("reply59"),
+      expectedEmail("reply58"),
+    ]);
+    expect(links).not.toContainEqual(expectedEmail("late"));
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it("stops a pending message lookup when the employee switches Google accounts", async () => {
@@ -292,6 +369,49 @@ describe("exact mail references", () => {
     expect(await resolve(key)).toEqual([]);
     request.mockRejectedValueOnce(new Error("Forbidden", { cause: { status: 403, code: null } }));
     expect(await resolve(key)).toEqual([]);
+    expect(
+      activityItem(sharedThreadRef({ support: false }, shared, `/crm/threads/${shared}`))?.url,
+    ).toBe(`/crm/threads/${shared}`);
+  });
+
+  it("checks Support permissions and uses only the approved mailbox without falling back to CRM", async () => {
+    const url = `/mail?mailbox=support&thread=${shared}&q=secret`;
+    const key = mailReference(url)!;
+    expect(key).toBe(`support-mail:${shared}`);
+    request.mockResolvedValueOnce({ accounts: [], support: null });
+    expect(await resolve(key)).toEqual([]);
+    expect(request).toHaveBeenCalledOnce();
+    const support = "support@example.org";
+    request.mockResolvedValueOnce({ accounts: [], support }).mockResolvedValueOnce({
+      id: shared,
+      next_page: "more",
+      messages: [
+        {
+          id: "one",
+          from: "secret",
+          to: support,
+          cc: "",
+          reply_to: "",
+          date: 1,
+          subject: "private",
+          snippet: "private",
+        },
+      ],
+    });
+    expect(
+      await publishedItems([`Review [this case](${url}).`], [], new AbortController().signal),
+    ).toEqual([
+      {
+        kind: "shared-mail",
+        id: `shared-mail:${shared}`,
+        title: "Shared conversation",
+        url: "/mail?mailbox=support&thread=" + shared,
+      },
+    ]);
+    expect(request.mock.calls[2]?.[1]?.body).toMatchObject({
+      path: `/shared-mail/threads/${shared}`,
+      query: { mailbox: support },
+    });
   });
 
   it("rejects ambiguous, opaque and off-site links and prevents forged lookup keys from reaching the proxy", async () => {
@@ -308,7 +428,8 @@ describe("exact mail references", () => {
       `/mail?thread=${threadId}&thread=${messageId}`,
       `/mail?q=x#fragment&thread=${threadId}`,
       `/mail?mailbox=crm&mailbox=support&thread=${shared}`,
-      `/mail?mailbox=support&thread=${shared}`,
+      `/mail?mailbox=support&thread=${shared}&supportDraft=private`,
+      `/mail?mailbox=support&thread=${shared}&label=DRAFT`,
       `/mail?mailbox=crm&thread=${threadId}`,
       `users/other/threads/${threadId}`,
     ])
@@ -424,17 +545,19 @@ describe("summarizeThread", () => {
     const summary = (messages: GmailMessage[]) =>
       summarizeThread({ id: "gmail", messages }, "me@example.org");
     const row = summary([draft, reply]);
-    expect(row.itemId).toBe("email:root@example.org");
+    expect(row.itemIds).toEqual(["email:root@example.org", "email:reply@example.org"]);
     expect(
       gmailThreadRef([{ messageId: "<root@example.org>", references: undefined }], "other"),
     ).toEqual({
-      id: row.itemId,
+      id: row.itemIds[0],
       kind: "email",
       title: "Gmail conversation",
       url: "/mail?thread=other",
     });
-    expect(summary([draft]).itemId).toBeNull();
-    expect(summary([message("no-id", "customer@example.org", "me@example.org")]).itemId).toBeNull();
+    expect(summary([draft]).itemIds).toEqual([]);
+    expect(summary([message("no-id", "customer@example.org", "me@example.org")]).itemIds).toEqual(
+      [],
+    );
   });
 
   it("shows the latest sender who isn't me, or my latest recipient", () => {
@@ -463,7 +586,7 @@ describe("mergeFirstPage", () => {
   const view = { kind: "label", labelId: "INBOX" } as const;
   const thread = (id: string, date: number): ThreadSummary => ({
     id,
-    itemId: null,
+    itemIds: [],
     historyId: "1",
     subject: id,
     participants: "",

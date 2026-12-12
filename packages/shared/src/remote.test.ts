@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { FORK_DEV_URL_SCHEME, FORK_URL_SCHEME } from "./forkBrand.ts";
 import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
 
 describe("remote", () => {
@@ -69,9 +70,11 @@ describe("remote", () => {
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);
-    expect(appLink.startsWith("t3code://pair?")).toBe(true);
+    expect(appLink.startsWith(`${FORK_URL_SCHEME}://pair?`)).toBe(true);
     expect(readPairingAppLink(appLink)).toBe(pairingUrl);
-    expect(readPairingAppLink(appLink.replace("t3code:", "t3code-dev:"))).toBe(pairingUrl);
+    for (const scheme of [FORK_DEV_URL_SCHEME, "t3code", "t3code-dev"]) {
+      expect(readPairingAppLink(appLink.replace(FORK_URL_SCHEME, scheme))).toBe(pairingUrl);
+    }
     expect(readPairingAppLink("t3code://pair")).toBeNull();
     expect(readPairingAppLink(appLink.replace("//pair?", "//pair/other?"))).toBeNull();
     expect(

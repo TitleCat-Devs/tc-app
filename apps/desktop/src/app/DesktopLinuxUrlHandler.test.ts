@@ -1,4 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
+import {
+  FORK_APP_NAME,
+  FORK_LINUX_DESKTOP_ENTRY,
+  FORK_URL_SCHEME,
+} from "@t3tools/shared/forkBrand";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,9 +29,14 @@ interface RecordedRegistration {
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-const HANDLER_PATH = "/home/alice/.local/share/com.t3tools.T3Code/open-url";
+const DESKTOP_ENTRY_NAME = `${FORK_LINUX_DESKTOP_ENTRY}.desktop`;
+const DESKTOP_ENTRY_PATH = `/home/alice/.local/share/applications/${DESKTOP_ENTRY_NAME}`;
+const HANDLER_PATH = `/home/alice/.local/share/${FORK_LINUX_DESKTOP_ENTRY}/open-url`;
+const APP_IMAGE_NAME = `${FORK_APP_NAME}-x86_64.AppImage`;
+const APP_IMAGE_PATH = `/home/alice/Applications/${APP_IMAGE_NAME}`;
+const DISPLAY_NAME = `${FORK_APP_NAME} (Beta)`;
 const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
-  appImagePath: "/home/alice/Applications/T3-Code.AppImage",
+  appImagePath: APP_IMAGE_PATH,
   executablePath: process.execPath,
   pid: process.pid,
 });
@@ -36,11 +46,11 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     platform: "linux",
     isPackaged: true,
     isDevelopment: false,
-    displayName: "T3 Code (Alpha)",
-    linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
+    displayName: DISPLAY_NAME,
+    linuxDesktopEntryName: DESKTOP_ENTRY_NAME,
     linuxApplicationsDir: "/home/alice/.local/share/applications",
     desktopLauncherPath: Option.none(),
-    appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
+    appImagePath: Option.some(APP_IMAGE_PATH),
     path,
     ...overrides,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
@@ -199,15 +209,15 @@ const emptyRecording = (): RecordedRegistration => ({
 
 describe("DesktopLinuxUrlHandler", () => {
   it.each([
-    { from: "T3-Code-0.1.8-x86_64.AppImage", to: "T3-Code-x86_64.AppImage", restored: true },
-    { from: "T3-Code-x86_64.AppImage", to: "T3-Code-x86_64.AppImage", restored: false },
+    { from: `${FORK_APP_NAME}-0.1.8-x86_64.AppImage`, to: APP_IMAGE_NAME, restored: true },
+    { from: APP_IMAGE_NAME, to: APP_IMAGE_NAME, restored: false },
   ])("finds the launch path an update from $from to $to removed", ({ from, to, restored }) => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-        displayName: "T3 Code (Beta)",
+        displayName: DISPLAY_NAME,
         execTarget: previous,
-        scheme: "t3code",
+        scheme: FORK_URL_SCHEME,
       });
       assert.equal(
         DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
@@ -229,12 +239,10 @@ describe("DesktopLinuxUrlHandler", () => {
 
         assert.deepEqual(recorded.directories, ["/home/alice/.local/share/applications"]);
         assert.equal(recorded.files.length, 1);
-        assert.equal(
-          recorded.files[0]?.path,
-          "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
-        );
+        assert.equal(recorded.files[0]?.path, DESKTOP_ENTRY_PATH);
         assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
-        assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/t3code;");
+        assert.include(recorded.files[0]?.content, `MimeType=x-scheme-handler/${FORK_URL_SCHEME};`);
+        assert.notInclude(recorded.files[0]?.content, "x-scheme-handler/t3code");
         assert.deepEqual(recorded.commands, [
           {
             command: "update-desktop-database",
@@ -242,7 +250,7 @@ describe("DesktopLinuxUrlHandler", () => {
           },
           {
             command: "xdg-mime",
-            args: ["default", "com.t3tools.T3Code.desktop", "x-scheme-handler/t3code"],
+            args: ["default", DESKTOP_ENTRY_NAME, `x-scheme-handler/${FORK_URL_SCHEME}`],
           },
         ]);
       });
@@ -270,10 +278,10 @@ describe("DesktopLinuxUrlHandler", () => {
       assert.include(
         recorded.files[0]?.content,
         DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-          displayName: "T3 Code (Alpha)",
+          displayName: DISPLAY_NAME,
           execTarget: process.execPath,
-          scheme: "t3code",
-          iconPath: "/home/alice/.local/share/icons/com.t3tools.T3Code.desktop.png",
+          scheme: FORK_URL_SCHEME,
+          iconPath: `/home/alice/.local/share/icons/${DESKTOP_ENTRY_NAME}.png`,
         }),
       );
     });
@@ -293,7 +301,7 @@ describe("DesktopLinuxUrlHandler", () => {
           module: "FileSystem",
           method: "writeFileString",
           description: "read-only filesystem",
-          pathOrDescriptor: "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
+          pathOrDescriptor: DESKTOP_ENTRY_PATH,
         }),
       });
 

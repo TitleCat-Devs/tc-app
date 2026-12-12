@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { FORK_APP_NAME, FORK_EXECUTABLE_NAME, FORK_URL_SCHEME } from "@t3tools/shared/forkBrand";
 
 import type * as Electron from "electron";
 
@@ -38,7 +39,7 @@ function layerElectronApp(
 
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    name: Effect.succeed("T3 Code"),
+    name: Effect.succeed(FORK_APP_NAME),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
@@ -253,6 +254,7 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(DesktopState.layer),
       );
 
+      const execPath = `/opt/${FORK_APP_NAME}/${FORK_EXECUTABLE_NAME}`;
       const options = yield* Effect.gen(function* () {
         const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
         yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
@@ -260,16 +262,19 @@ describe("DesktopLifecycle", () => {
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
-        Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3code"),
+        Effect.provideService(HostProcess.ExecutablePath, execPath),
         Effect.provideService(HostProcess.Arguments, [
-          "/opt/T3 Code/t3code",
+          execPath,
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
+          `${FORK_URL_SCHEME.toUpperCase()}://pair?token=spent`,
+          `${FORK_URL_SCHEME}://new?prompt=hello`,
+          "T3CODE://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dspent",
           "t3code://new?prompt=hello",
+          "other://new?prompt=keep",
         ]),
       );
 
-      assert.deepEqual(options, { execPath: "/opt/T3 Code/t3code", args: ["--no-sandbox"] });
+      assert.deepEqual(options, { execPath, args: ["--no-sandbox", "other://new?prompt=keep"] });
     }),
   );
 

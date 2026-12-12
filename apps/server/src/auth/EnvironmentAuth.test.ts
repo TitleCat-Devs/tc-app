@@ -1,6 +1,7 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t3tools/contracts";
+import { FORK_DEV_URL_SCHEME, FORK_URL_SCHEME } from "@t3tools/shared/forkBrand";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -824,7 +825,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           origin: "https://box.tail1234.ts.net",
           "x-forwarded-host": "box.tail1234.ts.net",
         });
-        yield* upgrade({ origin: "t3code://app" });
+        yield* upgrade({ origin: `${FORK_URL_SCHEME}://app` });
+        yield* upgrade({ origin: `${FORK_DEV_URL_SCHEME}://app` });
+        const upstream = yield* Effect.flip(upgrade({ origin: "t3code://app" }));
+        expect(upstream._tag).toBe("ServerAuthInvalidCredentialError");
         yield* upgrade({ origin: "http://localhost:5733" });
         yield* upgrade({});
 

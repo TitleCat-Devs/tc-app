@@ -100,8 +100,13 @@ try {
   const page =
     context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
   try {
-    step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
+    // Panther: a fresh Electron profile opens setup even when the server already has threads.
+    step = "opening the local workspace";
+    const skipSetup = page.getByRole("button", { name: "Skip for now", exact: true });
+    await skipSetup.or(thread).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (await skipSetup.isVisible()) await skipSetup.click({ timeout: STEP_TIMEOUT_MS });
+    step = `finding "${THREAD_TITLE}" in the sidebar`;
     await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
     step = "opening the thread";
     await thread.click();

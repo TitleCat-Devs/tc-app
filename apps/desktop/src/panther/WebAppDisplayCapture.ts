@@ -112,7 +112,7 @@ export function installDisplayCapture(
   let useSystemPicker = supportsPicker;
 
   async function explainScreenAccess({ owner }: SharingContext) {
-    if (explained) return;
+    if (platform !== "darwin" || explained) return;
     explained = true;
     const { response } = await Electron.dialog.showMessageBox(owner, {
       type: "info",
@@ -180,7 +180,8 @@ export function installDisplayCapture(
     const context = sharingContext(contents);
     if (!context) return null;
     const { owner, app } = context;
-    if (platform !== "darwin") {
+    const windowsSlack = platform === "win32" && context.origin === SLACK_ORIGIN;
+    if (platform !== "darwin" && !windowsSlack) {
       if (!explained) {
         explained = true;
         await Electron.dialog.showMessageBox(owner, {

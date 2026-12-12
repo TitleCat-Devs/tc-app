@@ -27,12 +27,12 @@ Signing out also revokes tool access linked to that login. Browser and remote co
 a separate sign-in. If you’re switching people on a shared device, check **Settings → Tools**
 and the separate desktop windows for Google, Slack and TitleCat.
 
-Keep Slack connected and signed in on this Mac to receive huddle invitations while you work
-elsewhere in Panther. **Open Slack** lets you respond. When another app has focus, allow
-notifications for Panther in macOS to see the alert.
+Keep Slack connected and signed in on this computer to receive huddle invitations while you
+work elsewhere in Panther. **Open Slack** lets you respond. To see the alert when another
+app has focus, allow Panther notifications in your system settings.
 
-To share a screen from a huddle, choose **Allow Once**, then pick a window or screen. If the
-macOS picker doesn’t open, try sharing again and check **Use Panther’s list until restart**.
+To share from a huddle on Mac or Windows, choose **Allow Once**, then pick a window or screen.
+If the macOS picker doesn’t open, try sharing again and check **Use Panther’s list until restart**.
 That option needs Screen Recording access for Panther in macOS **Privacy & Security**.
 
 For [dictation](voice-input.md), open **Voice settings** during setup or use **Settings → Voice**.
@@ -158,7 +158,8 @@ On Mac, right-click an editable field on a secure page and choose **Open 1Passwo
 Verify the site in the menu before filling. For orders and commitments that need the TitleCat
 extension, choose **Open in Chrome** and use your existing Chrome profile.
 
-Open the terminal with **⌘J** on Mac or **Ctrl+J** elsewhere. To give a command a button,
-open the project in a thread, expand **Thread details** and choose **Add project script**.
+Open the terminal with **⌘J** on Mac or **Ctrl+J** elsewhere. For Git and project controls,
+open **Thread details** in the header or press **⌘⇧B** on Mac or **Ctrl+Shift+B** elsewhere.
+The panel starts closed. To give a command a button, choose **Add project script**.
 Give it a name and a command. Leave automatic runs off for commands such as a push.
 Choose **Save action**, then use the script button or its menu to run it in the thread’s folder.

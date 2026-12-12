@@ -69,7 +69,11 @@ vi.mock("electron", () => ({
 const slack = "https://app.slack.com";
 const meet = "https://meet.google.com";
 
-const setup = Effect.fn(function* (origin: typeof slack | typeof meet = slack, kernel = "24.0.0") {
+const setup = Effect.fn(function* (
+  origin: typeof slack | typeof meet = slack,
+  kernel = "24.0.0",
+  platform: NodeJS.Platform = "darwin",
+) {
   getFocusedWindow.mockReset();
   getSources.mockReset();
   showMenu.mockReset();
@@ -87,7 +91,7 @@ const setup = Effect.fn(function* (origin: typeof slack | typeof meet = slack, k
   ).pipe(
     Effect.provideService(HostProcess.KernelRelease, kernel),
     Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
-      platform: "darwin",
+      platform,
     } as DesktopEnvironment.DesktopEnvironment["Service"]),
   );
   const view = {
@@ -268,6 +272,34 @@ it.effect(
       assert.isFalse(yield* request("media", { mediaTypes: [] }));
       assert.lengthOf(showMessageBox.mock.calls, 3);
     }),
+);
+
+it.effect("requires both approval and an explicit Slack source on Windows", () =>
+  Effect.gen(function* () {
+    const { session, share, view } = yield* setup(slack, "10.0.0", "win32");
+    assert.isFalse(session.setDisplayMediaRequestHandler.mock.lastCall![1]?.useSystemPicker);
+    // Electron reports screen access as granted on Windows. The app must still ask each time.
+    getMediaAccessStatus.mockReturnValue("granted");
+    assert.isNull(yield* share());
+    assert.isEmpty(getSources.mock.calls);
+    showMessageBox.mockResolvedValue({ response: 0 });
+    assert.isNull(yield* share({ securityOrigin: "https://other.slack.com" }));
+    assert.isEmpty(getSources.mock.calls);
+    showMenu.mockImplementationOnce((items) =>
+      items.find((item) => item.label?.includes("Draft"))?.click?.(),
+    );
+    assert.deepStrictEqual(yield* share(), { video: { id: "window:2:0", name: "Draft" } });
+    assert.isNull(yield* share());
+    showMenu.mockImplementationOnce((items) => {
+      view.mainFrame = { origin: slack };
+      items.find((item) => item.label?.includes("Screen 1"))?.click?.();
+    });
+    assert.isNull(yield* share());
+    assert.lengthOf(showMenu.mock.calls, 3);
+    assert.lengthOf(showMessageBox.mock.calls, 5);
+    assert.isTrue(showMessageBox.mock.calls.every(([, options]) => options.cancelId === 1));
+    assert.isEmpty(openExternal.mock.calls);
+  }),
 );
 
 it.effect(

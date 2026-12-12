@@ -8,7 +8,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-import { isPrivateWorkItem, readWorkObject, WORK_OBJECT_KIND } from "../objects/workObject";
+import { readWorkObject, WORK_OBJECT_KIND } from "../objects/workObject";
 
 export function isPrivateMarker(text: string) {
   return /\[private\]/i.test(text);
@@ -40,14 +40,13 @@ interface Message {
 
 const messagePrivacy = new WeakMap<Message, boolean>();
 
-function privateRecord(record: ComposerContextRecord) {
-  if (isPrivateMarker(JSON.stringify(record))) return true;
-  if (record.kind === WORK_OBJECT_KIND) {
-    if (!("payload" in record)) return true;
-    const item = readWorkObject(record.payload);
-    return Option.isNone(item) || item.value.complete === true || isPrivateWorkItem(item.value);
-  }
-  return false;
+// Panther inserts an archive-only marker into source payloads. The employee's own
+// message controls team visibility. A private handover is deliberately separate.
+export function privateRecord(record: ComposerContextRecord) {
+  if (record.kind !== WORK_OBJECT_KIND) return isPrivateMarker(JSON.stringify(record));
+  if (!("payload" in record)) return true;
+  const item = readWorkObject(record.payload);
+  return Option.isNone(item) || item.value.kind === "team-session" || isPrivateMarker(record.label);
 }
 
 export function isPrivateMessage(message: Message) {

@@ -9,13 +9,26 @@ import { formatMailDate } from "./compose";
 import { prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 import { SharedMailError } from "./MailStates";
-import { fetchSharedBody, fetchSharedThread, type SupportDraft } from "./sharedMailApi";
+import {
+  fetchSharedBody,
+  fetchSharedThread,
+  type SharedBody,
+  type SharedMessage,
+  type SupportDraft,
+} from "./sharedMailApi";
 import { SharedBodyContent } from "./SharedMailReader";
 
 const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 
-export function SupportPreview({ draft }: { readonly draft: SupportDraft }) {
+export function SupportPreview({
+  draft,
+  sender,
+}: {
+  readonly draft: SupportDraft;
+  readonly sender: string;
+}) {
   const addresses = [
+    ["From", sender],
     ["To", draft.to],
     ["Cc", draft.cc],
     ["Bcc", draft.bcc],
@@ -50,6 +63,38 @@ export function SupportPreview({ draft }: { readonly draft: SupportDraft }) {
   );
 }
 
+async function reviewMessages(sender: string, draft: SupportDraft, signal: AbortSignal) {
+  if (!draft.thread_id && !draft.reply_to) return [];
+  const incomplete = "Couldn’t load the whole conversation. Reopen it before sending.";
+  if (!draft.thread_id || !draft.reply_to) throw new Error(incomplete);
+  const pages: { message: SharedMessage; content: SharedBody }[][] = [];
+  const ids = new Set<string>();
+  const cursors = new Set<string>();
+  let page: string | undefined;
+  do {
+    const thread = await fetchSharedThread(sender, draft.thread_id, signal, page, "text");
+    if (!thread.messages.length || cursors.has(thread.next_page)) throw new Error(incomplete);
+    const entries = [];
+    for (const message of thread.messages) {
+      if (ids.has(message.id)) throw new Error(incomplete);
+      ids.add(message.id);
+      if (ids.size > 500) throw new Error("This conversation is too long to review in Support.");
+      if (message.truncated) throw new Error(incomplete);
+      const content =
+        message.body !== undefined && message.truncated === false && message.files?.length === 0
+          ? { body: message.body, attachments: [], truncated: false }
+          : await fetchSharedBody(sender, message.id, signal);
+      if (content.truncated) throw new Error(incomplete);
+      entries.push({ message, content });
+    }
+    pages.push(entries);
+    page = thread.next_page;
+    cursors.add(page);
+  } while (page);
+  if (!ids.has(draft.reply_to)) throw new Error(incomplete);
+  return pages.reverse().flat();
+}
+
 export function SupportReview({
   sender,
   draft,
@@ -61,23 +106,16 @@ export function SupportReview({
   readonly draft: SupportDraft;
   readonly busy: boolean;
   readonly onEdit: () => void;
-  readonly onSend: (acknowledgedMessage: string | null) => void;
+  readonly onSend: (reviewedIds: readonly string[] | null) => void;
 }) {
-  const [reviewed, setReviewed] = useState(false);
+  const [reviewed, setReviewed] = useState<Awaited<ReturnType<typeof reviewMessages>> | null>(null);
   const context = useTitlecatQuery(
-    `support-review:${draft.id}:${draft.revision}`,
-    async (signal) => {
-      if (!draft.thread_id) return null;
-      const thread = await fetchSharedThread(sender, draft.thread_id, signal);
-      const latest = thread.messages.at(-1);
-      if (!latest) throw new Error("Open the conversation again before sending.");
-      const body = await fetchSharedBody(sender, latest.id, signal);
-      return { latest, body };
-    },
+    `support-review:${sender}:${draft.id}:${draft.revision}`,
+    (signal) => reviewMessages(sender, draft, signal),
   );
-  const conversation = context.status === "ready" ? context.data : null;
-  const needsReview = conversation !== null && conversation.latest.id !== draft.reply_to;
-  const canSend = !busy && context.status === "ready" && (!needsReview || reviewed);
+  const messages = context.status === "ready" ? context.data : [];
+  const canSend =
+    !busy && context.status === "ready" && (messages.length <= 1 || reviewed === messages);
 
   return (
     <>
@@ -88,26 +126,40 @@ export function SupportReview({
           <p role="status" className="text-muted-foreground text-sm">
             Checking the conversation…
           </p>
-        ) : conversation ? (
-          <div className="space-y-2 rounded-lg border p-3">
-            <p className="font-medium text-sm wrap-anywhere">
-              Latest message from {conversation.latest.from || "unknown sender"}
-            </p>
-            <p className="text-muted-foreground text-xs">
-              {formatMailDate(new Date(conversation.latest.date))}
-            </p>
-            <div className="max-h-44 space-y-2 overflow-y-auto">
-              <SharedBodyContent content={conversation.body} />
-            </div>
-            {needsReview ? (
+        ) : messages.length ? (
+          <div className="space-y-3">
+            <h3 className="font-medium text-sm">
+              Conversation · {messages.length} {messages.length === 1 ? "message" : "messages"}
+            </h3>
+            {messages.map(({ message, content }) => (
+              <article key={message.id} className="space-y-2 rounded-lg border p-3">
+                <p className="font-medium text-sm wrap-anywhere">
+                  {message.id === draft.reply_to ? "Replying to" : "From"}{" "}
+                  {message.from || "unknown sender"}
+                </p>
+                <p className="text-muted-foreground text-xs wrap-anywhere">
+                  {formatMailDate(new Date(message.date))}
+                  {message.subject && ` · ${message.subject}`}
+                </p>
+                <div className="max-h-44 space-y-2 overflow-y-auto">
+                  <SharedBodyContent content={content} />
+                </div>
+              </article>
+            ))}
+            {messages.length > 1 ? (
               <label className="flex items-start gap-2 text-sm">
-                <Checkbox checked={reviewed} disabled={busy} onCheckedChange={setReviewed} />
-                I reviewed the newer message in this conversation.
+                <Checkbox
+                  checked={reviewed === messages}
+                  disabled={busy}
+                  onCheckedChange={(checked) => setReviewed(checked ? messages : null)}
+                />
+                I reviewed all {messages.length} messages in this conversation.
               </label>
             ) : null}
+            <h3 className="font-medium text-sm">Your reply</h3>
           </div>
         ) : null}
-        <SupportPreview draft={draft} />
+        <SupportPreview draft={draft} sender={sender} />
       </DialogPanel>
       <DialogFooter>
         <Button variant="outline" disabled={busy} onClick={onEdit}>
@@ -116,7 +168,7 @@ export function SupportReview({
         <Button
           disabled={!canSend}
           onClick={() => {
-            if (canSend) onSend(conversation?.latest.id ?? null);
+            if (canSend) onSend(draft.thread_id ? messages.map(({ message }) => message.id) : null);
           }}
         >
           <SendIcon />

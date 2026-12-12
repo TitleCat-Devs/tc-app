@@ -1,3 +1,4 @@
+import { emailItemRef } from "../links/itemRef";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import {
   decodeEncodedWords,
@@ -43,6 +44,7 @@ export function belongsInView(view: MailView, labelIds: readonly string[]) {
 
 export interface ThreadSummary {
   readonly id: string;
+  readonly itemId: string | null;
   readonly historyId: string;
   readonly subject: string;
   readonly participants: string;
@@ -62,6 +64,10 @@ export function isUnread(labelIds: readonly string[]) {
 
 function firstName(name: string) {
   return name.split(/\s+/)[0] ?? name;
+}
+
+export function gmailThreadRef(messages: Parameters<typeof emailItemRef>[0], threadId: string) {
+  return emailItemRef(messages, threadId, "Gmail conversation");
 }
 
 /** Gmail's list row: senders ("me, Jordan, Priya"), latest snippet and the union of labels. */
@@ -88,8 +94,14 @@ export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSum
   const participants = [names.join(", "), hasDraft ? "Draft" : ""].filter(Boolean).join(", ");
   const labelIds = [...new Set(messages.flatMap((message) => message.labelIds ?? []))];
   const subject = decodeEncodedWords(getHeader(messages[0]?.payload, "Subject") ?? "");
+  const first = visible[0]?.payload;
+  const ref = gmailThreadRef(
+    [{ messageId: getHeader(first, "Message-ID"), references: getHeader(first, "References") }],
+    thread.id,
+  );
   return {
     id: thread.id,
+    itemId: ref?.id ?? null,
     historyId: thread.historyId ?? "",
     subject,
     participants: participants || "(no sender)",

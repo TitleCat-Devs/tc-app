@@ -38,10 +38,11 @@ import { mailThreadObject } from "./agentPrompt";
 import type { ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailComposer } from "./MailComposer";
+import { gmailThreadRef } from "./mailModel";
 import type { ComposeRequest } from "./personalDraft";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { displayName, type ParsedMessage } from "./mime";
-import { emailItemRef, presentRefs, sentryIssueRef } from "../links/itemRef";
+import { presentRefs, sentryIssueRef } from "../links/itemRef";
 import { isSentryMail, sentryIssueFromMail } from "./sentryIssue";
 
 export interface ThreadActions {
@@ -202,7 +203,7 @@ export function MailReader({
           ),
         })
       : null;
-  const threadRef = emailItemRef(sent, thread.id, "Gmail conversation");
+  const threadRef = gmailThreadRef(sent, thread.id);
   const links = presentRefs([
     threadRef,
     sentry && sentryIssueRef(sentry.groupId, sentry.title, sentry.url, sentry.project),

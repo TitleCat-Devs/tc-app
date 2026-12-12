@@ -14,6 +14,9 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 import {
+  PANTHER_CANCEL_SLACK_CONNECT_CHANNEL,
+  PANTHER_CONNECT_SLACK_CHANNEL,
+  PANTHER_DRAFT_KEY_CHANNEL,
   PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL,
   PANTHER_GRANOLA_CHANNEL,
   PANTHER_OPEN_MEETING_CHANNEL,
@@ -149,9 +152,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   openMeeting: (url) => ipcRenderer.invoke(PANTHER_OPEN_MEETING_CHANNEL, url),
   granola: (request) => ipcRenderer.invoke(PANTHER_GRANOLA_CHANNEL, request),
+  pantherDraftKey: async (wrapped) => {
+    const result = await ipcRenderer.invoke(PANTHER_DRAFT_KEY_CHANNEL, wrapped);
+    if (!result) throw new Error("Panther draft key unavailable.");
+    return result;
+  },
   getSlackWebviewConfig: () => ipcRenderer.invoke(PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL),
   getWebAppSignInStatus: () => ipcRenderer.invoke(PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL),
   signInWebApp: (app) => ipcRenderer.invoke(PANTHER_WEB_APP_SIGN_IN_CHANNEL, app),
+  connectSlack: (authorizationUrl) =>
+    ipcRenderer.invoke(PANTHER_CONNECT_SLACK_CHANNEL, authorizationUrl),
+  cancelSlackConnect: () => ipcRenderer.invoke(PANTHER_CANCEL_SLACK_CONNECT_CHANNEL),
   signOutWebApp: (input) => ipcRenderer.invoke(PANTHER_WEB_APP_SIGN_OUT_CHANNEL, input),
   importWebAppCookies: (input) => ipcRenderer.invoke(PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL, input),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,

@@ -16,10 +16,10 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { isPrivateMarker } from "../capture/capturePrivacy";
+import { isPrivateMarker, privateRecord } from "../capture/capturePrivacy";
 import { requestPublication } from "../capture/publicThreads";
 import { onAccountChange } from "../connections/accountChanges";
-import type { ItemRef } from "../links/itemRef";
+import { activityItem, type ItemRef } from "../links/itemRef";
 import { linkItemsToSession, makeItemSessionPrivate } from "../links/itemSessionsStore";
 import {
   isPrivateWorkItem,
@@ -31,15 +31,8 @@ import {
 } from "../objects/workObject";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { hasPantherReceipt, kindsByAccount, preparePantherReceipt } from "./pantherSendReceipts";
+import { forgetDraftItem, loadDraftItems, saveDraftItem, type DraftItem } from "./draftItemCache";
 import { fileFor, planWorkItemFiles, queuedItemFile, workItemUploads } from "./workItemFiles";
-
-interface DraftItem {
-  readonly targetKey: string;
-  readonly environmentId: EnvironmentId;
-  readonly record: ComposerContextRecord;
-  readonly queuedFile?: ChatFileAttachment | undefined;
-  readonly links: ReadonlyArray<ItemRef>;
-}
 
 const attachments = new Map<string, DraftItem>();
 // An earlier submission may still be recoverable from a failed-send toast.
@@ -47,7 +40,23 @@ const submitted = new WeakSet<ComposerContextRecord>();
 const listeners = new Set<() => void>();
 let stopWatchingDrafts: (() => void) | undefined;
 
+const stored = new Map<string, DraftItem>();
+function saveChanges() {
+  const drafts = useComposerDraftStore.getState().draftsByThreadKey;
+  for (const [id, item] of stored) {
+    if (attachments.get(id) === item && drafts[item.targetKey]?.prompt.includes(id)) continue;
+    stored.delete(id);
+    forgetDraftItem(item);
+  }
+  for (const [id, item] of attachments) {
+    if (stored.has(id) || !drafts[item.targetKey]?.prompt.includes(id)) continue;
+    stored.set(id, item);
+    void saveDraftItem(item, () => stored.get(id) === item).catch(() => undefined);
+  }
+}
+
 function notify() {
+  saveChanges();
   if (attachments.size) stopWatchingDrafts ??= useComposerDraftStore.subscribe(syncDrafts);
   else {
     stopWatchingDrafts?.();
@@ -82,8 +91,11 @@ onAccountChange((source) => {
 // Promotion can move a newer prompt while the first turn is awaiting acknowledgement.
 // Only that prompt moves. Pending sends still own their records until confirmed or retried.
 const syncDrafts: Parameters<typeof useComposerDraftStore.subscribe>[0] = (state, previous) => {
-  if (!attachments.size || state.draftThreadsByThreadKey === previous.draftThreadsByThreadKey)
+  if (!attachments.size) return;
+  if (state.draftThreadsByThreadKey === previous.draftThreadsByThreadKey) {
+    if (state.draftsByThreadKey !== previous.draftsByThreadKey) saveChanges();
     return;
+  }
   let changed = false;
   for (const [id, item] of attachments) {
     const draft = previous.draftThreadsByThreadKey[item.targetKey];
@@ -108,7 +120,38 @@ const syncDrafts: Parameters<typeof useComposerDraftStore.subscribe>[0] = (state
     }
   }
   if (changed) notify();
+  else saveChanges();
 };
+
+let restored = false;
+async function restoreDraftItems() {
+  const references = new Map<string, string>();
+  for (const [targetKey, draft] of Object.entries(
+    useComposerDraftStore.getState().draftsByThreadKey,
+  )) {
+    if (!draft.prompt.includes(WORK_OBJECT_KIND)) continue;
+    for (const id of referencedItems(draft.prompt)) references.set(id, targetKey);
+  }
+  await loadDraftItems(references, (item) => {
+    const id = item.record.contextId;
+    const draft = useComposerDraftStore.getState().draftsByThreadKey[item.targetKey];
+    if (attachments.has(id) || !draft || !referencedItems(draft.prompt).has(id)) return;
+    attachments.set(id, item);
+    stored.set(id, item);
+    notify();
+  });
+}
+
+export const draftItemsReady = restoreDraftItems()
+  .catch(() => undefined)
+  .finally(() => {
+    restored = true;
+    notify();
+  });
+
+export function useDraftItemsReady() {
+  return useSyncExternalStore(subscribe, () => restored);
+}
 
 export function usePantherDraftContextRecord(contextId: string): ComposerContextRecord | undefined {
   return useSyncExternalStore(
@@ -148,9 +191,10 @@ export function attachWorkObjectsToComposer(input: {
       if (payloads.some((value) => Equal.equals(value, record.payload))) continue;
       payloads.push(record.payload);
     }
-    const related = links.filter(
-      (item) => !isPrivateWorkItem(item) && (objects.length === 1 || item.id === object.id),
-    );
+    const related = links
+      .filter((item) => objects.length === 1 || item.id === object.id)
+      .map(activityItem)
+      .filter((item) => item !== null);
     attachments.set(record.contextId, {
       targetKey,
       environmentId: input.threadRef.environmentId,
@@ -266,8 +310,7 @@ export function usePrivateDraft(ref: ScopedThreadRef | null) {
     if (!prompt.includes(WORK_OBJECT_KIND)) return false;
     for (const id of referencedItems(prompt)) {
       const record = attachments.get(id)?.record;
-      if (!record || ("payload" in record && isPrivateMarker(JSON.stringify(record.payload))))
-        return true;
+      if (!record || privateRecord(record)) return true;
     }
     return false;
   });
@@ -389,13 +432,7 @@ export function preparePantherDraftSend(
     }
   }
   const epoch = titlecatSessionEpoch();
-  const isPrivate =
-    isPrivateMarker(text) ||
-    records.some(
-      (record) =>
-        isPrivateMarker(record.label) ||
-        ("payload" in record && isPrivateMarker(JSON.stringify(record.payload))),
-    );
+  const isPrivate = isPrivateMarker(text) || records.some(privateRecord);
   const links = isPrivate
     ? []
     : records.flatMap((record) => attachments.get(record.contextId)?.links ?? []);

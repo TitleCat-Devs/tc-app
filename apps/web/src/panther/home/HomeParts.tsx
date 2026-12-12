@@ -10,6 +10,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
+import { NEW_THREAD_HINT } from "../keybindingLabels";
 import type { TitlecatQueryState } from "../useTitlecatQuery";
 
 export function HomeList({ children }: { readonly children: ReactNode }) {
@@ -168,17 +169,17 @@ export function AddToThreadButton({
 }: {
   readonly title: string;
   readonly label?: string;
-  readonly onClick: () => void;
+  readonly onClick: (newThread: boolean) => void;
 }) {
   return (
     <SharedTooltipTrigger
-      label={label}
+      label={`${label}. ${NEW_THREAD_HINT}`}
       render={
         <Button
           size="icon-sm"
           variant="ghost-muted"
           aria-label={`Add ${title} to thread`}
-          onClick={onClick}
+          onClick={(event) => onClick(event.shiftKey)}
         >
           <MessageSquarePlusIcon />
         </Button>

@@ -9,15 +9,17 @@ import { forgetPeople } from "../people/peopleDirectory";
 import { clearSlackWorkspace } from "../slack/slackStore";
 import { errorMessage } from "../errorMessage";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
-import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
   disconnectProvider,
   fetchConnectLink,
   fetchConnections,
   type ConnectionProvider,
+  type ConnectionStatus,
 } from "../titlecat/workspaceApi";
 import {
   forgetSharedTitlecatQuery,
+  refreshSharedTitlecatQuery,
   reloadSharedTitlecatQueries,
   useSharedTitlecatQuery,
 } from "../useTitlecatQuery";
@@ -40,15 +42,21 @@ onAccountChange((provider, reason) => {
   if (reason === "other-window") reloadConnections();
 });
 
+export function connectionReady(status: ConnectionStatus) {
+  return status.connected && !status.unavailable && !status.missingScopes?.length;
+}
+
 async function loadConnections(signal: AbortSignal) {
   const active = watch;
   const connections = await fetchConnections(signal);
-  if (active && active === watch && !signal.aborted) {
-    const status = connections[active.provider];
-    if (status.connected && !status.unavailable && !status.missingScopes?.length) {
-      active.stop();
-      accountChanged(active.provider);
-    }
+  if (
+    active &&
+    active === watch &&
+    !signal.aborted &&
+    connectionReady(connections[active.provider])
+  ) {
+    active.stop();
+    accountChanged(active.provider);
   }
   return connections;
 }
@@ -65,7 +73,7 @@ export const PROVIDER_NAMES: Readonly<Record<ConnectionProvider, string>> = {
   slack: "Slack",
 };
 
-function refreshOnReturn(provider: ConnectionProvider, onReturn: (() => void) | undefined) {
+function refreshOnReturn(provider: ConnectionProvider, onReturn?: () => void) {
   watch?.stop();
   // Browsers often dispatch both visibilitychange and focus for the same return.
   let away = true;
@@ -93,9 +101,50 @@ function refreshOnReturn(provider: ConnectionProvider, onReturn: (() => void) | 
   watch = { provider, stop };
 }
 
+function captureSession() {
+  const sessionId = titlecatSessionId();
+  const epoch = titlecatSessionEpoch();
+  return () =>
+    sessionId !== null && sessionId === titlecatSessionId() && epoch === titlecatSessionEpoch();
+}
+
+/** Closing Slack's approval window tells us about the local login only, even after a refusal. */
+export async function connectSlackInApp() {
+  const bridge = window.desktopBridge;
+  if (!bridge?.connectSlack) return;
+  const current = captureSession();
+  let unsubscribe: (() => void) | undefined;
+  try {
+    const url = await fetchConnectLink("slack");
+    if (!current()) return;
+    if (!isWebUrl(url)) throw new Error("Invalid sign-in link");
+    if (watch?.provider === "slack") watch.stop();
+    unsubscribe = onTitlecatSessionReset(() => {
+      void bridge.cancelSlackConnect?.().catch(() => undefined);
+    });
+    const result = await bridge.connectSlack(url);
+    if (current()) return result;
+  } catch {
+    if (current()) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't finish connecting Slack",
+        description: "Try again or use your browser to approve access.",
+      });
+    }
+  } finally {
+    unsubscribe?.();
+    if (current()) {
+      if (unsubscribe) refreshOnReturn("slack");
+      refreshSharedTitlecatQuery(CONNECTIONS, loadConnections);
+    }
+  }
+}
+
 /** A fresh consent link is requested for each sign-in because it expires within minutes. */
 export async function connectAccount(provider: ConnectionProvider, onReturn?: () => void) {
   const name = PROVIDER_NAMES[provider];
+  const current = captureSession();
   let tab: Window | null = null;
   try {
     // Open during the actual click. Waiting for the API first trips browser popup blockers.
@@ -106,12 +155,17 @@ export async function connectAccount(provider: ConnectionProvider, onReturn?: ()
       tab.opener = null;
     }
     const url = await fetchConnectLink(provider);
+    if (!current()) {
+      tab?.close();
+      return false;
+    }
     if (!isWebUrl(url)) throw new Error("The sign-in link is invalid. Try again.");
     if (shell) await shell.openExternal(url);
     else if (tab && !tab.closed) tab.location.replace(url);
     else return false;
   } catch (error) {
     tab?.close();
+    if (!current()) return false;
     toastManager.add({
       type: "error",
       title: `Couldn't start connecting ${name}`,
@@ -119,6 +173,7 @@ export async function connectAccount(provider: ConnectionProvider, onReturn?: ()
     });
     return false;
   }
+  if (!current()) return false;
   refreshOnReturn(provider, onReturn);
   toastManager.add({
     type: "info",

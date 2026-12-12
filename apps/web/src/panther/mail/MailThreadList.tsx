@@ -16,6 +16,8 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Skeleton } from "../../components/ui/skeleton";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
+import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ItemPresence } from "../links/ItemPresence";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import type { GmailLabel } from "./gmailApi";
 import { formatListDate, isUnread, type MailView, type ThreadSummary } from "./mailModel";
@@ -52,6 +54,12 @@ export function MailThreadListSkeleton() {
   );
 }
 
+type AddMailToThread = (
+  thread: ThreadSummary,
+  signal: AbortSignal,
+  newThread: boolean,
+) => Promise<void>;
+
 export function MailThreadList({
   view,
   threads,
@@ -79,9 +87,7 @@ export function MailThreadList({
   readonly onArchive: (thread: ThreadSummary) => void;
   readonly onTrash: (thread: ThreadSummary) => void;
   readonly onToggleRead: (thread: ThreadSummary) => void;
-  readonly onAddToThread?:
-    | ((thread: ThreadSummary, signal: AbortSignal) => Promise<void>)
-    | undefined;
+  readonly onAddToThread?: AddMailToThread | undefined;
 }) {
   if (threads.length === 0) {
     const copy = emptyCopy(view);
@@ -128,7 +134,7 @@ function AddEmailToThreadButton({
   onClick,
 }: {
   readonly unread: boolean;
-  readonly onClick: (signal: AbortSignal) => Promise<void>;
+  readonly onClick: (signal: AbortSignal, newThread: boolean) => Promise<void>;
 }) {
   const panel = usePantherPanelHost();
   const [busy, setBusy] = useState(false);
@@ -140,12 +146,12 @@ function AddEmailToThreadButton({
     return () => request.current?.abort();
   }, [panel?.active]);
 
-  const handleClick = async () => {
+  const handleClick = async (newThread: boolean) => {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
-    await onClick(controller.signal);
+    await onClick(controller.signal, newThread);
     request.current = null;
     setBusy(false);
   };
@@ -162,14 +168,14 @@ function AddEmailToThreadButton({
         />
       ) : null}
       <SharedTooltipTrigger
-        label={busy ? "Loading conversation…" : "Add conversation to thread"}
+        label={busy ? "Loading conversation…" : `Add conversation to thread. ${NEW_THREAD_HINT}`}
         side="right"
         render={
           <button
             type="button"
             aria-label="Add conversation to thread"
             disabled={busy}
-            onClick={() => void handleClick()}
+            onClick={(event) => void handleClick(event.shiftKey)}
             className={cn(
               "absolute inset-0 inline-flex items-center justify-center rounded-md border shadow-xs transition-[opacity,background-color,border-color,color] duration-100 outline-none focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-info",
               busy
@@ -210,9 +216,7 @@ function ThreadRow({
   readonly onArchive: (thread: ThreadSummary) => void;
   readonly onTrash: (thread: ThreadSummary) => void;
   readonly onToggleRead: (thread: ThreadSummary) => void;
-  readonly onAddToThread?:
-    | ((thread: ThreadSummary, signal: AbortSignal) => Promise<void>)
-    | undefined;
+  readonly onAddToThread?: AddMailToThread | undefined;
 }) {
   const unread = isUnread(thread.labelIds);
   const starred = thread.labelIds.includes("STARRED");
@@ -250,7 +254,7 @@ function ThreadRow({
         {onAddToThread ? (
           <AddEmailToThreadButton
             unread={unread}
-            onClick={(signal) => onAddToThread(thread, signal)}
+            onClick={(signal, newThread) => onAddToThread(thread, signal, newThread)}
           />
         ) : (
           <span
@@ -313,6 +317,7 @@ function ThreadRow({
           ) : null}
         </span>
       </button>
+      {thread.itemId && <ItemPresence itemId={thread.itemId} compact className="shrink-0 pe-3" />}
       <div className="hidden w-[88px] shrink-0 items-center justify-end pe-3 sm:flex">
         <span
           className={cn(

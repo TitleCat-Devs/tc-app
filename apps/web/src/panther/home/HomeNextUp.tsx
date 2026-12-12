@@ -169,9 +169,9 @@ export function MeetingList({
             <AddToThreadButton
               label="Add invitation to thread"
               title={`invitation for ${event.title}`}
-              onClick={() => {
+              onClick={(newThread) => {
                 const { object, ref } = buildMeetingPrep(event, start);
-                void addToThread({ objects: [object], links: presentRefs([ref]) });
+                void addToThread({ objects: [object], links: presentRefs([ref]), newThread });
               }}
             />
           </li>

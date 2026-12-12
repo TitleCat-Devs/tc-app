@@ -1166,6 +1166,8 @@ export interface DesktopBridge {
    */
   openMeeting?: (url: string) => Promise<string | null>;
   granola?: (request: GranolaRequest) => Promise<GranolaResponse>;
+  /** Panther: create or restore a device-local draft key. Only `wrapped` may be persisted. */
+  pantherDraftKey?: (wrapped?: string) => Promise<{ key: string; wrapped: string }>;
   /**
    * Panther: prepares the dedicated Slack webview session (huddle screen sharing, link routing,
    * and the ID-only overlay preload) and returns its partition, webPreferences, and preload URL.
@@ -1175,6 +1177,10 @@ export interface DesktopBridge {
   getWebAppSignInStatus?: () => Promise<DesktopWebAppSignInStatus>;
   /** Panther: opens a sign-in window on the shared Slack or Google Calendar/Meet desktop session. */
   signInWebApp?: (app: DesktopWebApp) => Promise<DesktopWebAppSignInStatus>;
+  /** Panther: returns local sign-in status once Slack's window closes. Recheck API access with TitleCat. */
+  connectSlack?: (authorizationUrl: string) => Promise<DesktopWebAppSignInStatus>;
+  /** Panther: abandon pending Slack approval when the TitleCat account changes. */
+  cancelSlackConnect?: () => Promise<void>;
   /** Panther: clears one embedded login on this device. False if it changed after confirmation opened. */
   signOutWebApp?: (input: typeof DesktopWebAppSignOutInputSchema.Type) => Promise<boolean>;
   /** Panther: copies Google and/or Slack cookies from an installed desktop browser into Panther's web-app sessions. */

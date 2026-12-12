@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import { useSyncExternalStore } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -11,7 +12,12 @@ import {
   useTimelineVisibleTurnItems,
 } from "../../state/entities";
 import { containsLikelySecret, isPrivateMarker } from "../capture/capturePrivacy";
-import { WORK_OBJECT_KIND, type WorkObject } from "../objects/workObject";
+import {
+  SESSION_NOTE_KIND,
+  WORK_OBJECT_KIND,
+  workObjectRecord,
+  type WorkObject,
+} from "../objects/workObject";
 import { readPantherDraftContextRecords } from "../panel/pantherComposerContextStore";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
@@ -60,25 +66,18 @@ export function rememberDraftRequest(
   const prompt = store.getComposerDraft(target)?.prompt;
   if (!prompt || login !== titlecatSessionId() || account?.aborted) return;
   const records = readPantherDraftContextRecords(target, prompt);
-  const matches = records?.filter((record) => {
-    if (record.kind !== WORK_OBJECT_KIND || !("payload" in record)) return false;
-    const value = record.payload;
-    return (
-      value &&
-      typeof value === "object" &&
-      "kind" in value &&
-      value.kind === object.kind &&
-      "body" in value &&
-      value.body === object.body &&
-      "title" in value &&
-      value.title === object.title &&
-      ("url" in value ? value.url : undefined) === object.url
-    );
-  });
+  const candidate = records?.length === 1 ? records[0] : undefined;
+  const expected = workObjectRecord(object);
   const key = scopedThreadKey(thread);
   requests.delete(key);
-  if (matches?.length === 1)
-    requests.set(key, { source, login, account, contextId: matches[0]!.contextId });
+  if (
+    candidate?.kind === WORK_OBJECT_KIND &&
+    "payload" in candidate &&
+    "payload" in expected &&
+    Equal.equals(candidate.payload, expected.payload)
+  ) {
+    requests.set(key, { source, login, account, contextId: candidate.contextId });
+  }
   notify();
 }
 
@@ -99,9 +98,16 @@ export function mailReplyText(
     prompt.senderThreadId ||
     prompt.linkedSender ||
     prompt.context?.guest ||
-    !prompt.context?.records.some(
-      (record) => record.kind === WORK_OBJECT_KIND && record.contextId === contextId,
-    )
+    !prompt.context
+  )
+    return null;
+  const sources = prompt.context.records.filter(
+    ({ kind }) => kind === WORK_OBJECT_KIND || kind === SESSION_NOTE_KIND,
+  );
+  if (
+    sources.length !== 1 ||
+    sources[0]?.kind !== WORK_OBJECT_KIND ||
+    sources[0].contextId !== contextId
   )
     return null;
   const run = runs.findLast(

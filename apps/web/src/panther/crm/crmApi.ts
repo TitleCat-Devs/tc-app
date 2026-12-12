@@ -485,6 +485,9 @@ const ActivityData = Schema.Struct({
   allDay: Schema.optionalKey(Schema.Unknown),
   all_day: Schema.optionalKey(Schema.Unknown),
   transcript: optionalNullableString,
+  transcript_state: Schema.optionalKey(Schema.Unknown),
+  transcriptComplete: Schema.optionalKey(Schema.Unknown),
+  transcript_complete: Schema.optionalKey(Schema.Unknown),
   hasTranscript: Schema.optionalKey(Schema.Boolean),
   attachments: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),

@@ -57,11 +57,15 @@ export function workspaceOwnsNewThread(router: AnyRouter) {
 export async function openPantherDraft(
   scratch: ReturnType<typeof useScratchProject>,
   handleNewThread: NewThreadHandler,
+  options?: { readonly newThread?: boolean },
 ) {
   const epoch = titlecatSessionEpoch();
   const project = await resolveSessionProject(scratch);
   if (project === null || epoch !== titlecatSessionEpoch()) return null;
-  const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+  const ref = scopeProjectRef(project.environmentId, project.id);
+  const opened = options?.newThread
+    ? await handleNewThread(ref, { freshDraft: true })
+    : await handleNewThread(ref);
   if (opened === null || epoch !== titlecatSessionEpoch()) return null;
   // T3 may reuse and remap a draft across machines while navigation is pending.
   const draft = useComposerDraftStore.getState().getDraftSession(opened.draftId);
@@ -89,5 +93,6 @@ export async function openPantherDraft(
 export function useOpenPantherDraft() {
   const scratch = useScratchProject();
   const handleNewThread = useNewThreadHandler();
-  return () => openPantherDraft(scratch, handleNewThread);
+  return (options?: { readonly newThread?: boolean }) =>
+    openPantherDraft(scratch, handleNewThread, options);
 }

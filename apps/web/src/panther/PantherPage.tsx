@@ -14,6 +14,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { usePantherPanelHost } from "./panel/pantherRouter";
 import { pantherSectionLabel } from "./panel/pantherSurface";
+import { useAgentAccessChoice } from "./connections/AgentAccessChoice";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
@@ -205,6 +206,7 @@ export function TitlecatSignInButton({
   readonly variant?: "default" | "outline";
 }) {
   const returnTo = useLocation({ select: (location) => location.href });
+  const { includeTools, choice } = useAgentAccessChoice();
   const [status, setStatus] = useState<"idle" | "starting" | "external" | "failed">("idle");
   return (
     <div className="flex flex-col items-center gap-2">
@@ -214,7 +216,7 @@ export function TitlecatSignInButton({
         disabled={status === "starting"}
         onClick={() => {
           setStatus("starting");
-          startTitlecatSignIn(returnTo).then(
+          startTitlecatSignIn(returnTo, includeTools).then(
             (result) => setStatus(result === "external" ? "external" : "starting"),
             () => setStatus("failed"),
           );
@@ -222,6 +224,7 @@ export function TitlecatSignInButton({
       >
         {status === "external" ? "Open sign-in again" : "Sign in with TitleCat"}
       </Button>
+      {choice}
       {status === "external" ? (
         <p className="text-muted-foreground text-xs">Finish signing in in your browser.</p>
       ) : status === "failed" ? (

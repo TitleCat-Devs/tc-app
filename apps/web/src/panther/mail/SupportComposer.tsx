@@ -240,7 +240,7 @@ function SupportEditor({
     );
   };
 
-  const deliver = async (check: boolean, acknowledged: string | null) => {
+  const deliver = async (check: boolean, reviewedIds: readonly string[] | null) => {
     if (!saved || submitting.current || busy) return;
     if (!check && (mode !== "review" || readOnly || dirty || retry)) return;
     const attempt = check ? pending : { attemptId: randomUUID(), version: Number(saved.revision) };
@@ -251,7 +251,7 @@ function SupportEditor({
     const result = await (
       check
         ? checkSupportDelivery(saved.id, attempt)
-        : sendSupportDraft(saved.id, attempt, acknowledged)
+        : sendSupportDraft(saved.id, attempt, reviewedIds)
     ).then(
       (receipt) => supportDelivery(receipt, attempt),
       () => supportDelivery(null, attempt),
@@ -264,7 +264,7 @@ function SupportEditor({
       onRejected(
         saved.id,
         result.changed
-          ? "The conversation changed. Review the latest message before sending again."
+          ? "The conversation changed. Review all messages before sending again."
           : result.message,
       );
       return;
@@ -343,7 +343,7 @@ function SupportEditor({
                     ? "This server can only display Support drafts. Reopen this draft after the server update to edit or send it."
                     : "This draft is no longer editable. Check Sent for delivery."}
               </p>
-              <SupportPreview draft={saved} />
+              <SupportPreview draft={saved} sender={sender} />
             </DialogPanel>
             <DialogFooter>
               <Button variant="outline" disabled={busy} onClick={dismiss}>
@@ -362,7 +362,7 @@ function SupportEditor({
             draft={saved}
             busy={busy}
             onEdit={() => setMode("edit")}
-            onSend={(acknowledged) => void deliver(false, acknowledged)}
+            onSend={(reviewedIds) => void deliver(false, reviewedIds)}
           />
         ) : mode === "discard" || mode === "close" ? (
           <>

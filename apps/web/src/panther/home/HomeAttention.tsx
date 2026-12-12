@@ -217,7 +217,7 @@ function AttentionRow({
     onReload();
   };
 
-  const add = () => {
+  const add = (newThread: boolean) => {
     const title = item.identifier ? `${item.identifier} ${item.title}` : item.title;
     const ref = issueId ? crmIssueRef(issueId, title, { snippet: detail }) : null;
     const object = workObject({
@@ -227,7 +227,7 @@ function AttentionRow({
       body: attentionPrompt(item),
       details: { source: "CRM", link: source ?? undefined },
     });
-    void addToThread({ objects: [object], links: presentRefs([ref]) });
+    void addToThread({ objects: [object], links: presentRefs([ref]), newThread });
   };
 
   return (

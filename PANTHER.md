@@ -30,9 +30,13 @@ on top of T3 Code and merges upstream every week
 - Treat unsent company material as device-local. A persisted chip is only a reference. A missing
   reference must block sending rather than silently dropping the source or using another account.
   Keep archive privacy markers in both the payload and envelope while older collectors are in use.
-- Workspace API access and the agent's tool grants are separate. The TitleCat service authorizes
-  each read and write, including a teammate's access to any linked issue. Never infer access
-  from the visibility of the surrounding checkpoint, mail conversation or company.
+  Those markers protect the source in the legacy archive. Team conversation visibility follows the
+  employee's choice and message text. Strip attachments before publishing prompts and replies.
+- The desktop can approve a distinct, revocable agent grant during workspace sign-in. Only the
+  embedded primary server can use that path. T3 owns the gateway credentials. Never copy a
+  workspace token into a provider, server setting, URL or prompt. A remote machine needs its
+  own authorization. The service checks each read and write, including access to linked issues.
+  Visibility of a checkpoint, conversation or company alone grants no access to linked records.
 
 ## Merging upstream
 

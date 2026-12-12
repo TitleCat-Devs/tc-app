@@ -24,6 +24,8 @@ const MessageFields = {
   to: Schema.String,
   cc: Schema.String,
   reply_to: Schema.String,
+  direction: Schema.optionalKey(Schema.Literals(["inbound", "outbound"])),
+  support_aliases: Schema.optionalKey(Addresses),
   can_reply: Schema.optionalKey(Schema.Boolean),
   subject: NullableString,
   snippet: Schema.String,
@@ -59,6 +61,18 @@ const SupportCase = Schema.Struct({
   lastKitAction: Schema.optionalKey(
     Schema.NullOr(Schema.Struct({ action: Schema.String, occurredAt: Schema.String })),
   ),
+  deliveryPending: Schema.optionalKey(Schema.Boolean),
+  reservedMessageIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  kitReplyNote: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        caseId: Schema.String,
+        version: Schema.Int,
+        createdAt: Schema.String,
+        body: Schema.String,
+      }),
+    ),
+  ),
   version: Schema.Number,
 });
 export type SupportCase = typeof SupportCase.Type;
@@ -80,6 +94,7 @@ const SharedList = Schema.Struct({
 
 const ReplyDraft = Schema.Struct({
   id: Schema.String,
+  replyToActivityId: Schema.optionalKey(NullableString),
   subject: NullableString,
   updatedAt: Schema.String,
   pending: Schema.Boolean,
@@ -270,11 +285,11 @@ export interface SupportAttempt {
 export async function sendSupportDraft(
   id: string,
   attempt: SupportAttempt,
-  acknowledgedMessage: string | null,
+  reviewedIds: readonly string[] | null,
 ) {
   return supportRequest(`/${mailId(id)}/send`, SupportReceipt, {
     method: "POST",
-    body: { ...attempt, approved: true, acknowledgedMessage },
+    body: { ...attempt, approved: true, acknowledgedMessage: reviewedIds },
   });
 }
 

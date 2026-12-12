@@ -14,15 +14,13 @@ import {
 // can render inline linked-thread pills and a bottom-left icon button to add messages to a thread.
 
 interface PresenceBadge {
-  readonly owner: string;
+  readonly badgeId: string;
+  readonly action: "thread" | "public" | "checkpoint" | null;
   readonly name: string;
   readonly photo?: string;
   readonly status: "working" | "needs-you" | "idle";
   readonly statusLabel: string;
   readonly title: string;
-  readonly mine: boolean;
-  readonly environmentId?: string | null;
-  readonly threadId?: string | null;
 }
 
 interface ParsedMessageId {
@@ -181,9 +179,6 @@ const ICON_ADD_TO_THREAD = [
   "M9 10h6",
 ];
 const ICON_PENDING = ["M5 12h.2", "M12 12h.2", "M19 12h.2"];
-const ICON_THREAD_SPARK = [
-  "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
-];
 const ICON_CHEVRON_DOWN = ["m6 9 6 6 6-6"];
 const ICON_EXTERNAL = [
   "M15 3h6v6",
@@ -325,23 +320,16 @@ function ensureStyles(): void {
   background: rgba(245, 158, 11, 0.2);
   border-color: rgba(251, 191, 36, 0.5);
 }
-[${OVERLAY_ATTR}="pill-icon"] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+[${OVERLAY_ATTR}="session-pill"][data-status="idle"]:not(:hover):not(:focus-visible) {
+  background: transparent;
+  border-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+[${OVERLAY_ATTR}="session-pill"][data-status] {
+  min-width: 0;
+}
+[${OVERLAY_ATTR}="session-pill"][aria-haspopup] {
   flex-shrink: 0;
-  color: #60a5fa;
-}
-[${OVERLAY_ATTR}="session-pill"][data-status="working"] [${OVERLAY_ATTR}="pill-icon"] {
-  color: #38bdf8;
-}
-[${OVERLAY_ATTR}="session-pill"][data-status="needs-you"] [${OVERLAY_ATTR}="pill-icon"] {
-  color: #fbbf24;
-}
-[${OVERLAY_ATTR}="avatar-stack"] {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
+  padding: 0 5px;
 }
 [${OVERLAY_ATTR}="avatar"] {
   position: relative;
@@ -350,7 +338,7 @@ function ensureStyles(): void {
   justify-content: center;
   width: 16px;
   height: 16px;
-  margin-left: -4px;
+
   padding: 0;
   border: 1.5px solid rgb(var(--sk_primary_background, 26, 29, 33));
   border-radius: 9999px;
@@ -362,9 +350,6 @@ function ensureStyles(): void {
   text-transform: uppercase;
   overflow: visible;
   flex-shrink: 0;
-}
-[${OVERLAY_ATTR}="avatar"]:first-child {
-  margin-left: 0;
 }
 [${OVERLAY_ATTR}="avatar"][data-size="md"] {
   width: 24px;
@@ -395,11 +380,11 @@ function ensureStyles(): void {
   font-size: 11px;
   font-weight: 600;
 }
-[${OVERLAY_ATTR}="pill-status"][data-status="working"] {
-  color: #38bdf8;
+[${OVERLAY_ATTR}="pill-status"][data-status="working"] [${OVERLAY_ATTR}="pill-dot"] {
+  color: #1d9bd1;
 }
-[${OVERLAY_ATTR}="pill-status"][data-status="needs-you"] {
-  color: #fbbf24;
+[${OVERLAY_ATTR}="pill-status"][data-status="needs-you"] [${OVERLAY_ATTR}="pill-dot"] {
+  color: #e29911;
 }
 [${OVERLAY_ATTR}="pill-dot"] {
   width: 6px;
@@ -408,14 +393,6 @@ function ensureStyles(): void {
   background: currentColor;
   flex-shrink: 0;
 }
-[${OVERLAY_ATTR}="pill-chevron"] {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  opacity: 0.55;
-  margin-left: -1px;
-}
-
 /* Linked threads popover anchored cleanly above/below the inline session pill. */
 [${OVERLAY_ATTR}="popover"] {
   position: fixed;
@@ -519,8 +496,9 @@ function buildAvatarElement(badge: PresenceBadge, size: "sm" | "md" = "sm"): HTM
   const chip = document.createElement("span");
   chip.setAttribute(OVERLAY_ATTR, "avatar");
   if (size === "md") chip.setAttribute("data-size", "md");
-  if (badge.photo) {
+  if (badge.photo && URL.parse(badge.photo)?.protocol === "https:") {
     const img = document.createElement("img");
+    img.referrerPolicy = "no-referrer";
     img.src = badge.photo;
     img.alt = "";
     img.addEventListener("error", () => {
@@ -543,7 +521,8 @@ function createAddButton(
   button.setAttribute(OVERLAY_ATTR, "add-btn");
   const renderIdle = () => {
     button.removeAttribute("aria-busy");
-    button.title = "Add this message and its thread to a Panther draft";
+    button.title =
+      "Add this message and its replies to Panther. Shift-click to start a new thread.";
     button.setAttribute("aria-label", button.title);
     button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 14));
   };
@@ -554,11 +533,13 @@ function createAddButton(
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (!event.isTrusted) return;
     onSyncPosition?.();
     const message = getMessage();
     if (message === null) return;
     sendToHost(PANTHER_SLACK_ASK_CHANNEL, {
       type: PANTHER_SLACK_ASK_CHANNEL,
+      ...(event.shiftKey ? { newThread: true } : {}),
       channelId: message.channelId,
       ts: message.ts,
       ...(message.threadTs ? { threadTs: message.threadTs } : {}),
@@ -577,10 +558,16 @@ function createAddButton(
   return button;
 }
 
-function aggregateStatus(badges: ReadonlyArray<PresenceBadge>): "working" | "needs-you" | "idle" {
-  if (badges.some((badge) => badge.status === "needs-you")) return "needs-you";
-  if (badges.some((badge) => badge.status === "working")) return "working";
-  return "idle";
+function badgeLabel(badge: PresenceBadge) {
+  const action =
+    badge.action === "thread"
+      ? "Open your thread"
+      : badge.action === "public"
+        ? "View read-only conversation"
+        : badge.action === "checkpoint"
+          ? "View shared checkpoint"
+          : "No shared conversation";
+  return [action, badge.name, badge.title, badge.statusLabel].join(" · ");
 }
 
 function install(): void {
@@ -603,6 +590,7 @@ function install(): void {
 
   const closePopover = () => {
     if (openPopover === null) return;
+    openPopover.anchor.setAttribute("aria-expanded", "false");
     openPopover.element.remove();
     openPopover = null;
   };
@@ -618,8 +606,33 @@ function install(): void {
     popover.style.top = `${Math.round(top)}px`;
   };
 
+  const handleBadgeClick = (
+    event: MouseEvent,
+    key: string,
+    badge: PresenceBadge,
+    anchor: Element,
+    unlink = false,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.isTrusted || !badge.action || !anchor.isConnected) return;
+    const row = anchor.closest(`[${ROW_ATTR}]`);
+    if (
+      !row ||
+      parseMessageId(row, parseUrlContext().channelId)?.key !== key ||
+      !presenceByKey[key]?.some((current) => current.badgeId === badge.badgeId)
+    )
+      return;
+    closePopover();
+    const channel = unlink
+      ? PANTHER_SLACK_UNLINK_SESSION_CHANNEL
+      : PANTHER_SLACK_OPEN_SESSION_CHANNEL;
+    sendToHost(channel, { type: channel, itemId: key, badgeId: badge.badgeId });
+  };
+
   const populatePopover = (
     popover: HTMLDivElement,
+    anchor: Element,
     key: string,
     badges: ReadonlyArray<PresenceBadge>,
   ) => {
@@ -656,54 +669,40 @@ function install(): void {
       info.appendChild(meta);
       row.appendChild(info);
 
-      if (
-        badge.mine &&
-        typeof badge.environmentId === "string" &&
-        typeof badge.threadId === "string"
-      ) {
-        const environmentId = badge.environmentId;
-        const threadId = badge.threadId;
+      if (badge.action) {
         const actions = document.createElement("div");
         actions.setAttribute(OVERLAY_ATTR, "popover-actions");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.setAttribute(OVERLAY_ATTR, "popover-btn");
+        open.setAttribute("aria-label", badgeLabel(badge));
+        open.title = badgeLabel(badge);
+        open.append(
+          createSvgIcon(ICON_EXTERNAL, 11),
+          badge.action === "thread"
+            ? "Open"
+            : badge.action === "checkpoint"
+              ? "Checkpoint"
+              : "View",
+        );
+        open.addEventListener("click", (event) => handleBadgeClick(event, key, badge, anchor));
+        actions.appendChild(open);
 
-        const openBtn = document.createElement("button");
-        openBtn.type = "button";
-        openBtn.setAttribute(OVERLAY_ATTR, "popover-btn");
-        openBtn.appendChild(createSvgIcon(ICON_EXTERNAL, 11));
-        openBtn.appendChild(document.createTextNode("Open"));
-        openBtn.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          closePopover();
-          sendToHost(PANTHER_SLACK_OPEN_SESSION_CHANNEL, {
-            type: PANTHER_SLACK_OPEN_SESSION_CHANNEL,
-            environmentId,
-            threadId,
-          });
-        });
-        actions.appendChild(openBtn);
-
-        const unlinkBtn = document.createElement("button");
-        unlinkBtn.type = "button";
-        unlinkBtn.setAttribute(OVERLAY_ATTR, "popover-btn");
-        unlinkBtn.setAttribute("data-tone", "danger");
-        unlinkBtn.setAttribute("aria-label", `Unlink ${badge.title || "thread"}`);
-        unlinkBtn.appendChild(createSvgIcon(ICON_UNLINK, 11));
-        unlinkBtn.appendChild(document.createTextNode("Unlink"));
-        unlinkBtn.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          sendToHost(PANTHER_SLACK_UNLINK_SESSION_CHANNEL, {
-            type: PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
-            itemId: key,
-            environmentId,
-            threadId,
-          });
-        });
-        actions.appendChild(unlinkBtn);
+        if (badge.action === "thread") {
+          const unlink = document.createElement("button");
+          unlink.type = "button";
+          unlink.setAttribute(OVERLAY_ATTR, "popover-btn");
+          unlink.setAttribute("data-tone", "danger");
+          unlink.title = `Unlink ${badge.title || "thread"}`;
+          unlink.setAttribute("aria-label", unlink.title);
+          unlink.appendChild(createSvgIcon(ICON_UNLINK, 13));
+          unlink.addEventListener("click", (event) =>
+            handleBadgeClick(event, key, badge, anchor, true),
+          );
+          actions.appendChild(unlink);
+        }
         row.appendChild(actions);
       }
-
       list.appendChild(row);
     }
 
@@ -723,10 +722,12 @@ function install(): void {
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-label", "Linked threads");
     popover.addEventListener("click", (event) => event.stopPropagation());
-    populatePopover(popover, key, badges);
+    anchor.setAttribute("aria-expanded", "true");
+    populatePopover(popover, anchor, key, badges);
     document.body.appendChild(popover);
     positionPopover(popover, anchor);
     openPopover = { key, anchor, element: popover };
+    popover.querySelector("button")?.focus({ preventScroll: true });
   };
 
   const refreshOpenPopover = () => {
@@ -740,88 +741,74 @@ function install(): void {
       closePopover();
       return;
     }
-    populatePopover(openPopover.element, openPopover.key, badges);
+    populatePopover(openPopover.element, openPopover.anchor, openPopover.key, badges);
     positionPopover(openPopover.element, openPopover.anchor);
   };
 
+  const signatures = new WeakMap<Element, string>();
   const renderPresenceInto = (
     container: Element,
     key: string,
     badges: ReadonlyArray<PresenceBadge>,
   ): boolean => {
-    const signature = badges
-      .map((b) => `${b.owner}:${b.status}:${b.title}:${b.photo ?? ""}:${b.threadId ?? ""}`)
-      .join("|");
-    if (container.getAttribute("data-panther-sig") === signature) return false;
-    container.setAttribute("data-panther-sig", signature);
+    const signature = JSON.stringify([key, badges]);
+    if (signatures.get(container) === signature) return false;
+    signatures.set(container, signature);
     container.replaceChildren();
-    if (badges.length === 0) return true;
+    if (!badges.length) return true;
 
-    const status = aggregateStatus(badges);
-    const pill = document.createElement("button");
-    pill.type = "button";
-    pill.setAttribute(OVERLAY_ATTR, "session-pill");
-    if (status !== "idle") pill.setAttribute("data-status", status);
+    for (const badge of badges.slice(0, 2)) {
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.setAttribute(OVERLAY_ATTR, "session-pill");
+      pill.setAttribute("data-status", badge.status);
+      pill.title = badgeLabel(badge);
+      pill.setAttribute("aria-label", pill.title);
+      pill.appendChild(buildAvatarElement(badge));
 
-    const primary = badges[0]!;
-    const labelText =
-      badges.length === 1 ? primary.title || "Linked thread" : `${badges.length} linked threads`;
-    const activeStatusText =
-      status === "needs-you"
-        ? "Needs you"
-        : status === "working"
-          ? badges.length === 1
-            ? "Working"
-            : `${badges.filter((b) => b.status === "working").length} working`
-          : null;
+      const label = document.createElement("span");
+      label.setAttribute(OVERLAY_ATTR, "pill-label");
+      label.textContent = badges.length === 1 ? `${badge.name} · ${badge.title}` : badge.name;
+      pill.appendChild(label);
 
-    pill.setAttribute(
-      "aria-label",
-      badges.length === 1
-        ? `Linked thread: ${labelText} (${primary.statusLabel})`
-        : `${badges.length} linked threads`,
-    );
-
-    const iconWrap = document.createElement("span");
-    iconWrap.setAttribute(OVERLAY_ATTR, "pill-icon");
-    iconWrap.appendChild(createSvgIcon(ICON_THREAD_SPARK, 12, 2));
-    pill.appendChild(iconWrap);
-
-    const avatars = document.createElement("span");
-    avatars.setAttribute(OVERLAY_ATTR, "avatar-stack");
-    for (const badge of badges.slice(0, 3)) {
-      avatars.appendChild(buildAvatarElement(badge, "sm"));
+      const status = document.createElement("span");
+      status.setAttribute(OVERLAY_ATTR, "pill-status");
+      status.setAttribute("data-status", badge.status);
+      if (badge.status !== "idle") {
+        const dot = document.createElement("span");
+        dot.setAttribute(OVERLAY_ATTR, "pill-dot");
+        status.appendChild(dot);
+      }
+      if (badges.length === 1) status.append(badge.statusLabel);
+      pill.appendChild(status);
+      pill.addEventListener("click", (event) => {
+        if (badge.action) handleBadgeClick(event, key, badge, pill);
+        else {
+          event.preventDefault();
+          event.stopPropagation();
+          togglePopoverFor(key, pill);
+        }
+      });
+      container.appendChild(pill);
     }
-    pill.appendChild(avatars);
-
-    const label = document.createElement("span");
-    label.setAttribute(OVERLAY_ATTR, "pill-label");
-    label.textContent = labelText;
-    pill.appendChild(label);
-
-    if (activeStatusText !== null) {
-      const statusEl = document.createElement("span");
-      statusEl.setAttribute(OVERLAY_ATTR, "pill-status");
-      statusEl.setAttribute("data-status", status);
-      const dot = document.createElement("span");
-      dot.setAttribute(OVERLAY_ATTR, "pill-dot");
-      statusEl.appendChild(dot);
-      statusEl.appendChild(document.createTextNode(activeStatusText));
-      pill.appendChild(statusEl);
+    if (badges.length > 1 || badges[0]?.action === "thread") {
+      const details = document.createElement("button");
+      details.type = "button";
+      details.setAttribute(OVERLAY_ATTR, "session-pill");
+      details.setAttribute("aria-haspopup", "dialog");
+      details.setAttribute("aria-expanded", "false");
+      details.title =
+        badges.length > 1 ? `Show all ${badges.length} linked threads` : "Thread options";
+      details.setAttribute("aria-label", details.title);
+      if (badges.length > 2) details.append(`+${badges.length - 2}`);
+      details.appendChild(createSvgIcon(ICON_CHEVRON_DOWN, 12));
+      details.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePopoverFor(key, details);
+      });
+      container.appendChild(details);
     }
-
-    const chevron = document.createElement("span");
-    chevron.setAttribute(OVERLAY_ATTR, "pill-chevron");
-    chevron.appendChild(createSvgIcon(ICON_CHEVRON_DOWN, 11, 2));
-    pill.appendChild(chevron);
-
-    pill.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      togglePopoverFor(key, pill);
-    });
-
-    container.appendChild(pill);
     return true;
   };
 
@@ -830,6 +817,9 @@ function install(): void {
     const key = `${teamId ?? ""}:${channelId ?? ""}`;
     if (key === lastContextKey) return;
     lastContextKey = key;
+    lastVisibleSignature = "";
+    presenceByKey = {};
+    closePopover();
     sendToHost(PANTHER_SLACK_CONTEXT_CHANNEL, {
       type: PANTHER_SLACK_CONTEXT_CHANNEL,
       teamId,
@@ -980,6 +970,7 @@ function install(): void {
       rowsByKey.clear();
       for (const [key, set] of nextRowsByKey) rowsByKey.set(key, set);
 
+      if (openPopover && !openPopover.anchor.isConnected) closePopover();
       const visibleKeys = [...rowsByKey.keys()].sort();
       const signature = visibleKeys.join(",");
       if (signature !== lastVisibleSignature) {
@@ -1048,7 +1039,11 @@ function install(): void {
         closePopover();
       });
       window.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") closePopover();
+        if (event.key === "Escape" && openPopover) {
+          const { anchor } = openPopover;
+          closePopover();
+          if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+        }
       });
       const nav = (window as unknown as { navigation?: EventTarget }).navigation;
       nav?.addEventListener("navigatesuccess", scheduleScan);

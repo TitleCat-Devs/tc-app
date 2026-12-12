@@ -19,6 +19,8 @@ import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import {
+  PANTHER_CANCEL_SLACK_CONNECT_CHANNEL,
+  PANTHER_CONNECT_SLACK_CHANNEL,
   PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL,
   PANTHER_WEB_APP_SIGN_IN_CHANNEL,
   PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL,
@@ -26,6 +28,7 @@ import {
 } from "./channels.ts";
 import { MEETING_BROWSER_SCOPE } from "./MeetingWindow.ts";
 import { SLACK_BROWSER_SCOPE } from "./SlackWebview.ts";
+import { slackAuthorization, startSlackConnect } from "./WebAppAuthSlack.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 import {
   isTrustedMeetMediaOrigin,
@@ -60,6 +63,7 @@ const GOOGLE_COOKIE_SUFFIXES = [
 const SLACK_COOKIE_SUFFIXES = ["slack.com", "slack-edge.com"] as const;
 
 const signInWindows = new Map<DesktopWebApp, Electron.BrowserWindow>();
+let cancelPendingSlackConnect: (() => void) | undefined;
 const loginIdKey = NodeCrypto.randomBytes(32);
 
 function hostMatchesSuffixes(host: string, suffixes: ReadonlyArray<string>): boolean {
@@ -96,9 +100,14 @@ const readLoginId = (app: DesktopWebApp, session: Electron.Session) =>
       new PreviewManager.PreviewOperationError({ operation: "readWebAppLogin", cause }),
   });
 
-const readWebAppSignInStatus = Effect.fn("panther.readWebAppSignInStatus")(function* () {
+const readWebAppSignInStatus = Effect.fn("panther.readWebAppSignInStatus")(function* (
+  expectedSlackSession?: Electron.Session,
+) {
   const manager = yield* PreviewManager.PreviewManager;
   const slackSession = yield* manager.getBrowserSession(SLACK_BROWSER_SCOPE, true);
+  if (expectedSlackSession && slackSession !== expectedSlackSession) {
+    return yield* slackConnectError("Slack browser profile changed.");
+  }
   const googleSession = yield* manager.getBrowserSession(MEETING_BROWSER_SCOPE, true);
   const loginIds = yield* Effect.all(
     {
@@ -119,6 +128,7 @@ const clearWebAppLogin = Effect.fn("panther.clearWebAppLogin")(function* ({
   const session = yield* manager.getBrowserSession(scope, true);
   const partition = yield* manager.getBrowserPartition(scope, true);
   if ((yield* readLoginId(app, session)) !== loginId) return false;
+  if (app === "slack") cancelPendingSlackConnect?.();
 
   // Pop-outs, sign-in windows and calls can otherwise keep rendering the old account.
   yield* Effect.tryPromise({
@@ -164,10 +174,82 @@ function hasReachedSignedInApp(app: DesktopWebApp, rawUrl: string): boolean {
   return parsed.hostname === "calendar.google.com";
 }
 
-/**
- * Opens a focused Electron sign-in window on Panther's dedicated Slack (`panther-slack`) or
- * Google Calendar & Meet (`panther-meetings`) session, closing automatically once sign-in finishes.
- */
+function createSignInWindow(app: DesktopWebApp, session: Electron.Session) {
+  const window = new Electron.BrowserWindow({
+    width: 560,
+    height: 760,
+    minWidth: 420,
+    minHeight: 540,
+    title: app === "slack" ? "Sign in to TitleCat Slack" : "Sign in to Google Calendar & Meet",
+    backgroundColor: "#ffffff",
+    autoHideMenuBar: true,
+    webPreferences: {
+      session,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  signInWindows.set(app, window);
+  window.once("closed", () => {
+    if (signInWindows.get(app) === window) signInWindows.delete(app);
+  });
+  return window;
+}
+
+const slackConnectError = (reason: string) =>
+  new PreviewManager.PreviewOperationError({ operation: "connectSlack", cause: new Error(reason) });
+
+const openSlackConnect = Effect.fn("panther.openSlackConnect")(function* (
+  raw: unknown,
+  event?: DesktopIpc.DesktopIpcInvokeEvent,
+) {
+  const authorization = slackAuthorization(raw);
+  if (!authorization) return yield* slackConnectError("Invalid Slack authorization link.");
+  const owner = event && Electron.webContents.fromId(event.sender.id);
+  if (!owner || owner.isDestroyed()) return yield* slackConnectError("Panther window closed.");
+  const existing = signInWindows.get("slack");
+  if (cancelPendingSlackConnect || existing) {
+    existing?.focus();
+    return yield* slackConnectError("Finish the open Slack sign-in first.");
+  }
+
+  // Register cancellation before the first asynchronous session lookup.
+  let window: Electron.BrowserWindow | undefined;
+  let cancelled = false;
+  const cancel = () => {
+    cancelled = true;
+    if (window && !window.isDestroyed()) window.destroy();
+  };
+  cancelPendingSlackConnect = cancel;
+  owner.on("did-navigate", cancel);
+  owner.on("render-process-gone", cancel);
+  owner.on("destroyed", cancel);
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      owner.off("did-navigate", cancel);
+      owner.off("render-process-gone", cancel);
+      owner.off("destroyed", cancel);
+      cancelPendingSlackConnect = undefined;
+      cancel();
+    }),
+  );
+  const manager = yield* PreviewManager.PreviewManager;
+  const session = yield* manager.getBrowserSession(SLACK_BROWSER_SCOPE, true);
+  yield* prepareWebAppPasskeys(session);
+  yield* prepareWebAppPermissions(session, isTrustedSlackMediaOrigin);
+  if (cancelled) return yield* slackConnectError("Slack connection cancelled.");
+  yield* Effect.callback<void>((resume) => {
+    window = createSignInWindow("slack", session);
+    window.once("closed", () => resume(Effect.void));
+    startSlackConnect(window, authorization);
+  });
+  if (cancelled) return yield* slackConnectError("Slack connection cancelled.");
+  const status = yield* readWebAppSignInStatus(session);
+  if (cancelled) return yield* slackConnectError("Slack connection cancelled.");
+  return status;
+}, Effect.scoped);
+
 const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(function* (
   app: DesktopWebApp,
 ) {
@@ -202,22 +284,11 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
         : GOOGLE_CALENDAR_SIGN_IN_URL;
 
   yield* Effect.callback<void>((resume) => {
-    const window = new Electron.BrowserWindow({
-      width: 560,
-      height: 760,
-      minWidth: 420,
-      minHeight: 540,
-      title: app === "slack" ? "Sign in to TitleCat Slack" : "Sign in to Google Calendar & Meet",
-      backgroundColor: "#ffffff",
-      autoHideMenuBar: true,
-      webPreferences: {
-        session,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    });
-    signInWindows.set(app, window);
+    if (app === "slack" && cancelPendingSlackConnect) {
+      resume(Effect.void);
+      return;
+    }
+    const window = createSignInWindow(app, session);
 
     let settled = false;
     let checking = false;
@@ -266,7 +337,6 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
       if (settled) return;
       settled = true;
       session.cookies.off("changed", onCookieChanged);
-      if (signInWindows.get(app) === window) signInWindows.delete(app);
       resume(Effect.void);
     };
 
@@ -338,6 +408,7 @@ const runImportWebAppCookies = Effect.fn("panther.importWebAppCookies")(function
     });
   }
   if (input.target === "both" || input.target === "slack") {
+    cancelPendingSlackConnect?.();
     targets.push({
       scope: SLACK_BROWSER_SCOPE,
       persistent: true,
@@ -360,7 +431,7 @@ export const getWebAppSignInStatus = DesktopIpc.makeIpcMethod({
   channel: PANTHER_WEB_APP_SIGN_IN_STATUS_CHANNEL,
   payload: Schema.Void,
   result: DesktopWebAppSignInStatusSchema,
-  handler: readWebAppSignInStatus,
+  handler: () => readWebAppSignInStatus(),
 });
 
 export const signInWebApp = DesktopIpc.makeIpcMethod({
@@ -368,6 +439,20 @@ export const signInWebApp = DesktopIpc.makeIpcMethod({
   payload: DesktopWebAppSchema,
   result: DesktopWebAppSignInStatusSchema,
   handler: openWebAppSignInWindow,
+});
+
+export const connectSlack = DesktopIpc.makeIpcMethod({
+  channel: PANTHER_CONNECT_SLACK_CHANNEL,
+  payload: Schema.Unknown,
+  result: DesktopWebAppSignInStatusSchema,
+  handler: openSlackConnect,
+});
+
+export const cancelSlackConnect = DesktopIpc.makeIpcMethod({
+  channel: PANTHER_CANCEL_SLACK_CONNECT_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: () => Effect.sync(() => cancelPendingSlackConnect?.()),
 });
 
 export const signOutWebApp = DesktopIpc.makeIpcMethod({

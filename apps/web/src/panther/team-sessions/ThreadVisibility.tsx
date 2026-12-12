@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { ChevronDownIcon, CloudOffIcon, LockIcon, MonitorIcon, UsersRoundIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import {
@@ -18,7 +18,8 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../com
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { isPrivateMarker } from "../capture/capturePrivacy";
-import { requestPublication, usePublication } from "../capture/publicThreads";
+import { usePublication } from "../capture/publicThreads";
+import { reviewTeamShare } from "../capture/usePublicThreads";
 import {
   isPrivateWithdrawalPending,
   makeItemSessionPrivate,
@@ -69,6 +70,46 @@ function VisibilityControl({
   const pending = isPrivateWithdrawalPending(threadRef);
   const privateDraft = usePrivateDraft(header ? threadRef : null);
   const [dialog, setDialog] = useState<"publish" | "hide" | null>(null);
+  const [review, setReview] = useState<Awaited<ReturnType<typeof reviewTeamShare>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pendingReview = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard consent when the thread or login changes
+  useEffect(() => () => pendingReview.current?.abort(), []);
+  function close() {
+    pendingReview.current?.abort();
+    pendingReview.current = null;
+    setDialog(null);
+    setReview(null);
+  }
+  function prepare() {
+    close();
+    const controller = new AbortController();
+    pendingReview.current = controller;
+    setDialog("publish");
+    void reviewTeamShare(threadRef, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted) setReview(result);
+      },
+      () => {
+        if (!controller.signal.aborted)
+          setReview({ message: "Couldn’t load the conversation. Reconnect and try again." });
+      },
+    );
+  }
+  async function share() {
+    if (busy || !review?.share) return;
+    setBusy(true);
+    try {
+      await review.share();
+      close();
+    } catch {
+      setReview({
+        message:
+          "Couldn’t confirm sharing. Check your connection and review the current conversation again.",
+      });
+    }
+    setBusy(false);
+  }
   const onlyHere = !draft && !publication;
   const withheld = publication?.status === "withheld";
   const failed = publication?.status === "retry";
@@ -120,7 +161,7 @@ function VisibilityControl({
             {pending
               ? "Waiting for TitleCat to confirm. Earlier messages may still be visible."
               : hidden
-                ? "This thread stays private in Panther. Start a new thread to share with the team."
+                ? "Only you can see this thread. You can review it for sharing unless a message contains [private]."
                 : privateDraft
                   ? "Sending this message will make the whole thread private, including earlier replies."
                   : onlyHere
@@ -130,17 +171,20 @@ function VisibilityControl({
                       : "Your TitleCat teammates can read your messages and final replies. Type [private] anywhere in a message to hide the whole thread."}
           </div>
           {pending ? <MenuItem onClick={retryPrivateMarkers}>Retry hiding</MenuItem> : null}
-          {!hidden && !(draft && privateDraft) ? (
+          {!pending && !(draft && privateDraft) ? (
             <>
               <MenuSeparator />
-              {!privateDraft && (onlyHere || failed || withheld) ? (
-                <MenuItem onClick={() => setDialog("publish")}>
-                  <UsersRoundIcon /> {onlyHere ? "Share thread with team" : "Retry sharing"}
+              {!privateDraft && (hidden || onlyHere || failed || withheld) ? (
+                <MenuItem onClick={prepare}>
+                  <UsersRoundIcon />{" "}
+                  {hidden || onlyHere ? "Share thread with team" : "Retry sharing"}
                 </MenuItem>
               ) : null}
-              <MenuItem onClick={() => (draft ? markDraft() : setDialog("hide"))}>
-                <LockIcon /> Make private
-              </MenuItem>
+              {!hidden ? (
+                <MenuItem onClick={() => (draft ? markDraft() : setDialog("hide"))}>
+                  <LockIcon /> Make private
+                </MenuItem>
+              ) : null}
             </>
           ) : null}
         </MenuPopup>
@@ -148,7 +192,7 @@ function VisibilityControl({
       <AlertDialog
         open={dialog !== null}
         onOpenChange={(open) => {
-          if (!open) setDialog(null);
+          if (!open && !busy) close();
         }}
       >
         <AlertDialogPopup>
@@ -160,17 +204,25 @@ function VisibilityControl({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {dialog === "publish"
-                ? "Your teammates will be able to read earlier messages and future replies. Tool calls and attachment contents stay out of the team view."
-                : "This permanently hides this thread and its linked checkpoints from teammates. Panther also requests removal of matching archive copies. Copies others already saved will remain."}
+                ? !review
+                  ? "Checking the conversation…"
+                  : (review.message ??
+                    String(review.count) +
+                      " messages will be visible to TitleCat, including any details quoted in replies. Future replies are also shared. Attachment contents and tool calls stay out of the team view." +
+                      (review.omitted ? " Earlier messages were omitted." : ""))
+                : "This hides this conversation and removes its linked checkpoints from the team view. Panther also requests removal of matching archive copies. Copies others already saved will remain."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button disabled={busy} variant="outline" />}>
+              Cancel
+            </AlertDialogClose>
             <Button
+              disabled={busy || (dialog === "publish" && !review?.share)}
               onClick={() => {
-                if (dialog === "publish") requestPublication(threadRef);
-                else makeItemSessionPrivate(threadRef);
-                setDialog(null);
+                if (dialog === "publish") return void share();
+                makeItemSessionPrivate(threadRef);
+                close();
               }}
             >
               {dialog === "publish" ? "Share with team" : "Make private"}

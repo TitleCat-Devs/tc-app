@@ -1,3 +1,4 @@
+import * as Equal from "effect/Equal";
 import {
   CalendarIcon,
   ChevronDownIcon,
@@ -118,6 +119,72 @@ export function ActivityDisclosure({
   );
 }
 
+function fullTranscript({ data }: CrmActivity) {
+  const state = data.transcript_state;
+  const flags = [data.transcriptComplete, data.transcript_complete];
+  return (
+    !data.truncated &&
+    !flags.includes(false) &&
+    (state === "complete" || (state == null && flags.includes(true)))
+  );
+}
+
+function activityObject(activity: CrmActivity, part: "notes" | "transcript") {
+  if (activity.visibility !== "staff") return null;
+  const transcript = part === "transcript";
+  const meeting = activity.kind === "meeting";
+  const body = transcript ? activity.data.transcript : activitySummary(activity);
+  if (!body?.trim() || (transcript && !meeting)) return null;
+  const notes = activity.data.notes?.trim();
+  const kind = meeting ? "meeting" : activity.kind === "email" ? "email" : "note";
+  const title = activity.subject || activityLabel(activity);
+  return workObject({
+    kind: "crm-activity",
+    title: transcript ? `Transcript · ${title}` : title,
+    ref: null,
+    body:
+      !transcript && meeting && notes && notes !== body
+        ? [body, "Notes", notes].join("\n\n")
+        : body,
+    details: {
+      source: `CRM ${kind}`,
+      at: activity.occurredAt,
+      complete: true,
+      ...(transcript && !fullTranscript(activity)
+        ? { fields: [{ label: "Coverage", value: "This CRM transcript may be incomplete." }] }
+        : {}),
+    },
+  });
+}
+
+function ActivityAttachment({
+  activity,
+  part,
+  noun,
+}: {
+  readonly activity: CrmActivity;
+  readonly part: "notes" | "transcript";
+  readonly noun: string;
+}) {
+  return (
+    <ItemAsk
+      noun={noun}
+      loadObjects={async (signal) => {
+        const fresh = await getActivity(activity.id, signal);
+        const item = activityObject(fresh, part);
+        if (
+          fresh.id !== activity.id ||
+          !item ||
+          !Equal.equals(item, activityObject(activity, part))
+        ) {
+          throw new Error("The shared activity changed.");
+        }
+        return [item];
+      }}
+    />
+  );
+}
+
 function ActivityDetails({
   activityId,
   companyId,
@@ -161,23 +228,26 @@ function ActivityDetails({
               ) : null}
               {notes && notes !== body ? <MeetingText label="Notes" text={notes} /> : null}
               {transcript ? <MeetingText label="Transcript" text={transcript} /> : null}
+              {kind === "meeting" && transcript && !fullTranscript(activity) ? (
+                <p className="text-muted-foreground text-xs">
+                  This CRM transcript may be incomplete.
+                </p>
+              ) : null}
               <div className="flex flex-wrap items-center gap-2">
                 {activity.visibility === "staff" ? (
                   <>
+                    {kind === "meeting" && transcript ? (
+                      <ActivityAttachment
+                        activity={activity}
+                        part="transcript"
+                        noun={fullTranscript(activity) ? "full transcript" : "available transcript"}
+                      />
+                    ) : null}
                     {body ? (
-                      <ItemAsk
+                      <ActivityAttachment
+                        activity={activity}
+                        part="notes"
                         noun={kind === "meeting" ? "meeting notes" : kind}
-                        loadObjects={() =>
-                          Promise.resolve([
-                            workObject({
-                              kind: "crm-activity",
-                              title: activity.subject || activityLabel(activity),
-                              body,
-                              ref: null,
-                              details: { source: `CRM ${kind}`, at: activity.occurredAt },
-                            }),
-                          ])
-                        }
                       />
                     ) : null}
                     {allowIssue ? (

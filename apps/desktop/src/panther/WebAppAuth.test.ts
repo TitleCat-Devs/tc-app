@@ -1,17 +1,36 @@
+import * as NodeEvents from "node:events";
 import { assert, it } from "@effect/vitest";
 import { DesktopWebAppSignInStatusSchema } from "@t3tools/contracts";
-import type { Session } from "electron";
+import type { BrowserWindowConstructorOptions, Session } from "electron";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as PreviewManager from "../preview/Manager.ts";
-import { getWebAppSignInStatus, signOutWebApp } from "./WebAppAuth.ts";
+import * as PreviewPasskeys from "../preview/Passkeys.ts";
+import {
+  cancelSlackConnect,
+  connectSlack,
+  getWebAppSignInStatus,
+  signOutWebApp,
+} from "./WebAppAuth.ts";
+import { slackAuthorization } from "./WebAppAuthSlack.ts";
 
-const { getAllWebContents } = vi.hoisted(() => ({
+const { createWindow, fromId, getAllWebContents } = vi.hoisted(() => ({
+  createWindow: vi.fn<(options: BrowserWindowConstructorOptions) => unknown>(),
+  fromId: vi.fn(),
   getAllWebContents: vi.fn<() => unknown[]>(),
 }));
-vi.mock("electron", () => ({ webContents: { getAllWebContents } }));
+vi.mock("electron", () => ({
+  BrowserWindow: function (options: BrowserWindowConstructorOptions) {
+    return createWindow(options);
+  },
+  webContents: { fromId, getAllWebContents },
+}));
 
 function profile(name: "d" | "SID") {
   const session = {
@@ -70,6 +89,8 @@ function desktop() {
   );
   return {
     apps,
+    profiles,
+    provide,
     unrelated,
     clearCookies,
     clearCache,
@@ -124,4 +145,144 @@ it.effect("rejects a stale confirmation, an ID from another app and an arbitrary
     assert.strictEqual(apps.google.webview.close.mock.calls.length, 0);
     assert.strictEqual(apps.slack.window.close.mock.calls.length, 0);
   }),
+);
+
+const callback = "https://app.titlecat.com/session-archive/plugin/connections/slack/callback";
+const consent = `https://slack.com/oauth/v2/authorize?${new URLSearchParams({
+  client_id: "123.456",
+  redirect_uri: callback,
+  state: "one-time-state",
+  user_scope: "search:read,channels:read",
+})}`;
+
+it("accepts only Slack OAuth v2 with a single registered TitleCat callback", () => {
+  assert.strictEqual(slackAuthorization(consent)?.url, consent);
+  for (const invalid of [
+    consent.replace("https:", "http:"),
+    consent.replace("slack.com", "slack.com.example.org"),
+    consent.replace("slack.com", "user@slack.com"),
+    consent.replace("slack.com", "slack.com:8443"),
+    consent.replace("/oauth/v2", "/oauth"),
+    consent.replace("app.titlecat.com", "app.titlecat.com.example.org"),
+    consent.replace("callback", "callback%2Fmore"),
+    consent.replace("one-time-state", ""),
+    `${consent}&redirect_uri=https://example.org`,
+    `${consent}#ignored`,
+  ]) {
+    assert.isNull(slackAuthorization(invalid));
+  }
+});
+
+const slackFlow = Effect.fn(function* (link: string) {
+  const { apps, profiles, provide } = desktop();
+  const owner = Object.assign(new NodeEvents.EventEmitter(), { isDestroyed: () => false });
+  fromId.mockReturnValue(owner);
+  const opened = yield* Deferred.make<void>();
+  const contents = Object.assign(new NodeEvents.EventEmitter(), {
+    setWindowOpenHandler: vi.fn<(handler: (details: { url: string }) => unknown) => void>(),
+  });
+  let closed = false;
+  const loads: string[] = [];
+  const window = Object.assign(new NodeEvents.EventEmitter(), {
+    webContents: contents,
+    isDestroyed: () => closed,
+    destroy: () => {
+      closed = true;
+      window.emit("closed");
+    },
+    loadURL: async (url: string) => {
+      loads.push(url);
+      Deferred.doneUnsafe(opened, Effect.void);
+    },
+  });
+  createWindow.mockReturnValueOnce(window);
+  const path = yield* Path.Path;
+  const result = yield* connectSlack.handler(link, { sender: { id: 1 } }).pipe(
+    provide,
+    Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+      path,
+      platform: "linux",
+      preloadPath: "/app/preload.cjs",
+    } as DesktopEnvironment.DesktopEnvironment["Service"]),
+    Effect.provideService(PreviewPasskeys.PreviewPasskeys, {
+      bridgeEnabled: false,
+      configure: Effect.void,
+      installSessionHandlers: () => {},
+      attachGuest: () => () => {},
+    }),
+    Effect.tapCause((cause) => Deferred.die(opened, cause)),
+    Effect.forkChild,
+  );
+  yield* Deferred.await(opened);
+  return { apps, profiles, owner, loads, window, contents, result };
+});
+
+it.effect(
+  "uses one sandboxed Slack session and waits for close even after the callback loads",
+  () =>
+    Effect.gen(function* () {
+      const link = `${consent}&team=T1`;
+      const { apps, owner, loads, window, contents, result } = yield* slackFlow(link);
+      const preferences = createWindow.mock.lastCall?.[0].webPreferences;
+      assert.strictEqual<unknown>(preferences?.session, apps.slack.session);
+      assert.isTrue(preferences?.sandbox);
+      assert.isTrue(preferences?.contextIsolation);
+      assert.isFalse(preferences?.nodeIntegration);
+      const block = vi.fn();
+      contents.emit("will-redirect", {
+        isMainFrame: true,
+        url: "https://example.org",
+        preventDefault: block,
+      });
+      assert.strictEqual(block.mock.calls.length, 1);
+      const popup = contents.setWindowOpenHandler.mock.lastCall![0];
+      assert.deepStrictEqual(popup({ url: "https://example.org" }), { action: "deny" });
+      contents.emit("did-navigate-in-page", {}, "https://app.slack.com/client/T1", false);
+      contents.emit("did-navigate", {}, "https://app.slack.com/client/T2");
+      contents.emit("did-navigate", {}, "https://titlecat.slack.com/ssb/redirect?team=T2");
+      assert.deepStrictEqual(loads, ["https://titlecat.slack.com/"]);
+      contents.emit("did-navigate", {}, "https://app.slack.com/client/T1");
+      contents.emit("did-navigate-in-page", {}, "https://app.slack.com/client/T1/C2", true);
+      for (const url of [
+        callback,
+        "https://app.titlecat.com/titlecat-email/slack/oauth/callback",
+      ]) {
+        contents.emit("will-redirect", { isMainFrame: true, url, preventDefault: block });
+        contents.emit("did-navigate", {}, url);
+      }
+      assert.strictEqual(block.mock.calls.length, 1);
+      assert.deepStrictEqual(loads, ["https://titlecat.slack.com/", link]);
+      assert.isUndefined(result.pollUnsafe());
+      assert.strictEqual(apps.slack.session.cookies.get.mock.calls.length, 0);
+      apps.slack.session.cookies.get.mockResolvedValue([]);
+      window.destroy();
+      const status = yield* Fiber.join(result).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(DesktopWebAppSignInStatusSchema)),
+      );
+      assert.isFalse(status.slack);
+      assert.isTrue(status.google);
+      assert.isEmpty(owner.eventNames());
+    }).pipe(Effect.provide(Path.layer)),
+);
+
+it.effect("abandons pending Slack approval on account change or renderer reload", () =>
+  Effect.gen(function* () {
+    const first = yield* slackFlow(consent);
+    first.contents.emit("did-navigate", {}, "https://titlecat.slack.com/ssb/signin_redirect");
+    assert.deepStrictEqual(first.loads, ["https://titlecat.slack.com/", consent]);
+    yield* cancelSlackConnect.handler(undefined);
+    assert.isTrue(first.window.isDestroyed());
+    assert.isTrue(yield* Effect.isFailure(Fiber.join(first.result)));
+    const second = yield* slackFlow(consent);
+    second.owner.emit("did-navigate");
+    assert.isTrue(second.window.isDestroyed());
+    assert.isTrue(yield* Effect.isFailure(Fiber.join(second.result)));
+    assert.deepStrictEqual(second.loads, ["https://titlecat.slack.com/"]);
+    const third = yield* slackFlow(consent);
+    const replacement = profile("d");
+    third.profiles.set("panther-slack", replacement);
+    third.window.destroy();
+    assert.isTrue(yield* Effect.isFailure(Fiber.join(third.result)));
+    assert.strictEqual(replacement.session.cookies.get.mock.calls.length, 0);
+  }).pipe(Effect.provide(Path.layer)),
 );

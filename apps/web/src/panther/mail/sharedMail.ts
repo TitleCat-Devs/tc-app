@@ -56,6 +56,8 @@ export function sharedMailbox(
   };
 }
 
+export const sharedMailItemId = (threadId: string) => `shared-mail:${threadId}`;
+
 export function sharedThreadRef(
   account: Pick<SharedMailbox, "support">,
   threadId: string,
@@ -64,8 +66,9 @@ export function sharedThreadRef(
   // A teammate's mailbox excludes their own address. Use the staff-visible copy for every viewer.
   const mailbox = account.support ? "support" : "crm";
   return {
-    id: `shared-mail:${threadId}`,
+    id: sharedMailItemId(threadId),
     kind: "shared-mail",
+    ...(!account.support ? { staffWide: true } : {}),
     title: account.support ? "Support conversation" : "CRM conversation",
     url: url ?? `/mail?${new URLSearchParams({ mailbox, thread: threadId })}`,
   };
@@ -98,23 +101,36 @@ export interface SupportReply {
   readonly threadId: string;
 }
 
+function supportAddresses(value: string) {
+  if (/[\r\n]/.test(value)) return [];
+  return parseAddressList(value).filter(({ email }) => {
+    const [local, domain, extra] = email.split("@");
+    if (!local || !domain || extra !== undefined || email.length > 254 || local.length > 64) {
+      return false;
+    }
+    return (
+      local.split(".").every((part) => /^[\w!#$%&'*+/=?^`{|}~-]+$/.test(part)) &&
+      domain.includes(".") &&
+      domain.split(".").every((part) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(part))
+    );
+  });
+}
+
 export function supportRecipients(sender: string, reply: SupportReply): SupportFields {
   const { message, mode } = reply;
   const { to, cc, subject } = replyEnvelope(
     {
-      from: parseAddressList(message.from)[0] ?? null,
-      to: parseAddressList(message.to),
-      cc: parseAddressList(message.cc),
-      replyTo: parseAddressList(message.reply_to),
+      from: supportAddresses(message.from)[0] ?? null,
+      to: supportAddresses(message.to),
+      cc: supportAddresses(message.cc),
+      replyTo: supportAddresses(message.reply_to),
       subject: message.subject ?? "",
     },
     mode,
-    [sender],
+    [sender, ...(message.support_aliases ?? [])],
+    message,
   );
   const recipients = (addresses: readonly MailAddress[]) =>
-    addresses
-      .map((address) => address.email)
-      .filter((email) => email.toLowerCase() !== sender.toLowerCase())
-      .join(", ");
+    addresses.map((address) => address.email).join(", ");
   return { to: recipients(to), cc: recipients(cc), bcc: "", subject, body: "" };
 }

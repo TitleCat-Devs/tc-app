@@ -21,6 +21,7 @@ import { toastManager } from "../../components/ui/toast";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { wordsHast } from "../../markdown/wordsHast";
 import { useDebouncedValue } from "../../state/queries";
+import { NEW_THREAD_HINT } from "../keybindingLabels";
 import type { WorkObject } from "../objects/workObject";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
@@ -66,9 +67,14 @@ function AddToThread({
         size="sm"
         variant="outline"
         disabled={busy || !item.body}
-        onClick={() => {
+        title={NEW_THREAD_HINT}
+        onClick={(event) => {
           setBusy(true);
-          void add({ objects: [item], isCurrent: captureGranolaConnection() })
+          void add({
+            objects: [item],
+            isCurrent: captureGranolaConnection(),
+            newThread: event.shiftKey,
+          })
             .catch(() => {
               toastManager.add({ type: "error", title: "Couldn’t add this to your thread" });
             })
@@ -102,7 +108,7 @@ function AddFullTranscript({
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- This control unmounts on a change of meeting, destination or account.
   useEffect(() => () => request.current?.abort(), []);
-  const attach = () => {
+  const attach = (newThread: boolean) => {
     if (request.current) return;
     const controller = new AbortController();
     const isCurrent = captureGranolaConnection();
@@ -118,7 +124,7 @@ function AddFullTranscript({
           return;
         }
         const item = granolaExcerpt(note, { type: "transcript", selected: items, full: true });
-        await add({ objects: [item], isCurrent });
+        await add({ objects: [item], isCurrent, newThread });
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted || !isCurrent()) return;
@@ -138,7 +144,7 @@ function AddFullTranscript({
   return (
     <div className="flex flex-wrap items-center gap-2">
       {count === null ? (
-        <Button size="sm" onClick={attach}>
+        <Button size="sm" title={NEW_THREAD_HINT} onClick={(event) => attach(event.shiftKey)}>
           <PlusIcon /> Add full transcript to thread
         </Button>
       ) : (

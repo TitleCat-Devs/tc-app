@@ -1,9 +1,14 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { PANTHER_SLACK_ASK_CHANNEL } from "./channels.ts";
+import {
+  PANTHER_SLACK_ASK_CHANNEL,
+  PANTHER_SLACK_OPEN_SESSION_CHANNEL,
+  PANTHER_SLACK_PRESENCE_CHANNEL,
+} from "./channels.ts";
 
 const sendToHost = vi.hoisted(() => vi.fn());
-vi.mock("electron", () => ({ ipcRenderer: { on: vi.fn(), sendToHost } }));
+const on = vi.hoisted(() => vi.fn());
+vi.mock("electron", () => ({ ipcRenderer: { on, sendToHost } }));
 
 it("attaches the clicked Slack row, ignoring quoted links, nested replies and recycled identities", async () => {
   const frames: FrameRequestCallback[] = [];
@@ -53,6 +58,21 @@ it("attaches the clicked Slack row, ignoring quoted links, nested replies and re
       <div id="conflicted" data-qa="message_container" data-ts="1712345699.000200"></div>
     </div>
   `;
+  // jsdom cannot dispatch native input.
+  using clicks = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
+  const click = (button: HTMLButtonElement, shiftKey = false) => {
+    const index = clicks.mock.contexts.findIndex(
+      (target, i) => target === button && clicks.mock.calls[i]?.[0] === "click",
+    );
+    const listener = clicks.mock.calls[index]?.[1];
+    if (typeof listener !== "function") throw new Error("Missing Slack click listener");
+    listener.call(button, {
+      isTrusted: true,
+      shiftKey,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as MouseEvent);
+  };
   await import("./slack-overlay-preload.ts");
   redraw();
   const buttons = (id: string) =>
@@ -69,13 +89,13 @@ it("attaches the clicked Slack row, ignoring quoted links, nested replies and re
   for (const id of ["standard", "compact", "nested", "reply"]) {
     const row = buttons(id);
     expect(row).toHaveLength(1);
-    row[0]!.click();
+    click(row[0]!, id === "compact");
     expect(row[0]!.getAttribute("aria-busy")).toBe("true");
     expect(row[0]!.hasAttribute("data-added")).toBe(false);
   }
   expect(asks()).toEqual([
     { type: PANTHER_SLACK_ASK_CHANNEL, channelId: "C1", ts: "1712345678.000100" },
-    { type: PANTHER_SLACK_ASK_CHANNEL, channelId: "C1", ts: "1712345680.000200" },
+    { type: PANTHER_SLACK_ASK_CHANNEL, channelId: "C1", ts: "1712345680.000200", newThread: true },
     { type: PANTHER_SLACK_ASK_CHANNEL, channelId: "C2", ts: "1712345681.000300" },
     {
       type: PANTHER_SLACK_ASK_CHANNEL,
@@ -85,13 +105,46 @@ it("attaches the clicked Slack row, ignoring quoted links, nested replies and re
     },
   ]);
 
+  const publish = on.mock.calls.find(
+    ([channel]) => channel === PANTHER_SLACK_PRESENCE_CHANNEL,
+  )?.[1];
+  const itemId = "slack:C1:1712345680.000200";
+  const employee = {
+    badgeId: "public-token",
+    action: "public",
+    name: "Ana",
+    title: "Check orders",
+    status: "idle",
+    statusLabel: "Idle",
+  };
+  publish({}, { items: { [itemId]: [employee] } });
+  const pill = document.querySelector<HTMLButtonElement>(
+    '#compact [data-panther-slack-overlay="session-pill"]',
+  )!;
+  expect(pill.textContent).toContain("Ana");
+  expect(pill.querySelector('[data-panther-slack-overlay="avatar"]')?.textContent).toBe("A");
+  expect(pill.title).toContain("Idle");
+  const opens = () =>
+    sendToHost.mock.calls.filter(([channel]) => channel === PANTHER_SLACK_OPEN_SESSION_CHANNEL);
+  pill.click();
+  expect(opens()).toHaveLength(0);
+  publish({}, { items: { [itemId]: [{ ...employee }] } });
+  click(pill);
+  expect(opens()).toEqual([
+    [
+      PANTHER_SLACK_OPEN_SESSION_CHANNEL,
+      { type: PANTHER_SLACK_OPEN_SESSION_CHANNEL, itemId, badgeId: employee.badgeId },
+    ],
+  ]);
   const wrapper = document.getElementById("wrapper")!;
   wrapper.setAttribute("data-item-key", "1712345691.000500");
-  buttons("compact")[0]!.click();
+  click(buttons("compact")[0]!);
+  click(pill);
+  expect(opens()).toHaveLength(1);
   expect(asks()).toHaveLength(4);
   await Promise.resolve();
   redraw();
-  buttons("compact")[0]!.click();
+  click(buttons("compact")[0]!);
   expect(asks().at(-1)).toMatchObject({ ts: "1712345691.000500" });
   wrapper.removeAttribute("data-item-key");
   await Promise.resolve();

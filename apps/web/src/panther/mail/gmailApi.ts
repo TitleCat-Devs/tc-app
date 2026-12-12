@@ -160,7 +160,7 @@ export function getThreadMetadata(threadId: string, signal?: AbortSignal) {
     signal,
     query: {
       format: "metadata",
-      metadataHeaders: ["From", "To", "Subject", "Date"],
+      metadataHeaders: ["From", "To", "Subject", "Date", "Message-ID", "References"],
       fields:
         "id,historyId,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
     },

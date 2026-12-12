@@ -14,7 +14,9 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { useConnections } from "./connections/connections";
-import { signOutOfTitlecat, startTitlecatSignIn } from "./titlecat/titlecatAdmin";
+import { useAgentAccessChoice } from "./connections/AgentAccessChoice";
+import { useTitlecatSignOut } from "./connections/DisconnectAgentTools";
+import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 
 /** The app's one place to see and change the TitleCat account; sits with the sidebar's footer icons. */
@@ -25,7 +27,10 @@ export function PantherAccountMenu({ side = "top" }: { readonly side?: "top" | "
   const openAccounts = () => void navigate({ to: "/settings/accounts" });
   const label = signedIn ? "TitleCat account" : "Sign in with TitleCat";
 
+  const signOut = useTitlecatSignOut();
+  const { available } = useAgentAccessChoice();
   const signIn = () => {
+    if (available) return openAccounts();
     startTitlecatSignIn(returnTo).then(
       (result) => {
         if (result === "external") {
@@ -69,7 +74,7 @@ export function PantherAccountMenu({ side = "top" }: { readonly side?: "top" | "
                 <PlugIcon />
                 Accounts and connections
               </MenuItem>
-              <MenuItem onClick={signOutOfTitlecat}>
+              <MenuItem onClick={signOut}>
                 <LogOutIcon />
                 Sign out of TitleCat
               </MenuItem>

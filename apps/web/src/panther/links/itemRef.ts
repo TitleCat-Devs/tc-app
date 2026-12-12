@@ -186,6 +186,19 @@ const KIND_NOUNS: Partial<Record<ItemKind, string>> = {
 /** How copy names an item of this kind, such as "Sentry issue". */
 export const itemKindNoun = (kind: ItemKind) => KIND_NOUNS[kind] ?? "item";
 
+/** Source access stays with the mailbox or channel. Only stable matching IDs belong in activity. */
+export function activityItem(item: ItemRef): ItemRef | null {
+  const { kind, id } = item;
+  if (kind === "crm-company" || kind === "crm-person" || (kind === "crm-issue" && item.staffWide))
+    return item;
+  if (kind === "email" && id.startsWith("email:")) return { id, kind, title: "Email conversation" };
+  if (kind === "shared-mail" && id.startsWith("shared-mail:"))
+    return { id, kind, title: "Shared conversation" };
+  if (kind === "slack-message" && id.startsWith("slack:"))
+    return { id, kind, title: "Slack message" };
+  return null;
+}
+
 export const presentRefs = (refs: ReadonlyArray<ItemRef | null | undefined>): ItemRef[] =>
   refs.filter((ref): ref is ItemRef => ref != null);
 

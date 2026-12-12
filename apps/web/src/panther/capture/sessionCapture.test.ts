@@ -221,19 +221,31 @@ describe("Reviewed checkpoint excerpts", () => {
     expect(checkpointReplies(projection, attached, 100)).toEqual([]);
   });
 
-  it("detects explicit privacy in either a user prompt or a hidden Panther context", () => {
+  it("honors explicit privacy and private handovers without treating the legacy archive marker as user text", () => {
     const markedItem = workObjectRecord({
-      kind: "crm-issue",
+      kind: "team-session",
       title: "Customer",
-      source: "CRM",
-      body: "[private] Message",
+      source: "Session",
+      body: "Reviewed handover",
     });
     const olderNote = { kind: "granola-note", title: "Customer", source: "Meeting", body: "Notes" };
     const unmarkedItem = { ...workObjectRecord(olderNote), payload: olderNote };
+    expect(
+      isPrivateProjection({
+        messages: [],
+        visibleTurnItems: rows.map((row) =>
+          row.item.type === "user_message"
+            ? {
+                ...row,
+                item: { ...row.item, context: { version: 1 as const, records: [unmarkedItem] } },
+              }
+            : row,
+        ),
+      }),
+    ).toBe(false);
     for (const prompt of [
       { text: "Keep it [PrIvAtE]" },
       { text: "Help", context: { version: 1 as const, records: [markedItem] } },
-      { text: "Help", context: { version: 1 as const, records: [unmarkedItem] } },
     ]) {
       const visibleTurnItems = rows.map((row) =>
         row.item.type === "user_message" ? { ...row, item: { ...row.item, ...prompt } } : row,
@@ -428,15 +440,22 @@ describe("Public Panther transcripts", () => {
       body: "Details",
     });
     const guest = { name: "Guest", guestMessageId: GuestMessageId.make("guest"), text: "Question" };
-    expect(
-      projectPublicTranscript({
-        ...transcript,
-        items: [
-          ...transcript.items,
-          row({ ...prompt, context: { version: 1, records: [protectedItem] } }),
-        ],
-      }),
-    ).toEqual({ kind: "private" });
+    const projected = projectPublicTranscript({
+      ...transcript,
+      items: [
+        row({
+          ...prompt,
+          text: formatComposerContextReference(protectedItem) + " Can you see this?",
+          context: { version: 1, records: [protectedItem] },
+        }),
+        row(answer),
+      ],
+    });
+    expect(projected).toMatchObject({
+      kind: "public",
+      messages: [{ text: "Can you see this?" }, { text: "Done" }],
+    });
+    expect(JSON.stringify(projected)).not.toContain("Details");
     for (const extra of [
       row({ ...prompt, context: { version: 1, guest, records: [] } }),
       row({

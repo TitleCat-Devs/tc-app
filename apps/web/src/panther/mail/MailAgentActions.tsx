@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
+import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ItemPresence } from "../links/ItemPresence";
 import type { ItemRef } from "../links/itemRef";
 import type { WorkObject } from "../objects/workObject";
 import { usePantherPanelHost } from "../panel/pantherRouter";
@@ -26,7 +28,13 @@ export function MailAgentActions({
   readonly personal?: boolean;
   readonly single?: boolean;
   readonly staffOnly?: boolean;
-  readonly reply?: { readonly source: string; readonly open: () => void } | undefined;
+  readonly reply?:
+    | {
+        readonly source: string;
+        readonly open: () => void;
+        readonly check?: (signal: AbortSignal) => Promise<void>;
+      }
+    | undefined;
 }) {
   const panel = usePantherPanelHost();
   const suggestion = useAgentReply(reply?.source);
@@ -35,11 +43,17 @@ export function MailAgentActions({
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
   const active = panel?.active !== false;
+  const conversation = links.find((link) => link.kind === "email" || link.kind === "shared-mail");
   const label = single
     ? "Add this email to thread"
     : staffOnly
       ? "Add whole conversation to thread"
       : "Add conversation to thread";
+  const description = single
+    ? "Add this message, including any quoted text."
+    : staffOnly
+      ? "Add staff email from every page. Excludes private, Support and metadata-only messages."
+      : "Add all messages you can see, including earlier replies.";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop paged reads when the source or active employee changes
   useEffect(() => {
@@ -53,7 +67,7 @@ export function MailAgentActions({
     };
   }, [active]);
 
-  const attach = async (draft: boolean) => {
+  const attach = async (draft: boolean, newThread = false) => {
     const login = titlecatSessionId();
     if (!active || !login || pending.current) return;
     const controller = new AbortController();
@@ -66,12 +80,15 @@ export function MailAgentActions({
     setProgress(0);
     try {
       const object = await load(signal, setProgress);
+      if (draft && reply?.check && isCurrent()) await reply.check(signal);
       if (isCurrent()) {
         action.opening = true;
         const thread = await addToThread({
           objects: [object],
           links,
           prompt: draft ? MAIL_DRAFT_PROMPT : undefined,
+          singleSource: draft,
+          newThread,
           isCurrent,
         });
         if (draft && thread && reply && isCurrent()) {
@@ -94,6 +111,7 @@ export function MailAgentActions({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {active && !single && conversation && <ItemPresence itemId={conversation.id} compact />}
       {progress !== null ? (
         <>
           <span
@@ -115,14 +133,8 @@ export function MailAgentActions({
             size="xs"
             variant={single ? "ghost-muted" : "outline"}
             aria-label={label}
-            onClick={() => void attach(false)}
-            title={
-              single
-                ? "Add this message, including any quoted text. Attachments are listed by name."
-                : staffOnly
-                  ? "Add staff email from every page. Excludes private, Support and metadata-only messages. Attachments are listed by name."
-                  : "Add all messages you can see, including earlier replies. Attachments are listed by name."
-            }
+            onClick={(event) => void attach(false, event.shiftKey)}
+            title={`${description} Attachments are listed by name. ${NEW_THREAD_HINT}`}
           >
             <MessageSquarePlusIcon />
             {single || staffOnly ? (
@@ -146,7 +158,7 @@ export function MailAgentActions({
                 variant="outline"
                 aria-label="Draft with my agent"
                 onClick={() => void attach(true)}
-                title="Review a prompt with the full conversation before sending it to your agent."
+                title="Review a prompt with the full conversation. Panther opens a separate draft if the current thread already has context."
               >
                 <PenLineIcon />
                 <span>

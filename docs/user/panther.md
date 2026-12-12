@@ -7,17 +7,25 @@ you want to change a connection or reopen setup.
 ## Set up the work you do
 
 - **For everyday work**, keep the default folder. Threads in **General** get their own folders.
-  Connect Google for your mailbox and agenda. Connect Slack for conversations.
+  Connect Google for your mailbox and agenda. On Mac, **Connect Slack** opens your workspace
+  and app approval in the same window. Close it once approved. If your company requires an
+  external browser, use **Use browser**. You might still need to sign in on this device.
 - **For code**, choose a project if your agent needs that checkout and its instructions. Pick
   an existing project, open a folder on desktop or clone TitleCat where available. To return to
   General, choose **Use default folder**. Your checkout stays where it is. Some computers require
   you to choose a project.
-- **For agent help**, connect an agent. To let that agent look up company information itself,
-  authorize **TitleCat tools for agents** on the computer where it runs.
+- **For agent help**, connect an agent. On the desktop, keep **Let agents on this computer use
+  TitleCat** checked at sign-in to connect company tools and Kit. Agents can take actions through
+  your connected services. This enables the MCP gateway for HTTP tools. Other tools may ask
+  you to sign in again.
 
-The desktop windows for Google, Slack and TitleCat can have their own browser sign-ins.
-If you’re switching people on a shared device, check those windows and the agent’s tool access
-as well as your Panther sign-in.
+Already signed in? Open **Settings → Accounts** and find **TitleCat tools for agents**. You can
+enable, check or disconnect access here. Start a new thread or restart the agent in an existing
+thread to pick up newly enabled tools.
+
+Signing out also revokes tool access linked to that login. Browser and remote connections use
+a separate sign-in. If you’re switching people on a shared device, check **Settings → Tools**
+and the separate desktop windows for Google, Slack and TitleCat.
 
 ## Start with the customer
 
@@ -35,10 +43,16 @@ Select a contact’s email address to write from your own mailbox. **All CRM mai
 Reading a teammate’s CRM-labelled mail leaves their Gmail read state alone.
 
 For a Support reply, claim the case and review the conversation. **Draft with my agent**
-prepares a prompt with the conversation. Send the prompt when you’re ready. Once the agent
+prepares a prompt with the conversation. Panther opens a separate draft when an existing chat
+or another attachment could mix customers. Send the prompt when you’re ready. Once the agent
 finishes, use **Review agent reply** and **Insert into reply** to edit the suggestion. Check
 the sender and recipients before sending. You can resume a saved reply from the conversation.
+Review the whole conversation before sending. If a correction arrives, Panther asks you to
+review it again. A new owner writes their own reply. Your unsent draft stays private.
 If delivery is uncertain, check the attempt before sending again.
+
+Use **Add to thread** to put an item in the open draft. Hold **Shift** as you click to start
+a separate thread with that item. Both actions leave it unsent.
 
 ## Bring a meeting into a thread
 
@@ -55,7 +69,10 @@ Use **Add full transcript to thread** for the whole conversation, including pass
 search result. You can also add a summary or selected passages. Private notes stay separate.
 Open the attachment in the draft to check what will go to the agent. Large sources travel as
 text files when you send. If a draft says **Reattach**, remove the expired chip and add the
-source again. Unsent source text stays in memory and can expire after a restart or account change.
+source again. Panther saves encrypted draft items on this device for the current sign-in.
+You may need to reattach after switching accounts, clearing local data or opening an older draft.
+When CRM cannot verify the completeness of an older meeting import, **Add available transcript**
+attaches only what CRM has. Open the original meeting in Granola for the complete transcript.
 
 ## Share a conversation
 
@@ -66,8 +83,11 @@ conversations marked **Only here** stay local unless you choose **Share with tea
 **Limited** means the latest content couldn’t be shared. Earlier messages may still be visible.
 
 Choose **Make private** in the thread header or include `[private]` anywhere in a message.
-Sending private source material can also make a thread private. This hides the entire
-conversation, including earlier replies, once Panther confirms the change. It stays private.
+This hides the entire conversation, including earlier replies, once Panther confirms the change.
+Attaching an email or other source keeps the normal team setting. Teammates can see your
+questions and the agent’s replies, including anything quoted. Opening the original item still
+requires access. Choose **Private → Share thread with team** to share a thread that was hidden
+by an earlier version. Messages containing the privacy marker stay private.
 If you see **Hiding…**, reconnect to finish. Open the original thread on its computer to let
 Panther find matching archive sessions. Older sessions without a matching identifier and copies
 other people already saved can remain.

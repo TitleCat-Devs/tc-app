@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { GmailMessage } from "./gmailApi";
 import {
   applyUnreadDelta,
+  gmailThreadRef,
   mergeFirstPage,
   summarizeThread,
   type ThreadSummary,
@@ -24,14 +25,18 @@ describe("shared mail visibility", () => {
     expect(ref).toEqual({
       kind: "shared-mail",
       id: "shared-mail:conversation",
+      staffWide: true,
       title: "CRM conversation",
       url: "/mail?mailbox=crm&thread=conversation",
     });
     const support = sharedMailbox({ ...accounts, support: "desk@example.com" }, target("support"))!;
     expect(support).toMatchObject({ mailbox: "desk@example.com", folder: "sent", support: true });
-    expect(sharedThreadRef(support, "conversation").url).toBe(
-      "/mail?mailbox=support&thread=conversation",
-    );
+    expect(sharedThreadRef(support, "conversation")).toEqual({
+      kind: "shared-mail",
+      id: ref.id,
+      title: "Support conversation",
+      url: "/mail?mailbox=support&thread=conversation",
+    });
   });
 
   it("keeps overlapping cursor pages in order without dropping other senders of the same subject", () => {
@@ -94,6 +99,36 @@ describe("summarizeThread", () => {
     },
   });
 
+  it("links a Gmail row to the same conversation as its reader, ignoring drafts and mailbox IDs", () => {
+    const draft = {
+      ...message("draft", "me@example.org", "customer@example.org", ["DRAFT"]),
+      payload: { headers: [{ name: "Message-ID", value: "<draft@example.org>" }] },
+    };
+    const reply = {
+      ...message("received", "customer@example.org", "me@example.org"),
+      payload: {
+        headers: [
+          { name: "Message-Id", value: "<reply@example.org>" },
+          { name: "References", value: "<root@example.org> <parent@example.org>" },
+        ],
+      },
+    };
+    const summary = (messages: GmailMessage[]) =>
+      summarizeThread({ id: "gmail", messages }, "me@example.org");
+    const row = summary([draft, reply]);
+    expect(row.itemId).toBe("email:root@example.org");
+    expect(
+      gmailThreadRef([{ messageId: "<root@example.org>", references: undefined }], "other"),
+    ).toEqual({
+      id: row.itemId,
+      kind: "email",
+      title: "Gmail conversation",
+      url: "/mail?thread=other",
+    });
+    expect(summary([draft]).itemId).toBeNull();
+    expect(summary([message("no-id", "customer@example.org", "me@example.org")]).itemId).toBeNull();
+  });
+
   it("shows the latest sender who isn't me, or my latest recipient", () => {
     const replied = summarizeThread(
       {
@@ -120,6 +155,7 @@ describe("mergeFirstPage", () => {
   const view = { kind: "label", labelId: "INBOX" } as const;
   const thread = (id: string, date: number): ThreadSummary => ({
     id,
+    itemId: null,
     historyId: "1",
     subject: id,
     participants: "",

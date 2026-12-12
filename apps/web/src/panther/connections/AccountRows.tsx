@@ -13,14 +13,19 @@ import { SettingsRow, SettingsSection } from "../../components/settings/settings
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { GranolaAccountRow } from "../granola/GranolaAccountRow";
-import { signOutOfTitlecat, startTitlecatSignIn } from "../titlecat/titlecatAdmin";
+import { SLACK_WEB_HOME_URL } from "../slack/slackRoute";
+import { startTitlecatSignIn } from "../titlecat/titlecatAdmin";
 import type { ConnectionProvider, ConnectionStatus } from "../titlecat/workspaceApi";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
+import { useAgentAccessChoice } from "./AgentAccessChoice";
+import { useTitlecatSignOut } from "./DisconnectAgentTools";
 import { AgentSettings } from "./AgentSettings";
-import { WebAppSignInRows } from "./WebAppSignInRows";
+import { WebAppSignInRows, signOutWebApp } from "./WebAppSignInRows";
+import { SlackSignIn, useDesktopLogins, type DesktopLogins } from "./slackSignIn";
 import {
   PROVIDER_NAMES,
   connectAccount,
+  connectionReady,
   disconnectAccount,
   reloadConnections,
   useConnections,
@@ -78,9 +83,11 @@ function TitlecatRow({
 }) {
   const returnTo = useLocation({ select: (location) => location.href });
   const [phase, setPhase] = useState<"idle" | "starting" | "external" | "failed">("idle");
+  const signOut = useTitlecatSignOut();
+  const { includeTools, choice } = useAgentAccessChoice();
   const signIn = () => {
     setPhase("starting");
-    startTitlecatSignIn(returnTo).then(
+    startTitlecatSignIn(returnTo, includeTools).then(
       (result) => setPhase(result === "external" ? "external" : "starting"),
       () => setPhase("failed"),
     );
@@ -89,11 +96,13 @@ function TitlecatRow({
     <SettingsRow
       title={<RowTitle icon={CatIcon}>TitleCat</RowTitle>}
       description={
-        mode === "setup"
-          ? undefined
-          : signedIn
-            ? "Signing out here leaves desktop apps and agent access unchanged."
-            : "Sign in for Home, CRM and shared mail. Then choose which work accounts to connect."
+        !signedIn && choice
+          ? choice
+          : mode === "setup"
+            ? undefined
+            : signedIn
+              ? "Signing out also disconnects agents linked to this login. Separate sign-ins stay connected."
+              : "Sign in for Home, CRM and shared mail. Then choose which work accounts to connect."
       }
       status={
         signedIn ? (
@@ -107,7 +116,7 @@ function TitlecatRow({
       control={
         signedIn ? (
           mode === "settings" ? (
-            <Button size="sm" variant="outline" onClick={signOutOfTitlecat}>
+            <Button size="sm" variant="outline" onClick={signOut}>
               Sign out
             </Button>
           ) : null
@@ -216,8 +225,131 @@ function ProviderRow({
   );
 }
 
+function DesktopSlackRow({
+  mode,
+  status,
+  logins,
+}: {
+  readonly mode: Mode;
+  readonly status: ConnectionStatus;
+  readonly logins: DesktopLogins;
+}) {
+  const { busy, setBusy, setStatus, checkFailed } = logins;
+  const local = logins.status?.slack;
+  const loginId = logins.status?.loginIds?.slack;
+  const approved = connectionReady(status);
+  const ready = approved && local === true;
+  const connected = status.email ? `Connected as ${status.email}` : "Connected";
+  const disconnect = () => {
+    setBusy({ app: "slack", kind: "disconnect" });
+    void disconnectAccount("slack").finally(() => setBusy(null));
+  };
+
+  let message: ReactNode = null;
+  if (status.unavailable) {
+    message = <Status tone="warn">Couldn't check Slack access right now.</Status>;
+  } else if (checkFailed) {
+    message = <Status tone="warn">Couldn't check the Slack login on this device.</Status>;
+  } else if (local === undefined) {
+    message = <span role="status">Checking Slack on this device…</span>;
+  } else if (ready) {
+    message = <Status tone="ok">{connected} · Signed in on this device</Status>;
+  } else if (approved) {
+    message = (
+      <Status tone="warn">
+        {connected}. Sign in on this device to open Slack and join huddles.
+      </Status>
+    );
+  } else if (local || status.connected) {
+    message = (
+      <Status tone="warn">
+        {local ? "Signed in on this device. " : ""}
+        {status.connected
+          ? "Panther needs additional Slack permissions."
+          : "Approve access for Panther to read and send messages."}
+      </Status>
+    );
+  }
+
+  return (
+    <SettingsRow
+      title={<RowTitle icon={HashIcon}>Slack</RowTitle>}
+      description="Open Slack, join huddles and let Panther find and send messages as you."
+      status={message}
+      control={
+        ready && mode === "setup" ? null : (
+          <div className="flex max-w-xs flex-wrap justify-end gap-2">
+            {status.unavailable || checkFailed ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (checkFailed) setStatus("loading");
+                  reloadConnections();
+                }}
+              >
+                Check again
+              </Button>
+            ) : local === undefined ? (
+              <Spinner />
+            ) : (
+              <SlackSignIn
+                key={approved ? "approved" : "pending"}
+                logins={logins}
+                action={ready ? "reconnect" : approved ? "sign-in" : "connect"}
+              />
+            )}
+            {checkFailed && !approved && !status.unavailable ? (
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                disabled={busy !== null}
+                onClick={() => void connectAccount("slack")}
+              >
+                Use browser
+              </Button>
+            ) : null}
+            {approved && (local === false || checkFailed) ? (
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                render={<a href={SLACK_WEB_HOME_URL} target="_blank" rel="noreferrer" />}
+              >
+                Open in browser
+              </Button>
+            ) : null}
+            {mode === "settings" && status.connected && !status.unavailable ? (
+              <Button
+                size="sm"
+                variant="ghost-destructive"
+                disabled={busy !== null}
+                aria-label="Disconnect Slack"
+                onClick={disconnect}
+              >
+                Disconnect
+              </Button>
+            ) : null}
+            {mode === "settings" && local && loginId && window.desktopBridge?.signOutWebApp ? (
+              <Button
+                size="sm"
+                variant="ghost-destructive"
+                disabled={busy !== null}
+                aria-label="Sign out of Slack app on this device"
+                onClick={() => void signOutWebApp(logins, "slack", loginId)}
+              >
+                Sign out on device
+              </Button>
+            ) : null}
+          </div>
+        )
+      }
+    />
+  );
+}
+
 export function AccountRows({ mode }: { readonly mode: Mode }) {
   const connections = useConnections();
+  const logins = useDesktopLogins();
   const signedIn = useTitlecatSignedIn();
   return (
     <>
@@ -241,7 +373,11 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
           connections.status === "ready" ? (
             <>
               <ProviderRow mode={mode} provider="google" status={connections.data.google} />
-              <ProviderRow mode={mode} provider="slack" status={connections.data.slack} />
+              {logins.supported ? (
+                <DesktopSlackRow mode={mode} status={connections.data.slack} logins={logins} />
+              ) : (
+                <ProviderRow mode={mode} provider="slack" status={connections.data.slack} />
+              )}
             </>
           ) : connections.status === "loading" ? (
             <SettingsRow title="Checking Google and Slack…" control={<Spinner />} />
@@ -262,7 +398,13 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
         <GranolaAccountRow mode={mode} />
       </SettingsSection>
       <AgentSettings mode={mode} signedIn={signedIn} />
-      {mode === "settings" || signedIn ? <WebAppSignInRows mode={mode} /> : null}
+      {mode === "settings" || signedIn ? (
+        <WebAppSignInRows
+          mode={mode}
+          logins={logins}
+          showSlack={!signedIn || connections.status === "error"}
+        />
+      ) : null}
     </>
   );
 }

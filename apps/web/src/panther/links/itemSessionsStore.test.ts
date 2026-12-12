@@ -454,11 +454,7 @@ describe("Panther item session synchronization", () => {
   it("persists only pending privacy identifiers for this login and drops late data at sign-out", async () => {
     const store = await start();
     const writes = api(() => new Response(null, { status: 503 }));
-    store.linkItemsToSession(
-      ref,
-      [company, { id: "crm-issue:2", kind: "crm-issue", title: "Restricted case" }],
-      defaults,
-    );
+    store.makeItemSessionPrivate(ref);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(writes).toHaveLength(4);
     expect(JSON.stringify(writes)).not.toContain("Restricted case");

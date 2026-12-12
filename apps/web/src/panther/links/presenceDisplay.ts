@@ -7,6 +7,7 @@ export interface SessionDisplay {
   readonly statusLabel: string;
   readonly title: string;
   readonly hidden: boolean;
+  readonly publicThreadId: string | null;
   readonly checkpointId: string | null;
   /** This employee's own session, which opens in the session panel. */
   readonly thread: { readonly environmentId: string; readonly threadId: string } | null;
@@ -33,6 +34,13 @@ export function visibleItemSessions(sessions: ReadonlyArray<ItemSession>) {
 export function sessionDisplay(session: ItemSession): SessionDisplay {
   const status = sessionStatus(session);
   const hidden = session.private && !session.mine;
+  const publicThreadId =
+    !session.private &&
+    !session.transferred &&
+    session.publicThreadId &&
+    sessionSource(session.publicThreadId) === "thread"
+      ? session.publicThreadId
+      : null;
   const checkpointId =
     !session.private &&
     session.sharedSessionId &&
@@ -54,11 +62,13 @@ export function sessionDisplay(session: ItemSession): SessionDisplay {
             : "Idle",
     title: hidden
       ? "Private session"
-      : (checkpointId && session.checkpointTitle?.trim()) ||
+      : (publicThreadId && session.publicThreadTitle?.trim()) ||
+        (checkpointId && session.checkpointTitle?.trim()) ||
         (session.mine && !session.transferred && session.title?.trim()) ||
         (checkpointId ? "Shared checkpoint" : session.mine ? "Untitled session" : "Linked thread"),
     hidden,
     checkpointId,
+    publicThreadId,
     thread:
       session.mine &&
       !session.transferred &&

@@ -25,6 +25,8 @@ import { unresolvedUserIds } from "./slackLogic";
 // Command Palette jumping, and resolving author/channel names on Slack WorkObjects.
 
 export interface SlackDirectory {
+  /** A cached directory can label search results before the current account has been checked. */
+  readonly verified: boolean;
   readonly identity: SlackIdentity;
   readonly users: ReadonlyMap<string, SlackUser>;
   readonly bots: ReadonlyMap<string, SlackBot>;
@@ -69,6 +71,25 @@ export function useSlackState<A>(select: (state: SlackState) => A): A {
 
 export function readSlackDirectory(): SlackDirectory | null {
   return state.directory.status === "ready" ? state.directory.directory : null;
+}
+
+export function isPublicSlackChannel(
+  directory: SlackDirectory | null,
+  teamId: string | null,
+  channel: string,
+) {
+  if (!directory?.verified || !teamId || directory.identity.team_id !== teamId) return false;
+  const conversation = directory.conversationsById.get(channel);
+  return (
+    /^C[A-Z0-9]{1,31}$/.test(channel) &&
+    conversation?.id === channel &&
+    conversation.is_private === false &&
+    conversation.is_channel !== false &&
+    !conversation.is_im &&
+    !conversation.is_mpim &&
+    !conversation.is_group &&
+    !conversation.is_archived
+  );
 }
 
 export const needsSlackConnection = (error: unknown) => {
@@ -174,6 +195,7 @@ function buildDirectory(
     previous?.identity.team_id === identity.team_id &&
     previous.identity.user_id === identity.user_id;
   return {
+    verified: true,
     identity,
     users,
     bots: sameAccount ? previous.bots : new Map(),
@@ -193,7 +215,10 @@ void cacheReady.then(() => {
   const users = new Map(
     people?.team === stored.identity.team_id ? people.users.map((user) => [user.id, user]) : [],
   );
-  setDirectory(buildDirectory(stored.identity, users, stored.conversations, null));
+  setDirectory({
+    ...buildDirectory(stored.identity, users, stored.conversations, null),
+    verified: false,
+  });
 });
 
 let directoryLifetime = new AbortController();

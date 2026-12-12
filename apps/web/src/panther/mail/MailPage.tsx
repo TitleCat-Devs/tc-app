@@ -7,7 +7,7 @@ import { Button } from "../../components/ui/button";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
-import { emailItemRef, presentRefs } from "../links/itemRef";
+import { presentRefs } from "../links/itemRef";
 import { registerPageCommands } from "../pageShortcuts";
 import {
   usePantherLocation,
@@ -25,6 +25,7 @@ import { getThread, modifyThread, trashThread, untrashThread } from "./gmailApi"
 import { MailComposer } from "./MailComposer";
 import type { ComposeAttachment, ComposeRequest } from "./personalDraft";
 import {
+  gmailThreadRef,
   invertChange,
   isUnread,
   type LabelChange,
@@ -374,19 +375,24 @@ function MailClient({
       attachments: [],
     });
 
-  const addMailRowToThread = async (summary: { readonly id: string }, signal: AbortSignal) => {
+  const addMailRowToThread = async (
+    summary: { readonly id: string },
+    signal: AbortSignal,
+    newThread: boolean,
+  ) => {
     const account = mailboxSignal();
     const request = AbortSignal.any([signal, account]);
     try {
       const fetched = await getThread(summary.id, request);
       const parsed = (fetched.messages ?? []).map(parseMessage);
       const sent = parsed.filter((message) => !message.labelIds.includes("DRAFT"));
-      const ref = emailItemRef(sent, fetched.id, "Gmail conversation");
+      const ref = gmailThreadRef(sent, fetched.id);
       const object = await mailThreadObject({ messages: sent, ref, myEmail }, request);
       if (request.aborted) return;
       await addToThread({
         objects: [object],
         links: presentRefs([ref]),
+        newThread,
         isCurrent: () => !account.aborted,
       });
     } catch (error) {

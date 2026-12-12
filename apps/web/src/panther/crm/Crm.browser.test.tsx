@@ -15,6 +15,7 @@ import type { WorkObject } from "../objects/workObject";
 import { CrmCompanyPage } from "./CrmCompanyPage";
 import { CrmDraftPage } from "./CrmDraftPage";
 import { draftAttachmentUrl } from "./crmApi";
+import { ActivityDisclosure } from "./CrmHistory";
 import { CrmIssuePage } from "./CrmIssuePage";
 import { CrmIssuesPage } from "./CrmIssuesPage";
 import { CrmPersonPage, CrmThreadPage } from "./CrmRecordPages";
@@ -527,6 +528,65 @@ it("opens a ticket by identifier, keeps discussion separate from drafts, and clo
       body: { version: 5, stateId: state.id },
     }),
   ]);
+});
+
+it("attaches just the requested CRM meeting material, checks access again and labels uncertain imports", async () => {
+  const transcript = "Casey: next steps.\n".repeat(7_500) + "Lee: I will call on Friday.";
+  let visible = true;
+  using client = setup(({ path }) => {
+    const id = path.split("/").at(-1);
+    if (!path.startsWith("/activities/")) return null;
+    return {
+      activity: {
+        id,
+        kind: "meeting",
+        visibility: visible ? "staff" : "metadata",
+        subject: "Survey review",
+        occurredAt: "2026-03-01T10:00:00Z",
+        source: "granola",
+        threadId: null,
+        data: {
+          transcript,
+          transcript_state: id === "old" ? "unverified" : "complete",
+          ...(id === "old" ? {} : { summary: "Follow up", notes: "Ask for the survey." }),
+        },
+      },
+    };
+  });
+  client.signIn("lee@example.test");
+  await using screen = await render(
+    <SidebarProvider>
+      <ActivityDisclosure activityId="latest" allowIssue={false}>
+        Current meeting
+      </ActivityDisclosure>
+      <ActivityDisclosure activityId="old" allowIssue={false}>
+        Imported meeting
+      </ActivityDisclosure>
+    </SidebarProvider>,
+    { router: "/crm" },
+  );
+  await userEvent.click(screen.getByText("Current meeting"));
+  const full = screen.getByRole("button", { name: "Add full transcript to thread" });
+  await activate(full);
+  await vi.waitFor(() => expect(draft).toHaveBeenCalledOnce());
+  expect(draft.mock.calls[0]?.[0].objects).toEqual([
+    expect.objectContaining({ kind: "crm-activity", complete: true, body: transcript }),
+  ]);
+  await activate(screen.getByRole("button", { name: "Add meeting notes to thread" }));
+  await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(2));
+  expect(draft.mock.calls[1]?.[0].objects[0]?.body).toBe(
+    "Follow up\n\nNotes\n\nAsk for the survey.",
+  );
+  await userEvent.click(screen.getByText("Imported meeting"));
+  await expect.element(screen.getByText("This CRM transcript may be incomplete.")).toBeVisible();
+  await activate(screen.getByRole("button", { name: "Add available transcript to thread" }));
+  await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(3));
+  expect(draft.mock.calls[2]?.[0].objects[0]?.fields?.[0]?.value).toContain("incomplete");
+  visible = false;
+  await activate(full);
+  await expect.element(full).toBeEnabled();
+  expect(draft).toHaveBeenCalledTimes(3);
+  expect(client.writes).toEqual([]);
 });
 
 it("reveals Kit recipients and evidence before accepting a draft without sending mail", async () => {

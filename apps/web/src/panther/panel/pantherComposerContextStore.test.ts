@@ -139,13 +139,20 @@ describe("Panther draft context", () => {
     retry.release();
     expect(linkItemsToSession).toHaveBeenLastCalledWith(second, [company], expect.anything());
     expect(preparePantherDraftSend(target, text, local)).toBeNull();
-    const privateSend = preparePantherDraftSend(target, newer, local)!;
-    expect(privateSend.records).toMatchObject([{ payload: { archive: "[private]" } }]);
+    const withEmail = preparePantherDraftSend(target, newer, local)!;
+    expect(withEmail.records).toMatchObject([{ payload: { archive: "[private]" } }]);
+    withEmail.acknowledge(first);
+    expect(linkItemsToSession).toHaveBeenLastCalledWith(
+      first,
+      [{ ...mail, title: "Email conversation" }],
+      expect.anything(),
+    );
     expect(makeItemSessionPrivate).not.toHaveBeenCalled();
+    const privateSend = preparePantherDraftSend(target, newer + " Keep [private] please", local)!;
     privateSend.acknowledge(first);
     privateSend.acknowledge(second);
     expect(vi.mocked(makeItemSessionPrivate).mock.calls).toEqual([[first], [second]]);
-    expect(linkItemsToSession).toHaveBeenCalledTimes(2);
+    expect(linkItemsToSession).toHaveBeenCalledTimes(3);
   });
 
   it("moves only the newer draft into a promoted thread and drops evidence when a draft is discarded", () => {

@@ -78,21 +78,24 @@ function plainPrompt(item: UserMessage) {
     records.some(
       (record) =>
         !["file", "image", "mention", "skill", WORK_OBJECT_KIND].includes(record.kind) ||
-        sensitivePayload(record),
+        (record.kind !== WORK_OBJECT_KIND && sensitivePayload(record)),
     )
   )
     return null;
 
   // Never publish chip labels or IDs. An unresolved reference may have lost a protected record.
   const prompt = item.text.trim();
-  if (isAttachmentOnlyBootstrapPrompt(prompt)) return "";
+  const fallback = records.some((record) => record.kind === WORK_OBJECT_KIND)
+    ? "Shared an attachment with the agent."
+    : "";
+  if (isAttachmentOnlyBootstrapPrompt(prompt)) return fallback;
   if (!/t3-context:/i.test(prompt)) return prompt;
   const text = replaceComposerContextReferences(prompt, (ref) =>
     records.some((record) => record.kind === ref.kind && record.contextId === ref.contextId)
       ? ""
       : ref.source,
   ).trim();
-  return sensitive(text) ? null : text;
+  return sensitive(text) ? null : text || fallback;
 }
 
 function definitelyPrivate(item: OrchestrationV2TurnItem) {

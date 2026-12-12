@@ -9,6 +9,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { reloadWork } from "../home/workApi";
 import { supportStatusLabel } from "../home/workLogic";
+import { ItemPresence } from "../links/ItemPresence";
 import { registerPageCommands } from "../pageShortcuts";
 import {
   usePantherLocation,
@@ -22,7 +23,13 @@ import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
 import { MailPaneSkeleton, SharedMailError, SharedMailMore } from "./MailStates";
 import { MailThreadListSkeleton } from "./MailThreadList";
 import { displayName, parseAddressList } from "./mime";
-import { mergeMailPages, sharedMailbox, type SharedMailbox, type SupportReply } from "./sharedMail";
+import {
+  mergeMailPages,
+  sharedMailbox,
+  sharedMailItemId,
+  type SharedMailbox,
+  type SupportReply,
+} from "./sharedMail";
 import { fetchSharedMail, type SharedRow } from "./sharedMailApi";
 import { SharedMailReader } from "./SharedMailReader";
 import { SupportComposer } from "./SupportComposer";
@@ -216,6 +223,7 @@ function SharedMailboxClient({
                     key={row.id}
                     account={account}
                     row={row}
+                    showPresence={!threadId && !row.draft}
                     now={now}
                     onOpen={() => open(row.id)}
                   />
@@ -293,11 +301,13 @@ function SharedMailboxClient({
 function SharedMailRow({
   account,
   row,
+  showPresence,
   now,
   onOpen,
 }: {
   readonly account: SharedMailbox;
   readonly row: SharedRow;
+  readonly showPresence: boolean;
   readonly now: Date;
   readonly onOpen: () => void;
 }) {
@@ -313,11 +323,11 @@ function SharedMailRow({
       : row.from || "Unknown sender";
   const sources = account.route === "crm" ? row.mailboxes : undefined;
   return (
-    <li className="border-b">
+    <li className="flex items-center border-b hover:bg-accent/50">
       <button
         type="button"
         onClick={onOpen}
-        className="flex w-full min-w-0 flex-col gap-1 px-3 py-2 text-start text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @2xl/mail:flex-row @2xl/mail:items-center @2xl/mail:gap-3"
+        className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @2xl/mail:flex-row @2xl/mail:items-center @2xl/mail:gap-3"
       >
         <span className="flex min-w-0 items-center gap-1.5 @2xl/mail:w-40 @2xl/mail:shrink-0 @4xl/mail:w-56">
           <span className="truncate font-medium">{participant}</span>
@@ -362,6 +372,9 @@ function SharedMailRow({
           {formatListDate(row.date, now)}
         </span>
       </button>
+      {showPresence && (
+        <ItemPresence itemId={sharedMailItemId(row.id)} compact className="shrink-0 pe-3" />
+      )}
     </li>
   );
 }

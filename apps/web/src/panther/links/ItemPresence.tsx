@@ -223,8 +223,8 @@ function SessionActions({
   readonly onOpen?: (() => void) | undefined;
 }) {
   const navigate = useNavigate();
-  const { thread, checkpointId } = display;
-  if (!thread && !checkpointId) {
+  const { thread, checkpointId, publicThreadId } = display;
+  if (!thread && !checkpointId && !publicThreadId) {
     return <span className="text-muted-foreground text-xs">No shared checkpoint</span>;
   }
   return (
@@ -245,6 +245,17 @@ function SessionActions({
         >
           <ExternalLinkIcon />
           Open thread
+        </Button>
+      ) : null}
+      {publicThreadId && !thread ? (
+        <Button
+          size="xs"
+          variant="outline"
+          render={
+            <PantherLink to="/sessions" search={{ session: publicThreadId }} onClick={onOpen} />
+          }
+        >
+          <ExternalLinkIcon /> View thread
         </Button>
       ) : null}
       {checkpointId ? (
@@ -339,7 +350,8 @@ function LinkedSessionRow({
 }) {
   const display = useInvestigationDisplay(session);
   const timestamp = Date.parse(session.updatedAt);
-  const showTitle = display.checkpointId !== null || display.thread !== null;
+  const showTitle =
+    display.publicThreadId !== null || display.checkpointId !== null || display.thread !== null;
   return (
     <li className="flex items-start gap-2.5 px-4 py-3 @lg/list:items-center">
       <OwnerAvatar session={session} size="md" />
@@ -363,6 +375,7 @@ function LinkedSessionRow({
 }
 
 function sessionKey(session: ItemSession, index: number) {
+  if (session.publicThreadId) return session.publicThreadId;
   if (session.sharedSessionId) return session.sharedSessionId;
   if (session.mine && session.threadId) return `${session.environmentId}:${session.threadId}`;
   // Unshared teammate sessions deliberately omit their thread identifier.

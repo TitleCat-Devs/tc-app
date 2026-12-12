@@ -71,6 +71,7 @@ export function mailConversation(input: {
     body: latest.body,
     details: {
       complete: true,
+      ...(ref?.staffWide === true && ref.kind === "shared-mail" ? { staffWide: true } : {}),
       source,
       ...author(latest),
       fields: [

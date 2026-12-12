@@ -66,7 +66,8 @@ describe("TitleCat session", () => {
     local.setItem(STORAGE_KEY, JSON.stringify(expiredAuth));
     const requested = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<Response>();
-    const fetch = vi.fn(() => {
+    const fetch = vi.fn((url: string, _init: RequestInit) => {
+      if (url.endsWith("/revoke")) return Promise.resolve(Response.json({}));
       requested.resolve();
       return gate.promise;
     });
@@ -75,11 +76,16 @@ describe("TitleCat session", () => {
       await load();
     const read = requestTitlecat("/api/a").catch((error: unknown) => error);
     await requested.promise;
-    signOutOfTitlecat();
+    await signOutOfTitlecat();
     gate.resolve(Response.json({ access_token: "late", refresh_token: "replacement" }));
     expect(isTitlecatSignInRequired(await read)).toBe(true);
     expect(isTitlecatSignedIn()).toBe(false);
-    expect(fetch).toHaveBeenCalledOnce();
+    const revocations = fetch.mock.calls.filter(([url]) => url.endsWith("/revoke"));
+    expect(revocations.map(([, init]) => String(init.body))).toEqual([
+      "client_id=client&token=refresh-1",
+      "client_id=client&token=replacement",
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("drops queued writes and in-flight reads after an account switch", async () => {
@@ -171,6 +177,68 @@ describe("TitleCat session", () => {
       const error = await accessToken().catch((cause: unknown) => cause);
       expect(titlecatErrorStatus(error)).toBe(status);
       expect(storedAuth()).toEqual(expiredAuth);
+    },
+  );
+
+  async function desktopLogin() {
+    const openExternal = vi.fn<(url: string) => void>();
+    Object.assign(window, {
+      location: { origin: "panther://app" },
+      desktopBridge: { openExternal },
+    });
+    const revoked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.endsWith("/register")) return Response.json({ client_id: "client" });
+      const body = new URLSearchParams(String(init.body));
+      if (url.endsWith("/revoke")) {
+        revoked.push(body.get("token")!);
+        return Response.json({});
+      }
+      return Response.json({ access_token: `access-${body.get("code")}` });
+    });
+    const auth = await load();
+    const approvals: string[] = [];
+    auth.subscribeTitlecatAuth((includeTools) => {
+      if (includeTools) approvals.push(storedAuth().accessToken);
+    });
+    const callback = (code: string) => {
+      const state = new URL(openExternal.mock.lastCall![0]).searchParams.get("state")!;
+      return auth.completeTitlecatSignIn(new URLSearchParams({ state, code, agentTools: "true" }));
+    };
+    return { auth, approvals, callback, revoked };
+  }
+
+  it("keeps agent approval local to one desktop login and revokes it on account switch", async () => {
+    const { auth, approvals, callback, revoked } = await desktopLogin();
+    await auth.startTitlecatSignIn("/mail", true);
+    await Promise.all([callback("first"), callback("first")]);
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: STORAGE_KEY }));
+    expect(approvals).toEqual(["access-first"]);
+    await auth.startTitlecatSignIn("/mail", false);
+    await callback("second");
+    expect(storedAuth().accessToken).toBe("access-second");
+    expect(revoked).toEqual(["access-first"]);
+    await auth.signOutOfTitlecat();
+    expect(approvals).toEqual(["access-first"]);
+    expect(revoked).toEqual(["access-first", "access-second"]);
+  });
+
+  it.each(["registration", "exchange"])(
+    "honors withdrawn agent consent during %s without cancelling workspace sign-in",
+    async (phase) => {
+      const { auth, approvals, callback } = await desktopLogin();
+      const start = auth.startTitlecatSignIn("/mail", true);
+      if (phase === "registration") auth.withdrawPendingAgentConsent();
+      await start;
+      const finish = callback("first");
+      if (phase === "exchange") auth.withdrawPendingAgentConsent();
+      expect(await finish).toBe("/mail");
+      expect(storedAuth().accessToken).toBe("access-first");
+      expect(approvals).toEqual([]);
+
+      await auth.startTitlecatSignIn("/mail", true);
+      await callback("next");
+      expect(approvals).toEqual(["access-next"]);
     },
   );
 

@@ -15,6 +15,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { workObjectRecord } from "../objects/workObject";
 import { workQueryKey } from "../home/workApi";
 import {
   attachWorkObjectsToComposer,
@@ -51,6 +52,10 @@ vi.mock(import("../titlecat/titlecatAdmin"), async (original) => ({
 vi.mock(import("../people/peopleDirectory"), () => ({
   usePeople: () => undefined,
   usePerson: () => undefined,
+}));
+vi.mock(import("../links/itemSessionsApi"), async (load) => ({
+  ...(await load()),
+  queryItemSessions: async () => [],
 }));
 const timeline = vi.hoisted(() => ({
   projection: vi.fn<typeof import("../../state/entities").useQuietThreadProjection>(),
@@ -199,6 +204,7 @@ it("keeps legacy body reads in the selected CRM mailbox and refuses revoked or c
   const controller = new AbortController();
   const context = await sharedMailObject(input, controller.signal, vi.fn());
   expect(context.body).toBe(body.body);
+  expect(context.staffWide).toBe(true);
   expect(JSON.stringify(context)).toContain("order.pdf");
   expect(JSON.stringify(context)).not.toContain("private-download");
   expect(request).toHaveBeenLastCalledWith(
@@ -238,30 +244,46 @@ it("keeps older Support drafts read-only when the server cannot preserve body ed
   expect(request.mock.calls).toHaveLength(1);
 });
 
-it("requires review of a newer reply and checks a lost send without sending a second message", async () => {
+it("requires every message across pages before sending and checks a lost send only once", async () => {
   const { request, draft } = setup();
+  const correction = "00000000-0000-4000-8000-000000000000";
   const latest = "00000000-0000-4000-8000-000000000004";
   const sender = "support@example.com";
   const onClose = vi.fn();
+  const message = (id: string, body: string) => ({
+    id,
+    date: 1,
+    subject: draft.subject,
+    from: draft.to,
+    to: sender,
+    cc: "",
+    reply_to: "",
+    snippet: "",
+    body,
+    files: [],
+    truncated: false,
+  });
   request
     .mockResolvedValueOnce(draft)
     .mockResolvedValueOnce({
       id: draft.thread_id,
       next_page: "",
       messages: [
-        {
-          id: latest,
-          date: 1,
-          subject: draft.subject,
-          from: draft.to,
-          to: sender,
-          cc: "",
-          reply_to: "",
-          snippet: "One more question.",
-        },
+        message(draft.reply_to, "Please start the search."),
+        { ...message(correction, "Please"), truncated: true },
+        message(latest, "Thanks!"),
       ],
     })
-    .mockResolvedValueOnce({ body: "One more question.", attachments: [], truncated: false })
+    .mockResolvedValueOnce({
+      id: draft.thread_id,
+      next_page: "older",
+      messages: [message(draft.reply_to, "Please start the search."), message(latest, "Thanks!")],
+    })
+    .mockResolvedValueOnce({
+      id: draft.thread_id,
+      next_page: "",
+      messages: [message(correction, "Please cancel the search.")],
+    })
     .mockRejectedValueOnce(new TypeError("Connection lost"))
     .mockResolvedValueOnce({ sent: true, state: "sent" });
   await using _screen = await render(
@@ -269,12 +291,19 @@ it("requires review of a newer reply and checks a lost send without sending a se
   );
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await userEvent.click(button("Review and send"));
-  const approval = page.getByRole("checkbox");
-  await expect.element(approval).toBeVisible();
+  await expect.element(page.getByText(/Couldn’t load the whole conversation/)).toBeVisible();
+  await expect.element(button("Send from Support")).toBeDisabled();
+  await userEvent.click(button("Retry"));
+  await expect.element(page.getByText("Please cancel the search.")).toBeVisible();
+  await expect.element(page.getByText("Thanks!")).toBeVisible();
+  const review = page.getByRole("checkbox", {
+    name: "I reviewed all 3 messages in this conversation.",
+  });
+  await expect.element(review).not.toBeChecked();
   await expect.element(button("Send from Support")).toBeDisabled();
   expect(request.mock.calls.some(([path]) => path.endsWith("/send"))).toBe(false);
 
-  await userEvent.click(approval);
+  await userEvent.click(review);
   await userEvent.click(button("Send from Support"));
   await userEvent.click(button("Check delivery"));
   await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith("sent"));
@@ -287,7 +316,7 @@ it("requires review of a newer reply and checks a lost send without sending a se
     approved: true,
     attemptId: expect.any(String),
     version: 4,
-    acknowledgedMessage: latest,
+    acknowledgedMessage: [correction, draft.reply_to, latest],
   });
   expect(request).toHaveBeenLastCalledWith(`${path}/reconcile`, {
     method: "POST",
@@ -748,6 +777,7 @@ it("resumes a saved Support reply on the same thread with only authorized case l
                   ? [
                       {
                         id: saved,
+                        replyToActivityId: draft.reply_to,
                         subject: draft.subject,
                         pending: false,
                         updatedAt: "2026-09-10T10:00:00Z",
@@ -789,6 +819,8 @@ it("resumes a saved Support reply on the same thread with only authorized case l
   await userEvent.fill(body, draft.body);
   await clickButton(button("Save and close"));
   await expect.element(button("Resume draft")).toBeVisible();
+  expect(button("Draft with my agent").elements()).toHaveLength(0);
+  expect(button("Reply").elements()).toHaveLength(0);
   await clickButton(button("Resume draft"));
   await expect.element(body).toHaveValue(draft.body);
   expect(screen.router?.state.location.href).toBe(route);
@@ -803,6 +835,98 @@ it("resumes a saved Support reply on the same thread with only authorized case l
   await expect.element(screen.getByText("Can you help me?")).toBeVisible();
   expect(screen.getByRole("link", { name: "Pine County" }).elements()).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Resume draft" }).elements()).toHaveLength(0);
+});
+
+it("claims before drafting, reviews only this case’s Kit note and rechecks delivery before attaching", async () => {
+  const { request, draft } = setup();
+  const mailbox = "help@example.org";
+  const id = "00000000-0000-4000-8000-000000000033";
+  const message = {
+    id: draft.reply_to,
+    subject: "County",
+    date: 1,
+    from: draft.to,
+    to: mailbox,
+    cc: "",
+    reply_to: "",
+    can_reply: true,
+    snippet: "Help?",
+    body: "Need a copy.",
+    files: [],
+    truncated: false,
+  };
+  const note = {
+    caseId: id,
+    version: 1,
+    createdAt: "2026-09-10T09:00:00Z",
+    body: "Kit reply draft — NOT SENT\nTo: customer@example.org\n\nHere is a copy.",
+  };
+  let mine = false;
+  let deliveryPending = false;
+  request.mockImplementation(async (path, options) => {
+    const body = options?.body as { path: string; query?: { include?: string } };
+    if (path === "/api/work/support/" + id) {
+      expect(body).toEqual({ version: 1, action: "claim" });
+      mine = true;
+    }
+    const item = {
+      id,
+      version: mine ? 2 : 1,
+      mine,
+      status: "needs_reply",
+      ownerId: mine ? "me@example.org" : null,
+      subject: message.subject,
+      threadId: draft.thread_id,
+      lastKitAction: null,
+      companyId: null,
+      awaitingTriageSince: null,
+      deliveryIssueAt: null,
+      lastInboundAt: null,
+      lastMessageAt: null,
+      lastOutboundAt: null,
+      nextActionDue: null,
+      resolvedAt: null,
+      updatedAt: note.createdAt,
+    };
+    if (path === "/api/work/support/" + id) return { case: item };
+    if (body.path === "/shared-mail/accounts") return { accounts: [], support: mailbox };
+    if (body.path === "/shared-mail/threads")
+      return { account: { email: mailbox, can_compose: true }, threads: [], next_page: "" };
+    if (body.path === "/shared-mail/threads/" + draft.thread_id) {
+      const page = { id: draft.thread_id, messages: [message], next_page: "" };
+      if (body.query?.include === "text") return page;
+      const kitReplyNote = deliveryPending ? { ...note, caseId: "different" } : note;
+      return { ...page, case: { ...item, kitReplyNote, deliveryPending } };
+    }
+    if (body.path === "/shared-mail/messages/" + message.id)
+      return { body: message.body, attachments: [], truncated: false };
+    throw new Error("Unexpected request");
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <MailPage />
+    </SidebarProvider>,
+    { router: "/mail?mailbox=support&thread=" + draft.thread_id },
+  );
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await expect.element(screen.getByText(/Claim this case to reply/)).toBeVisible();
+  expect(button("Draft with my agent").elements()).toHaveLength(0);
+  expect(button("Reply all").elements()).toHaveLength(0);
+  await userEvent.click(screen.getByText(/Review Kit’s proposed reply/));
+  await expect.element(screen.getByText(/Here is a copy/)).toBeVisible();
+  expect(screen.getByText(/Earlier case version/).elements()).toHaveLength(0);
+  await clickButton(button("Claim"));
+  await expect.element(screen.getByText(/Earlier case version/)).toBeVisible();
+  await expect.element(button("Reply")).toBeVisible();
+  deliveryPending = true;
+  await clickButton(button("Draft with my agent"));
+  await expect.element(screen.getByText(/Refresh mail before drafting/)).toBeVisible();
+  expect(openDraft).not.toHaveBeenCalled();
+  await clickButton(button("Refresh"));
+  await expect.element(screen.getByText(/Ask the sender to check delivery/)).toBeVisible();
+  expect(button("Draft with my agent").elements()).toHaveLength(0);
+  expect(button("Reply").elements()).toHaveLength(0);
+  expect(screen.getByText(/Here is a copy/).elements()).toHaveLength(0);
 });
 
 it("expires Kit’s case-specific pause without a new request and hides it on a newer case", async () => {
@@ -982,6 +1106,15 @@ it("drafts from every Support page in the active thread, preserving existing tex
 
   await clickButton(screen.getByRole("button", { name: "Draft with my agent" }));
   expect(attach).toHaveBeenCalledTimes(1);
+  expect(attach.mock.calls[0]?.[0].links).toEqual([
+    {
+      id: `shared-mail:${id}`,
+      kind: "shared-mail",
+      title: "Support conversation",
+      url: `/mail?mailbox=support&thread=${id}`,
+    },
+  ]);
+  expect(attach.mock.calls[0]?.[0].objects[0]?.staffWide).not.toBe(true);
   expect(openDraft).not.toHaveBeenCalled();
   expect(request).toHaveBeenCalledTimes(6);
   for (const [index, [, options]] of request.mock.calls.slice(2).entries()) {
@@ -1013,6 +1146,29 @@ it("drafts from every Support page in the active thread, preserving existing tex
   expect(JSON.stringify(records)).toContain("report.pdf");
   const { projection, rows } = completedReply(thread, records!);
   expect(mailReplyText(projection, rows, "another-chip")).toBeNull();
+  const mixed = rows.map((row) =>
+    row.item.type === "user_message"
+      ? {
+          ...row,
+          item: {
+            ...row.item,
+            context: {
+              version: 1 as const,
+              records: [
+                ...records!,
+                workObjectRecord({
+                  kind: "email",
+                  source: "Support",
+                  title: "Other customer",
+                  body: "Different case",
+                }),
+              ],
+            },
+          },
+        }
+      : row,
+  );
+  expect(mailReplyText(projection, mixed, records![0]!.contextId)).toBeNull();
   const partial = rows.map((row) =>
     row.item.type === "assistant_message"
       ? { ...row, item: { ...row.item, streaming: true } }
@@ -1066,6 +1222,67 @@ it("drafts from every Support page in the active thread, preserving existing tex
   expect(page.getByRole("button", { name: "Insert into reply" }).query()).toBeNull();
   store.clearComposerContent(thread);
   clearPantherDraftContexts(thread);
+});
+
+it("opens a separate reply for a second customer without modifying the first draft", async () => {
+  setup();
+  const env = EnvironmentId.make("local");
+  const thread = scopeThreadRef(env, ThreadId.make("alpha"));
+  const next = scopeThreadRef(env, ThreadId.make("beta"));
+  const draftId = DraftId.make("beta-reply");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(scopeProjectRef(env, ProjectId.make("beta-project")), draftId, {
+    threadId: next.threadId,
+  });
+  openDraft.mockResolvedValueOnce({ threadRef: next, draftId });
+  const host: PantherPanelHost = {
+    surfaceId: "test",
+    section: "mail",
+    href: "/mail",
+    active: true,
+    threadRef: thread,
+    composerDraftTarget: thread,
+    navigateHref: vi.fn(),
+    setTitle: vi.fn(),
+    attachToThread: (items) =>
+      attachWorkObjectsToComposer({ ...items, target: thread, threadRef: thread }),
+  };
+  const action = (name: string) => (
+    <PantherPanelHostContext value={host}>
+      <MailAgentActions
+        links={[]}
+        reply={{ source: name, open: vi.fn() }}
+        load={async () => ({
+          kind: "email",
+          title: "Invoice",
+          source: "Support",
+          body: name,
+          complete: true,
+        })}
+      />
+    </PantherPanelHostContext>
+  );
+  await using screen = await render(action("Alpha"));
+  const draft = screen.getByRole("button", { name: "Draft with my agent" });
+  await clickButton(draft);
+  expect(openDraft).not.toHaveBeenCalled();
+  const original = store.getComposerDraft(thread)!.prompt;
+  await screen.rerender(action("Beta"));
+  await clickButton(draft);
+  expect(openDraft).toHaveBeenCalledTimes(1);
+  expect(store.getComposerDraft(thread)?.prompt).toEqual(original);
+  expect(readPantherDraftContextRecords(thread, original)).toMatchObject([
+    { payload: { body: "Alpha" } },
+  ]);
+  const prompt = store.getComposerDraft(draftId)!.prompt;
+  expect(readPantherDraftContextRecords(draftId, prompt)).toMatchObject([
+    { payload: { body: "Beta" } },
+  ]);
+  for (const target of [thread, draftId]) {
+    clearPantherDraftContexts(target);
+    store.clearComposerContent(target);
+  }
+  store.clearDraftThread(draftId);
 });
 
 it("discards a late conversation if an employee changes while a standalone draft opens", async () => {

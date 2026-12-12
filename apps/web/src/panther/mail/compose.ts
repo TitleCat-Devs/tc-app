@@ -147,9 +147,9 @@ function sameEmail(left: string, right: string) {
 }
 
 function uniqueAddresses(addresses: readonly MailAddress[], exclude: readonly string[]) {
-  const seen = new Set(exclude.map((email) => email.toLowerCase()));
+  const seen = new Set(exclude.map((email) => email.trim().toLowerCase()));
   return addresses.filter((address) => {
-    const key = address.email.toLowerCase();
+    const key = address.email.trim().toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -199,26 +199,32 @@ export function replyEnvelope(
   original: Pick<ParsedMessage, "from" | "to" | "cc" | "replyTo" | "subject">,
   mode: Exclude<ReplyMode, "forward">,
   myEmails: readonly string[],
+  support?: { readonly direction?: "inbound" | "outbound" },
 ) {
   const fromMe =
     original.from !== null && myEmails.some((email) => sameEmail(email, original.from!.email));
-  const primary = fromMe
+  const replyTo = support ? uniqueAddresses(original.replyTo, myEmails) : original.replyTo;
+  // A group can rewrite From to Support. Older copies may have no direction or be marked outbound.
+  const outbound = fromMe
+    ? !support || (support.direction !== "inbound" && replyTo.length === 0)
+    : support?.direction === "outbound";
+  const primary = outbound
     ? original.to
-    : original.replyTo.length > 0
-      ? original.replyTo
+    : replyTo.length > 0
+      ? replyTo
       : original.from
         ? [original.from]
         : [];
-  const to = uniqueAddresses(primary, fromMe ? [] : myEmails);
+  const to = uniqueAddresses(primary, outbound && !support ? [] : myEmails);
   const cc =
-    mode === "replyAll"
-      ? uniqueAddresses(fromMe ? original.cc : [...original.to, ...original.cc], [
+    mode === "replyAll" && (!support || to.length > 0)
+      ? uniqueAddresses(outbound ? original.cc : [...original.to, ...original.cc], [
           ...myEmails,
           ...to.map((address) => address.email),
         ])
       : [];
   return {
-    to: to.length > 0 ? to : primary,
+    to: support || to.length > 0 ? to : primary,
     cc,
     subject: prefixedSubject(original.subject, "Re"),
   };

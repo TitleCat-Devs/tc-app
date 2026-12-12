@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMemoryStorage } from "../../lib/storage";
+import type { SlackConversation } from "./slackApi";
 
 const root = { user: "U1", ts: "1712345678.000100", text: "Original question" };
 const reply = { user: "U2", ts: "1712345680.000200", thread_ts: root.ts, text: "Reply to <@U1>" };
@@ -23,7 +24,10 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function fixture(page: (cursor?: string) => Response | Promise<Response>) {
+async function fixture(
+  page: (cursor?: string) => Response | Promise<Response>,
+  channel: SlackConversation = { id: "C1", name: "orders" },
+) {
   const calls: Request[] = [];
   vi.stubGlobal("fetch", (_url: URL, init: RequestInit) => {
     const request = JSON.parse(String(init.body)) as Request;
@@ -45,7 +49,7 @@ async function fixture(page: (cursor?: string) => Response | Promise<Response>) 
           ],
         });
       case "users.conversations":
-        return Response.json({ channels: [{ id: "C1", name: "orders" }] });
+        return Response.json({ channels: [channel] });
       case "conversations.replies":
         return page(request.query.cursor);
       case "chat.getPermalink":
@@ -57,9 +61,9 @@ async function fixture(page: (cursor?: string) => Response | Promise<Response>) 
   const { resolveSlackMessagePayload } = await import("./agentPrompt");
   const { slackAccountSignal } = await import("./slackStore");
   return {
-    add(ts = reply.ts, threadTs: string | null = root.ts, teamId = "T1") {
+    add(ts = reply.ts, threadTs: string | null = root.ts, teamId: string | null = "T1") {
       return resolveSlackMessagePayload({
-        channel: "C1",
+        channel: channel.id,
         ts,
         threadTs,
         teamId,
@@ -117,6 +121,40 @@ describe("Slack to draft", () => {
     expect(workObjectRecord(object)).toMatchObject({
       payload: { body: object.body, archive: "[private]" },
     });
+  });
+
+  it("links a public reply and its root while keeping the complete context out of the archive", async () => {
+    const slack = await fixture(() => Response.json({ messages: [root, reply] }), {
+      id: "C1",
+      is_channel: true,
+      is_private: false,
+    });
+    const { object, links } = await slack.add();
+    expect(object).toMatchObject({ staffWide: true, id: `slack:C1:${reply.ts}` });
+    expect(links).toMatchObject([
+      { id: `slack:C1:${reply.ts}`, staffWide: true },
+      { id: `slack:C1:${root.ts}`, staffWide: true },
+    ]);
+    const { workObjectRecord } = await import("../objects/workObject");
+    expect(workObjectRecord(object)).toMatchObject({ payload: { archive: "[private]" } });
+    expect((await slack.add(root.ts, null)).links).toHaveLength(1);
+    expect((await slack.add(reply.ts, root.ts, null)).object.staffWide).not.toBe(true);
+  });
+
+  it.each([
+    { id: "C1" },
+    { id: "C1", is_private: true },
+    { id: "D1", is_private: false },
+    { id: "G1", is_private: false },
+    { id: "C1", is_private: false, is_im: true },
+    { id: "C1", is_private: false, is_mpim: true },
+    { id: "C1", is_private: false, is_group: true },
+    { id: "C1", is_private: false, is_channel: false },
+  ])("keeps a non-public Slack conversation private (%j)", async (channel) => {
+    const slack = await fixture(() => Response.json({ messages: [root, reply] }), channel);
+    const { object, links } = await slack.add();
+    expect(object.staffWide).not.toBe(true);
+    expect(links.some((link) => link.staffWide)).toBe(false);
   });
 
   it("adds an unthreaded message without requesting channel history", async () => {

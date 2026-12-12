@@ -10,6 +10,10 @@ const keys: Record<Source, string> = {
   slack: "panther:provider-change:slack",
 };
 
+export function accountRevision(source: Source) {
+  return localStorage.getItem(keys[source]);
+}
+
 export function onAccountChange(listener: Listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);

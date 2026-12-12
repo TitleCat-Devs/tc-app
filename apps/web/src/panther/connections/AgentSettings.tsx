@@ -10,10 +10,11 @@ import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { Spinner } from "../../components/ui/spinner";
 import { useScratchProject } from "../../hooks/useScratchProject";
-import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironment, usePrimaryEnvironment } from "../../state/environments";
 import { expectsPrimaryEnvironment } from "../../state/shell";
 import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { useTitlecatProject } from "../project/titlecatProject";
+import { isLocalAgentHost } from "./PantherAgentSetup";
 import { TitlecatMcpRow } from "./TitlecatMcpRow";
 
 interface AgentSettingsProps {
@@ -22,7 +23,8 @@ interface AgentSettingsProps {
 }
 
 export function AgentSettings({ mode, signedIn }: AgentSettingsProps) {
-  const primaryId = usePrimaryEnvironmentId();
+  const primary = usePrimaryEnvironment();
+  const primaryId = primary?.environmentId ?? null;
   const { ref } = useTitlecatProject();
   const { scratchEnvironmentId } = useScratchProject();
   const environment = useEnvironment(
@@ -45,6 +47,16 @@ export function AgentSettings({ mode, signedIn }: AgentSettingsProps) {
           description="Connect a computer to set up an agent or check its access."
         />
       )}
+      {signedIn &&
+      primary?.connection.phase === "connected" &&
+      environment?.environmentId !== primaryId &&
+      isLocalAgentHost(primary) ? (
+        <TitlecatMcpRow
+          mode={mode}
+          environmentId={primary.environmentId}
+          label={primary.serverConfig?.hostname?.trim() || primary.label}
+        />
+      ) : null}
       <TitlecatProjectRow mode={mode} />
     </SettingsSection>
   );

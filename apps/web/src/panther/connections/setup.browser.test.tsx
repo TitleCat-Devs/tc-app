@@ -33,7 +33,7 @@ import { readTitlecatProject } from "../project/titlecatProject";
 import { usePantherWebviewStore } from "../webview/pantherWebviewStore";
 import { AccountsSettings } from "./AccountsSettings";
 import { PantherSetup } from "./PantherSetup";
-import { WebAppSignInRows } from "./WebAppSignInRows";
+import { AccountRows } from "./AccountRows";
 import { setupNeeded } from "./setupState";
 
 vi.mock(
@@ -309,28 +309,173 @@ it("reuses existing grants, waits for browser consent and refreshes once on retu
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/home"));
 });
 
-it("offers only missing desktop logins and never imports or signs in automatically", async () => {
+function slackFixture() {
+  const local = createMemoryStorage();
+  const key = "panther:titlecat-auth";
+  const storage = stubGlobal("localStorage", local);
+  const employee = (clientId: string) => {
+    local.setItem(key, JSON.stringify({ clientId, accessToken: "fixture" }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  };
+  employee("first");
+  const connection = { connected: false, unavailable: false, missingScopes: [] as string[] };
+  const links: string[] = [];
+  const checks = vi.fn(() =>
+    Response.json({
+      employee: "employee@example.test",
+      google: { connected: false },
+      slack: connection,
+    }),
+  );
+  const fetch = stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (url.pathname.endsWith("/connections/connect")) {
+      expect(JSON.parse(String(init.body))).toEqual({ provider: "slack" });
+      const link = `https://example.test/authorize/${links.length}`;
+      links.push(link);
+      return Response.json({ url: link });
+    }
+    return checks();
+  });
+  return {
+    employee,
+    connection,
+    links,
+    checks,
+    [Symbol.dispose]() {
+      local.removeItem(key);
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+      fetch[Symbol.dispose]();
+      storage[Symbol.dispose]();
+    },
+  };
+}
+
+it("checks Slack approval separately from local sign-in and retries missing permissions in the same profile", async () => {
+  using fixture = slackFixture();
+  const status = { google: true, slack: false };
+  const connectSlack = vi.fn(async () => {
+    status.slack = true;
+    return { ...status };
+  });
+  const signInWebApp = vi.fn();
+  const openExternal = vi.fn();
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => false,
+    getWebAppSignInStatus: async () => ({ ...status }),
+    connectSlack,
+    signInWebApp,
+    openExternal,
+  });
+  await using screen = await render(<AccountRows mode="setup" />);
+  const connect = screen.getByRole("button", { name: "Connect Slack", exact: true });
+  await userEvent.click(connect);
+  await expect.element(screen.getByText(/Approve access for Panther/)).toBeVisible();
+  expect(fixture.checks).toHaveBeenCalledTimes(2);
+  fixture.connection.connected = true;
+  fixture.connection.missingScopes.push("chat:write");
+  await userEvent.click(connect);
+  await expect.element(screen.getByText(/additional Slack permissions/)).toBeVisible();
+  fixture.connection.missingScopes.length = 0;
+  fixture.connection.unavailable = true;
+  await userEvent.click(connect);
+  await expect.element(screen.getByText(/Couldn't check Slack access/)).toBeVisible();
+  expect(screen.getByText("Connected · Signed in on this device").query()).toBeNull();
+  fixture.connection.unavailable = false;
+  await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await expect.element(screen.getByText("Connected · Signed in on this device")).toBeVisible();
+  await expect.element(connect).not.toBeInTheDocument();
+  await screen.rerender(<AccountRows mode="settings" />);
+  await expect.element(screen.getByRole("button", { name: "Disconnect Slack" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Slack app" }).query()).toBeNull();
+  expect(connectSlack.mock.calls).toEqual(fixture.links.map((link) => [link]));
+  expect(fixture.links).toHaveLength(3);
+  expect(signInWebApp).not.toHaveBeenCalled();
+  expect(openExternal).not.toHaveBeenCalled();
+});
+
+it("cancels pending Slack approval and discards its result after an employee change", async () => {
+  using fixture = slackFixture();
+  const pending = Promise.withResolvers<{ google: boolean; slack: boolean }>();
+  const cancelSlackConnect = vi.fn(async () => pending.resolve({ google: true, slack: true }));
+  const connectSlack = vi.fn(() => pending.promise);
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => false,
+    getWebAppSignInStatus: async () => ({ google: true, slack: false }),
+    signInWebApp: vi.fn(),
+    connectSlack,
+    cancelSlackConnect,
+  });
+  await using screen = await render(<AccountRows mode="setup" />);
+  const connect = screen.getByRole("button", { name: "Connect Slack", exact: true });
+  await userEvent.click(connect);
+  await vi.waitFor(() => expect(connectSlack).toHaveBeenCalledOnce());
+  fixture.employee("second");
+  await expect.element(connect).toBeEnabled();
+  expect(cancelSlackConnect).toHaveBeenCalledOnce();
+  expect(fixture.checks).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/Signed in on this device/).query()).toBeNull();
+});
+
+it("offers browser consent explicitly when embedded Slack approval fails", async () => {
+  using fixture = slackFixture();
+  const openExternal = vi.fn(async () => true);
+  const signInWebApp = vi.fn(async () => ({ google: true, slack: true }));
+  const connectSlack = vi.fn().mockRejectedValue(new Error("interrupted"));
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => false,
+    getWebAppSignInStatus: async () => ({ google: true, slack: false }),
+    signInWebApp,
+    connectSlack,
+    openExternal,
+  });
+  await using screen = await render(<AccountRows mode="setup" />);
+  await userEvent.click(screen.getByRole("button", { name: "Connect Slack", exact: true }));
+  const browser = screen.getByRole("button", { name: "Approve Slack access in browser" });
+  await expect.element(browser).toBeEnabled();
+  expect(fixture.checks).toHaveBeenCalledTimes(2);
+  expect(openExternal).not.toHaveBeenCalled();
+  await userEvent.click(browser);
+  await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(fixture.links[1]));
+  fixture.connection.connected = true;
+  window.dispatchEvent(new Event("focus"));
+  await userEvent.click(screen.getByRole("button", { name: "Sign in to Slack" }));
+  await expect.element(screen.getByText("Connected · Signed in on this device")).toBeVisible();
+  expect(signInWebApp).toHaveBeenCalledWith("slack");
+  expect(connectSlack).toHaveBeenCalledOnce();
+  expect(fixture.links).toHaveLength(2);
+});
+
+it("uses the browser on older desktops, then finishes local sign-in without reauthorizing or importing", async () => {
+  using fixture = slackFixture();
+  const openExternal = vi.fn(async () => true);
   const status = { google: true, slack: false };
   const signInWebApp = vi.fn(async () => ({ ...status, slack: true }));
   const importWebAppCookies = vi.fn();
   const listBrowserImportSources = vi.fn();
   using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => false,
     getWebAppSignInStatus: async () => status,
     signInWebApp,
+    openExternal,
     importWebAppCookies,
     preview: { listBrowserImportSources },
   });
-  await using screen = await render(<WebAppSignInRows mode="setup" />);
+  await using screen = await render(<AccountRows mode="setup" />);
   await expect.element(screen.getByText(/browser login for Slack/)).toBeVisible();
   expect(screen.getByRole("button", { name: /Sign in to Google/ }).query()).toBeNull();
   expect(signInWebApp).not.toHaveBeenCalled();
-  await screen.rerender(<WebAppSignInRows mode="settings" />);
+  await userEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
+  await expect.element(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  expect(openExternal).toHaveBeenCalledWith(fixture.links[0]);
+  fixture.connection.connected = true;
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(screen.getByRole("button", { name: "Sign in to Slack" })).toBeVisible();
+  await screen.rerender(<AccountRows mode="settings" />);
   await userEvent.click(screen.getByRole("button", { name: "Sign in to Slack" }));
-  await expect
-    .element(screen.getByRole("button", { name: "Sign in to Slack again" }))
-    .toBeVisible();
+  await expect.element(screen.getByText("Connected · Signed in on this device")).toBeVisible();
+  expect(fixture.links).toHaveLength(1);
   expect(signInWebApp.mock.calls).toEqual([["slack"]]);
-  await screen.rerender(<WebAppSignInRows mode="setup" />);
+  await screen.rerender(<AccountRows mode="setup" />);
   expect(screen.getByRole("button", { name: "Import from browser" }).query()).toBeNull();
   expect(listBrowserImportSources).not.toHaveBeenCalled();
   expect(importWebAppCookies).not.toHaveBeenCalled();
@@ -412,7 +557,9 @@ it("clears only the confirmed local app and ignores a confirmation after an empl
   expect(state.slackContext).toEqual({ teamId: null, channelId: null });
   expect(state.slackVisibleKeys).toEqual([]);
   expect(local.getItem(key)).toBe(secondSession);
-  await expect.element(page.getByText("Connected as team@example.test")).toBeVisible();
+  await expect
+    .element(page.getByText(/Connected as team@example.test. Sign in on this device/))
+    .toBeVisible();
   expect(connectionWrites).toEqual([]);
   expect(browser).not.toHaveBeenCalled();
   expect(importWebAppCookies).not.toHaveBeenCalled();

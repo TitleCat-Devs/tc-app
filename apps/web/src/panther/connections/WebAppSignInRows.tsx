@@ -2,11 +2,10 @@ import {
   BrowserImportFailureReason,
   type BrowserImportSource,
   type DesktopWebApp as WebApp,
-  type DesktopWebAppSignInStatus,
 } from "@t3tools/contracts";
 import { TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { CalendarIcon, CircleCheckIcon, DownloadIcon, HashIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   BrowserImportWizard,
@@ -30,8 +29,8 @@ import { readLocalApi } from "../../localApi";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { forgetPantherWebview } from "../webview/pantherWebviewStore";
+import type { DesktopLogins } from "./slackSignIn";
 
-type LoginAction = { readonly app: WebApp; readonly kind: "sign-in" | "sign-out" };
 type WebAppImportTarget = "both" | "google" | "slack";
 
 const IMPORT_TARGETS = [
@@ -99,7 +98,7 @@ function AppSignInRow({
 }: {
   readonly app: WebApp;
   readonly signedIn: boolean;
-  readonly busy: LoginAction | null;
+  readonly busy: DesktopLogins["busy"];
   readonly onSignIn: () => void;
   readonly onSignOut: (() => void) | null;
 }) {
@@ -151,44 +150,66 @@ function AppSignInRow({
   );
 }
 
-/**
- * Desktop onboarding & settings rows for importing or signing into Panther's embedded Google
- * Calendar/Meet (`panther-meetings`) and TitleCat Slack (`panther-slack`) browser sessions.
- */
-export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings" }) {
-  const [loginState, setStatus] = useState<DesktopWebAppSignInStatus | "loading" | "failed">(
-    "loading",
-  );
-  const status = typeof loginState === "string" ? null : loginState;
-  const checkFailed = loginState === "failed";
-  const [busy, setBusy] = useState<LoginAction | null>(null);
+export async function signOutWebApp(logins: DesktopLogins, app: WebApp, loginId: string) {
+  const { busy, setBusy, setStatus } = logins;
+  const clear = window.desktopBridge?.signOutWebApp;
+  if (busy || !clear) return;
+  const sessionId = titlecatSessionId();
+  const epoch = titlecatSessionEpoch();
+  const title = ROW_COPY[app].title;
+  const consequence =
+    app === "google"
+      ? "This closes Calendar and ends any Meet calls in Panther."
+      : "This closes Slack and ends any huddles in Panther.";
+  setBusy({ app, kind: "sign-out" });
+  try {
+    const confirmed = await requestConfirmDialog(
+      `Sign out of ${title} on this device? ${consequence} Your workspace connections, other apps and browser logins stay unchanged.`,
+      { variant: "destructive" },
+    );
+    if (!confirmed || epoch !== titlecatSessionEpoch() || sessionId !== titlecatSessionId()) {
+      setBusy(null);
+      return;
+    }
+    const cleared = await clear({ app, loginId });
+    if (cleared) {
+      forgetPantherWebview(app === "google" ? "calendar" : "slack");
+    } else {
+      toastManager.add({
+        type: "warning",
+        title: "The login changed. Check the account and try again.",
+      });
+    }
+    setStatus("loading");
+  } catch {
+    // The desktop may have closed a guest before failing to clear its storage.
+    forgetPantherWebview(app === "google" ? "calendar" : "slack");
+    setStatus("loading");
+    toastManager.add({
+      type: "error",
+      title: `Couldn't finish signing out of ${title}. Try again.`,
+    });
+  }
+  setBusy(null);
+}
+
+export function WebAppSignInRows({
+  mode,
+  logins,
+  showSlack,
+}: {
+  readonly mode: "setup" | "settings";
+  readonly logins: DesktopLogins;
+  readonly showSlack: boolean;
+}) {
+  const { supported, status, checkFailed, busy, setBusy, setStatus } = logins;
   const [sources, setSources] = useState<ReadonlyArray<BrowserImportSource> | null>(null);
   const [importSource, setImportSource] = useState<BrowserImportSource | null>(null);
-  const supported =
-    window.desktopBridge?.getWebAppSignInStatus !== undefined &&
-    window.desktopBridge?.signInWebApp !== undefined;
   const previewBridge = window.desktopBridge?.preview;
   const importSupported =
     supported &&
     previewBridge?.listBrowserImportSources !== undefined &&
     window.desktopBridge?.importWebAppCookies !== undefined;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads cookie sign-in status from Electron browser partitions on mount
-  useEffect(() => {
-    if (!supported || loginState !== "loading") return;
-    let cancelled = false;
-    void window.desktopBridge
-      ?.getWebAppSignInStatus?.()
-      .then((next) => {
-        if (!cancelled) setStatus(next);
-      })
-      .catch(() => {
-        if (!cancelled) setStatus("failed");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [supported, loginState]);
 
   if (!supported) return null;
 
@@ -207,48 +228,6 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
         });
       })
       .finally(() => setBusy(null));
-  };
-
-  const signOut = async (app: WebApp, loginId: string) => {
-    const clear = window.desktopBridge?.signOutWebApp;
-    if (busy || !clear) return;
-    const sessionId = titlecatSessionId();
-    const epoch = titlecatSessionEpoch();
-    const title = ROW_COPY[app].title;
-    const consequence =
-      app === "google"
-        ? "This closes Calendar and ends any Meet calls in Panther."
-        : "This closes Slack and ends any huddles in Panther.";
-    setBusy({ app, kind: "sign-out" });
-    try {
-      const confirmed = await requestConfirmDialog(
-        `Sign out of ${title} on this device? ${consequence} Your workspace connections, other apps and browser logins stay unchanged.`,
-        { variant: "destructive" },
-      );
-      if (!confirmed || epoch !== titlecatSessionEpoch() || sessionId !== titlecatSessionId()) {
-        setBusy(null);
-        return;
-      }
-      const cleared = await clear({ app, loginId });
-      if (cleared) {
-        forgetPantherWebview(app === "google" ? "calendar" : "slack");
-      } else {
-        toastManager.add({
-          type: "warning",
-          title: "The login changed. Check the account and try again.",
-        });
-      }
-      setStatus("loading");
-    } catch {
-      // The desktop may have closed a guest before failing to clear its storage.
-      forgetPantherWebview(app === "google" ? "calendar" : "slack");
-      setStatus("loading");
-      toastManager.add({
-        type: "error",
-        title: `Couldn't finish signing out of ${title}. Try again.`,
-      });
-    }
-    setBusy(null);
   };
 
   const loadSources = () => {
@@ -376,7 +355,7 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
         />
       ) : null}
       {!setup && status
-        ? (["google", "slack"] as const).map((app) => {
+        ? (showSlack ? (["google", "slack"] as const) : (["google"] as const)).map((app) => {
             const loginId = status.loginIds?.[app];
             return (
               <AppSignInRow
@@ -387,7 +366,7 @@ export function WebAppSignInRows({ mode }: { readonly mode: "setup" | "settings"
                 onSignIn={() => signIn(app)}
                 onSignOut={
                   loginId && window.desktopBridge?.signOutWebApp
-                    ? () => void signOut(app, loginId)
+                    ? () => void signOutWebApp(logins, app, loginId)
                     : null
                 }
               />

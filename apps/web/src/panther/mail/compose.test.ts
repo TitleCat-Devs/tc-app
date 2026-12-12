@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { MAIL_DRAFT_PROMPT, mailThreadObject } from "./agentPrompt";
+import { workObjectRecord } from "../objects/workObject";
+import { MAIL_DRAFT_PROMPT, mailThreadObject, sharedMailObject } from "./agentPrompt";
 import { buildMimeMessage, deriveReply, encodeHeaderText, encodeRawMessage } from "./compose";
 import { getAttachment } from "./gmailApi";
+import { gmailThreadRef } from "./mailModel";
 import { base64UrlToBytes, decodeEncodedWords, type ParsedMessage } from "./mime";
-import { supportRecipients, type SupportReply } from "./sharedMail";
+import { sharedMailbox, supportRecipients, type SupportReply } from "./sharedMail";
 import { supportDelivery, supportSave } from "./supportDraft";
 
 vi.mock(import("./gmailApi"), () => ({ getAttachment: vi.fn() }));
@@ -27,6 +29,67 @@ describe("Support drafts", () => {
     },
   };
   const fields = { ...supportRecipients(sender, reply), body: "A & B\n<hello>" };
+
+  it("replies to the customer behind a rewritten Support From and keeps teammates only on reply-all", () => {
+    const message = {
+      ...reply.message,
+      from: "Support <SUPPORT@example.com>",
+      to: "Support@example.com, teammate@example.com, help@example.com",
+      cc: "Customer@example.org, TEAMMATE@example.com, info@example.org",
+      reply_to:
+        'Group: HELP@example.com, "Doe, Jane" <customer@example.org>, CUSTOMER@example.org;',
+      support_aliases: ["help@example.com"],
+    };
+    expect(supportRecipients(sender, { ...reply, message, mode: "reply" })).toMatchObject({
+      to: "customer@example.org",
+      cc: "",
+    });
+    for (const direction of ["inbound", "outbound"] as const) {
+      expect(
+        supportRecipients(sender, { ...reply, message: { ...message, direction } }),
+      ).toMatchObject({
+        to: "customer@example.org",
+        cc: "teammate@example.com, info@example.org",
+      });
+    }
+  });
+
+  it("follows outbound direction even for a teammate's copy and excludes Support aliases", () => {
+    const message = {
+      ...reply.message,
+      direction: "outbound" as const,
+      from: "teammate@example.com",
+      to: "client@example.org, SUPPORT@example.com",
+      cc: "Client@example.org, Help@example.com, partner@example.org",
+      reply_to: "help@example.com",
+      support_aliases: ["help@example.com"],
+    };
+    expect(supportRecipients(sender, { ...reply, message })).toMatchObject({
+      to: "client@example.org",
+      cc: "partner@example.org",
+    });
+  });
+
+  it("falls back to a real sender and never seeds a reply-all to only bystanders", () => {
+    const message = {
+      ...reply.message,
+      direction: "inbound" as const,
+      from: "customer@example.org",
+      reply_to: "Support@example.com, Bad <broken>, invalid@, a@@b.test",
+      to: "teammate@example.com",
+      cc: "no@domain, <>, Support@example.com",
+    };
+    expect(supportRecipients(sender, { ...reply, message })).toMatchObject({
+      to: "customer@example.org",
+      cc: "teammate@example.com",
+    });
+    for (const from of ["", "Bad <oops>", sender]) {
+      expect(supportRecipients(sender, { ...reply, message: { ...message, from } })).toMatchObject({
+        to: "",
+        cc: "",
+      });
+    }
+  });
 
   it("uses Reply-To, omits Support and duplicates, and distinguishes the reply target from the latest message", async () => {
     const file = new File(["abc"], "note.txt");
@@ -190,6 +253,7 @@ describe("deriveReply", () => {
     const seed = deriveReply(
       message({
         from: { name: "Sam", email: "sam@titlecat.com" },
+        replyTo: [{ name: "", email: "alternate@example.org" }],
         to: [{ name: "Jordan Ellis", email: "jordan@pinecrest.com" }],
         subject: "RE: Jefferson",
       }),
@@ -212,10 +276,40 @@ describe("deriveReply", () => {
 });
 
 describe("email context", () => {
+  it("keeps raw mail out of archives even when the conversation is available to staff", async () => {
+    const accounts = { accounts: [], support: "desk@example.org" };
+    const message = {
+      id: "message",
+      date: 1,
+      from: "customer@example.org",
+      to: accounts.support,
+      cc: "",
+      reply_to: "",
+      subject: "Private subject",
+      snippet: "",
+      body: "Original message",
+      files: [],
+      truncated: false,
+    };
+    for (const mailbox of ["crm", "support"]) {
+      const account = sharedMailbox(accounts, new URLSearchParams({ mailbox }))!;
+      const object = await sharedMailObject(
+        { account, threadId: "conversation", selected: [message], single: true },
+        new AbortController().signal,
+        vi.fn(),
+      );
+      expect(object.staffWide === true).toBe(mailbox === "crm");
+      expect(workObjectRecord(object)).toMatchObject({
+        payload: { id: "shared-mail:conversation", archive: "[private]", body: message.body },
+      });
+    }
+  });
+
   it("keeps the original question, forwarded text and latest reply intact and excludes drafts from the conversation", async () => {
     const body = "Original question " + "x".repeat(75_000) + " last line";
     const original = message({
       id: "original",
+      labelIds: ["INBOX", "CRM"],
       content: { text: body, html: null, attachments: [], pendingBodies: [] },
     });
     const text = "Final question?\n\nOn Mon, A wrote:\n> unique forwarded details";
@@ -224,10 +318,13 @@ describe("email context", () => {
       content: { text, html: null, attachments: [], pendingBodies: [] },
     });
     const draft = message({ id: "draft", labelIds: ["DRAFT"] });
+    const ref = gmailThreadRef([original, latest], original.threadId);
     const object = await mailThreadObject(
-      { messages: [original, latest, draft], myEmail: "sam@titlecat.com", ref: null },
+      { messages: [original, latest, draft], myEmail: "sam@titlecat.com", ref },
       new AbortController().signal,
     );
+    expect(object.id).toBe("email:root@pinecrest.com");
+    expect(object.staffWide).not.toBe(true);
     expect(object.complete).toBe(true);
     expect(object.thread).toHaveLength(1);
     expect(object.thread?.[0]?.body).toContain(body);

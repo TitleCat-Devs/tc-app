@@ -50,6 +50,26 @@ describe("sessionDisplay", () => {
     expect(sessionDisplay(session({ mine: true, environmentId: null })).thread).toBeNull();
   });
 
+  it("opens a teammate’s public conversation only while the link is shared", () => {
+    const link = {
+      publicThreadId: "thread:" + "b".repeat(32),
+      publicThreadTitle: "Check email visibility",
+    };
+    expect(sessionDisplay(session(link))).toMatchObject({
+      publicThreadId: link.publicThreadId,
+      title: link.publicThreadTitle,
+      thread: null,
+    });
+    expect(sessionDisplay(session({ ...link, private: true }))).toMatchObject({
+      publicThreadId: null,
+      hidden: true,
+    });
+    expect(sessionDisplay(session({ ...link, transferred: true })).publicThreadId).toBeNull();
+    expect(
+      sessionDisplay(session({ ...link, publicThreadId: "thread:bad" })).publicThreadId,
+    ).toBeNull();
+  });
+
   it("prioritizes live investigations, then recent idle links, without exposing private markers", () => {
     const older = session({ status: "idle" });
     const recent = session({ status: "idle", updatedAt: "2026-12-11T09:00:00Z" });

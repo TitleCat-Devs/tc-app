@@ -16,7 +16,7 @@ import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { mailReplySource } from "./AgentReply";
-import { sharedMailObject } from "./agentPrompt";
+import { MailContextError, sharedMailObject } from "./agentPrompt";
 import { MailAgentActions } from "./MailAgentActions";
 import { formatMailDate } from "./compose";
 import { MailText, SenderAvatar } from "./MailMessageView";
@@ -32,11 +32,48 @@ import {
 import {
   fetchSharedBody,
   fetchSharedThread,
+  type ReplyDraft,
   type SharedBody,
   type SharedMessage,
+  type SupportCase,
 } from "./sharedMailApi";
 import { SupportContext } from "./SupportContext";
 import { useSharedMailPages } from "./useSharedMailPages";
+
+function supportReplyState(
+  item: SupportCase | undefined,
+  drafts: readonly ReplyDraft[] | undefined,
+  message: SharedMessage,
+) {
+  if (
+    !message.can_reply ||
+    (item && (!item.mine || item.deliveryPending)) ||
+    drafts?.some((draft) => draft.pending || draft.replyToActivityId === message.id)
+  )
+    return "blocked";
+  return item?.reservedMessageIds?.includes(message.id) ? "reserved" : "available";
+}
+
+async function checkSupportReply(
+  mailbox: string,
+  threadId: string,
+  item: SupportCase,
+  newestId: string,
+  signal: AbortSignal,
+) {
+  const fresh = await fetchSharedThread(mailbox, threadId, signal);
+  const latest = fresh.messages.at(-1);
+  if (
+    fresh.case?.id !== item.id ||
+    fresh.case.version !== item.version ||
+    latest?.id !== newestId ||
+    supportReplyState(fresh.case, fresh.replyDrafts, latest) !== "available"
+  ) {
+    throw new MailContextError({
+      message: "This case changed. Refresh mail before drafting a reply.",
+    });
+  }
+}
 
 export function SharedMailReader({
   account,
@@ -68,12 +105,17 @@ export function SharedMailReader({
     }),
   );
   const [showAll, setShowAll] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const item = thread.data?.case;
+  const drafts = thread.data?.replyDrafts;
   const messages = thread.data?.messages ?? [];
   const newest = messages.at(-1);
+  const replyState = (message: SharedMessage) =>
+    account.support && !changing ? supportReplyState(item, drafts, message) : "blocked";
   const visible = showAll ? messages : messages.slice(-3);
   const hidden = messages.length - visible.length;
   const onCommand = useEffectEvent((command: KeybindingCommand) => {
-    if (panel?.active === false || !account.support || !newest?.can_reply) return false;
+    if (panel?.active === false || !newest || replyState(newest) !== "available") return false;
     if (command !== "panther.mail.reply" && command !== "panther.mail.replyAll") return false;
     onReply({
       message: newest,
@@ -156,12 +198,22 @@ export function SharedMailReader({
                 {newest.subject || "(no subject)"}
               </h2>
               <MailAgentActions
-                key={newest.id}
+                key={`${newest.id}:${item?.version}:${changing}`}
                 links={[sharedThreadRef(account, threadId)]}
                 reply={
-                  account.support && newest.can_reply
+                  replyState(newest) === "available"
                     ? {
                         source: mailReplySource("support", account.mailbox, threadId, newest.id),
+                        check: async (signal) => {
+                          if (item)
+                            await checkSupportReply(
+                              account.mailbox,
+                              threadId,
+                              item,
+                              newest.id,
+                              signal,
+                            );
+                        },
                         open: () =>
                           onReply({
                             message: newest,
@@ -179,10 +231,14 @@ export function SharedMailReader({
             </div>
             {account.support && thread.data ? (
               <SupportContext
-                item={thread.data.case}
-                drafts={thread.data.replyDrafts}
+                item={item}
+                drafts={drafts}
                 onChange={onCaseChange}
-                onReload={thread.state.reload}
+                onChanging={setChanging}
+                onReload={() => {
+                  setChanging(false);
+                  thread.state.reload();
+                }}
                 onResume={onResumeDraft}
               />
             ) : null}
@@ -209,6 +265,7 @@ export function SharedMailReader({
                   message={message}
                   offerSingle={messages.length > 1 || !!thread.data?.next_page}
                   newest={newest.id === message.id}
+                  replyState={replyState(message)}
                   onReply={(mode) => onReply({ mode, threadId, latestId: newest.id, message })}
                 />
               ))}
@@ -226,6 +283,7 @@ function SharedMessageView({
   message,
   offerSingle,
   newest,
+  replyState,
   onReply,
 }: {
   readonly account: SharedMailbox;
@@ -233,6 +291,7 @@ function SharedMessageView({
   readonly message: SharedMessage;
   readonly offerSingle: boolean;
   readonly newest: boolean;
+  readonly replyState: ReturnType<typeof supportReplyState>;
   readonly onReply: (mode: SupportReply["mode"]) => void;
 }) {
   const [expanded, setExpanded] = useState(newest);
@@ -279,7 +338,7 @@ function SharedMessageView({
             message={message}
             offerSingle={offerSingle}
           />
-          {account.support && message.can_reply ? (
+          {replyState === "available" ? (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => onReply("reply")}>
                 <ReplyIcon />
@@ -290,6 +349,14 @@ function SharedMessageView({
                 Reply all
               </Button>
             </div>
+          ) : replyState === "reserved" ? (
+            <p className="text-muted-foreground text-xs">
+              A reply is already in progress. Check{" "}
+              <PantherLink className="underline" to="/home">
+                Home
+              </PantherLink>{" "}
+              or ask your team before replying.
+            </p>
           ) : null}
         </div>
       ) : null}

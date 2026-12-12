@@ -1,6 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 
-import { slackMessageRef } from "../links/itemRef";
+import { presentRefs, slackMessageRef } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
 import {
   fetchMessageThread,
@@ -26,6 +26,7 @@ import {
   ensureBots,
   ensureConversation,
   ensureUsers,
+  isPublicSlackChannel,
   needsSlackConnection,
   requireSlackDirectory,
 } from "./slackStore";
@@ -89,8 +90,15 @@ export async function resolveSlackMessagePayload(input: {
   const { message, messages } = thread;
   await Promise.all([ensureUsers(messages.map((row) => row.user)), ensureBots(messages)]);
   signal.throwIfAborted();
-  const { users, bots, conversationsById } = await requireSlackDirectory(signal);
+  const directory = await requireSlackDirectory(signal);
   signal.throwIfAborted();
+  const { users, bots, conversationsById } = directory;
+  if (
+    identity.team_id !== directory.identity.team_id ||
+    identity.user_id !== directory.identity.user_id
+  )
+    throw new DOMException("Account changed", "AbortError");
+  const staffWide = isPublicSlackChannel(directory, teamId, channel);
   const names: MentionNames = {
     user: (id) => userDisplayName(users.get(id)),
     channel: (id) => conversationsById.get(id)?.name,
@@ -106,7 +114,8 @@ export async function resolveSlackMessagePayload(input: {
   const selectedText = messageText(message, names);
   const summary = selectedText.replace(/\s+/g, " ").trim().slice(0, 72);
   const title = `${author.name} in ${channelTitle} · ${summary}`;
-  const ref = slackMessageRef(channel, ts, title);
+  const selectedRef = slackMessageRef(channel, ts, title);
+  const ref = staffWide && selectedRef ? { ...selectedRef, staffWide: true } : selectedRef;
   const count = messages.length - 1;
   const position = messages.indexOf(message);
   const source =
@@ -128,6 +137,10 @@ export async function resolveSlackMessagePayload(input: {
           .join("\n\n");
   if (new Blob([body]).size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) throw new Error(THREAD_TOO_LARGE);
   const root = messages[0]!;
+  const rootRef =
+    staffWide && position > 0
+      ? slackMessageRef(channel, root.ts, `Thread in ${channelTitle}`)
+      : null;
   const suffix =
     root.ts === ts ? "" : `?${new URLSearchParams({ thread_ts: root.ts, cid: channel })}`;
   const object = workObject({
@@ -136,6 +149,7 @@ export async function resolveSlackMessagePayload(input: {
     ref,
     body,
     details: {
+      ...(staffWide ? { staffWide: true } : {}),
       complete: true,
       source,
       author: author.name,
@@ -146,5 +160,6 @@ export async function resolveSlackMessagePayload(input: {
         `${identity.url.replace(/\/$/, "")}/archives/${channel}/${tsToParam(ts)}${suffix}`,
     },
   });
-  return { ref, object, replyCount: count };
+  const links = presentRefs([ref, rootRef && { ...rootRef, staffWide: true }]);
+  return { ref, links, object, replyCount: count };
 }

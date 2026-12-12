@@ -17,9 +17,9 @@ import { isElectron } from "../../env";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useItemSessions } from "../links/itemSessionsStore";
-import { sessionDisplay } from "../links/presenceDisplay";
 import { usePeople } from "../people/peopleDirectory";
 import { SLACK_WEB_HOME_URL } from "../slack/slackRoute";
+import { isPublicSlackChannel, useSlackState } from "../slack/slackStore";
 import {
   attachPantherWebviewElement,
   handleSlackWebviewIpcMessage,
@@ -29,7 +29,7 @@ import {
   pushSlackPresence,
   type PantherWebviewElement,
   type PantherWebviewId,
-  type SlackPresenceBadge,
+  resetSlackDocument,
   usePantherWebviewStore,
 } from "./pantherWebviewStore";
 
@@ -133,10 +133,16 @@ function HostedPantherWebviewFrame({
       handleSlackWebviewIpcMessage(event.channel, event.args?.[0]);
     };
     webview.addEventListener("dom-ready", onDomReady);
-    if (attachSlackIpc) webview.addEventListener("ipc-message", onIpcMessage);
+    if (attachSlackIpc) {
+      webview.addEventListener("did-navigate", resetSlackDocument);
+      webview.addEventListener("ipc-message", onIpcMessage);
+    }
     return () => {
       webview.removeEventListener("dom-ready", onDomReady);
-      if (attachSlackIpc) webview.removeEventListener("ipc-message", onIpcMessage);
+      if (attachSlackIpc) {
+        webview.removeEventListener("did-navigate", resetSlackDocument);
+        webview.removeEventListener("ipc-message", onIpcMessage);
+      }
     };
   }, [attachSlackIpc, config, id]);
 
@@ -181,86 +187,51 @@ function HostedPantherWebviewFrame({
 
 function SlackPresenceRelay() {
   const visibleKeys = usePantherWebviewStore((state) => state.slackVisibleKeys);
+  const teamId = usePantherWebviewStore((state) => state.slackContext.teamId);
+  const enabled = usePantherWebviewStore(
+    (state) => state.showSlackSessions && state.domReady.slack,
+  );
+  const directory = useSlackState((state) =>
+    state.directory.status === "ready" ? state.directory.directory : null,
+  );
   const people = usePeople();
-  const visibleKeysRef = useRef<ReadonlyArray<string>>(visibleKeys);
-  const badgesRef = useRef(new Map<string, ReadonlyArray<SlackPresenceBadge>>());
-  const scheduledRef = useRef(false);
-  const lastSignatureRef = useRef("");
-
+  const frame = useRef<number | null>(null);
+  const flush = useStableCallback(() => {
+    frame.current = null;
+    pushSlackPresence(people);
+  });
   const scheduleFlush = useStableCallback(() => {
-    if (scheduledRef.current) return;
-    scheduledRef.current = true;
-    window.requestAnimationFrame(() => {
-      scheduledRef.current = false;
-      const active = new Set(visibleKeysRef.current);
-      const items: Record<string, ReadonlyArray<SlackPresenceBadge>> = {};
-      for (const [key, badges] of badgesRef.current) {
-        if (!active.has(key)) {
-          badgesRef.current.delete(key);
-          continue;
-        }
-        if (badges.length > 0) items[key] = badges;
-      }
-      const signature = JSON.stringify(items);
-      if (signature === lastSignatureRef.current) return;
-      lastSignatureRef.current = signature;
-      pushSlackPresence(items);
-    });
+    if (frame.current === null) frame.current = window.requestAnimationFrame(flush);
   });
 
-  const report = useStableCallback((id: string, badges: ReadonlyArray<SlackPresenceBadge>) => {
-    if (badges.length === 0) badgesRef.current.delete(id);
-    else badgesRef.current.set(id, badges);
-    scheduleFlush();
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes presence entries for messages that scrolled out of view
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear retired badges and refresh the persistent guest after navigation or directory updates
   useEffect(() => {
-    visibleKeysRef.current = visibleKeys;
-    scheduleFlush();
-  }, [visibleKeys, scheduleFlush]);
+    if (enabled && visibleKeys.length && teamId && directory) scheduleFlush();
+    else pushSlackPresence(people);
+    return () => {
+      if (frame.current !== null) window.cancelAnimationFrame(frame.current);
+      frame.current = null;
+    };
+  }, [enabled, visibleKeys, teamId, directory, people, scheduleFlush]);
 
-  return (
-    <>
-      {visibleKeys.map((id) => (
-        <SlackPresenceWatcher key={id} id={id} people={people} onBadges={report} />
-      ))}
-    </>
+  if (!enabled) return null;
+  return visibleKeys.map((id) =>
+    isPublicSlackChannel(directory, teamId, id.split(":")[1]!) ? (
+      <SlackPresenceWatcher key={id} id={id} onChange={scheduleFlush} />
+    ) : null,
   );
 }
 
 function SlackPresenceWatcher({
   id,
-  people,
-  onBadges,
+  onChange,
 }: {
   readonly id: string;
-  readonly people: ReturnType<typeof usePeople>;
-  readonly onBadges: (id: string, badges: ReadonlyArray<SlackPresenceBadge>) => void;
+  readonly onChange: () => void;
 }) {
   const sessions = useItemSessions(id);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relays live itemSessionsStore updates into the persistent Slack webview
-  useEffect(() => {
-    const badges: ReadonlyArray<SlackPresenceBadge> = sessions.map((session) => {
-      const display = sessionDisplay(session);
-      const person = people?.get(session.owner.toLowerCase());
-      return {
-        owner: session.owner,
-        name: person?.name ?? display.name,
-        ...(person?.photo ? { photo: person.photo } : {}),
-        status: display.status,
-        statusLabel: display.statusLabel,
-        title: display.title,
-        mine: session.mine,
-        environmentId: display.thread?.environmentId ?? null,
-        threadId: display.thread?.threadId ?? null,
-      };
-    });
-    onBadges(id, badges);
-    return () => onBadges(id, []);
-  }, [id, sessions, people, onBadges]);
-
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- batch simultaneous changes to different messages into one guest update
+  useEffect(onChange, [sessions, onChange]);
   return null;
 }
 

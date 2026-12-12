@@ -1,12 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { MessageSquarePlusIcon, Unlink2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { toastManager } from "../../components/ui/toast";
+import { NEW_THREAD_HINT } from "../keybindingLabels";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { ItemPresence } from "../links/ItemPresence";
 import type { ItemRef } from "../links/itemRef";
@@ -28,7 +29,7 @@ export function ItemAsk({
 }: {
   readonly noun: string;
   readonly links?: ReadonlyArray<ItemRef>;
-  readonly loadObjects: () => Promise<ReadonlyArray<WorkObject>>;
+  readonly loadObjects: (signal: AbortSignal) => Promise<ReadonlyArray<WorkObject>>;
   readonly disabled?: boolean;
   readonly className?: string;
 }) {
@@ -36,22 +37,39 @@ export function ItemAsk({
   const addToThread = useAddItemsToThread();
   const mySessions = useMySessions();
   const [busy, setBusy] = useState(false);
+  const request = useRef<{ controller: AbortController; destination: string } | null>(null);
+  const threadKey = panelHost && scopedThreadKey(panelHost.threadRef);
+  const destination = JSON.stringify([threadKey, panelHost?.active, panelHost?.href]);
 
-  const activeSession =
-    panelHost !== null ? mySessions.get(scopedThreadKey(panelHost.threadRef)) : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel a pending source read when its page or destination changes.
+  useEffect(() => {
+    return () => {
+      if (request.current?.destination === destination) request.current.controller.abort();
+    };
+  }, [destination]);
+
+  const activeSession = threadKey !== null ? mySessions.get(threadKey) : undefined;
   const linkedIds = new Set(activeSession?.items.map((item) => item.id) ?? []);
   const isLinkedToThread = links.some((link) => linkedIds.has(link.id));
 
   const visibleLinks = links.filter((link) => !isPrivateWorkItem(link));
-  const attach = async () => {
-    if (disabled || busy) return;
+  const description =
+    visibleLinks.length && !activeSession?.private
+      ? "Review in your draft. After you send, teammates can see activity on this item."
+      : "Review in your draft before sending to the agent.";
+  const attach = async (newThread: boolean) => {
+    if (disabled || request.current || panelHost?.active === false) return;
     const epoch = titlecatSessionEpoch();
+    const controller = new AbortController();
+    request.current = { controller, destination };
     setBusy(true);
     try {
-      const objects = await loadObjects();
-      if (epoch === titlecatSessionEpoch()) await addToThread({ objects, links });
+      const objects = await loadObjects(controller.signal);
+      if (!controller.signal.aborted && epoch === titlecatSessionEpoch()) {
+        await addToThread({ objects, links, newThread });
+      }
     } catch {
-      if (epoch === titlecatSessionEpoch()) {
+      if (!controller.signal.aborted && epoch === titlecatSessionEpoch()) {
         toastManager.add({
           type: "error",
           title: "Couldn’t add this item",
@@ -59,6 +77,7 @@ export function ItemAsk({
         });
       }
     }
+    request.current = null;
     setBusy(false);
   };
 
@@ -68,12 +87,8 @@ export function ItemAsk({
         size="xs"
         variant="outline"
         disabled={disabled || busy}
-        onClick={() => void attach()}
-        title={
-          visibleLinks.length && !activeSession?.private
-            ? "Review in your draft. After you send, teammates can see activity on this item."
-            : "Review in your draft before sending to the agent."
-        }
+        onClick={(event) => void attach(event.shiftKey)}
+        title={`${description} ${NEW_THREAD_HINT}`}
       >
         {busy ? <Spinner size="sm" tone="muted" /> : <MessageSquarePlusIcon />}
         Add {noun} to thread

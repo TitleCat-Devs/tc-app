@@ -1,5 +1,7 @@
 import type { KeybindingCommand } from "@t3tools/contracts";
 
+export const NEW_THREAD_HINT = "Shift-click to start a new thread.";
+
 /** Panther's own group in Settings > Keybindings. English-only, like the rest of Panther. */
 export const PANTHER_KEYBINDING_GROUP = {
   id: "workspace",

@@ -38,21 +38,17 @@ interface ContextProps {
   readonly item: SupportCase | undefined;
   readonly drafts: readonly ReplyDraft[] | undefined;
   readonly onChange: () => void;
+  readonly onChanging?: (changing: boolean) => void;
   readonly onReload: () => void;
   readonly onResume: (id: string) => void;
 }
 
-export function SupportContext({ item, drafts, onChange, onReload, onResume }: ContextProps) {
+export function SupportContext(props: ContextProps) {
+  const { item, drafts, onResume } = props;
   return (
     <>
-      {item ? (
-        <CaseControls
-          key={`${item.id}:${item.version}`}
-          item={item}
-          onChange={onChange}
-          onReload={onReload}
-        />
-      ) : null}
+      {item ? <CaseControls key={`${item.id}:${item.version}`} {...props} item={item} /> : null}
+      {item ? <KitReplyNote item={item} /> : null}
       {drafts?.length ? <ReplyDrafts drafts={drafts} onResume={onResume} /> : null}
     </>
   );
@@ -106,11 +102,12 @@ function ReplyDrafts({
 }
 
 function CaseControls({
-  item,
+  item: current,
+  drafts,
   onChange,
+  onChanging,
   onReload,
-}: Pick<ContextProps, "onChange" | "onReload"> & { readonly item: SupportCase }) {
-  const [current, setCurrent] = useState(item);
+}: ContextProps & { readonly item: SupportCase }) {
   const assignee = usePerson(current.ownerId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,19 +115,21 @@ function CaseControls({
   const only = actions.length === 1 ? actions[0] : undefined;
   const [now] = useState(() => new Date());
   const due = current.status === "resolved" ? null : workTime(current.nextActionDue, now);
+  const pending = drafts?.some((draft) => draft.pending);
   const apply = (action: SupportAction) => {
     if (busy) return;
     setBusy(true);
+    onChanging?.(true);
     setError(null);
     void updateSupport(current, action).then(
-      (updated) => {
-        setCurrent(updated);
-        setBusy(false);
+      () => {
         onChange();
+        onReload();
       },
       (cause: unknown) => {
         const conflict = titlecatErrorStatus(cause) === 409;
         setBusy(conflict);
+        onChanging?.(conflict);
         if (conflict) {
           reloadWork();
           setError("This case changed. Refresh it before updating.");
@@ -175,6 +174,22 @@ function CaseControls({
           </Menu>
         ) : null}
       </div>
+      {current.deliveryPending || pending ? (
+        <div className="flex flex-wrap items-center gap-2 text-warning-foreground">
+          {pending
+            ? "Check delivery before replying again."
+            : "Delivery is unconfirmed. Ask the sender to check delivery before replying."}
+          <Button size="xs" variant="outline" onClick={onReload} disabled={busy}>
+            Refresh case
+          </Button>
+        </div>
+      ) : !current.mine ? (
+        <p>
+          {current.ownerId
+            ? "Only the owner can reply. Ask them to release this case so you can claim it."
+            : "Claim this case to reply. Each person keeps their own private drafts."}
+        </p>
+      ) : null}
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive-foreground">
           {error}
@@ -184,7 +199,7 @@ function CaseControls({
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
-        <CaseLinks item={item} />
+        <CaseLinks item={current} />
         <Button
           size="xs"
           variant="ghost-muted"
@@ -195,6 +210,30 @@ function CaseControls({
         <KitActivity item={current} />
       </div>
     </section>
+  );
+}
+
+function KitReplyNote({ item }: { readonly item: SupportCase }) {
+  const note = item.kitReplyNote;
+  if (!note || note.caseId !== item.id || note.version < 1 || note.version > item.version)
+    return null;
+  const earlier = note.version !== item.version;
+  return (
+    <details className="rounded-xl border bg-muted/40 text-sm">
+      <summary className="cursor-pointer rounded-xl px-3 py-2 font-medium">
+        Review Kit’s proposed reply
+        <span className="font-normal text-muted-foreground text-xs">
+          {" · "}Unsent note{earlier ? " · Earlier case version" : ""}
+        </span>
+      </summary>
+      <div className="space-y-2 px-3 pb-3">
+        <p className="text-muted-foreground text-xs">
+          Saved as a case note on {new Date(note.createdAt).toLocaleString()}.
+          {earlier ? " The case has changed since then. Check the latest messages first." : ""}
+        </p>
+        <p className="max-h-64 overflow-y-auto whitespace-pre-wrap wrap-anywhere">{note.body}</p>
+      </div>
+    </details>
   );
 }
 

@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
-import { use, useEffect, useEffectEvent, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useRef } from "react";
 
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { HiddenThreadContext } from "~/components/chat/backgroundThread";
@@ -12,11 +12,15 @@ import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
-import { connectAccount, reloadConnections, useConnections } from "../connections/connections";
-import { presentRefs } from "../links/itemRef";
-import { sessionRef } from "../links/itemSessionsStore";
-import { usePantherLocation, usePantherPanelHost } from "../panel/pantherRouter";
+import { connectionReady, reloadConnections, useConnections } from "../connections/connections";
+import { SlackSignIn, useDesktopLogins } from "../connections/slackSignIn";
+import {
+  usePantherLocation,
+  usePantherNavigate,
+  usePantherPanelHost,
+} from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { PantherPage, TitlecatSignInButton } from "../PantherPage";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
@@ -28,6 +32,7 @@ import {
   pantherWebviewReload,
   pantherWebviewTabId,
   registerSlackActionHandlers,
+  type SlackSessionTarget,
   usePantherWebviewStore,
 } from "../webview/pantherWebviewStore";
 import { replyCountLabel, resolveSlackMessagePayload, slackAttachmentError } from "./agentPrompt";
@@ -47,24 +52,6 @@ import {
   useSlackState,
 } from "./slackStore";
 
-function ConnectSlackButton() {
-  const [opening, setOpening] = useState(false);
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      disabled={opening}
-      onClick={() => {
-        setOpening(true);
-        void connectAccount("slack").finally(() => setOpening(false));
-      }}
-    >
-      {opening ? <Spinner /> : null}
-      Connect Slack
-    </Button>
-  );
-}
-
 /**
  * Slack inside Panther: on desktop, displays the persistent app-root Slack `<webview>` through
  * `BrowserSurfaceSlot` so switching threads or moving between full-page and right-panel tabs never
@@ -78,11 +65,14 @@ export function SlackPage() {
 
   const signedIn = useTitlecatSignedIn();
   const connections = useConnections();
+  const logins = useDesktopLogins();
   const slack = connections.status === "ready" ? connections.data.slack : null;
+  const unavailable = connections.status === "error" || slack?.unavailable;
   const needsConnection =
-    (directory.status === "error" && directory.needsConnection) ||
-    (slack !== null && !slack.unavailable && (!slack.connected || !!slack.missingScopes?.length));
-  const canLoad = signedIn && !needsConnection && connections.status !== "loading";
+    !unavailable &&
+    ((directory.status === "error" && directory.needsConnection) ||
+      (slack !== null && !connectionReady(slack)));
+  const canLoad = signedIn && slack !== null && !unavailable && !needsConnection;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- OAuth changes reset the directory, including after connecting in another window
   useEffect(() => {
@@ -95,15 +85,20 @@ export function SlackPage() {
   const teamId = activeContext.teamId ?? directoryTeamId;
   const wrongWorkspace =
     activeContext.teamId && directoryTeamId && activeContext.teamId !== directoryTeamId;
+  const needsLogin = canLoad && !wrongWorkspace && logins.status?.slack === false;
   const notice = !signedIn
     ? "Sign in with TitleCat to add Slack conversations to your drafts."
-    : needsConnection
-      ? "Connect Slack to add a message and its replies to your draft."
-      : wrongWorkspace
-        ? "Open your connected Slack workspace or connect the one you’re viewing."
-        : directory.status === "error"
-          ? "Panther couldn’t load your Slack workspace."
-          : null;
+    : unavailable
+      ? "Panther couldn’t check Slack access right now."
+      : needsConnection
+        ? "Connect Slack to add a message and its replies to your draft."
+        : wrongWorkspace
+          ? "Open your connected Slack workspace or connect the one you’re viewing."
+          : needsLogin
+            ? "Slack access is approved. Sign in on this device to open Slack and join huddles."
+            : directory.status === "error"
+              ? "Panther couldn’t load your Slack workspace."
+              : null;
   const targetChannelId = search.c;
   const targetMessageTs = slackSearchMessageTs(search);
   const externalUrl = slackWebUrl(
@@ -154,8 +149,8 @@ export function SlackPage() {
           <span className="min-w-40 flex-1 text-muted-foreground">{notice}</span>
           {!signedIn ? (
             <TitlecatSignInButton variant="outline" />
-          ) : needsConnection || wrongWorkspace ? (
-            <ConnectSlackButton />
+          ) : !unavailable && (needsConnection || wrongWorkspace || needsLogin) ? (
+            <SlackSignIn logins={logins} action={needsLogin ? "sign-in" : "connect"} />
           ) : (
             <Button
               size="sm"
@@ -207,6 +202,7 @@ function SlackWebviewSurface({
   readonly targetMessageTs: string | null;
 }) {
   const navigate = useNavigate();
+  const navigateWorkspace = usePantherNavigate();
   const addToThread = useAddItemsToThread();
   const panelHost = usePantherPanelHost();
   const hiddenThread = use(HiddenThreadContext);
@@ -226,7 +222,7 @@ function SlackWebviewSurface({
   }, [initialUrl, visible]);
 
   const handleAsk = useEffectEvent(
-    async (channelId: string, ts: string, threadTs: string | null) => {
+    async (channelId: string, ts: string, threadTs: string | null, newThread: boolean) => {
       if (!visible) return;
       if (notice) {
         toastManager.add({ type: "info", title: notice });
@@ -234,7 +230,8 @@ function SlackWebviewSurface({
       }
       const account = slackAccountSignal();
       const epoch = titlecatSessionEpoch();
-      const workspace = usePantherWebviewStore.getState().slackContext.teamId ?? teamId;
+      const workspace = usePantherWebviewStore.getState().slackContext.teamId;
+      if (!workspace) return;
       const isCurrent = () => {
         const currentTeam = usePantherWebviewStore.getState().slackContext.teamId;
         const connectedTeam = readSlackDirectory()?.identity.team_id;
@@ -242,15 +239,15 @@ function SlackWebviewSurface({
           !account.aborted &&
           epoch === titlecatSessionEpoch() &&
           isTitlecatSignedIn() &&
-          (!currentTeam || currentTeam === (workspace ?? connectedTeam)) &&
-          (!workspace || !connectedTeam || workspace === connectedTeam)
+          currentTeam === workspace &&
+          (!connectedTeam || workspace === connectedTeam)
         );
       };
       const key = `slack:${channelId}:${ts}`;
       if (!isCurrent() || askingKeysRef.current.get(key) === account) return;
       askingKeysRef.current.set(key, account);
       try {
-        const { ref, object, replyCount } = await resolveSlackMessagePayload({
+        const { links, object, replyCount } = await resolveSlackMessagePayload({
           channel: channelId,
           ts,
           threadTs,
@@ -258,7 +255,12 @@ function SlackWebviewSurface({
           signal: AbortSignal.any([account, AbortSignal.timeout(120_000)]),
         });
         const attached = isCurrent()
-          ? await addToThread({ objects: [object], links: presentRefs([ref]), isCurrent })
+          ? await addToThread({
+              objects: [object],
+              links,
+              isCurrent,
+              newThread,
+            })
           : null;
         if (attached && isCurrent()) {
           toastManager.add({
@@ -282,10 +284,16 @@ function SlackWebviewSurface({
     },
   );
 
-  const handleOpenSession = useEffectEvent((environmentId: string, threadId: string) => {
+  const handleOpenSession = useEffectEvent((target: SlackSessionTarget) => {
+    if (!visible || notice) return;
+    if (target.kind !== "thread") {
+      void navigateWorkspace({ to: "/sessions", search: { session: target.sessionId } });
+      return;
+    }
+    revealPantherThread(target.ref);
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(sessionRef({ environmentId, threadId })),
+      params: buildThreadRouteParams(target.ref),
     });
   });
 
@@ -294,12 +302,14 @@ function SlackWebviewSurface({
     () =>
       registerSlackActionHandlers(
         {
-          onAsk: (channelId, ts, threadTs) => void handleAsk(channelId, ts, threadTs),
-          onOpenSession: (environmentId, threadId) => handleOpenSession(environmentId, threadId),
+          showSessions: !notice,
+          onAsk: (channelId, ts, threadTs, newThread) =>
+            void handleAsk(channelId, ts, threadTs, newThread),
+          onOpenSession: (target) => handleOpenSession(target),
         },
         visible,
       ),
-    [visible],
+    [visible, notice],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates the persistent Slack webview only when an explicit deep-link target changes

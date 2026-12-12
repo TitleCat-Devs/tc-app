@@ -10,7 +10,12 @@ import { createMemoryStorage } from "../../lib/storage";
 import { workObjectRecord } from "../objects/workObject";
 import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
 import { planWorkItemFiles } from "../panel/workItemFiles";
-import { handleSlackWebviewIpcMessage } from "../webview/pantherWebviewStore";
+import {
+  attachPantherWebviewElement,
+  forgetPantherWebview,
+  handleSlackWebviewIpcMessage,
+  type PantherWebviewElement,
+} from "../webview/pantherWebviewStore";
 import { SlackPage } from "./SlackPage";
 import { readSlackDirectory } from "./slackStore";
 
@@ -104,12 +109,30 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   await vi.waitFor(() =>
     expect(popup.location.replace).toHaveBeenCalledWith("https://example.test/authorize"),
   );
-  using _bridge = stubGlobal("desktopBridge", { getSlackWebviewConfig: vi.fn() });
+  const getWebAppSignInStatus = async () => ({ google: false, slack: true });
+  const connectSlack = vi.fn(getWebAppSignInStatus);
+  const openExternal = vi.fn();
+  using _bridge = stubGlobal("desktopBridge", {
+    getSlackWebviewConfig: vi.fn(),
+    getWebAppSignInStatus,
+    signInWebApp: vi.fn(),
+    connectSlack,
+    openExternal,
+  });
   granted = true;
   window.dispatchEvent(new Event("focus"));
   await expect.element(connect).not.toBeInTheDocument();
   await vi.waitFor(() => expect(readSlackDirectory()?.identity.team_id).toBe("T1"));
-  handleSlackWebviewIpcMessage("panther:slack-context", { teamId: "T1", channelId: "C1" });
+  let team = "T1";
+  const guest = Object.assign(document.createElement("webview"), {
+    getURL: () => `https://app.slack.com/client/${team}/C1`,
+  });
+  attachPantherWebviewElement("slack", guest as PantherWebviewElement);
+  const showReply = () => {
+    handleSlackWebviewIpcMessage("panther:slack-context", { teamId: team, channelId: "C1" });
+    handleSlackWebviewIpcMessage("panther:slack-visible", { keys: [`slack:C1:${reply.ts}`] });
+  };
+  showReply();
   const add = () =>
     handleSlackWebviewIpcMessage("panther:slack-ask", {
       channelId: "C1",
@@ -152,6 +175,25 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   );
   expect(reads).toBe(3);
   expect(attach).toHaveBeenCalledTimes(1);
+  team = "T2";
+  showReply();
+  await userEvent.click(screen.getByRole("button", { name: "Connect Slack", exact: true }));
+  await vi.waitFor(() =>
+    expect(connectSlack).toHaveBeenCalledWith("https://example.test/authorize"),
+  );
+  await expect.element(screen.getByText(/Open your connected Slack workspace/)).toBeVisible();
+  expect(openExternal).not.toHaveBeenCalled();
+  add();
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "info",
+        title: expect.stringContaining("Open your connected Slack workspace"),
+      }),
+    ),
+  );
+  expect(attach).toHaveBeenCalledTimes(1);
+  forgetPantherWebview("slack");
   local.removeItem(auth);
   window.dispatchEvent(new StorageEvent("storage", { key: auth }));
   await expect.element(screen.getByRole("button", { name: "Sign in with TitleCat" })).toBeVisible();

@@ -12,6 +12,11 @@ const RESOURCE = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin/mcp`;
 const SCOPE = "sessions:read workspace offline_access";
 const STORAGE_KEY = "panther:titlecat-auth";
 const PENDING_KEY = "panther:titlecat-auth-pending";
+const AGENT_CONSENT_KEY = "panther:titlecat-agent-consent";
+
+export function withdrawPendingAgentConsent() {
+  localStorage.removeItem(AGENT_CONSENT_KEY);
+}
 
 interface StoredAuth {
   readonly clientId: string;
@@ -56,10 +61,11 @@ function writeAuth(auth: StoredAuth) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
 }
 
-const authListeners = new Set<() => void>();
+type AuthListener = (agentTools?: boolean) => void;
+const authListeners = new Set<AuthListener>();
 
-function notifyAuthChanged() {
-  for (const listener of authListeners) listener();
+function notifyAuthChanged(agentTools = false) {
+  for (const listener of authListeners) listener(agentTools);
 }
 
 /** Stable through token rotation. A fresh interactive login invalidates queued work and cached data. */
@@ -78,7 +84,7 @@ export function isTitlecatSignedIn() {
 }
 
 /** Calls `listener` when this tab, or another tab of the same origin, signs in or out. */
-export function subscribeTitlecatAuth(listener: () => void) {
+export function subscribeTitlecatAuth(listener: AuthListener) {
   const onStorage = (event: StorageEvent) => {
     if (event.key === STORAGE_KEY || event.key === null) listener();
   };
@@ -149,12 +155,14 @@ async function registerClient(redirectUri: string): Promise<StoredAuth> {
  * The web app navigates there; the desktop app opens it in the system browser, which hands the
  * result back through the `panther://app/titlecat-callback` deep link.
  */
-export async function startTitlecatSignIn(returnTo?: string) {
+export async function startTitlecatSignIn(returnTo?: string, agentTools = false) {
   const redirectUri = `${window.location.origin}${TITLECAT_CALLBACK_PATH}`;
   const sessionId = titlecatSessionId();
   // Only the latest attempt across windows may switch the workspace. Its verifier stays in the initiating tab.
   const state = randomToken();
   localStorage.setItem(PENDING_KEY, state);
+  if (agentTools && window.desktopBridge) localStorage.setItem(AGENT_CONSENT_KEY, state);
+  else withdrawPendingAgentConsent();
   const existing = readJson<StoredAuth>(localStorage, STORAGE_KEY);
   const auth =
     existing?.redirectUri === redirectUri && existing.scope === SCOPE
@@ -202,6 +210,37 @@ function isLatestAttempt(pending: PendingAuth) {
   );
 }
 
+// Revoking the login also retires its pending codes and linked gateway credentials.
+async function revokeLogin(auth: StoredAuth | null, onLinked?: () => void) {
+  const token = auth?.refreshToken || auth?.accessToken;
+  if (!auth || !token) return true;
+  if (onLinked && auth.accessToken) {
+    // The local session is already cleared. Only a verified linked grant can clear a gateway login.
+    try {
+      const status = await fetch(`${ADMIN_BASE_URL}/api/agent-tools`, {
+        headers: { Authorization: `Bearer ${auth.accessToken}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (status.ok && (await status.json()).connected === true) onLinked();
+    } catch {
+      // Always revoke the parent grant, even when the status lookup fails.
+    }
+  }
+  try {
+    const response = await fetch(`${ADMIN_BASE_URL}/revoke`, {
+      method: "POST",
+      body: new URLSearchParams({ client_id: auth.clientId, token }),
+      redirect: "error",
+      keepalive: true,
+      signal: AbortSignal.timeout(10_000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function requestToken(
   auth: StoredAuth,
   params: Record<string, string>,
@@ -246,6 +285,19 @@ async function requestToken(
         current.accessToken !== auth.accessToken ||
         current.refreshToken !== auth.refreshToken)
   ) {
+    // Sign-out can race a refresh. Its previous refresh token may already be consumed.
+    if (
+      typeof body.access_token === "string" &&
+      body.access_token &&
+      (pending || titlecatSessionId() !== (auth.sessionId ?? auth.clientId))
+    ) {
+      void revokeLogin({
+        clientId: auth.clientId,
+        redirectUri: auth.redirectUri,
+        accessToken: body.access_token,
+        ...(body.refresh_token && { refreshToken: body.refresh_token }),
+      });
+    }
     throw signInRequired();
   }
   const refreshToken = body.refresh_token ?? (rotating ? auth.refreshToken : undefined);
@@ -259,6 +311,7 @@ async function requestToken(
     ...(body.expires_in ? { expiresAt: Date.now() + body.expires_in * 1000 } : {}),
   };
   writeAuth(next);
+  if (!rotating && current?.accessToken) void revokeLogin(current);
   return body.access_token;
 }
 
@@ -282,6 +335,7 @@ async function exchangeCode(search: URLSearchParams) {
   }
   const code = search.get("code");
   if (code === null) {
+    withdrawPendingAgentConsent();
     sessionStorage.removeItem(PENDING_KEY);
     localStorage.removeItem(PENDING_KEY);
     throw new Error(search.get("error_description") ?? "TitleCat sign-in did not complete.");
@@ -299,15 +353,21 @@ async function exchangeCode(search: URLSearchParams) {
   if (readJson<PendingAuth>(sessionStorage, PENDING_KEY)?.state === pending.state)
     sessionStorage.removeItem(PENDING_KEY);
   if (localStorage.getItem(PENDING_KEY) === pending.state) localStorage.removeItem(PENDING_KEY);
-  notifyAuthChanged();
+  // An employee can withdraw tool access even while the exchange is in flight.
+  const approved = localStorage.getItem(AGENT_CONSENT_KEY) === pending.state;
+  if (approved) withdrawPendingAgentConsent();
+  notifyAuthChanged(approved);
   return titlecatReturnPath(pending.returnTo);
 }
 
-export function signOutOfTitlecat() {
+export function signOutOfTitlecat(onLinked?: () => void) {
   completing = null;
+  withdrawPendingAgentConsent();
   localStorage.removeItem(PENDING_KEY);
   sessionStorage.removeItem(PENDING_KEY);
+  const auth = readJson<StoredAuth>(localStorage, STORAGE_KEY);
   clearTokens();
+  return revokeLogin(auth, onLinked);
 }
 
 let refreshing: { readonly token: string; readonly result: Promise<string> } | null = null;

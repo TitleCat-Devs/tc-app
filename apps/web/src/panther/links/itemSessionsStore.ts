@@ -5,7 +5,6 @@ import { useEffect, useSyncExternalStore } from "react";
 import { toastManager } from "../../components/ui/toast";
 import { isPrivateMarker } from "../capture/capturePrivacy";
 import type { LiveEvent } from "../liveEvents";
-import { isPrivateWorkItem } from "../objects/workObject";
 import { onCheckpointChange } from "../team-sessions/teamSessionsApi";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
@@ -13,7 +12,7 @@ import {
   titlecatErrorStatus,
   titlecatSessionId,
 } from "../titlecat/titlecatAdmin";
-import type { ItemRef } from "./itemRef";
+import { activityItem, type ItemRef } from "./itemRef";
 import {
   deleteItemSession,
   fetchMySessions,
@@ -628,19 +627,20 @@ export function linkItemsToSession(
   defaults: { readonly title: string; readonly status: SessionStatus },
 ) {
   if (!isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
-  if (
-    isPrivateMarker(defaults.title) ||
-    items.some(
-      (item) =>
-        isPrivateWorkItem(item) ||
-        isPrivateMarker(item.title) ||
-        isPrivateMarker(item.snippet ?? ""),
-    )
-  ) {
+  if (isPrivateMarker(defaults.title)) {
     makeItemSessionPrivate(ref);
     return;
   }
-  if (items.length) edit(ref, new Map(items.map((item) => [item.id, item])));
+  const activity = items.map(activityItem).filter((item) => item !== null);
+  if (activity.length) edit(ref, new Map(activity.map((item) => [item.id, item])));
+}
+
+export async function confirmedTeamShare(ref: ScopedThreadRef) {
+  // A stale /mine read must settle before clearing the previous private marker.
+  const epoch = titlecatSessionEpoch();
+  if (loadingMine) await loadingMine;
+  if (!isCurrent(epoch) || isPrivateWithdrawalPending(ref)) return;
+  if (isPrivateItemSession(ref)) setLocal(ref, undefined);
 }
 
 export function makeItemSessionPrivate(ref: ScopedThreadRef) {
@@ -756,6 +756,10 @@ function reloadMineSoon() {
 export function routePresenceEvent(event: LiveEvent) {
   if (event.kind === "resync") {
     refreshPresence();
+    return;
+  }
+  if (event.notice.source === "team-threads") {
+    if (held.size) refreshVisible();
     return;
   }
   if (event.notice.source !== "presence") return;

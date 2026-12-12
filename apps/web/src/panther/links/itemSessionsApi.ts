@@ -17,6 +17,8 @@ const ItemRefSchema = Schema.Struct({
 const ItemSessionSchema = Schema.Struct({
   owner: Schema.String,
   ownerName: Schema.NullOr(Schema.String),
+  publicThreadId: Schema.optionalKey(Schema.String),
+  publicThreadTitle: Schema.optionalKey(Schema.String),
   sharedSessionId: Schema.optionalKey(Schema.String),
   checkpointTitle: Schema.optionalKey(Schema.String),
   transferred: Schema.optionalKey(Schema.Boolean),

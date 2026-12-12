@@ -30,18 +30,26 @@ import { Button } from "~/components/ui/button";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
 
-import { externalItemUrl, itemHref, itemKindNoun, type ItemKind } from "../links/itemRef";
+import {
+  activityItem,
+  externalItemUrl,
+  itemHref,
+  itemKindNoun,
+  type ItemKind,
+} from "../links/itemRef";
 import {
   linkItemsToSession,
   unlinkItemsFromSession,
   useMySessions,
 } from "../links/itemSessionsStore";
-import { usePantherDraftContextRecord } from "../panel/pantherComposerContextStore";
+import {
+  useDraftItemsReady,
+  usePantherDraftContextRecord,
+} from "../panel/pantherComposerContextStore";
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import {
   estimateWorkObjectInput,
-  isPrivateWorkItem,
   readWorkObject,
   SESSION_NOTE_KIND,
   WORK_OBJECT_KIND,
@@ -74,6 +82,7 @@ export function PantherDraftContextChip({
   readonly collapsed?: boolean;
 }) {
   const record = usePantherDraftContextRecord(contextId);
+  const ready = useDraftItemsReady();
   const object =
     record && "payload" in record
       ? Option.getOrUndefined(readWorkObject(record.payload))
@@ -90,6 +99,14 @@ export function PantherDraftContextChip({
     );
   }
   if (object) return <WorkObjectChip object={object} draft />;
+  if (!ready)
+    return (
+      <ContextChipShell
+        state="unresolved"
+        icon={<CircleDashedIcon />}
+        label={label + " · Restoring…"}
+      />
+    );
   return (
     <UnresolvedChip
       label={`${label} · Reattach`}
@@ -186,9 +203,9 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
       {draft ? (
         <p className="text-xs text-muted-foreground">
-          {isPrivateWorkItem(object)
-            ? "Only in this draft until you send it to your agent. Excluded from the team archive."
-            : "Only in this draft until you send. Teammates can then see activity on this item."}
+          {object.kind === "team-session"
+            ? "This handover opens a private conversation."
+            : "The attachment goes to your agent. Teammates can read your prompt and the agent’s reply. Use [private] to keep the thread private."}
         </p>
       ) : null}
       {preview ? (
@@ -204,8 +221,8 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {!draft &&
           !activeSession?.private &&
-          !isPrivateWorkItem(object) &&
           ref !== null &&
+          activityItem(ref) &&
           activeThreadRef !== null ? (
             <Button size="xs" variant="ghost" onClick={toggleLink}>
               {isLinked ? <Unlink2Icon /> : <Link2Icon />}

@@ -152,6 +152,17 @@ function clearRow(row: Element) {
   row.removeAttribute(ROW_ATTR);
 }
 
+function nextMessageKey(row: Element, key: string) {
+  // Slack wraps channel messages in virtual list items. Nested replies have their own siblings.
+  const parent = row.parentElement?.closest(ROW_SELECTOR);
+  const item = parent?.matches(VIRTUAL_ROW) && rowPart(parent, MESSAGE_ROW) === row ? parent : row;
+  const next = item.nextElementSibling;
+  if (!next?.matches(ROW_SELECTOR)) return null;
+  const message = next.matches(VIRTUAL_ROW) ? (rowPart(next, MESSAGE_ROW) ?? next) : next;
+  const nextKey = message.getAttribute(ROW_ATTR);
+  return nextKey?.startsWith(key.slice(0, key.lastIndexOf(":") + 1)) ? nextKey : null;
+}
+
 function createSvgIcon(
   paths: ReadonlyArray<string>,
   size: number,
@@ -280,6 +291,20 @@ function ensureStyles(): void {
 }
 [${OVERLAY_ATTR}="presence"]:empty {
   display: none;
+}
+[${OVERLAY_ATTR}="presence"][data-options-only] {
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  z-index: 6;
+  background: rgb(var(--sk_primary_background, 26, 29, 33));
+  opacity: 0;
+  pointer-events: none;
+}
+[${ROW_ATTR}]:hover [${OVERLAY_ATTR}="presence"][data-options-only],
+[${OVERLAY_ATTR}="presence"][data-options-only]:is(:focus-within, :has([aria-expanded="true"])) {
+  opacity: 1;
+  pointer-events: auto;
 }
 [${OVERLAY_ATTR}="session-pill"] {
   display: inline-flex;
@@ -757,13 +782,20 @@ function install(): void {
   const renderPresenceInto = (
     container: Element,
     key: string,
-    badges: ReadonlyArray<PresenceBadge>,
+    linked: ReadonlyArray<PresenceBadge>,
+    following: ReadonlyArray<PresenceBadge> | undefined,
   ): boolean => {
-    const signature = JSON.stringify([key, badges]);
+    const badges = following
+      ? linked.filter((badge) => !following.some((next) => next.badgeId === badge.badgeId))
+      : linked;
+    const optionsOnly = !badges.length && linked.some((badge) => badge.action === "thread");
+    const signature = JSON.stringify([key, badges, linked.length, optionsOnly]);
     if (signatures.get(container) === signature) return false;
     signatures.set(container, signature);
     container.replaceChildren();
-    if (!badges.length) return true;
+    // Keep per-message unlink available on hover or keyboard focus even when all pills collapse.
+    container.toggleAttribute("data-options-only", optionsOnly);
+    if (!badges.length && !optionsOnly) return true;
 
     for (const badge of badges.slice(0, 2)) {
       const pill = document.createElement("button");
@@ -799,16 +831,16 @@ function install(): void {
       });
       container.appendChild(pill);
     }
-    if (badges.length > 1 || badges[0]?.action === "thread") {
+    if (linked.length > 1 || linked[0]?.action === "thread") {
       const details = document.createElement("button");
       details.type = "button";
       details.setAttribute(OVERLAY_ATTR, "session-pill");
       details.setAttribute("aria-haspopup", "dialog");
       details.setAttribute("aria-expanded", "false");
       details.title =
-        badges.length > 1 ? `Show all ${badges.length} linked threads` : "Thread options";
+        linked.length > 1 ? `Show all ${linked.length} linked threads` : "Thread options";
       details.setAttribute("aria-label", details.title);
-      if (badges.length > 2) details.append(`+${badges.length - 2}`);
+      if (badges.length > 2) details.append(`+${linked.length - 2}`);
       details.appendChild(createSvgIcon(ICON_CHEVRON_DOWN, 12));
       details.addEventListener("click", (event) => {
         event.preventDefault();
@@ -876,7 +908,11 @@ function install(): void {
 
     const presence = rowPart(row, `[${OVERLAY_ATTR}="presence"]`);
     const presenceRect =
-      presence !== null && presence.childElementCount > 0 ? presence.getBoundingClientRect() : null;
+      presence !== null &&
+      !presence.hasAttribute("data-options-only") &&
+      presence.childElementCount > 0
+        ? presence.getBoundingClientRect()
+        : null;
 
     let targetBottom: number | null =
       presenceRect !== null && presenceRect.height > 0 ? presenceRect.bottom : null;
@@ -942,10 +978,12 @@ function install(): void {
     return presence;
   };
 
-  const applyRowDecorations = (row: Element, key: string) => {
+  const neighborKeys = new WeakMap<Element, string | null>();
+  const applyRowDecorations = (row: Element, key: string, nextKey: string | null) => {
+    neighborKeys.set(row, nextKey);
     const presenceEl = ensurePresenceContainer(row);
     const badges = presenceByKey[key] ?? [];
-    if (renderPresenceInto(presenceEl, key, badges)) {
+    if (renderPresenceInto(presenceEl, key, badges, nextKey ? presenceByKey[nextKey] : undefined)) {
       syncAddButtonLayout(row);
     }
   };
@@ -957,7 +995,7 @@ function install(): void {
           rows.delete(row);
           continue;
         }
-        applyRowDecorations(row, key);
+        applyRowDecorations(row, key, presenceByKey[key]?.length ? nextMessageKey(row, key) : null);
       }
       if (rows.size === 0) rowsByKey.delete(key);
     }
@@ -987,7 +1025,8 @@ function install(): void {
           key = parsed.key;
           if (previous !== key) target.setAttribute(ROW_ATTR, key);
           ensureAddButton(target);
-          applyRowDecorations(target, key);
+          if (presenceByKey[key]?.length) neighborKeys.delete(target);
+          else applyRowDecorations(target, key, null);
         }
 
         let set = nextRowsByKey.get(key);
@@ -1006,6 +1045,14 @@ function install(): void {
       }
       rowsByKey.clear();
       for (const [key, set] of nextRowsByKey) rowsByKey.set(key, set);
+
+      // Recycled or reordered neighbors can change a clean row's last visible badge.
+      for (const key of Object.keys(presenceByKey)) {
+        for (const row of rowsByKey.get(key) ?? []) {
+          const nextKey = nextMessageKey(row, key);
+          if (neighborKeys.get(row) !== nextKey) applyRowDecorations(row, key, nextKey);
+        }
+      }
 
       if (openPopover && !openPopover.anchor.isConnected) closePopover();
       const visibleKeys = [...rowsByKey.keys()].sort();

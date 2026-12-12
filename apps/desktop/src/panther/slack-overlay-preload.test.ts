@@ -5,6 +5,7 @@ import {
   PANTHER_SLACK_HUDDLE_CHANNEL,
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
+  PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
 } from "./channels.ts";
 import { installSlackScreenShare } from "./slackScreenShare.ts";
 
@@ -158,7 +159,25 @@ it("binds Slack actions to their original rows and reports incoming huddles even
     status: "idle",
     statusLabel: "Idle",
   };
-  publish({}, { items: { [itemId]: [employee] } });
+  const firstId = "slack:C1:1712345678.000100";
+  const mine = { ...employee, action: "thread", badgeId: "my-token" };
+  const first = document.getElementById("standard")!;
+  const firstPills = () =>
+    first.querySelectorAll('[data-panther-slack-overlay="session-pill"][data-status]');
+  publish({}, { items: { [firstId]: [mine], [itemId]: [mine] } });
+  expect(firstPills()).toHaveLength(0);
+  click(first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!);
+  click(document.querySelector<HTMLButtonElement>('[aria-label="Unlink Check orders"]')!);
+  expect(sendToHost).toHaveBeenCalledWith(PANTHER_SLACK_UNLINK_SESSION_CHANNEL, {
+    type: PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
+    itemId: firstId,
+    badgeId: mine.badgeId,
+  });
+  const lookalike = { ...employee, badgeId: "other-token" };
+  publish({}, { items: { [firstId]: [employee, lookalike], [itemId]: [employee] } });
+  expect(firstPills()).toHaveLength(1);
+  publish({}, { items: { [firstId]: [employee], [itemId]: [employee] } });
+  expect(firstPills()).toHaveLength(0);
   const pill = document.querySelector<HTMLButtonElement>(
     '#compact [data-panther-slack-overlay="session-pill"]',
   )!;
@@ -169,7 +188,7 @@ it("binds Slack actions to their original rows and reports incoming huddles even
     sendToHost.mock.calls.filter(([channel]) => channel === PANTHER_SLACK_OPEN_SESSION_CHANNEL);
   pill.click();
   expect(opens()).toHaveLength(0);
-  publish({}, { items: { [itemId]: [{ ...employee }] } });
+  publish({}, { items: { [firstId]: [employee], [itemId]: [{ ...employee }] } });
   click(pill);
   expect(opens()).toEqual([
     [
@@ -185,6 +204,7 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   expect(asks()).toHaveLength(4);
   await Promise.resolve();
   redraw();
+  expect(firstPills()).toHaveLength(1);
   click(buttons("compact")[0]!);
   expect(asks().at(-1)).toMatchObject({ ts: "1712345691.000500" });
   wrapper.removeAttribute("data-item-key");

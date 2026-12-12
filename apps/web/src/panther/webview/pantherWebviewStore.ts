@@ -266,13 +266,22 @@ function sessionTarget(display: SessionDisplay): SlackSessionTarget | null {
   return null;
 }
 
-function presenceBadge(session: ItemSession, person: Person | undefined): SlackPresenceBadge {
+function presenceBadge(
+  session: ItemSession,
+  person: Person | undefined,
+  idsByTarget: Map<string, string>,
+): SlackPresenceBadge {
   const display = sessionDisplay(session);
-  const badgeId = badgeIds.get(session) ?? randomUUID();
+  const target = sessionTarget(display);
+  // Separate presence queries can return different objects for the same thread.
+  // Only the opaque badge ID crosses into Slack.
+  const key = target && JSON.stringify(target);
+  const badgeId = (key && idsByTarget.get(key)) ?? badgeIds.get(session) ?? randomUUID();
+  if (key) idsByTarget.set(key, badgeId);
   badgeIds.set(session, badgeId);
   return {
     badgeId,
-    action: sessionTarget(display)?.kind ?? null,
+    action: target?.kind ?? null,
     name: person?.name ?? display.name,
     ...(person?.photo ? { photo: person.photo } : {}),
     status: display.status,
@@ -304,13 +313,14 @@ export function pushSlackPresence(people: ReadonlyMap<string, Person> | undefine
     isTitlecatSignedIn() &&
     isCurrentSlackWorkspace(readSlackDirectory(), context.teamId)
   ) {
+    const idsByTarget = new Map<string, string>();
     for (const id of slackVisibleKeys) {
       const sessions = visibleItemSessions(readItemSessions(id)).filter((session) =>
         session.items.some((item) => item.kind === "slack-message" && item.id === id),
       );
       if (!sessions.length) continue;
       items[id] = sessions.map((session) =>
-        presenceBadge(session, people?.get(session.owner.toLowerCase())),
+        presenceBadge(session, people?.get(session.owner.toLowerCase()), idsByTarget),
       );
     }
   }

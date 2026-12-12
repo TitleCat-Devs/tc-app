@@ -20,6 +20,7 @@ vi.mock("../../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }))
 
 it("only opens a current visible badge and only unlinks an original thread owned by the viewer", () => {
   const itemId = "slack:C1:1712345678.000100";
+  const nextId = "slack:C1:1712345680.000200";
   const privateId = "slack:C2:1712345678.000100";
   const dm = "slack:D1:1712345678.000100";
   const publicId = `thread:${"a".repeat(32)}`;
@@ -52,9 +53,16 @@ it("only opens a current visible badge and only unlinks an original thread owned
     ...employee,
     items: [privateId, dm].map((id) => ({ id, kind: "slack-message", title: "Slack message" })),
   };
-  using read = vi
-    .spyOn(sessions, "readItemSessions")
-    .mockImplementation((id) => (id === privateId || id === dm ? [authorized] : rows));
+  const nextEmployee = {
+    ...employee,
+    items: [{ id: nextId, kind: "slack-message", title: "Slack message" }],
+  };
+  using read = vi.spyOn(sessions, "readItemSessions").mockImplementation((id) => {
+    if (id === privateId || id === dm) return [authorized];
+    if (id === nextId)
+      return [nextEmployee, { ...nextEmployee, publicThreadId: `thread:${"c".repeat(32)}` }];
+    return rows;
+  });
   using unlink = vi.spyOn(sessions, "unlinkItemsFromSession").mockImplementation(() => {});
   using _signedIn = vi.spyOn(auth, "isTitlecatSignedIn").mockReturnValue(true);
   using _directory = vi.spyOn(slack, "readSlackDirectory").mockReturnValue({
@@ -91,11 +99,11 @@ it("only opens a current visible badge and only unlinks an original thread owned
     expect(usePantherWebviewStore.getState().unreadSlackTeam).toBeNull();
     ipc("panther:slack-context", { teamId: "T2" });
     ipc("panther:slack-visible", {
-      keys: [itemId, privateId, dm, "slack:G1:1712345678.000100", "slack:D1"],
+      keys: [itemId, nextId, privateId, dm, "slack:G1:1712345678.000100", "slack:D1"],
     });
     pushSlackPresence(undefined);
     const items = send.mock.calls[0]![1].items as Record<string, Array<{ badgeId: string }>>;
-    expect(Object.keys(items)).toEqual([itemId, privateId, dm]);
+    expect(Object.keys(items)).toEqual([itemId, nextId, privateId, dm]);
     expect(items[dm]).toMatchObject([{ action: "public", title: "Team conversation" }]);
     expect(items[privateId]).toMatchObject([{ action: "public", title: "Team conversation" }]);
     expect(items[itemId]).toMatchObject([
@@ -105,6 +113,8 @@ it("only opens a current visible badge and only unlinks an original thread owned
     ]);
     expect(JSON.stringify(items)).not.toMatch(/environmentId|threadId|thread:|panther:|orders/i);
     const [mine, theirs, shared] = items[itemId]!;
+    expect(items[nextId]![0]!.badgeId).toBe(theirs!.badgeId);
+    expect(items[nextId]![1]!.badgeId).not.toBe(theirs!.badgeId);
     const visit = (badgeId: string) => ipc("panther:slack-open-session", { itemId, badgeId });
     ipc("panther:slack-open-session", { itemId, environmentId: "other", threadId: "unpublished" });
     ipc("panther:slack-unlink-session", { itemId, badgeId: theirs!.badgeId });

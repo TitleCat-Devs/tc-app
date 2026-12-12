@@ -35,6 +35,7 @@ export interface ComposeRequest {
   readonly seed: ComposeSeed;
   readonly attachments: readonly ComposeAttachment[];
   readonly replySource?: string;
+  readonly replyQuote?: string;
   readonly draftMessageId?: string;
   readonly openInGmail?: string;
 }

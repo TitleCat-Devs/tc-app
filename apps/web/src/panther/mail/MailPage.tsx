@@ -130,11 +130,23 @@ function draftRequest(
   email: string,
 ): ComposeRequest {
   const threaded = messages.some((message) => !message.labelIds.includes("DRAFT"));
+  const seed = draftSeed(draft);
+  // A reopened draft can include arbitrary text. Only recognize an exact quote of its parent.
+  const parent =
+    draft.inReplyTo &&
+    messages.find(
+      (message) => message.messageId === draft.inReplyTo && !message.labelIds.includes("DRAFT"),
+    );
+  const quote = parent && deriveReply(parent, "reply", [email]).text;
+  const normalized = quote ? seed.text.replace(/\r\n/g, "\n") : seed.text;
+  const replyQuote =
+    quote && (normalized.endsWith(quote) || normalized.trim() === quote.trim()) ? quote : undefined;
   return {
     key: `draft:${draft.id}`,
     title: threaded ? "Draft reply" : "Draft",
     placement: threaded ? "inline" : "standalone",
-    seed: draftSeed(draft),
+    seed: replyQuote ? { ...seed, text: normalized } : seed,
+    ...(replyQuote ? { replyQuote } : {}),
     attachments: remoteAttachments(draft),
     draftMessageId: draft.id,
     ...(draft.content.pendingBodies.length ||
@@ -366,7 +378,9 @@ function MailClient({
         ? { replySource: mailReplySource("gmail", myEmail, target.threadId, target.id) }
         : {}),
       seed,
-      attachments: mode === "forward" ? remoteAttachments(target) : [],
+      ...(mode === "forward"
+        ? { attachments: remoteAttachments(target) }
+        : { attachments: [], replyQuote: derived.text }),
     });
   };
 

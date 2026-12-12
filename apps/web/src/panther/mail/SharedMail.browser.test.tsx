@@ -15,7 +15,11 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { accountChanged } from "../connections/accountChanges";
+import { LinkedItemRow } from "../links/ItemPresence";
+import { activityItem } from "../links/itemRef";
 import { workObjectRecord } from "../objects/workObject";
+import { preparePantherReceipt } from "../panel/pantherSendReceipts";
 import { workQueryKey } from "../home/workApi";
 import {
   attachWorkObjectsToComposer,
@@ -470,6 +474,37 @@ function rawMime(options: { readonly body?: unknown } | undefined) {
   const payload = options?.body as { body: { message: { raw: string } } };
   return new TextDecoder().decode(base64UrlToBytes(payload.body.message.raw));
 }
+
+it("shows a linked subject only for the sending thread until its mailbox changes", async () => {
+  setup();
+  const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("receipt"));
+  const other = scopeThreadRef(EnvironmentId.make("remote"), thread.threadId);
+  const mail = { kind: "email", id: "email:one@example.org", title: "Closing instructions" };
+  const item = activityItem(mail)!;
+  expect(item).toEqual({ kind: mail.kind, id: mail.id, title: "Email conversation" });
+  const acknowledge = preparePantherReceipt([
+    workObjectRecord({ ...mail, source: "Gmail", body: "Confidential content" }),
+  ]);
+  const row = (owner: ScopedThreadRef) => (
+    <ul>
+      <LinkedItemRow item={item} ownerThread={owner} onUnlink={vi.fn()} />
+    </ul>
+  );
+  await using screen = await render(row(thread));
+  await expect.element(screen.getByText(item.title)).toBeVisible();
+  await act(() => acknowledge(thread));
+  await expect
+    .element(screen.getByRole("button", { name: "Unlink Closing instructions" }))
+    .toBeVisible();
+  await screen.rerender(row(other));
+  await expect.element(screen.getByText(item.title)).toBeVisible();
+  await screen.rerender(row(thread));
+  await expect.element(screen.getByText(mail.title)).toBeVisible();
+  await act(() => accountChanged("google", "rejected"));
+  await act(() => acknowledge(thread));
+  await expect.element(screen.getByText(item.title)).toBeVisible();
+  expect(screen.getByText(mail.title).query()).toBeNull();
+});
 
 it("saves a single pasted message, then updates the same Gmail draft with the final attachment", async () => {
   const { request, draft, ui, onSaved } = personal();
@@ -1326,6 +1361,7 @@ it("inserts only the reviewed Gmail answer above the quote and waits for explici
   const quote = "\n\nOn Monday, Lee wrote:\n> Which county?";
   const { ui, request, onSaved, onSent, draft } = personal({
     replySource: source,
+    replyQuote: quote,
     title: "Reply all",
     seed: {
       text: quote,
@@ -1370,15 +1406,38 @@ it("inserts only the reviewed Gmail answer above the quote and waits for explici
   await screen.rerender(<PantherPanelHostContext value={host}>{ui}</PantherPanelHostContext>);
   const body = screen.getByRole("textbox", { name: "Message" });
   const insert = screen.getByRole("button", { name: "Insert into reply" });
+  const send = screen.getByRole("button", { name: "Send", exact: true });
   await expect.element(body).toHaveValue(quote);
+  await expect.element(send).toBeDisabled();
+  await act(() => {
+    body
+      .element()
+      .dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", metaKey: true }));
+  });
+  expect(request).not.toHaveBeenCalled();
   vi.mocked(titlecatSessionId).mockReturnValue("login-B");
   await clickButton(insert);
   await expect.element(body).toHaveValue(quote);
   vi.mocked(titlecatSessionId).mockReturnValue("login-A");
   await clickButton(insert);
   await expect.element(body).toHaveValue(response + quote);
+  await expect.element(send).toBeEnabled();
+  await clickButton(screen.getByRole("button", { name: "Remove quoted message" }));
+  await expect.element(body).toHaveValue(response);
+  await userEvent.fill(body, response + quote);
+  await clickButton(screen.getByRole("button", { name: "Remove quoted message" }));
+  await expect.element(body).toHaveValue(response);
+  await clickButton(screen.getByRole("button", { name: "Restore quoted message" }));
+  await expect.element(body).toHaveValue(response + quote);
   await expect.element(screen.getByRole("textbox", { name: "Cc" })).toHaveValue("jo@example.org");
   using _timers = fakeTimers();
+  await userEvent.fill(body, "   " + quote);
+  await expect.element(send).toBeDisabled();
+  const files = screen.container.querySelector<HTMLInputElement>("input[type=file]")!;
+  await userEvent.upload(files, new File(["abc"], "note.txt", { type: "text/plain" }));
+  await expect.element(send).toBeEnabled();
+  await clickButton(screen.getByRole("button", { name: "Remove note.txt" }));
+  await expect.element(send).toBeDisabled();
   await userEvent.fill(body, "I reviewed this.");
   await act(() => vi.advanceTimersByTimeAsync(2500));
   expect(request).not.toHaveBeenCalled();

@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Building2Icon,
@@ -26,6 +27,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
+import { useSentItemTitle } from "../panel/pantherSendReceipts";
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
@@ -115,19 +117,19 @@ function OwnerAvatar({
 
 export function LinkedItemRow({
   item,
-  mine,
+  ownerThread,
   onUnlink,
   onOpen,
 }: {
   readonly item: ItemRef;
-  readonly mine: boolean;
+  readonly ownerThread: ScopedThreadRef;
   readonly onUnlink?: (() => void) | undefined;
   readonly onOpen?: (() => void) | undefined;
 }) {
   const navigate = usePantherNavigate();
   const activeThreadRef = useActiveThreadRef();
-  // An email's path names the linker's own Gmail thread, which another mailbox doesn't have.
-  const href = mine || item.kind !== "email" ? itemHref(item) : null;
+  const title = useSentItemTitle(ownerThread, item);
+  const href = itemHref(item);
   const external = externalItemUrl(item);
   const openHref = () => {
     if (href === null) return;
@@ -144,7 +146,7 @@ export function LinkedItemRow({
     <>
       <ItemKindIcon kind={item.kind} className="mt-0.5 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate">{item.title || "Untitled"}</span>
+        <span className="line-clamp-3 wrap-anywhere">{title}</span>
         {item.snippet ? (
           <span className="line-clamp-2 text-muted-foreground text-xs">{item.snippet}</span>
         ) : null}
@@ -177,7 +179,7 @@ export function LinkedItemRow({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          aria-label={`Unlink ${item.title || "item"}`}
+          aria-label={`Unlink ${title}`}
           className="mt-0.5 shrink-0"
           onClick={onUnlink}
         >
@@ -305,7 +307,7 @@ function SessionDetails({
               <LinkedItemRow
                 key={item.id}
                 item={item}
-                mine
+                ownerThread={sessionRef(thread)}
                 onOpen={onClose}
                 onUnlink={() => unlinkItemsFromSession(sessionRef(thread), [item.id])}
               />

@@ -1,4 +1,4 @@
-import { PaperclipIcon, SendIcon, XIcon } from "lucide-react";
+import { PaperclipIcon, QuoteIcon, SendIcon, XIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -30,6 +30,14 @@ function revealInlineReply(editor: HTMLElement | null) {
 
 function addressText(addresses: ComposeSeed["to"] | undefined) {
   return (addresses ?? []).map(formatAddress).join(", ");
+}
+
+const REPLY_HINT = "Write a reply or attach a file before sending.";
+
+function emptyReply({ text, attachments }: PersonalFields, quote: string | undefined) {
+  if (!quote || attachments.length) return false;
+  const body = text.trim();
+  return !body || body === quote.trim();
 }
 
 type Status =
@@ -69,6 +77,8 @@ export function MailComposer({
   const [showCopies, setShowCopies] = useState(() => !!(cc || bcc));
   const [status, setStatus] = useState<Status>(request.draftMessageId ? "saved" : "idle");
   const [manualSave, setManualSave] = useState(false);
+  const [removedQuote, setRemovedQuote] = useState(false);
+  const firstFocus = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(fields);
   const insertedReply = useRef<(() => void) | null>(null);
@@ -177,6 +187,7 @@ export function MailComposer({
   const send = async () => {
     if (locked.current || !session.current()) return;
     const snapshot = latest.current;
+    if (emptyReply(snapshot, request.replyQuote)) return setError(REPLY_HINT);
     const recipients = [snapshot.to, snapshot.cc, snapshot.bcc].flatMap((value) =>
       parseAddressList(value),
     );
@@ -300,6 +311,9 @@ export function MailComposer({
   }
   const busy =
     status === "sending" || status === "closing" || status === "locked" || status === "conflict";
+  const quote = request.replyQuote;
+  const needsReply = emptyReply(fields, quote);
+  const hasQuote = !!quote && text.endsWith(quote);
   const focusSubject =
     request.seed.to.length > 0 &&
     !request.seed.subject &&
@@ -413,7 +427,10 @@ export function MailComposer({
           readOnly={busy}
           onChange={(event) => edit({ text: event.target.value })}
           onFocus={(event) => {
-            if (request.seed.text.startsWith("\n")) event.currentTarget.setSelectionRange(0, 0);
+            if (firstFocus.current && text === request.seed.text && text.startsWith("\n")) {
+              event.currentTarget.setSelectionRange(0, 0);
+            }
+            firstFocus.current = false;
           }}
         />
       </div>
@@ -443,8 +460,8 @@ export function MailComposer({
       ) : null}
       <footer className="flex min-h-14 flex-wrap items-center gap-1.5 border-t px-3 py-2 @lg/reader:px-4">
         <SharedTooltipTrigger
-          label="Send with ⌘ Enter or Ctrl Enter"
-          render={<Button disabled={busy} onClick={() => void send()} />}
+          label={needsReply ? REPLY_HINT : "Send with ⌘ Enter or Ctrl Enter"}
+          render={<Button disabled={busy || needsReply} onClick={() => void send()} />}
         >
           <SendIcon />
           Send
@@ -458,6 +475,19 @@ export function MailComposer({
         >
           <PaperclipIcon />
         </ComposerIconButton>
+        {quote && (removedQuote || hasQuote) ? (
+          <ComposerIconButton
+            label={hasQuote ? "Remove quoted message" : "Restore quoted message"}
+            variant={hasQuote ? "ghost" : "ghost-muted"}
+            disabled={busy}
+            onClick={() => {
+              edit({ text: hasQuote ? text.slice(0, -quote.length) : text + quote });
+              setRemovedQuote(hasQuote);
+            }}
+          >
+            <QuoteIcon />
+          </ComposerIconButton>
+        ) : null}
         <input
           ref={fileInput}
           type="file"

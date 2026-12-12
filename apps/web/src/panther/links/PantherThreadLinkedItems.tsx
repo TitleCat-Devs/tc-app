@@ -27,7 +27,7 @@ function LinkedItems({
         <LinkedItemRow
           key={item.id}
           item={item}
-          mine
+          ownerThread={threadRef}
           onOpen={onOpen}
           onUnlink={() => unlinkItemsFromSession(threadRef, [item.id])}
         />

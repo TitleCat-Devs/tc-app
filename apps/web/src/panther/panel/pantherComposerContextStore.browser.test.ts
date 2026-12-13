@@ -87,7 +87,9 @@ it("restores private email and full transcripts only for the original login and 
   );
   await cached;
 
-  // The cache notifies before its writes commit. Read them back before closing the document.
+  // A fresh draft can populate memory before IndexedDB opens. Let it queue the writes
+  // before the read-only transaction below waits for their commit.
+  await cache.cacheReady;
   const db = await result(indexedDB.open("panther-cache"));
   const rows = db
     .transaction("entries")

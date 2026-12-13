@@ -51,7 +51,7 @@ const snapshot = createEnvironmentCommand(connectionAtomRuntime, {
   },
 });
 
-const history = createEnvironmentCommand(connectionAtomRuntime, {
+export const threadHistory = createEnvironmentCommand(connectionAtomRuntime, {
   label: "panther:team-transcript:history",
   execute: ({ threadId, cursor }: { threadId: ThreadId; cursor: string }) => {
     const endpoint = { params: { threadId }, query: { cursor, compactIds: "1" } };
@@ -197,7 +197,7 @@ export async function loadTeamTranscript(
     seen.add(cursor);
     const older = await runAtomCommand(
       appAtomRegistry,
-      history,
+      threadHistory,
       { environmentId, input: { threadId, cursor } },
       options,
     );

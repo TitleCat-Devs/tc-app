@@ -58,7 +58,7 @@ function activityKey(shell: EnvironmentThreadShell) {
   ]);
 }
 
-function readShell(ref: ScopedThreadRef) {
+export function readShell(ref: ScopedThreadRef) {
   if (
     !appAtomRegistry.get(liveShellEnvironmentIdsAtom).has(ref.environmentId) ||
     !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope) ||

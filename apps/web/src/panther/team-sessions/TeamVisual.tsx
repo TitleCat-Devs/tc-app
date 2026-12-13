@@ -12,7 +12,7 @@ import { TeamTranscriptContext } from "./threadAuthor";
 
 // T3 already embeds the theme bridge, measurements and local images in the HTML.
 // Apply the policy before parsing any of it. Remote media and scripts stay off.
-const documentHeader =
+export const teamDocumentHeader =
   "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'\"><meta name=\"referrer\" content=\"no-referrer\">";
 
 type Source =
@@ -29,12 +29,13 @@ export function TeamVisual({
 }) {
   const transcript = use(TeamTranscriptContext);
   const id = transcript?.sessionId;
-  const ready = !!transcript?.ready.has(attachmentId);
+  const reader = transcript?.reader;
+  const ready = !!reader || !!transcript?.ready.has(attachmentId);
   const html = !!reference;
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [result, setResult] = useState<{ key: string; source: Source }>();
-  const key = JSON.stringify([id, attachmentId, html, attempt, ready]);
+  const key = JSON.stringify([id, reader?.readId, attachmentId, html, attempt, ready]);
   const source = result?.key === key ? result.source : undefined;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read only mounted results and release their bytes with the authorized view
@@ -49,15 +50,18 @@ export function TeamVisual({
     };
     const stop = onTitlecatSessionReset(dispose);
     async function load() {
-      const blob = await requestTitlecatBlob("/api/sessions/read-output", {
-        method: "POST",
-        read: true,
-        body: { id, output: attachmentId },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
-      });
-      if (!blob.size || blob.size > 25 * 1024 * 1024) throw new Error("Missing visual");
+      const blob = reader
+        ? await reader.attachment(attachmentId, signal)
+        : await requestTitlecatBlob("/api/sessions/read-output", {
+            method: "POST",
+            read: true,
+            body: { id, output: attachmentId },
+            signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+          });
+      if (!blob.size || (!reader && blob.size > 25 * 1024 * 1024))
+        throw new Error("Missing visual");
       if (html) {
-        const document = documentHeader + (await blob.text());
+        const document = teamDocumentHeader + (await blob.text());
         if (!signal.aborted) setResult({ key, source: { kind: "html", document } });
       } else if (!signal.aborted) {
         const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
@@ -81,7 +85,7 @@ export function TeamVisual({
       stop();
       dispose();
     };
-  }, [id, attachmentId, html, ready, key]);
+  }, [id, reader, attachmentId, html, ready, key]);
 
   const title = reference?.title ?? "Generated image";
   if (!source || source.kind === "failed") {

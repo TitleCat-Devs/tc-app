@@ -76,7 +76,7 @@ export function generatedImagePath(item: Tool) {
 
 // Match attachmentStore.toSafeThreadAttachmentSegment. Do not copy the machine's
 // thread prefix or any signed URL into a team message.
-function htmlKey(threadId: string, id: string) {
+export function attachmentKey(threadId: string, id: string, html = false) {
   const safe = threadId
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
@@ -86,7 +86,8 @@ function htmlKey(threadId: string, id: string) {
     .replace(/[-_]+$/g, "");
   const prefix = (safe === "pending" ? "_pending" : safe) + "-";
   if (!safe || !id.startsWith(prefix)) return;
-  return /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-html$/
+  if (html && !id.endsWith("-html")) return;
+  return /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:-[a-z0-9]{1,10})?$/
     .exec(id.slice(prefix.length))?.[1]
     ?.replaceAll("-", "");
 }
@@ -109,7 +110,7 @@ function displayItem(
   }
   const html = htmlRenderFromToolItem(item);
   if (html) {
-    const attachmentId = htmlKey(item.threadId, html.attachmentId);
+    const attachmentId = attachmentKey(item.threadId, html.attachmentId, true);
     if (!attachmentId) return;
     const title = clip(publicTranscriptText(html.title, attached), 200) || "Visual";
     return {

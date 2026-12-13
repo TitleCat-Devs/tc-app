@@ -131,8 +131,8 @@ function VisibilityControl({
               : onlyHere
                 ? "This thread hasn’t been shared yet. Choose Public to share now or Private to keep it hidden when you send."
                 : draft
-                  ? "Your TitleCat team can read messages, replies and generated visuals once you send."
-                  : "Public lets your TitleCat team read messages, replies and generated visuals from the whole thread. Private hides the whole thread and its linked checkpoints."}
+                  ? "Once you send, your TitleCat team can read messages, tool calls, results and attached files."
+                  : "Public shares the whole thread with TitleCat, including tool calls, results and sent files. Private hides the thread and its linked checkpoints."}
         </div>
         {pending ? <MenuItem onClick={retryPrivateMarkers}>Retry hiding</MenuItem> : null}
         {failed ? (

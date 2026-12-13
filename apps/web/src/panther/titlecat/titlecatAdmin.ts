@@ -651,12 +651,25 @@ async function titlecatResponse(
  * Opens a long-lived response such as an event stream. It skips the shared request budget, which
  * an open stream would hold forever, and leaves every status but 401 to the caller.
  */
-export async function openTitlecatStream(path: string, signal: AbortSignal): Promise<Response> {
+export async function openTitlecatStream(
+  path: string,
+  signal: AbortSignal,
+  body?: Readonly<Record<string, string>> | Blob,
+): Promise<Response> {
   const sessionId = titlecatSessionId();
   const token = await accessToken();
   checkSession(sessionId);
   const response = await fetch(`${ADMIN_BASE_URL}${path}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+    ...(body && { method: "POST", body: body instanceof Blob ? body : JSON.stringify(body) }),
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body
+        ? {
+            Accept: "application/octet-stream",
+            "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json",
+          }
+        : { Accept: "text/event-stream" }),
+    },
     redirect: "error",
     cache: "no-store",
     signal,

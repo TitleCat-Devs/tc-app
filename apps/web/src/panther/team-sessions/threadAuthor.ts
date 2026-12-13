@@ -1,6 +1,9 @@
 import { createContext } from "react";
+import type { TeamReader } from "./readLiveThread";
 
 interface TeamTranscript {
+  readonly reader?: TeamReader;
+  readonly generated?: ReadonlyMap<string, string>;
   readonly sessionId: string;
   readonly ready: ReadonlySet<string>;
   readonly images: ReadonlySet<string>;

@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
+import { type ThreadReadNotice, isThreadReadNotice } from "./team-sessions/threadReadNotice";
 import { isTitlecatSignInRequired, openTitlecatStream } from "./titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 
@@ -8,6 +9,7 @@ import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titleca
 export type SlackNoticeType = "message" | "message_changed" | "message_deleted" | "reaction";
 
 export type LiveNotice =
+  | ThreadReadNotice
   | { readonly source: "gmail"; readonly historyId: string | null }
   | { readonly source: "calendar"; readonly calendarId: string | null }
   | { readonly source: "team-inbox" }
@@ -89,6 +91,8 @@ export function readLiveEvent({ event, data }: SseMessage): LiveEvent | null {
     return null;
   }
   switch (raw.source) {
+    case "thread-read":
+      return isThreadReadNotice(raw) ? { kind: "change", notice: raw } : null;
     case "gmail":
       return { kind: "change", notice: { source: "gmail", historyId: text(raw.historyId) } };
     case "calendar":

@@ -28,7 +28,7 @@ import {
   Table2Icon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -132,6 +132,8 @@ export function AttachmentFilePreview(props: {
         resource: Extract<AssetResource, { _tag: "media-file" | "draft-workspace-file" }>;
       };
   htmlRender?: boolean;
+  /** A shared file can supply a more restricted HTML frame while keeping the original for source and download. */
+  htmlPreview?: ReactNode;
   /** Shows the source only, for a host that owns the rendered view and its toggle. */
   sourceOnly?: boolean;
   threadRef?: ScopedThreadRef;
@@ -446,6 +448,8 @@ export function AttachmentFilePreview(props: {
         isLocalFile={isLocalFile}
       />
     </Suspense>
+  ) : kind === "html" && rendered && props.htmlPreview ? (
+    props.htmlPreview
   ) : kind === "pdf" || kind === "html" ? (
     <BrowserDocumentFrame
       src={url}

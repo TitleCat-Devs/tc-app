@@ -1,7 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   OrchestrationV2ThreadTranscript,
+  ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -10,7 +11,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "../../AppRoot";
@@ -29,7 +30,11 @@ import {
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
-import { requestTitlecat, uploadToTitlecat } from "../titlecat/titlecatAdmin";
+import { readLiveEvent } from "../liveEvents";
+import { hostThreadRead } from "../capture/hostThreadRead";
+import { setPublication, forgetPublication } from "../capture/publicThreads";
+import { ConnectedTeamThread } from "./ConnectedTeamThread";
+import { requestTitlecat, uploadToTitlecat, openTitlecatStream } from "../titlecat/titlecatAdmin";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -42,6 +47,7 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 
 vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
   ...(await load()),
+  openTitlecatStream: vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
   uploadToTitlecat: vi.fn().mockResolvedValue(undefined),
   isTitlecatSignedIn: () => true,
   titlecatSessionId: () => null,
@@ -310,6 +316,222 @@ it("republishes a completed T3 visual from the original environment when upgradi
       expect(await upload.body.text()).toEqual(chart);
     },
   );
+});
+
+it("streams the original T3 thread and opens only attachments that belong to this session", async () => {
+  const thread = threadWithHistory("original", 1);
+  const local = threadWithHistory("other-view", 1);
+  const id = "thread:" + "6".repeat(32);
+  const fileId = "original-f9716faf-9716-4251-94ae-a7db5d7d29a6-txt";
+  const htmlId = "original-9f293217-5eaf-44ab-9c22-bbe878bfd3c0-html";
+  const chart = "<!doctype html><button>Monthly report</button>";
+  const fileBody = "January 12\nFebruary 34";
+  const imageId = "original-da555c7b-24c1-4251-94ae-a7db5d7d29a6-png";
+  const png = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+X2NDWQAAAABJRU5ErkJggg==",
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const user = thread.items[0]!;
+  if (user.type !== "user_message") throw new Error("Missing prompt");
+  const reply = thread.items[1]!;
+  if (reply.type !== "assistant_message") throw new Error("Missing answer");
+  const published = {
+    ...thread,
+    items: [
+      {
+        ...user,
+        text: "Compare the report [private] 1780000000000",
+        attachments: [
+          {
+            type: "image" as const,
+            id: imageId,
+            mimeType: "image/png",
+            sizeBytes: png.length,
+            name: "chart.png",
+          },
+          {
+            type: "file" as const,
+            id: fileId,
+            mimeType: "text/plain",
+            sizeBytes: fileBody.length,
+            name: "sales.txt",
+          },
+        ],
+      },
+      {
+        ...reply,
+        id: TurnItemId.make("analysis"),
+        ordinal: 1,
+        type: "reasoning" as const,
+        text: "Comparing the two months.",
+      },
+      {
+        ...reply,
+        id: TurnItemId.make("lookup"),
+        ordinal: 2,
+        type: "dynamic_tool" as const,
+        toolName: "titlecat.lookup_report",
+        input: { month: "January" },
+        outputOmitted: true,
+      },
+      {
+        ...reply,
+        id: TurnItemId.make("chart"),
+        ordinal: 3,
+        type: "dynamic_tool" as const,
+        toolName: "html_render",
+        input: { title: "Monthly report" },
+        output: { htmlRender: { attachmentId: htmlId, title: "Monthly report", height: 275 } },
+      },
+      { ...reply, ordinal: 4, text: "Revenue **grew** in February." },
+    ],
+  };
+  using _environment = installFakeEnvironment([published, local]);
+  const mint = vi.fn(({ resource }: { resource: { attachmentId: string } }) =>
+    Effect.succeed({
+      relativeUrl: "/api/assets/fixture/" + resource.attachmentId,
+      expiresAt: Date.now() + 60_000,
+    }),
+  );
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, mint);
+  using _detail = answerRpc(ORCHESTRATION_V2_WS_METHODS.getTurnItem, () =>
+    Effect.succeed({
+      item: {
+        ...published.items[2]!,
+        outputOmitted: false,
+        output: { text: "Checked 2 records", token: "hidden-credential" },
+      },
+    }),
+  );
+  const previous = globalThis.fetch;
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith("/fixture/" + imageId))
+      return new Response(png, { headers: { "content-type": "image/png" } });
+    if (url.endsWith("/fixture/" + fileId))
+      return new Response(fileBody, { headers: { "content-type": "text/plain" } });
+    if (url.endsWith("/fixture/" + htmlId))
+      return new Response(chart, { headers: { "content-type": "text/html" } });
+    return previous(input, init);
+  });
+  const requests = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+  let ticketId = 0;
+  let frames = "";
+  let root: ReadableStreamDefaultController<Uint8Array> | undefined;
+  onTestFinished(() => {
+    vi.mocked(openTitlecatStream).mockResolvedValue(new Response(null, { status: 404 }));
+    forgetPublication(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  });
+  vi.mocked(openTitlecatStream).mockImplementation(async (path, signal, body) => {
+    if (path.endsWith("read-live") && body && !(body instanceof Blob)) {
+      const ticket = (++ticketId).toString(16).padStart(32, "0");
+      const notice = readLiveEvent({
+        event: "change",
+        data: JSON.stringify({ source: "thread-read", ticket, ...body }),
+      });
+      if (notice?.kind !== "change" || notice.notice.source !== "thread-read")
+        throw new Error("Bad notice");
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          requests.set(ticket, controller);
+          if (body.op === "stream") root = controller;
+        },
+      });
+      const read = notice.notice;
+      signal.addEventListener(
+        "abort",
+        () => {
+          requests.delete(ticket);
+          hostThreadRead({ ...read, op: "close" });
+        },
+        { once: true },
+      );
+      hostThreadRead(read);
+      return new Response(stream);
+    }
+    if (path.includes("answer-live") && body instanceof Blob) {
+      const params = new URL(path, "https://test.invalid").searchParams;
+      const ticket = params.get("ticket")!;
+      const dest = requests.get(ticket);
+      if (!dest) return new Response(null, { status: 400 });
+      const data = await body.arrayBuffer();
+      frames += new TextDecoder().decode(data);
+      dest.enqueue(new Uint8Array(data));
+      if (params.get("state") !== "more") {
+        dest.close();
+        requests.delete(ticket);
+      }
+      return Response.json({ ok: true });
+    }
+    return new Response(null, { status: 404 });
+  });
+  await using _app = await openChat("/" + ENVIRONMENT_ID + "/" + local.id);
+  await expect.element(page.getByText("Answer 0 for other-view.")).toBeVisible();
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  setPublication({ ref, id, status: "public", version: 1, completed: true });
+  await using screen = await render(
+    <div className="fixed inset-0 z-[3000] flex h-[860px] flex-col bg-background">
+      <ConnectedTeamThread
+        session={{
+          source: "thread",
+          id,
+          title: "Shared chat",
+          owner: "author@example.test",
+          author: "author@example.test",
+          mine: false,
+          tool: "panther",
+          completed: true,
+          omitted: 0,
+          version: 1,
+          following: false,
+          canRevoke: false,
+          status: "idle",
+          indexing: false,
+          updatedAt: "2026-01-01T00:00:00Z",
+          messageCount: 2,
+          offeredTo: null,
+        }}
+        onChanged={() => {}}
+      >
+        Offline fallback
+      </ConnectedTeamThread>
+    </div>,
+  );
+  await expect.element(screen.getByText("grew", { exact: true })).toBeVisible();
+  expect(screen.getByText("grew", { exact: true }).element().tagName).toBe("STRONG");
+  await expect.element(screen.getByText(/Compare the report/)).toBeVisible();
+  await vi.waitFor(() =>
+    expect(mint).toHaveBeenCalledWith(
+      expect.objectContaining({ resource: expect.objectContaining({ attachmentId: htmlId }) }),
+    ),
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+  await userEvent.click(screen.getByText("Used 1 tool"));
+  await userEvent.click(screen.getByText("Titlecat.lookup_report"));
+  await expect
+    .element(screen.getByText(/Checked 2 records/).first(), { timeout: 3500 })
+    .toBeVisible();
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector<HTMLIFrameElement>("iframe")?.srcdoc).toContain(
+      "Monthly report",
+    );
+    expect(
+      Array.from(screen.container.querySelectorAll("img")).some(
+        (img) => img.naturalWidth === 1 && img.src.startsWith("blob:"),
+      ),
+    ).toBe(true);
+  });
+  await userEvent.click(screen.getByText("sales.txt").first());
+  await expect.element(page.getByText(/January 12/).first()).toBeVisible();
+  expect(frames).toContain("Comparing the two months.");
+  expect(frames).not.toContain("hidden-credential");
+  expect(root).toBeDefined();
+  root!.close();
+  await expect.element(screen.getByText(/Offline fallback/)).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Compare the report");
+  expect(screen.container.querySelector("iframe")).toBeNull();
 });
 
 it("offers the native continuation after interruption and an editable draft after automatic recovery", async () => {

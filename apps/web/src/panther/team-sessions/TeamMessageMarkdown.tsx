@@ -1,3 +1,5 @@
+import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
+import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import type { Nodes } from "hast";
 import type { Components } from "hast-util-to-jsx-runtime";
 
@@ -12,25 +14,37 @@ function readable(node: Nodes): boolean {
   return "children" in node && node.children.some(readable);
 }
 
-const inertMedia = {
-  img: function TeamImage({ alt, src }) {
-    const id = typeof src === "string" && /^panther-visual-([a-f0-9]{32})$/.exec(src)?.[1];
-    const transcript = use(TeamTranscriptContext);
-    return id && transcript?.images.has(id) ? (
-      <TeamVisual key={id} attachmentId={id} />
-    ) : (
-      <span className="text-muted-foreground">[{alt || "Image"}]</span>
-    );
-  },
-  a: ({ href, children }) =>
-    href ? (
-      <a href={href} target="_blank" rel="noopener noreferrer">
-        {children}
-      </a>
-    ) : (
-      <>{children}</>
-    ),
-} satisfies Partial<Components>;
+function teamMedia({ a: Anchor, img: Image }: Partial<Components>) {
+  return {
+    img: function TeamImage(props) {
+      const { alt, src } = props;
+      const transcript = use(TeamTranscriptContext);
+      const path = typeof src === "string" ? markdownDestinationHostPath(src) : null;
+      const id =
+        (path && transcript?.generated?.get(path)) ||
+        (typeof src === "string" && /^panther-visual-([a-f0-9]{32})$/.exec(src)?.[1]);
+      if (typeof Image === "function" && typeof src === "string" && parseComposerContextHref(src))
+        return <Image {...props} />;
+      return id && transcript?.images.has(id) ? (
+        <TeamVisual key={id} attachmentId={id} />
+      ) : (
+        <span className="text-muted-foreground">[{alt || "Image"}]</span>
+      );
+    },
+    a: (props) => {
+      const { href, children } = props;
+      if (typeof Anchor === "function" && href && parseComposerContextHref(href))
+        return <Anchor {...props} />;
+      return href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      ) : (
+        <>{children}</>
+      );
+    },
+  } satisfies Partial<Components>;
+}
 
 // Shared transcripts are untrusted. Keep T3's Markdown, headings and code blocks without
 // loading media, resolving local files or activating the author's app-specific links.
@@ -43,6 +57,8 @@ export function TeamMessageMarkdown({
   readonly breaks: boolean;
   readonly components: Partial<Components>;
 }) {
+  const transcript = use(TeamTranscriptContext);
+  const media = teamMedia(components);
   const renderer = createMarkdownRenderer({
     markdown: { math: true, breaks, escapeHtml: true, insights: false, extensions: {} },
     components: {
@@ -53,9 +69,13 @@ export function TeamMessageMarkdown({
       h4: components.h4,
       h5: components.h5,
       h6: components.h6,
-      ...inertMedia,
+      ...media,
     },
     urlTransform: (value, key) =>
+      (transcript?.reader &&
+        (parseComposerContextHref(value) ||
+          (key === "src" &&
+            transcript.generated?.has(markdownDestinationHostPath(value) ?? "")))) ||
       (key === "href" && /^https?:\/\//i.test(value)) ||
       (key === "src" && /^panther-visual-[a-f0-9]{32}$/.test(value))
         ? value

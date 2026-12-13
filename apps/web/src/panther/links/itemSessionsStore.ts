@@ -39,6 +39,7 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
+export { subscribe as subscribeItemSessions };
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);

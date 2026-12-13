@@ -105,6 +105,7 @@ import {
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { renderPantherContextReference } from "../../panther/objects/WorkObjectChip";
+import { useTeamImageUrls } from "../../panther/team-sessions/useTeamImageUrls";
 import { TeamTranscriptContext } from "../../panther/team-sessions/threadAuthor";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
@@ -580,7 +581,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     (row.message.senderThreadId === undefined
       ? null
       : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
-  const resources = selectMessageImageResources(row.message.attachments);
+  const sentImages = useTeamImageUrls(transcript?.reader, row.message.attachments);
+  const resources = selectMessageImageResources(transcript ? undefined : row.message.attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
   const previewUrlsById = new Map(
@@ -589,17 +591,18 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       return url ? [[resource.attachmentId, url] as const] : [];
     }),
   );
-  const messageWithPreviews = projectPreviews(row.message, (attachment) =>
-    previewUrlsById.get(attachment.id),
+  const messageWithPreviews = projectPreviews(
+    row.message,
+    (attachment) => sentImages.get(attachment.id) ?? previewUrlsById.get(attachment.id),
   );
   const userImages = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
   const userFiles = (row.message.attachments ?? []).filter(isFileAttachment);
-  const userVideos = userFiles.filter(isVideoAttachment);
+  const userVideos = transcript ? [] : userFiles.filter(isVideoAttachment);
   const userAudio = userFiles.filter(
-    (file) => file.downloadable !== false && filePreviewKind(file) === "audio",
+    (file) => !transcript && file.downloadable !== false && filePreviewKind(file) === "audio",
   );
   const otherUserFiles = userFiles.filter(
-    (file) => !isVideoAttachment(file) && !userAudio.includes(file),
+    (file) => !!transcript || (!isVideoAttachment(file) && !userAudio.includes(file)),
   );
   const unknownAttachments = (row.message.attachments ?? []).filter(
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
@@ -855,6 +858,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           }}
           onOpenFile={onFileOpen}
           onExpandVideo={(file) => {
+            if (transcript) return onFileOpen(file);
             const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
             if (preview) onImageExpand(preview);
           }}
@@ -1072,7 +1076,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
           <MessageAuthorHeading>
-            {gt({ context: "author of the user's own message" })`You`}
+            {transcript?.author ?? gt({ context: "author of the user's own message" })`You`}
           </MessageAuthorHeading>
           {mediaBlock}
         </div>
@@ -1084,7 +1088,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         >
           {mediaAboveText ? null : (
             <MessageAuthorHeading>
-              {gt({ context: "author of the user's own message" })`You`}
+              {transcript?.author ?? gt({ context: "author of the user's own message" })`You`}
             </MessageAuthorHeading>
           )}
           <UserFileCards

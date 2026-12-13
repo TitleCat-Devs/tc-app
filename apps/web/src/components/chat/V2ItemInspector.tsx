@@ -1,3 +1,5 @@
+import { TeamTranscriptContext } from "../../panther/team-sessions/threadAuthor";
+import { TeamVisual } from "../../panther/team-sessions/TeamVisual";
 import { T, Var, useGT } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
@@ -185,6 +187,14 @@ interface ToolOutputState {
 
 function ToolOutputImages(props: ToolOutputState) {
   const gt = useGT();
+  const team = use(TeamTranscriptContext);
+  if (team?.reader)
+    return props.images.map((resource) => (
+      <TeamVisual
+        key={resource.index}
+        attachmentId={JSON.stringify([resource.itemId, resource.index])}
+      />
+    ));
   return props.images.map((resource) => (
     <ChatMarkdownAssetImage
       key={resource.index}

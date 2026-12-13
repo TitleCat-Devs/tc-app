@@ -34,10 +34,11 @@ function drain() {
   }
 }
 
-async function sourceBytes(
+export async function openThreadAsset(
   { environmentId }: ScopedThreadRef,
   resource: AssetResource,
   signal: AbortSignal,
+  maxBytes = limit,
 ) {
   const connection = readPreparedConnection(environmentId);
   if (!connection) return;
@@ -59,15 +60,28 @@ async function sourceBytes(
     redirect: "error",
     signal,
   });
-  if (!response.ok || Number(response.headers.get("content-length")) > limit) {
+  if (!response.ok || Number(response.headers.get("content-length")) > maxBytes) {
     await response.body?.cancel();
     return;
   }
-  const blob = await response.blob();
-  if (!blob.size || blob.size > limit) return;
-  if (resource._tag === "attachment" && !blob.type.startsWith("text/html")) return;
-  if (resource._tag === "media-file" && !blob.type.startsWith("image/")) return;
-  return blob;
+  const mimeType = response.headers.get("content-type") ?? "";
+  if (
+    (resource._tag === "attachment" &&
+      resource.mimeType === "text/html" &&
+      resource.disposition === "inline" &&
+      !mimeType.startsWith("text/html")) ||
+    ((resource._tag === "media-file" || resource._tag === "tool-output-image") &&
+      !mimeType.startsWith("image/"))
+  ) {
+    await response.body?.cancel();
+    return;
+  }
+  return response;
+}
+
+async function sourceBytes(ref: ScopedThreadRef, resource: AssetResource, signal: AbortSignal) {
+  const blob = await (await openThreadAsset(ref, resource, signal))?.blob();
+  if (blob?.size && blob.size <= limit) return blob;
 }
 
 // A pending visual never delays the transcript or another thread. Missing bytes are also

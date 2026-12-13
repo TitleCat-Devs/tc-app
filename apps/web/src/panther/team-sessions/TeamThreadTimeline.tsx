@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
+import { ConnectedTeamThread } from "./ConnectedTeamThread";
 import { ReadOnlyThreadTimeline } from "../../components/chat/ReadOnlyThreadTimeline";
 import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import {
@@ -205,6 +206,23 @@ function ThreadProgress({ session }: { readonly session: TeamSession }) {
 }
 
 export function TeamThreadTimeline({
+  data,
+  onChanged,
+}: {
+  readonly data: ReadSessionResult;
+  readonly onChanged: () => void;
+}) {
+  const copy = <SavedThread data={data} onChanged={onChanged} />;
+  return data.session.source === "thread" && data.session.nativeRead ? (
+    <ConnectedTeamThread key={data.session.id} session={data.session} onChanged={onChanged}>
+      {copy}
+    </ConnectedTeamThread>
+  ) : (
+    copy
+  );
+}
+
+function SavedThread({
   data,
   onChanged,
 }: {

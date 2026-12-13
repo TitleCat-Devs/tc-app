@@ -19,7 +19,8 @@ import {
   Unlink2Icon,
   UserIcon,
 } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { TeamTranscriptContext } from "../team-sessions/threadAuthor";
+import { Fragment, type ReactNode, use } from "react";
 
 import {
   ContextChipPopover,
@@ -161,7 +162,8 @@ function WorkObjectChip({ object, draft = false }: { object: WorkObject; draft?:
 /** The item as its page would show it: where it's from, who wrote it, and its thread. */
 function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean }) {
   const navigate = useNavigate();
-  const activeThreadRef = useActiveThreadRef();
+  const activeThread = useActiveThreadRef();
+  const activeThreadRef = use(TeamTranscriptContext) ? null : activeThread;
   const mySessions = useMySessions();
   const ref = workObjectRef(object);
   const href = ref === null ? null : itemHref(ref);
@@ -198,9 +200,8 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
       {draft ? (
         <p className="text-xs text-muted-foreground">
-          Your agent gets the attachment. In a public thread, teammates can read your messages and
-          final replies, including anything quoted. Choose Private before sending to hide the
-          thread.
+          Teammates can see this attachment, your messages and agent activity in a public thread.
+          Choose Private before sending to keep the thread to yourself.
         </p>
       ) : null}
       {preview ? (
@@ -302,7 +303,7 @@ function Entry({ entry }: { entry: Pick<WorkObject, "author" | "avatarUrl" | "at
   return (
     <div className="flex min-w-0 gap-2">
       {entry.author !== undefined ? (
-        entry.avatarUrl ? (
+        entry.avatarUrl && !use(TeamTranscriptContext) ? (
           <img src={entry.avatarUrl} alt="" className="size-6 shrink-0 rounded-md object-cover" />
         ) : (
           <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted font-medium text-muted-foreground text-xs">

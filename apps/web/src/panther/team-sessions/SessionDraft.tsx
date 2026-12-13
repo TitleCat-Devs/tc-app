@@ -88,7 +88,7 @@ export function useSessionDraftOpener() {
 }
 
 export function sessionDraftDescription(destination: string) {
-  return `Your draft in ${destination} includes this text and a link. Once you send, teammates can read your messages and final replies unless you choose Private first.`;
+  return `Your draft in ${destination} includes this text and a link. Choose Private before sending to keep messages, tools and files out of Team sessions.`;
 }
 
 interface DraftProps {

@@ -91,7 +91,12 @@ export function clip(text: string, limit: number) {
 }
 
 export function publicTranscriptText(text: string, attached: ReadonlySet<string>) {
-  let prose = withoutContext(text);
+  return publicDisplayText(withoutContext(text), attached).trim();
+}
+
+// Indentation, whitespace and code fragments are meaningful in commands and diffs.
+export function publicDisplayText(text: string, attached: ReadonlySet<string>) {
+  let prose = text;
   if (/attachments/i.test(prose)) {
     prose = prose
       .replace(ATTACHMENT_PATH, (path, id: string) =>
@@ -109,5 +114,9 @@ export function publicTranscriptText(text: string, attached: ReadonlySet<string>
     .replace(ASSIGNMENT, maskAssignment)
     .replace(AUTHORIZATION, "[redacted]")
     .replace(ACCESS_KEY, "[redacted]")
-    .trim();
+    .replace(/(\/api\/assets\/)[\w.-]+\//gi, "$1[redacted]/")
+    .replace(
+      /([?&](?:sig(?:nature)?|x-amz-(?:signature|credential|security-token)|x-goog-signature|access_token|code)=)[^&\s"'<>]+/gi,
+      "$1[redacted]",
+    );
 }

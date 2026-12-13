@@ -6,6 +6,7 @@ import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvent
 import { createLiveRouter } from "./liveRouting";
 import { syncMailInBackground } from "./mail/mailSync";
 import { refreshTeamThreads } from "./team-sessions/useSessionQuery";
+import { titlecatSessionEpoch } from "./titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 
 const MAIL_MS = 60_000;
@@ -27,6 +28,16 @@ const routeLiveEvent = createLiveRouter({
 });
 
 function routeEvent(event: LiveEvent) {
+  if (event.kind === "change" && event.notice.source === "thread-read") {
+    const { notice } = event;
+    const epoch = titlecatSessionEpoch();
+    void import("./capture/hostThreadRead")
+      .then(({ hostThreadRead }) => {
+        if (epoch === titlecatSessionEpoch()) hostThreadRead(notice);
+      })
+      .catch(() => undefined);
+    return;
+  }
   if (event.kind === "resync" || event.notice.source === "team-threads") refreshTeamThreads();
   routeLiveEvent(event);
   routePresenceEvent(event);

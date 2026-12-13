@@ -116,18 +116,24 @@ Open **Team sessions → Threads & checkpoints**. Expand **Your threads** to fin
 conversations, including settled and completed work. Choose **Team conversations** to read
 what teammates are working on.
 
-New threads you start while signed in are **Public** within TitleCat. Teammates can read
-your messages, progress updates, plans, generated images, interactive HTML results and final
-replies. This includes anything the agent quotes or embeds from an attachment. Teammates
-can’t operate your agent. Opening a linked record, email or Slack message still requires access.
+New threads you start while signed in are **Public** within TitleCat. When your Panther
+is connected, teammates can read the original thread as it updates. They can expand **Worked
+for…** to see tool calls, results and any reasoning summaries the agent shows. They can also
+open images, files you sent and interactive HTML. Choose **Private** before sending anything
+you don’t want to share with your team.
+
+Teammates can’t send messages to your agent or approve its requests. Opening a linked record,
+email or Slack message still requires access to the original. Content included in the thread,
+including text a tool returns or a file you send, is visible to anyone on the team.
 
 Choose **Copy team link** from the visibility menu or the conversation in Team sessions.
 The recipient can open it in Panther with their TitleCat account. **Working…** below the
 latest message means the owner’s agent is still running. **Connection lost** means Panther
 has stopped receiving updates. An interrupted turn is marked separately.
 
-Visuals can arrive after the text. Open Panther on the original computer to sync missing
-results from older shared threads. Self-contained HTML works inside the reader. External
+When the original computer is offline, Panther shows the saved conversation and any synced
+visuals. Open the updated Panther on that computer to restore access to the original thread.
+Choose **Retry** to reconnect immediately. Self-contained HTML works inside the reader. External
 resources stay blocked. A result that no longer exists on the original computer may stay
 unavailable.
 

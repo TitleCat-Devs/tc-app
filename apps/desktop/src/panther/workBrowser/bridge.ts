@@ -1,4 +1,4 @@
-import type { DesktopBridge, WorkBrowserState } from "@t3tools/contracts";
+import type { DesktopBridge, WorkBrowserCommitment, WorkBrowserState } from "@t3tools/contracts";
 import { FORK_DEV_URL_SCHEME, FORK_URL_SCHEME } from "@t3tools/shared/forkBrand";
 import type { IpcRenderer } from "electron";
 import { PANTHER_WORK_BROWSER, PANTHER_WORK_BROWSER_STATE } from "../channels.ts";
@@ -26,10 +26,15 @@ export function workBrowserBridge(
           return false;
         return ipc.invoke(PANTHER_WORK_BROWSER, { key, action });
       },
-      subscribe: (key, onState, focusAddress) => {
-        const listener = (_event: unknown, target: string, state: WorkBrowserState | "focus") => {
+      subscribe: (key, onState, focusAddress, onAddCommitment) => {
+        const listener = (
+          _event: unknown,
+          target: string,
+          state: WorkBrowserState | WorkBrowserCommitment | "focus",
+        ) => {
           if (key !== target) return;
           if (state === "focus") focusAddress();
+          else if ("tab" in state) onAddCommitment?.(state);
           else onState(state);
         };
         ipc.on(PANTHER_WORK_BROWSER_STATE, listener);

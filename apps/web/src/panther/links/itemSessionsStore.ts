@@ -396,7 +396,14 @@ function stopWrite(key: string) {
 
 /** Only the pending withdrawal identifiers survive a restart, scoped to this login. */
 const PRIVATE_PREFIX = "panther:pending-private:";
-const pendingPrivate = new Map<string, { ref: ScopedThreadRef; storageKey: string }>();
+const pendingPrivate = new Map<
+  string,
+  { ref: ScopedThreadRef; storageKey: string; failed?: boolean }
+>();
+
+export function privateWithdrawalFailed(ref: ScopedThreadRef) {
+  return pendingPrivate.get(scopedThreadKey(ref))?.failed === true;
+}
 
 export function isPrivateWithdrawalPending(ref: ScopedThreadRef) {
   return pendingPrivate.has(scopedThreadKey(ref));
@@ -497,7 +504,7 @@ function setLocal(ref: ScopedThreadRef, session: MySession | undefined) {
   const key = scopedThreadKey(ref);
   if (loadingMine) touchedDuringLoad.add(key);
   const previous = mine.get(key) ?? writes.get(key)?.base;
-  // A withdrawal receipt changes "Hiding…" to "Private" even when the marker is unchanged.
+  // Privacy sync failures and receipts change the retry affordance even if the marker is unchanged.
   if (!session?.private && sameSession(previous, session)) return;
   const next = new Map(mine);
   if (session) next.set(key, session);
@@ -645,6 +652,11 @@ function failed(write: Write) {
   if (write.action === "edit" && write.changes.size === 0) {
     writes.delete(key);
     return;
+  }
+  const pending = pendingPrivate.get(key);
+  if (write.action === "private" && pending && !pending.failed) {
+    pending.failed = true;
+    setLocal(write.ref, privateMarker(write.ref));
   }
   const delay = RETRY_MS[write.retries++];
   if (delay !== undefined) {
@@ -797,6 +809,7 @@ export function confirmThreadPrivate(ref: ScopedThreadRef) {
 
 export async function awaitPrivateWithdrawal(ref: ScopedThreadRef, signal: AbortSignal) {
   if (!isPrivateWithdrawalPending(ref)) return;
+  retryPrivateWithdrawal(ref);
   const aborted = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
   aborted.throwIfAborted();
   const waiting = Promise.withResolvers<void>();
@@ -826,6 +839,16 @@ export function makeItemSessionPrivate(ref: ScopedThreadRef) {
   rememberPrivate(ref);
   const write = begin(ref, "private");
   setLocal(ref, privateMarker(ref));
+  send(write);
+}
+
+export function retryPrivateWithdrawal(ref: ScopedThreadRef) {
+  if (!isTitlecatSignedIn() || !isPrivateWithdrawalPending(ref)) return;
+  const write = writes.get(scopedThreadKey(ref)) ?? begin(ref, "private");
+  if (write.timer !== null) {
+    clearTimeout(write.timer);
+    write.timer = null;
+  }
   send(write);
 }
 

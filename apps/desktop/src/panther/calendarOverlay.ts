@@ -1,3 +1,5 @@
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { addToThreadIcon } from "./overlayIcon.ts";
 const NATIVE_ACTION = 'button[aria-label], [role="button"][aria-label]';
 
 function eventDetails() {
@@ -32,7 +34,7 @@ function addButton(dialog: HTMLElement, eid: string, onAdd: AddInvitation) {
   button.type = "button";
   button.setAttribute("aria-label", "Add to thread");
   button.setAttribute("aria-description", "Shift-click to start a new thread.");
-  button.title = "Add to thread. Shift-click to start a new thread.";
+  button.title = ADD_TO_THREAD_TOOLTIP;
   button.style.cssText = `
     display:inline-flex; align-items:center; justify-content:center; flex:none;
     width:36px; height:36px; padding:0; border:0; border-radius:50%;
@@ -44,23 +46,7 @@ function addButton(dialog: HTMLElement, eid: string, onAdd: AddInvitation) {
   button.addEventListener("mouseleave", () => {
     button.style.background = "transparent";
   });
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("width", "20");
-  svg.setAttribute("height", "20");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute(
-    "d",
-    "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v6M9 10h6",
-  );
-  path.setAttribute("fill", "none");
-  path.setAttribute("stroke", "currentColor");
-  path.setAttribute("stroke-width", "2");
-  path.setAttribute("stroke-linecap", "round");
-  path.setAttribute("stroke-linejoin", "round");
-  svg.append(path);
-  button.append(svg);
+  button.append(addToThreadIcon(18));
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();

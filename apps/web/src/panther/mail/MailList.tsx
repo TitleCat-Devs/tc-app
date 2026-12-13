@@ -1,4 +1,4 @@
-import { MessageSquarePlusIcon, PaperclipIcon, StarIcon, XIcon } from "lucide-react";
+import { PaperclipIcon, StarIcon, XIcon } from "lucide-react";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -16,7 +16,8 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { formatRelativeElapsed } from "../../timestampFormat";
-import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { AddToThreadIcon } from "../AddToThreadIcon";
 import { ItemPresence } from "../links/ItemPresence";
 import type { ItemSessionIds } from "../links/itemSessionsStore";
 import { usePantherPanelHost } from "../panel/pantherRouter";
@@ -240,14 +241,10 @@ function MailRowEnd({
           {onAddToThread && (
             <MailRowAction
               label={progress ? "Cancel loading conversation" : "Add conversation to thread"}
-              hint={
-                progress
-                  ? "Cancel loading conversation"
-                  : `Add conversation to thread. ${NEW_THREAD_HINT}`
-              }
+              hint={progress ? "Cancel loading conversation" : ADD_TO_THREAD_TOOLTIP}
               onClick={(event) => void attach(event.shiftKey)}
             >
-              {progress ? <XIcon /> : <MessageSquarePlusIcon className="text-info-foreground" />}
+              {progress ? <XIcon /> : <AddToThreadIcon />}
             </MailRowAction>
           )}
           {!progress && actions}

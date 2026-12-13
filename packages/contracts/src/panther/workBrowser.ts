@@ -62,11 +62,18 @@ export interface WorkBrowserState {
   readonly error: string | null;
 }
 
+export interface WorkBrowserCommitment {
+  readonly tab: number;
+  readonly id: string;
+  readonly newThread: boolean;
+}
+
 export interface WorkBrowserBridge {
   send: (key: string, action: WorkBrowserAction) => Promise<boolean>;
   subscribe: (
     key: string,
     onState: (state: WorkBrowserState) => void,
     focusAddress: () => void,
+    onAddCommitment?: (request: WorkBrowserCommitment) => void,
   ) => () => void;
 }

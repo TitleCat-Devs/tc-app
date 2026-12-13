@@ -140,11 +140,8 @@ function Browser({
   const tabs = useRef<HTMLDivElement>(null);
   const [addressError, setAddressError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const { state, input, focus, viewport, send, failed, settings, setSettings } = useWorkBrowser(
-    bridge,
-    login,
-    setup,
-  );
+  const { state, input, focus, viewport, rowAction, send, failed, settings, setSettings } =
+    useWorkBrowser(bridge, login, setup);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the current native tab visible in a narrow pane
   useLayoutEffect(() => {
     if (state?.active == null) return;
@@ -344,6 +341,7 @@ function Browser({
             <TitlecatRecordAction
               threadRef={workspaceBrowserRef(panel.environmentId)}
               persistentTab={state.active}
+              rowAction={rowAction}
               url={state.address}
             />
           )}

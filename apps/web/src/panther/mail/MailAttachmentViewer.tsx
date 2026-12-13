@@ -1,6 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { DownloadIcon, ExternalLinkIcon, MessageSquarePlusIcon, XIcon } from "lucide-react";
+import { DownloadIcon, ExternalLinkIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AttachmentFilePreview } from "../../components/files/AttachmentFilePreview";
@@ -10,7 +10,8 @@ import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { errorMessage } from "../errorMessage";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { AddToThreadIcon } from "../AddToThreadIcon";
 import { emailItemIds, emailItemRef } from "../links/itemRef";
 import { workObject, workObjectRefs } from "../objects/workObject";
 import { usePantherPanelHost } from "../panel/pantherRouter";
@@ -180,7 +181,7 @@ export function AddMailFile({
     : "Add " + attachment.filename + " to thread";
   return (
     <SharedTooltipTrigger
-      label={busy ? label : "Add just this file to the draft. " + NEW_THREAD_HINT}
+      label={busy ? label : ADD_TO_THREAD_TOOLTIP}
       render={
         <Button
           size="icon-sm"
@@ -190,7 +191,7 @@ export function AddMailFile({
         />
       }
     >
-      {busy ? <XIcon /> : <MessageSquarePlusIcon />}
+      {busy ? <XIcon /> : <AddToThreadIcon />}
     </SharedTooltipTrigger>
   );
 }

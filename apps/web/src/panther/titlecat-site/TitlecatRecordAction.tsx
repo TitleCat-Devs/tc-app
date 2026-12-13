@@ -1,8 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ScopedThreadRef,
+  type WorkBrowserCommitment,
+} from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { FileSearchIcon, MessageSquarePlusIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { FileSearchIcon } from "lucide-react";
+import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 
 import "./TitlecatRecordAction.css";
 import { Button } from "../../components/ui/button";
@@ -15,13 +19,15 @@ import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { isThreadRoutePathname } from "../../threadRoutes";
-import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ADD_TO_THREAD_TOOLTIP, isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
+import { AddToThreadIcon } from "../AddToThreadIcon";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import {
   parseTitlecatRecordUrl,
   recordId,
   recordLabel,
+  recordLocator,
   type RecordLocator,
 } from "../records/recordLinks";
 import { recordItemRef, recordObject } from "../records/recordObject";
@@ -37,14 +43,15 @@ interface RecordPage {
   readonly url: string;
   readonly threadRef: ScopedThreadRef;
   readonly persistentTab?: number;
+  readonly rowAction?: Ref<(request: WorkBrowserCommitment) => void>;
 }
 
 export function TitlecatRecordAction(page: RecordPage) {
   const record = parseTitlecatRecordUrl(page.url);
-  if (!record) return null;
+  if (!record && !(page.rowAction && isTitlecatFilesPage(page.url))) return null;
   return (
     <RecordActions
-      key={`${scopedThreadKey(page.threadRef)}:${recordId(record)}:${page.persistentTab ?? "preview"}`}
+      key={`${scopedThreadKey(page.threadRef)}:${record ? recordId(record) : "files"}:${page.persistentTab ?? "preview"}`}
       {...page}
       record={record}
     />
@@ -89,7 +96,7 @@ function currentComposer(pathname: string, threadRef: ScopedThreadRef) {
   return id;
 }
 
-function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
+function RecordActions(props: RecordPage & { readonly record: RecordLocator | null }) {
   const { threadRef, record } = props;
   const chat = useActiveThreadRef();
   const composer = isWorkspaceOwner(threadRef) ? chat : threadRef;
@@ -97,16 +104,16 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
   const router = useRouter();
   const addToThread = useAddItemsToThread();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const pending = useRef<AbortController | null>(null);
+  const pending = useRef(new Map<string, AbortController>());
   const [busy, setBusy] = useState(false);
   const compact = props.persistentTab !== undefined;
-  const label = recordLabel(record);
-  const inspectLabel = `Inspect ${label} in Panther`;
-  const addLabel = `Add ${label} to ${standalone ? "a new thread" : "this thread"}`;
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the workspace request when the visible page or signed-in employee changes
   useLayoutEffect(() => {
-    const cancel = () => pending.current?.abort();
+    const requests = pending.current;
+    const cancel = () => {
+      for (const controller of requests.values()) controller.abort();
+      requests.clear();
+    };
     const unsubscribe = onTitlecatSessionReset(cancel);
     return () => {
       unsubscribe();
@@ -114,10 +121,9 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
     };
   }, []);
 
-  const inspect = () => inspectRecord(record);
-
-  const attach = async (newThread: boolean) => {
-    if (pending.current) return;
+  const attach = async (source: RecordLocator, newThread: boolean) => {
+    const key = recordId(source);
+    if (pending.current.has(key)) return;
     const location = router.latestLocation;
     const tab = visibleTab(props, composer);
     const target = standalone ? null : currentComposer(location.pathname, composer);
@@ -129,10 +135,10 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
       router.latestLocation === location &&
       visibleTab(props, composer) === tab &&
       (standalone || currentComposer(location.pathname, composer) === target);
-    pending.current = controller;
+    pending.current.set(key, controller);
     setBusy(true);
     try {
-      const file = await getTitlecatRecord(record, controller.signal);
+      const file = await getTitlecatRecord(source, controller.signal);
       if (isCurrent()) {
         const items = { objects: [recordObject(file)], links: [recordItemRef(file)] };
         if (!composer || !target || newThread) {
@@ -152,14 +158,24 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
           title: "Couldn’t add this record",
           description: isTitlecatSignInRequired(error)
             ? "Sign in to TitleCat in Panther and try again."
-            : "Use Inspect to check your access and try again.",
+            : "Check your access to this file and try again.",
         });
       }
     }
-    pending.current = null;
-    setBusy(false);
+    pending.current.delete(key);
+    setBusy(pending.current.size > 0);
   };
 
+  useImperativeHandle(props.rowAction, () => (request: WorkBrowserCommitment) => {
+    if (record || props.persistentTab !== request.tab || !isTitlecatFilesPage(props.url)) return;
+    const commitment = recordLocator("commitment", request.id);
+    if (commitment) void attach(commitment, request.newThread);
+  });
+
+  if (!record) return null;
+  const label = recordLabel(record);
+  const inspectLabel = `Inspect ${label} in Panther`;
+  const addLabel = `Add ${label} to ${standalone ? "a new thread" : "this thread"}`;
   return (
     <div
       data-titlecat-record-actions
@@ -177,7 +193,7 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
             size={compact ? "icon-sm" : "xs"}
             variant={compact ? "ghost" : "secondary"}
             aria-label={inspectLabel}
-            onClick={inspect}
+            onClick={() => inspectRecord(record)}
           />
         }
       >
@@ -188,21 +204,23 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
       </SharedTooltipTrigger>
       {standalone || canOperate ? (
         <SharedTooltipTrigger
-          label={`${addLabel}. The agent only gets the attached record details when you send.${standalone ? "" : ` ${NEW_THREAD_HINT}`}`}
+          label={ADD_TO_THREAD_TOOLTIP}
           render={
             <Button
               type="button"
               size={compact ? "icon-sm" : "xs"}
               disabled={busy}
+              variant={compact ? "ghost" : "default"}
               aria-label={addLabel}
-              onClick={(event) => void attach(event.shiftKey)}
+              onClick={(event) => void attach(record, event.shiftKey)}
             />
           }
         >
-          {busy ? <Spinner size="sm" /> : <MessageSquarePlusIcon />}
+          {busy ? <Spinner size="sm" /> : <AddToThreadIcon />}
           {!compact && "Add to thread"}
         </SharedTooltipTrigger>
       ) : null}
+      {compact && <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />}
       {!compact && (
         <TitlecatChromeButton
           compact

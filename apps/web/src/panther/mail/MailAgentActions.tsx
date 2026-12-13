@@ -1,10 +1,11 @@
-import { MessageSquarePlusIcon, PenLineIcon } from "lucide-react";
+import { PenLineIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
-import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { AddToThreadIcon } from "../AddToThreadIcon";
 import { ItemPresence } from "../links/ItemPresence";
 import type { ItemRef } from "../links/itemRef";
 import { workObjectRefs, type WorkObject } from "../objects/workObject";
@@ -131,17 +132,18 @@ export function MailAgentActions({
       ) : (
         <>
           <SharedTooltipTrigger
-            label={`${description} Attachments are listed by name. ${NEW_THREAD_HINT}`}
+            label={ADD_TO_THREAD_TOOLTIP}
             render={
               <Button
                 size="compact"
                 variant={single ? "ghost-muted" : "outline"}
                 aria-label={label}
+                aria-description={`${description} Attachments are listed by name.`}
                 onClick={(event) => void run("attach", event.shiftKey)}
               />
             }
           >
-            <MessageSquarePlusIcon className={single ? "size-4" : "size-4 text-info-foreground"} />
+            <AddToThreadIcon />
             {label}
           </SharedTooltipTrigger>
           {staffOnly && <span className="text-muted-foreground text-xs">Staff messages only</span>}

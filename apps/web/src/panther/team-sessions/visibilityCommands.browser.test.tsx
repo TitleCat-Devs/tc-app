@@ -14,6 +14,8 @@ import * as Schema from "effect/Schema";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import "../../index.css";
+import "../theme.css";
 import { AppRoot } from "../../AppRoot";
 import "../../components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
@@ -31,6 +33,7 @@ import {
 import { render } from "../../../test/render";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { readLiveEvent } from "../liveEvents";
+import { isPrivateWithdrawalPending } from "../links/itemSessionsStore";
 import { hostThreadRead } from "../capture/hostThreadRead";
 import { setPublication, forgetPublication } from "../capture/publicThreads";
 import { ConnectedTeamThread } from "./ConnectedTeamThread";
@@ -50,7 +53,7 @@ vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
   openTitlecatStream: vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
   uploadToTitlecat: vi.fn().mockResolvedValue(undefined),
   isTitlecatSignedIn: () => true,
-  titlecatSessionId: () => null,
+  titlecatSessionId: () => "visibility-test",
   requestTitlecat: vi.fn().mockImplementation(async (path: string) => {
     if (path === "/api/item-sessions") return { ok: true, delta: true, private: true, items: [] };
     if (path === "/api/sessions/thread-index")
@@ -61,17 +64,21 @@ vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
 }));
 
 const visibility = (label: string) =>
-  page.getByRole("button", { name: "Thread visibility, " + label });
+  page.getByRole("switch", { name: "Thread visibility, " + label });
 const encodeTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
 
 async function openChat(path: string) {
+  await page.viewport(1440, 900);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
+  const container = document.createElement("div");
+  container.className = "fixed inset-0";
   const screen = await render(<AppRoot router={router} />, {
+    container,
     // AppRoot brings its own router.
     router: false,
   });
@@ -112,7 +119,6 @@ it("keeps visibility commands local and reverses the draft choice without losing
   const text = store.getComposerDraft(target)?.prompt;
   expect(text).toContain('Explain "/private" and [private]');
   await userEvent.click(visibility("Public"));
-  await userEvent.click(page.getByRole("menuitemradio", { name: /Private/ }));
   await expect.element(visibility("Private")).toBeVisible();
   expect(store.getComposerDraft(target)?.prompt).toBe(text);
   expect(
@@ -147,6 +153,43 @@ function serveTranscript(
   });
 }
 
+it("switches immediately in either direction while a withdrawal is still in flight", async () => {
+  const thread = threadWithHistory("rapid-toggle", 1);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _transcript = serveTranscript(thread, "Shared history");
+  await using _app = await openChat(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  setPublication({ ref, id: "thread:" + "c".repeat(32), status: "public", version: 1 });
+  const reply = Promise.withResolvers<void>();
+  const request = vi.mocked(requestTitlecat);
+  const serve = request.getMockImplementation()!;
+  const from = request.mock.calls.length;
+  await request.withImplementation(
+    async (path, options) => {
+      if (path === "/api/item-sessions") await reply.promise;
+      return serve(path, options);
+    },
+    async () => {
+      try {
+        await userEvent.click(visibility("Public"));
+        await expect.element(visibility("Private")).toHaveAttribute("aria-checked", "false");
+        await userEvent.click(visibility("Private"));
+        await expect.element(visibility("Public")).toHaveAttribute("aria-checked", "true");
+        await userEvent.click(visibility("Public"));
+        await expect.element(visibility("Private")).toBeVisible();
+      } finally {
+        reply.resolve();
+      }
+      await vi.waitFor(() => expect(isPrivateWithdrawalPending(ref)).toBe(false));
+    },
+  );
+  const writes = request.mock.calls.slice(from).map(([path]) => path);
+  expect(writes.filter((path) => path === "/api/item-sessions")).toHaveLength(1);
+  expect(writes).not.toContain("/api/sessions/sync-thread");
+  await expect.element(visibility("Private")).toBeVisible();
+});
+
 it("publishes previously private history only on the standalone /public command", async () => {
   const thread = threadWithHistory("visible-again", 1);
   const text = 'What does "[private]" mean?';
@@ -162,18 +205,20 @@ it("publishes previously private history only on the standalone /public command"
   await cdp().send("Input.insertText", { text: "/public" });
   await userEvent.keyboard("{Enter}");
   await expect.element(visibility("Public")).toBeVisible();
-  expect(requestTitlecat).toHaveBeenCalledWith(
-    "/api/sessions/sync-thread",
-    expect.objectContaining({
-      body: expect.objectContaining({
-        threadId: thread.id,
-        approvedPrivateVersion: "a".repeat(64),
-        messages: [
-          expect.objectContaining({ text }),
-          expect.objectContaining({ role: "assistant" }),
-        ],
+  await vi.waitFor(() =>
+    expect(requestTitlecat).toHaveBeenCalledWith(
+      "/api/sessions/sync-thread",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          threadId: thread.id,
+          approvedPrivateVersion: "a".repeat(64),
+          messages: [
+            expect.objectContaining({ text }),
+            expect.objectContaining({ role: "assistant" }),
+          ],
+        }),
       }),
-    }),
+    ),
   );
   const literal = '/private explain "/public" and [private]';
   await cdp().send("Input.insertText", { text: literal });

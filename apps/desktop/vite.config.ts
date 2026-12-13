@@ -215,7 +215,17 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/panther/workBrowser/titlecat-rows-preload.ts"],
+      deps: { alwaysBundle: (id) => id === "@t3tools/shared/panther/addToThread" },
+    },
+    {
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/panther/calendar-overlay-preload.ts"],
+      deps: { alwaysBundle: (id) => id === "@t3tools/shared/panther/addToThread" },
     },
     {
       format: "cjs",
@@ -224,6 +234,7 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/panther/slack-overlay-preload.ts"],
+      deps: { alwaysBundle: (id) => id === "@t3tools/shared/panther/addToThread" },
     },
     {
       format: "cjs",

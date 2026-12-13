@@ -1,16 +1,11 @@
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CircleAlertIcon,
-  ListFilterIcon,
-  MessageSquarePlusIcon,
-} from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, CircleAlertIcon, ListFilterIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
-import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { AddToThreadIcon } from "../AddToThreadIcon";
 import type { TitlecatQueryState } from "../useTitlecatQuery";
 
 export function HomeList({ children }: { readonly children: ReactNode }) {
@@ -164,16 +159,14 @@ export function SourceError({
 
 export function AddToThreadButton({
   title,
-  label = "Add to thread",
   onClick,
 }: {
   readonly title: string;
-  readonly label?: string;
   readonly onClick: (newThread: boolean) => void;
 }) {
   return (
     <SharedTooltipTrigger
-      label={`${label}. ${NEW_THREAD_HINT}`}
+      label={ADD_TO_THREAD_TOOLTIP}
       render={
         <Button
           size="icon"
@@ -181,7 +174,7 @@ export function AddToThreadButton({
           aria-label={`Add ${title} to thread`}
           onClick={(event) => onClick(event.shiftKey)}
         >
-          <MessageSquarePlusIcon />
+          <AddToThreadIcon />
         </Button>
       }
     />

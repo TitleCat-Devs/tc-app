@@ -1,13 +1,15 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { MessageSquarePlusIcon, Unlink2Icon } from "lucide-react";
+import { Unlink2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { toastManager } from "../../components/ui/toast";
-import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { AddToThreadIcon } from "../AddToThreadIcon";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { ItemPresence } from "../links/ItemPresence";
 import { activityItem, type ItemRef } from "../links/itemRef";
@@ -96,16 +98,21 @@ export function ItemAsk({
 
   return (
     <div className={cn("flex flex-wrap items-center gap-2", className)}>
-      <Button
-        size={primary ? "default" : "xs"}
-        variant={primary ? "default" : "outline"}
-        disabled={disabled || busy}
-        onClick={(event) => void attach(event.shiftKey)}
-        title={`${description} ${NEW_THREAD_HINT}`}
+      <SharedTooltipTrigger
+        label={ADD_TO_THREAD_TOOLTIP}
+        render={
+          <Button
+            size={primary ? "default" : "xs"}
+            variant={primary ? "default" : "outline"}
+            disabled={disabled || busy}
+            onClick={(event) => void attach(event.shiftKey)}
+            aria-description={description}
+          />
+        }
       >
-        {busy ? <Spinner size="sm" tone="muted" /> : <MessageSquarePlusIcon />}
+        {busy ? <Spinner size="sm" tone="muted" /> : <AddToThreadIcon />}
         Add {noun} to thread
-      </Button>
+      </SharedTooltipTrigger>
       {thread && isLinkedToThread ? (
         <div className="flex items-center gap-1">
           <Badge variant="secondary" size="sm">

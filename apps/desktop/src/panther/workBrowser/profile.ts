@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as Electron from "electron";
 import type { WorkExtensionName } from "@t3tools/contracts";
 
+import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { bridgeNativeMessaging } from "../NativeMessaging.ts";
 import {
   extensionNames,
@@ -109,6 +110,11 @@ export class WorkProfile {
         ),
       );
     }
+    session.registerPreloadScript({
+      type: "frame",
+      filePath: NodePath.join(preloadDirectory, "titlecat-rows-preload.cjs"),
+      matches: ["https://" + TITLECAT_ADMIN_HOSTNAME + "/*"],
+    });
     const matches = (["1Password", "TitleCat", "Webshare"] as const).map(
       (name) => extensionOrigin(name) + "*",
     );

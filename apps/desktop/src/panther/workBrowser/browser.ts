@@ -1,4 +1,6 @@
 import type { WorkBrowserAction, WorkBrowserState, WorkExtensionName } from "@t3tools/contracts";
+import { isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
+import { titlecatChromeRecord } from "../TitlecatChromeBridge.ts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import * as Electron from "electron";
 import { PANTHER_WORK_BROWSER_STATE } from "../channels.ts";
@@ -7,7 +9,7 @@ import { extensionNames, extensionOrigin, packages } from "./extensions.ts";
 import { addressInput, canRead, webAddress, workBounds, workTabLabel } from "./policy.ts";
 import type { WorkProfile } from "./profile.ts";
 import { extensionAction, tabInfo, type WorkTab } from "./tabApi.ts";
-import { WORK_EXTENSION_EVENT, WORK_EXTENSION_LAYOUT } from "./protocol.ts";
+import { WORK_ADD_COMMITMENT, WORK_EXTENSION_EVENT, WORK_EXTENSION_LAYOUT } from "./protocol.ts";
 import { openWebshareLogin, webshareChallenge, webshareGoogleLogin } from "./webshare.ts";
 
 const popupWidths = { "1Password": 600, TitleCat: 380, Granola: 320, Webshare: 380 };
@@ -282,6 +284,32 @@ export class WorkBrowser {
     const tab = { view, createdBy, pending: url, failure: null } as WorkTab;
     this.tabs.set(id, tab);
     this.restrict(wc, createdBy);
+    wc.ipc.on(WORK_ADD_COMMITMENT, (event, value: unknown, newThread: unknown) => {
+      const record = titlecatChromeRecord({ kind: "commitment", id: value });
+      if (
+        !record ||
+        typeof newThread !== "boolean" ||
+        this.disposed ||
+        event.senderFrame !== wc.mainFrame ||
+        this.displayed !== view ||
+        this.active !== id ||
+        !this.bounds ||
+        this.popup ||
+        this.login ||
+        this.workspace ||
+        !this.host.isFocused() ||
+        tab.pending ||
+        tab.failure ||
+        wc.isLoadingMainFrame() ||
+        !isTitlecatFilesPage(wc.getURL())
+      )
+        return;
+      this.host.webContents.send(PANTHER_WORK_BROWSER_STATE, this.key, {
+        tab: id,
+        id: record.id,
+        newThread,
+      });
+    });
     wc.on("focus", () => {
       if (this.popup && this.displayed === view && !this.login) {
         this.closePopup();

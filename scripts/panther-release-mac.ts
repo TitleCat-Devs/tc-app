@@ -182,9 +182,12 @@ const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPat
   if (!files.has(entry)) return yield* fail(`The app has no ${entry}.`);
   const boot = extractFile(asar, entry.slice(1)).toString("utf8");
   const required = [...boot.matchAll(/require\("\.\/([^"]+)"\)/g)].map((match) => match[1]);
-  const missing = [...required, "work-extension-preload.cjs", "granola-sw-preload.cjs"].filter(
-    (name) => !files.has(`/apps/desktop/dist-electron/${name}`),
-  );
+  const missing = [
+    ...required,
+    "work-extension-preload.cjs",
+    "titlecat-rows-preload.cjs",
+    "granola-sw-preload.cjs",
+  ].filter((name) => !files.has(`/apps/desktop/dist-electron/${name}`));
   const fs = yield* FileSystem.FileSystem;
   if (
     !(yield* fs.exists(path.join(appPath, "Contents/Resources/panther-titlecat/manifest.json")))

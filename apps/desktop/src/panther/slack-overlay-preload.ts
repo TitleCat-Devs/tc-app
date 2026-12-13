@@ -1,3 +1,5 @@
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { addToThreadIcon, createSvgIcon } from "./overlayIcon.ts";
 import { contextBridge, ipcRenderer } from "electron";
 
 import {
@@ -36,7 +38,6 @@ const STYLE_ID = "panther-slack-overlay-style";
 const ROW_ATTR = "data-panther-slack-key";
 const OVERLAY_ATTR = "data-panther-slack-overlay";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
 const CLIENT_URL_RE = /^\/client\/([TE][A-Z0-9]+)(?:\/([CDG][A-Z0-9]+))?/;
 const ARCHIVES_RE = /^\/archives\/([CDG][A-Z0-9]+)\/p(\d{1,12})(\d{6})\/?$/;
 const VIRTUAL_ROW = '[data-qa="virtual-list-item"][data-item-key]';
@@ -175,34 +176,6 @@ function nextMessageKey(row: Element, key: string) {
   return nextKey?.startsWith(key.slice(0, key.lastIndexOf(":") + 1)) ? nextKey : null;
 }
 
-function createSvgIcon(
-  paths: ReadonlyArray<string>,
-  size: number,
-  strokeWidth = 1.9,
-): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", String(strokeWidth));
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  for (const d of paths) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    svg.appendChild(path);
-  }
-  return svg;
-}
-
-const ICON_ADD_TO_THREAD = [
-  "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
-  "M12 7v6",
-  "M9 10h6",
-];
 const ICON_PENDING = ["M5 12h.2", "M12 12h.2", "M19 12h.2"];
 const ICON_CHEVRON_DOWN = ["m6 9 6 6 6-6"];
 const ICON_EXTERNAL = [
@@ -515,10 +488,9 @@ function createAddButton(getMessage: () => ParsedMessageId | null): HTMLButtonEl
   button.setAttribute("data-stringify-ignore", "true");
   const renderIdle = () => {
     button.removeAttribute("aria-busy");
-    button.title =
-      "Add to thread in Panther. Shift-click to start a new thread with this message and its replies.";
+    button.title = ADD_TO_THREAD_TOOLTIP;
     button.setAttribute("aria-label", button.title);
-    button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 18));
+    button.replaceChildren(addToThreadIcon(18));
   };
   renderIdle();
 

@@ -1,34 +1,22 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { ChevronDownIcon, CloudOffIcon, LockIcon, MonitorIcon, UsersRoundIcon } from "lucide-react";
+import { CloudOffIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuTrigger,
-} from "../../components/ui/menu";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { Switch } from "../../components/ui/switch";
 import { useEnvironmentScope } from "../../state/session";
 import { usePublication } from "../capture/publicThreads";
 import {
-  isPrivateWithdrawalPending,
-  retryPrivateMarkers,
+  privateWithdrawalFailed,
+  retryPrivateWithdrawal,
   useMySessions,
 } from "../links/itemSessionsStore";
 import { usePrivateDraft } from "../panel/pantherComposerContextStore";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { CopyTeamLink } from "./CopyTeamLink";
 import { useSessionEpoch } from "./useSessionQuery";
-import {
-  setThreadVisibility,
-  useSharingThread,
-  type ThreadVisibilityCommand,
-} from "./visibilityCommands";
+import { setThreadVisibility, useSharingThread } from "./visibilityCommands";
 
 export function ThreadVisibility({
   threadRef,
@@ -67,84 +55,59 @@ function VisibilityControl({
   const privateDraft = usePrivateDraft(draft ? threadRef : null);
   const hidden = draft ? privateDraft : mine.get(scopedThreadKey(threadRef))?.private === true;
   const sharing = useSharingThread(threadRef);
-  const pending = !sharing && !draft && isPrivateWithdrawalPending(threadRef);
-  const onlyHere = !hidden && !draft && !publication;
-  const failed = !hidden && publication?.status === "retry";
-  const { Icon, label } = sharing
-    ? { Icon: UsersRoundIcon, label: "Sharing…" }
-    : hidden
-      ? { Icon: LockIcon, label: pending ? "Hiding…" : "Private" }
-      : onlyHere
-        ? { Icon: MonitorIcon, label: "Only here" }
-        : failed
-          ? { Icon: CloudOffIcon, label: "Sync failed" }
-          : {
-              Icon: UsersRoundIcon,
-              label: publication?.status === "pending" ? "Syncing…" : "Public",
-            };
-
-  function change(visibility: ThreadVisibilityCommand) {
-    void setThreadVisibility(threadRef, draft, visibility);
-  }
+  const isPublic = sharing || (!hidden && (draft || !!publication));
+  const label = isPublic ? "Public" : "Private";
+  const failed =
+    !draft &&
+    !sharing &&
+    (hidden ? privateWithdrawalFailed(threadRef) : publication?.status === "retry");
+  const retryLabel = hidden
+    ? "TitleCat couldn’t confirm privacy. Earlier messages may still be visible. Retry now."
+    : "The latest messages haven’t synced to TitleCat. Retry now.";
 
   return (
-    <Menu>
-      <MenuTrigger
-        aria-label={"Thread visibility, " + label}
-        render={
-          <Button
-            size={header ? "xs" : "compact"}
-            variant="ghost-muted"
-            className="[-webkit-app-region:no-drag]"
-          />
+    <span className="inline-flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      {failed ? (
+        <SharedTooltipTrigger
+          label={retryLabel}
+          render={
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={retryLabel}
+              onClick={() =>
+                hidden
+                  ? retryPrivateWithdrawal(threadRef)
+                  : void setThreadVisibility(threadRef, false, "public")
+              }
+            >
+              <CloudOffIcon />
+            </Button>
+          }
+        />
+      ) : !draft && !hidden && !sharing && publication?.id ? (
+        <CopyTeamLink compact id={publication.id} />
+      ) : null}
+      <SharedTooltipTrigger
+        label={
+          isPublic
+            ? "Make private (/private)"
+            : "Share this thread and its history with your TitleCat team (/public)"
         }
-      >
-        <Icon /> {label} <ChevronDownIcon />
-      </MenuTrigger>
-      <MenuPopup align="end" className="max-w-72">
-        <MenuRadioGroup
-          value={sharing ? "public" : hidden ? "private" : onlyHere ? null : "public"}
-          onValueChange={change}
-        >
-          <MenuRadioItem value="public" disabled={sharing} closeOnClick>
-            <span className="flex items-center gap-2">
-              <UsersRoundIcon /> Public{" "}
-              {header ? (
-                <span className="ml-auto text-xs text-muted-foreground">/public</span>
-              ) : null}
-              <MenuRadioItemIndicator />
-            </span>
-          </MenuRadioItem>
-          <MenuRadioItem value="private" closeOnClick>
-            <span className="flex items-center gap-2">
-              <LockIcon /> Private{" "}
-              {header ? (
-                <span className="ml-auto text-xs text-muted-foreground">/private</span>
-              ) : null}
-              <MenuRadioItemIndicator />
-            </span>
-          </MenuRadioItem>
-        </MenuRadioGroup>
-        {!hidden && !draft && !pending && !sharing && publication?.id ? (
-          <CopyTeamLink menu id={publication.id} />
-        ) : null}
-        {pending || failed ? (
-          <>
-            <MenuSeparator />
-            <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
-              {pending
-                ? "Waiting for TitleCat to confirm. Earlier messages may still be visible."
-                : "Panther couldn’t share the latest messages. Earlier messages may still be visible."}
-            </div>
-          </>
-        ) : null}
-        {pending ? <MenuItem onClick={retryPrivateMarkers}>Retry hiding</MenuItem> : null}
-        {failed ? (
-          <MenuItem disabled={sharing} onClick={() => change("public")}>
-            Retry sharing
-          </MenuItem>
-        ) : null}
-      </MenuPopup>
-    </Menu>
+        render={
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+            <Switch
+              size="sm"
+              checked={isPublic}
+              aria-label={"Thread visibility, " + label}
+              onCheckedChange={(checked) =>
+                void setThreadVisibility(threadRef, draft, checked ? "public" : "private")
+              }
+            />
+            <span className={header ? "min-w-[3.5em]" : undefined}>{label}</span>
+          </label>
+        }
+      />
+    </span>
   );
 }

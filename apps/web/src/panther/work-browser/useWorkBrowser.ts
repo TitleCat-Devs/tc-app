@@ -1,4 +1,9 @@
-import type { WorkBrowserAction, WorkBrowserBridge, WorkBrowserState } from "@t3tools/contracts";
+import type {
+  WorkBrowserAction,
+  WorkBrowserBridge,
+  WorkBrowserCommitment,
+  WorkBrowserState,
+} from "@t3tools/contracts";
 import { observeResize } from "../../lib/observeResize";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -70,6 +75,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
   const viewport = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const started = useRef(false);
+  const rowAction = useRef<((request: WorkBrowserCommitment) => void) | null>(null);
   const [configured, setConfigured] = useOnePasswordSetup(login);
   const rememberSetup = useStableCallback((ready: boolean | null) => {
     if (login && ready !== null && ready !== configured && login === titlecatSessionId())
@@ -103,6 +109,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
         setFailed(false);
       },
       focus,
+      (request) => rowAction.current?.(request),
     );
     const stop = onTitlecatSessionReset(detach);
     return () => {
@@ -207,5 +214,5 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       document.removeEventListener("keydown", escape, true);
     };
   }, [active, popup, bridge, id]);
-  return { state, failed, send, input, focus, viewport, settings, setSettings };
+  return { state, failed, send, input, focus, viewport, rowAction, settings, setSettings };
 }

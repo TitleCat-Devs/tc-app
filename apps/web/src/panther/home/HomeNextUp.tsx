@@ -186,7 +186,6 @@ export function MeetingList({
               </Button>
             ) : null}
             <AddToThreadButton
-              label="Add invitation to thread"
               title={`invitation for ${event.title}`}
               onClick={(newThread) =>
                 void addToThread({ ...meetingAttachment(event, start), newThread })

@@ -1,7 +1,6 @@
 import type { EnvironmentId, GranolaNote } from "@t3tools/contracts";
 import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { MessageSquarePlusIcon, PaperclipIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -13,7 +12,8 @@ import { usePrimaryEnvironment } from "../../state/environments";
 import { useAutomaticAgentAccess } from "../connections/agentSetupIntent";
 import { useVerifiedGateway } from "../connections/TitlecatMcpRow";
 import { isLocalAgentHost } from "../connections/titlecatMcp";
-import { NEW_THREAD_HINT } from "../keybindingLabels";
+import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
+import { AddToThreadIcon } from "../AddToThreadIcon";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { useTitlecatProject } from "../project/titlecatProject";
@@ -32,7 +32,7 @@ export function AddMeetingButton({
   const [busy, setBusy] = useState(false);
   return (
     <SharedTooltipTrigger
-      label={`Add a meeting link to the draft. ${NEW_THREAD_HINT}`}
+      label={ADD_TO_THREAD_TOOLTIP}
       render={
         <Button
           size={compact ? "icon" : "default"}
@@ -53,7 +53,7 @@ export function AddMeetingButton({
               .finally(() => setBusy(false));
           }}
         >
-          {busy ? <Spinner /> : <MessageSquarePlusIcon />}
+          {busy ? <Spinner /> : <AddToThreadIcon />}
           {!compact && "Add to thread"}
         </Button>
       }
@@ -202,15 +202,19 @@ function TranscriptFallback({
     <>
       {count === null ? (
         <>
-          <Button
-            variant="outline"
-            aria-label="Add full transcript to thread"
-            title={`Attach the entire transcript to the draft. ${NEW_THREAD_HINT}`}
-            onClick={(event) => attachFullTranscript(event.shiftKey)}
+          <SharedTooltipTrigger
+            label={ADD_TO_THREAD_TOOLTIP}
+            render={
+              <Button
+                variant="outline"
+                aria-label="Add full transcript to thread"
+                onClick={(event) => attachFullTranscript(event.shiftKey)}
+              />
+            }
           >
-            <PaperclipIcon />
+            <AddToThreadIcon />
             Add full transcript
-          </Button>
+          </SharedTooltipTrigger>
           <p className="basis-full text-muted-foreground text-xs">
             This agent can’t open meeting links. Attach the transcript to share the conversation.
           </p>

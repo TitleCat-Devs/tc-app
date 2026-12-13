@@ -58,6 +58,9 @@ In **Find → Files and recordings**, enter a file number, address or ID. For a 
 Select a result to inspect related records without leaving your current page. Use **Choose
 fields** to add just those details to your draft. Shift-click **Add to thread** for a new draft.
 
+In Persistent browser, use **Add to thread** just before **Hide** on a TitleCat file row,
+or beside the address bar on an open record. Nothing is sent until you send your draft.
+
 Open a company in **CRM** to see its people, conversations, issues, investigations and files.
 Select a contact’s email address to write from your own mailbox. **All CRM mail** is read-only.
 Reading a teammate’s CRM-labelled mail leaves their Gmail read state alone.
@@ -162,7 +165,7 @@ Teammates can’t send messages to your agent or approve its requests. Opening a
 email or Slack message still requires access to the original. Content included in the thread,
 including text a tool returns or a file you send, is visible to anyone on the team.
 
-Choose **Copy team link** from the visibility menu or the conversation in Team sessions.
+Choose **Copy team link** next to the visibility switch or in the conversation in Team sessions.
 The recipient can open it in Panther with their TitleCat account. **Working…** below the
 latest message means the owner’s agent is still running. **Connection lost** means Panther
 has stopped receiving updates. An interrupted turn is marked separately.
@@ -176,17 +179,15 @@ reader. External resources and access to the owner’s signed-in apps stay block
 Settle a thread to show a green **Done** badge on its linked items. Reopen it to clear
 the badge. A thread in use shows **Working**.
 
-Choose **Private** in the thread header or send `/private` on its own to hide the whole
-conversation and its linked checkpoints. You can do this before your first message. Choose
-**Public** or send `/public` on its own to share the conversation again, including earlier
-messages. These commands stay in Panther. Writing `[private]` in a message has no effect on
-team visibility.
+Turn off the **Public** switch in the thread header or send `/private` on its own to hide
+the conversation and its linked checkpoints. You can do this before your first message.
+Turn it back on or send `/public` to share the whole history, including older local threads.
+These commands stay in Panther. Writing `[private]` in a message has no effect on visibility.
 
-If an earlier version marked a thread **Private**, choose **Public** to share it. Likewise,
-you can share an older local thread marked **Only here**. Panther checks previously shared
-threads for missing replies when you sign in on the original computer. **Sync failed** means
-Panther will retry. **Hiding…** means earlier messages may still be visible until TitleCat
-confirms the change. Reconnect if needed.
+The switch changes immediately. If TitleCat can’t confirm the change, earlier messages
+may still be visible to teammates. Reconnect or click the cloud warning to retry. Panther
+also checks previously shared threads for missing replies when you sign in on the original
+computer.
 
 Open the original thread on its computer to let Panther find matching tool archive sessions.
 Sharing again doesn’t restore withdrawn archive copies or checkpoints. Older sessions without

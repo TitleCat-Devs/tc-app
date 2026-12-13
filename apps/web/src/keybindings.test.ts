@@ -687,7 +687,7 @@ describe("composer and pull request shortcuts", () => {
     const options = { platform: "MacIntel", readContext };
 
     assert.isNull(
-      resolveShortcutCommand(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, options),
+      resolveShortcutCommand(event({ key: "q" }), DEFAULT_RESOLVED_KEYBINDINGS, options),
     );
     assert.isFalse(
       isSidebarToggleShortcut(

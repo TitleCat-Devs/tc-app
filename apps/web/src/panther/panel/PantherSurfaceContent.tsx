@@ -46,9 +46,6 @@ const GranolaPage = lazy(async () => ({
 const TeamSessionsPage = lazy(async () => ({
   default: (await import("../team-sessions/TeamSessionsPage")).TeamSessionsPage,
 }));
-const RecordsPage = lazy(async () => ({
-  default: (await import("../records/RecordsPage")).RecordsPage,
-}));
 
 const WorkBrowserPage = lazy(async () => ({
   default: (await import("../work-browser/WorkBrowserPage")).WorkBrowserPage,
@@ -61,7 +58,6 @@ function renderPantherRoute(href: string) {
   if (pathname === "/mail") return <MailPage />;
   if (pathname === "/granola") return <GranolaPage />;
   if (pathname === "/sessions") return <TeamSessionsPage />;
-  if (pathname === "/records") return <RecordsPage />;
   if (pathname === "/calendar") return <CalendarPage />;
   if (pathname === "/slack") return <SlackPage />;
   if (pathname === "/crm") return <CrmIssuesPage />;

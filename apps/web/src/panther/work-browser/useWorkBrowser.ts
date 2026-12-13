@@ -4,6 +4,8 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useLayoutEffect, useRef, useState } from "react";
 import { randomUUID } from "../../lib/utils";
 import { usePantherPanelHost } from "../panel/pantherRouter";
+import { titlecatSessionId } from "../titlecat/titlecatAdmin";
+import { useOnePasswordSetup } from "./onePasswordSetup";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { receiveWorkSites, selectTitlecatSite } from "./workSite";
 import { titlecatSiteUrl } from "../records/recordLinks";
@@ -68,6 +70,11 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
   const viewport = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const started = useRef(false);
+  const [configured, setConfigured] = useOnePasswordSetup(login);
+  const rememberSetup = useStableCallback((ready: boolean | null) => {
+    if (login && ready !== null && ready !== configured && login === titlecatSessionId())
+      setConfigured(ready);
+  });
   const titlecat =
     active && !settings && !setup && environment && state && titlecatSiteUrl(state.address)
       ? environment
@@ -91,6 +98,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
     const unsubscribe = bridge.subscribe(
       id,
       (next) => {
+        rememberSetup(next.onePasswordReady);
         setState(next);
         setFailed(false);
       },
@@ -102,7 +110,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       stop();
       detach();
     };
-  }, [bridge, id, focus]);
+  }, [bridge, id, focus, rememberSetup]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native view aligned to the active panel across sidebar and layout changes
   useLayoutEffect(() => {
@@ -160,5 +168,44 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       () => setFailed(true),
     );
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the address bar when a blank tab first becomes visible
+  useLayoutEffect(() => {
+    if (
+      active &&
+      !setup &&
+      !settings &&
+      state?.active &&
+      state.address === "" &&
+      !state.popup &&
+      !input.current?.closest("[inert]")
+    )
+      focus();
+  }, [active, setup, settings, state?.active, state?.address, state?.popup, focus]);
+
+  const popup = state?.popup;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native popup views sit above the DOM and can't see outside clicks or Escape in the toolbar
+  useLayoutEffect(() => {
+    if (!active || !popup) return;
+    const dismiss = () => {
+      void bridge.send(id, { type: "dismiss" }).catch(() => {});
+    };
+    const click = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.closest("[data-browser-extension]")))
+        dismiss();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        dismiss();
+      }
+    };
+    document.addEventListener("pointerdown", click, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", click, true);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [active, popup, bridge, id]);
   return { state, failed, send, input, focus, viewport, settings, setSettings };
 }

@@ -167,7 +167,7 @@ describe("TitleCat links", () => {
       "titlecat-record:commitment:../12",
     ]) {
       expect(composerRecordLinks(link)).toEqual([]);
-      expect(await searchTitlecatRecords(link)).toEqual([]);
+      expect((await searchTitlecatRecords(link)).records).toEqual([]);
     }
     expect(fetch).not.toHaveBeenCalled();
   });

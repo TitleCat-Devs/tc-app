@@ -83,7 +83,7 @@ export class WorkProfile {
   private host: ProfileHost | null = null;
   private transition = Promise.resolve();
   private revision = 0;
-  private helperRequest = 0;
+  onePasswordReady: boolean | null = null;
   extensions: WorkExtension[] = [];
 
   constructor(session: Electron.Session, preloadDirectory: string, root: string) {
@@ -116,7 +116,10 @@ export class WorkProfile {
       session.registerPreloadScript({
         type,
         filePath: NodePath.join(preloadDirectory, "work-extension-preload.cjs"),
-        matches,
+        matches:
+          type === "frame"
+            ? [...matches, extensionOrigin("Granola") + packages.Granola.popup]
+            : matches,
       });
     }
     session.registerPreloadScript({
@@ -142,6 +145,17 @@ export class WorkProfile {
       worker.ipc.handle(WORK_EXTENSION_ACTION, (_event, method: unknown, args: unknown) => {
         if (!this.host || this.workers.get(versionId)?.worker !== worker)
           throw new Error("Browser closed");
+        if (name === "1Password" && method === "action.setPopup") {
+          if (
+            Array.isArray(args) &&
+            typeof args[0] === "boolean" &&
+            args[0] !== this.onePasswordReady
+          ) {
+            this.onePasswordReady = args[0];
+            this.host.changed();
+          }
+          return;
+        }
         if (name === "Webshare" && Array.isArray(args)) {
           if (method === "proxy.set") return this.proxy.configure(webshareEndpoint(args[0]));
           if (method === "proxy.clear") return this.proxy.configure(null);
@@ -151,48 +165,6 @@ export class WorkProfile {
         return this.host.request(name, method, args);
       });
     });
-  }
-
-  get helpersEnabled() {
-    return Array.from(this.helpers);
-  }
-
-  async enableHelpers() {
-    const host = this.host;
-    const request = ++this.helperRequest;
-    const available = await Promise.all(
-      (["1Password", "Granola"] as const).map(async (name) =>
-        this.extensions.some((e) => e.name === name && e.status === "ready") &&
-        (await verifiedHost(packages[name].native))
-          ? name
-          : null,
-      ),
-    );
-    if (!host || host !== this.host || request !== this.helperRequest) return;
-    for (const name of available) if (name) this.helpers.add(name);
-    // Granola only requests its native port when the worker starts. 1Password
-    // retries on opening the popup, so leave its in-progress login undisturbed.
-    if (this.helpers.has("Granola")) {
-      const index = extensionNames.indexOf("Granola");
-      this.extensions[index] = { name: "Granola", status: "loading", version: null };
-      host.changed();
-      this.transition = this.transition.then(async () => {
-        if (host !== this.host) return;
-        this.session.extensions.removeExtension(packages.Granola.id);
-        const result = await loadPackage(this.session, this.root, "Granola");
-        if (host !== this.host) return;
-        this.extensions[index] = result;
-        if (result.status !== "ready") this.helpers.delete("Granola");
-      });
-      await this.transition;
-    }
-    if (host === this.host) host.changed();
-  }
-
-  disableHelpers() {
-    this.helperRequest++;
-    this.helpers.clear();
-    for (const disconnect of this.disconnect) disconnect();
   }
 
   send(name: WorkExtensionName, event: string, args: unknown[]) {
@@ -239,8 +211,16 @@ export class WorkProfile {
         this.proxy.beginRestore();
         await Promise.all(
           extensionNames.map(async (name, index) => {
+            // Granola opens its native port as soon as the worker starts.
+            const pkg = packages[name];
+            if ("native" in pkg && (await verifiedHost(pkg.native))) {
+              if (this.revision !== revision) return;
+              this.helpers.add(name);
+            }
+            if (this.revision !== revision) return;
             const result = await loadPackage(this.session, this.root, name);
             if (this.revision !== revision) return;
+            if (result.status !== "ready") this.helpers.delete(name);
             if (name === "Webshare") {
               if (result.status === "ready") await this.proxy.restored();
               else this.proxy.finishRestore();
@@ -258,7 +238,9 @@ export class WorkProfile {
     if (this.host !== host) return;
     this.host = null;
     this.revision++;
-    this.disableHelpers();
+    this.helpers.clear();
+    if (clear) this.onePasswordReady = false;
+    for (const disconnect of this.disconnect) disconnect();
     this.proxy.finishRestore();
     this.transition = this.transition
       .catch(() => {})

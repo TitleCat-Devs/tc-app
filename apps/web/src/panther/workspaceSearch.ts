@@ -87,16 +87,19 @@ export function workspaceSearchQuery(input: string, selected?: WorkspaceSearchSc
   const text = input.trim();
   const match = /^([a-z]+):\s*(.*)$/i.exec(text);
   const scope = match && searchScope(match[1]!.toLowerCase());
-  if (scope) return { scope, text: match![2]!.trim() };
-  if (/^rec:/i.test(text)) return { scope: "files" as const, text };
-  return { scope: selected, text };
+  const query = scope ? match![2]!.trim() : text;
+  const source = scope || selected;
+  if ((!source || source === "titlecat") && /^rec:/i.test(query))
+    return { scope: "files" as const, text: query };
+  return { scope: source, text: query };
 }
 
 export function isWorkspaceQuery(input: string) {
   return workspaceSearchQuery(input).scope !== undefined || directWorkspaceResult(input) !== null;
 }
 
-export function canSearchWorkspace(text: string) {
+export function canSearchWorkspace(text: string, scope?: WorkspaceSearchScope) {
+  if (scope === "files" && /^[1-9]\d{1,17}$/.test(text)) return true;
   const recording = /^rec:/i.test(text);
   // Instrument numbers routinely have as many digits as a credit card number.
   if (/^rec: *\d+(?:[./-]\d+)*$/i.test(text)) return isRecordSearch(text);
@@ -145,15 +148,17 @@ async function issues(query: string, signal: AbortSignal): Promise<WorkspaceSear
   }));
 }
 
-async function records(query: string, signal: AbortSignal): Promise<WorkspaceSearchResult[]> {
-  if (!isRecordSearch(query)) return [];
+async function records(query: string, signal: AbortSignal) {
   const page = await searchTitlecatRecords(query, signal);
-  return page.slice(0, 8).map((record) => ({
+  const items = page.records.map<WorkspaceSearchResult>((record) => ({
     scope: "files",
     title: record.title,
-    detail: record.subtitle ?? RECORD_LABELS[record.kind],
+    detail: [RECORD_LABELS[record.kind], record.subtitle, record.status]
+      .filter(Boolean)
+      .join(" · "),
     href: recordHref(record),
   }));
+  return { items, hasMore: page.hasMore };
 }
 
 async function searchMail(
@@ -219,12 +224,21 @@ export async function searchWorkspace(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  if (!canSearchWorkspace(query)) return { results: [], incomplete: false };
+  if (!canSearchWorkspace(query, scope))
+    return { results: [], incomplete: false, moreFiles: false };
   const sources: Promise<WorkspaceSearchResult[]>[] = [];
   if (scope === "titlecat" || scope === "customers")
     sources.push(customers(query, signal), people(query, signal));
   if (scope === "titlecat" || scope === "issues") sources.push(issues(query, signal));
-  if (scope === "titlecat" || scope === "files") sources.push(records(query, signal));
+  let moreFiles = false;
+  if (scope === "titlecat" || scope === "files") {
+    sources.push(
+      records(query, signal).then((page) => {
+        moreFiles = page.hasMore;
+        return page.items;
+      }),
+    );
+  }
   if (scope === "mail" || scope === "support") sources.push(searchMail(query, scope, signal));
   if (scope === "sessions" || scope === "archive")
     sources.push(searchSessions(query, scope, signal));
@@ -233,6 +247,7 @@ export async function searchWorkspace(
   signal.throwIfAborted();
   return {
     results: settled.flatMap((result) => (result.status === "fulfilled" ? result.value : [])),
+    moreFiles,
     incomplete: settled.some((result) => result.status === "rejected"),
   };
 }

@@ -2,7 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import "../theme.css";
@@ -22,7 +22,11 @@ import { workspaceBrowserRef } from "../panel/workspaceBrowser";
 import { TitlecatRecordAction } from "../titlecat-site/TitlecatRecordAction";
 import { CompanyRecords } from "./CompanyRecords";
 import { ComposerRecordLinks } from "./ComposerRecordLinks";
-import { RecordsPage } from "./RecordsPage";
+import { openCommandPalette } from "../../commandPaletteBus";
+import { useCommandPaletteStore } from "../../commandPaletteStore";
+import { CommandPalette } from "../../components/CommandPalette";
+import { RecordInspectorHost } from "./RecordInspectorHost";
+import { closeRecord, useRecordInspection } from "./recordInspector";
 
 const draft = vi.hoisted(() =>
   vi.fn<
@@ -99,7 +103,7 @@ it("inspects an email link only on demand and returns to the same report after a
 it("inspects links in the current thread without saving the signed URL to the panel", async () => {
   const thread = scopeThreadRef(EnvironmentId.make("records"), ThreadId.make("inspect"));
   using _thread = {
-    [Symbol.dispose]: () => useRightPanelStore.getState().closeSurface(thread, "panther:records"),
+    [Symbol.dispose]: closeRecord,
   };
   const panel = () =>
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, thread);
@@ -117,7 +121,8 @@ it("inspects links in the current thread without saving the signed URL to the pa
   await userEvent.click(screen.getByRole("button", { name: /Replace .* link with the record ID/ }));
   expect(prompt).toBe("Review titlecat-record:document:51.");
   await userEvent.click(screen.getByRole("button", { name: /Inspect Recorded document/ }));
-  expect(panel().surfaces).toMatchObject([{ href: "/records?kind=document&id=51" }]);
+  expect(useRecordInspection.getState()?.target).toEqual({ kind: "document", id: "51" });
+  expect(panel().surfaces).toHaveLength(0);
   await screen.rerender(
     <TitlecatRecordAction threadRef={thread} url={`https://example.org/documents/52`} />,
   );
@@ -129,7 +134,8 @@ it("inspects links in the current thread without saving the signed URL to the pa
     />,
   );
   await userEvent.click(screen.getByRole("button", { name: /Inspect Title commitment/ }));
-  expect(panel().surfaces).toMatchObject([{ href: "/records?kind=commitment&id=52" }]);
+  expect(useRecordInspection.getState()?.target).toEqual({ kind: "commitment", id: "52" });
+  expect(panel().surfaces).toHaveLength(0);
   expect(JSON.stringify(panel())).not.toContain("private");
 });
 
@@ -354,7 +360,7 @@ it("keeps the company filter when moving from recent files to a recording search
   expect(searches).toEqual([{ company: companyId }, { company: companyId, query: "rec:54789" }]);
 });
 
-it("opens a recording, attaches only the chosen fields and clears the search on account change", async () => {
+it("inspects recordings from Find, attaches only the chosen fields and closes on account change", async () => {
   const record = {
     kind: "document",
     id: "218",
@@ -386,29 +392,41 @@ it("opens a recording, attaches only the chosen fields and clears the search on 
     return Response.json({}, { status: 404 });
   });
   changeAccount(storage, "first");
-  await using screen = await render(<RecordsPage />, { router: "/records" });
-  const search = screen.getByRole("searchbox", { name: "Search TitleCat records" });
-  await userEvent.fill(search, "rec:123456");
-  await userEvent.click(screen.getByRole("button", { name: "Search", exact: true }));
-  await userEvent.click(screen.getByRole("link", { name: /Deed/ }));
+  useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  await using _screen = await render(
+    <CommandPalette>
+      <RecordInspectorHost />
+    </CommandPalette>,
+  );
+  openCommandPalette({ query: "titlecat:" });
+  await userEvent.click(page.getByRole("option", { name: /Files and recordings/ }));
+  await userEvent.fill(page.getByRole("combobox"), "rec:123456");
+  const result = page.getByRole("option", { name: /Deed/ });
+  await userEvent.click(result);
   await expect
-    .element(screen.getByRole("link", { name: "Open in TitleCat" }))
+    .element(page.getByRole("link", { name: "Open in TitleCat" }))
     .toHaveAttribute("href", record.url);
-  await userEvent.click(screen.getByRole("button", { name: "Choose fields" }));
-  const add = screen.getByRole("button", { name: "Add selection to thread" });
+  await userEvent.click(page.getByRole("link", { name: /File 731/ }));
+  await expect.element(page.getByRole("heading", { name: "File 731" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Back to record" }));
+  await expect.element(page.getByRole("heading", { name: "Deed" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Back to results" }));
+  await expect.element(page.getByRole("combobox")).toHaveValue("files: rec:123456");
+  await userEvent.click(result);
+  await userEvent.click(page.getByRole("button", { name: "Choose fields" }));
+  const add = page.getByRole("button", { name: "Add selection to thread" });
   await expect.element(add).toBeDisabled();
-  await userEvent.click(screen.getByRole("checkbox", { name: "Include Recorded" }));
+  await userEvent.click(page.getByRole("checkbox", { name: "Include Recorded" }));
   await userEvent.click(add);
   expect(draft).toHaveBeenCalledOnce();
   expect(draft.mock.calls[0]?.[0].objects[0]?.fields).toEqual([record.details[1]]);
   expect(JSON.stringify(draft.mock.calls)).not.toMatch(/Deed|Ferry|123456/);
-  await userEvent.click(screen.getByRole("link", { name: /File 731/ }));
-  await expect.element(screen.getByRole("heading", { name: "File 731" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Back to Recorded document #218" }));
-  await expect.element(screen.getByRole("heading", { name: "Deed" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Back to results" }));
-  await expect.element(search).toHaveValue("rec:123456");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  openCommandPalette({ query: record.url + "?token=private" });
+  await userEvent.click(page.getByRole("option", { name: /Recorded document #218/ }));
+  await expect.element(page.getByRole("heading", { name: "Deed" })).toBeVisible();
+  expect(JSON.stringify(useRecordInspection.getState())).not.toContain("private");
   await act(() => changeAccount(storage, "second"));
-  await expect.element(search).toHaveValue("");
-  expect(screen.container.textContent).not.toContain("Deed");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(useRecordInspection.getState()).toBeNull();
 });

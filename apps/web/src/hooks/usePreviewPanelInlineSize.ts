@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { type ResizableWidthHandlers, useResizableWidth } from "./useResizableWidth";
 import { observeResize } from "../lib/observeResize";
+import { PANTHER_CHAT_MIN_WIDTH, threadDivider } from "../panther/panel/threadDivider";
 import { PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY } from "../panther/panel/pantherSurface";
 
 export interface PreviewPanelInlineSize {
@@ -16,7 +17,6 @@ const PREVIEW_PANEL_MIN_WIDTH = 360;
 const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
 /** Below this, the sibling chat column's composer overflows. */
 const SIBLING_COLUMN_MIN_WIDTH = 360;
-const PANTHER_CHAT_MIN_WIDTH = 500;
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
 
 export function usePreviewPanelInlineSize(
@@ -25,6 +25,7 @@ export function usePreviewPanelInlineSize(
     readonly widthStorageKey?: string | undefined;
     readonly defaultWidth?: number | undefined;
     readonly container?: HTMLElement | null | undefined;
+    readonly onCollapseThread?: (() => void) | undefined;
   } = {},
 ): PreviewPanelInlineSize {
   const enabled = options.enabled ?? true;
@@ -42,6 +43,7 @@ export function usePreviewPanelInlineSize(
     minWidth: PREVIEW_PANEL_MIN_WIDTH,
     maxWidth,
     edge: "left",
+    wrapDrag: threadDivider(container, options.onCollapseThread),
   });
   const observeRow = (host: HTMLElement) => {
     const row = container ?? (enabled ? host.parentElement : null) ?? null;

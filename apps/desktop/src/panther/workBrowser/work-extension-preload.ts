@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { WORK_EXTENSION_ACTION, WORK_EXTENSION_EVENT } from "./protocol.ts";
+import type { WorkExtensionName } from "@t3tools/contracts";
+import { WORK_EXTENSION_ACTION, WORK_EXTENSION_EVENT, WORK_EXTENSION_LAYOUT } from "./protocol.ts";
 
 type Listener = (...args: unknown[]) => void;
 type ExtensionApi = {
@@ -15,7 +16,29 @@ function install(
 ) {
   const globals = globalThis as { browser?: ExtensionApi; chrome?: ExtensionApi };
   const api = globals.chrome;
-  if (!api?.runtime?.id || !api.tabs) return;
+  if (!api?.runtime?.id || !api.tabs || api.runtime.id === "opaadbjlebbbnmjjgdmdllingedoleml")
+    return;
+  // 1Password clears the toolbar popup for setup and restores it when the
+  // account is available, even when locked. We only need the yes/no signal.
+  if (api.runtime.id === "aeblfdkhhhdcdjpifhhbdiojplfjncoa" && typeof document === "undefined") {
+    const action = api.action as { setPopup?: (...args: unknown[]) => unknown } | undefined;
+    if (action?.setPopup) {
+      const setPopup = action.setPopup.bind(action);
+      let previous: boolean | undefined;
+      action.setPopup = (...args) => {
+        const request = args[0] as { popup?: string; tabId?: unknown } | undefined;
+        if (
+          request?.tabId === undefined &&
+          (request?.popup === "" || request?.popup === "/popup/index.html") &&
+          previous !== Boolean(request.popup)
+        ) {
+          previous = Boolean(request.popup);
+          void invoke("action.setPopup", [previous]).catch(() => {});
+        }
+        return setPopup(...args);
+      };
+    }
+  }
   const listeners = new Map<string, Set<Listener>>();
   function event(name: string) {
     const set = new Set<Listener>();
@@ -173,6 +196,46 @@ function install(
       for (const [key, value] of Object.entries(optional)) target[key] ??= value;
     }
   }
+}
+
+function observePopup(name: WorkExtensionName, width: number) {
+  const body = document.body;
+  if (!body) return;
+  if (name === "TitleCat") {
+    // Panther packages this extension. Leave required version updates visible.
+    const hideMigration = () => {
+      const notice = body.querySelector<HTMLElement>(":scope > aside.update-notice");
+      if (
+        notice?.textContent?.startsWith(
+          "You’re using the legacy TitleCat extension. It still works.",
+        )
+      )
+        notice.hidden = true;
+    };
+    hideMigration();
+    new MutationObserver(hideMigration).observe(body, { childList: true });
+  }
+  const measure = () => {
+    const naturalWidth = name === "1Password" && body.dataset.width ? body.offsetWidth : width;
+    if (!naturalWidth || !body.offsetHeight) return;
+    const zoom = Math.min(1, window.innerWidth / naturalWidth);
+    if (!zoom) return;
+    body.style.zoom = String(zoom);
+    ipcRenderer.send(
+      WORK_EXTENSION_LAYOUT,
+      naturalWidth,
+      Math.ceil(body.getBoundingClientRect().height),
+    );
+  };
+  new ResizeObserver(measure).observe(body, { box: "border-box" });
+  window.addEventListener("resize", measure);
+  measure();
+}
+
+if (process.type === "renderer" && process.isMainFrame) {
+  ipcRenderer.once(WORK_EXTENSION_LAYOUT, (_event, name: WorkExtensionName, width: number) =>
+    observePopup(name, width),
+  );
 }
 
 // Offscreen documents have no isolated world. TitleCat already routes their

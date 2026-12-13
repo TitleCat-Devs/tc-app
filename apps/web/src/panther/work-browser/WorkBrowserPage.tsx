@@ -2,12 +2,8 @@ import type { WorkBrowserBridge, WorkBrowserState, WorkBrowserAction } from "@t3
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  CheckIcon,
   ChevronRightIcon,
-  ExternalLinkIcon,
-  FileSearchIcon,
   GlobeLockIcon,
-  KeyRoundIcon,
   PlusIcon,
   PuzzleIcon,
   RotateCwIcon,
@@ -61,16 +57,13 @@ function ExtensionIcon({ extension, small = false }: { extension: Extension; sma
   );
 }
 
-function WorkBrowserHome({
+function BrowserSettings({
   state,
   send,
-  settings,
 }: {
   state: WorkBrowserState;
   send: (action: WorkBrowserAction) => void;
-  settings: boolean;
 }) {
-  const connected = state.helpers.length > 0;
   return (
     <div className="absolute inset-0 overflow-auto scrollbar-gutter-both">
       <div className="mx-auto flex max-w-xl flex-col px-5 pt-8 @min-[540px]/browser:pt-16 pb-12 @min-[520px]/browser:px-8">
@@ -78,19 +71,10 @@ function WorkBrowserHome({
           <GlobeLockIcon className="size-4" />
           {FORK_APP_NAME}
         </div>
-        <h1 className="font-semibold text-2xl tracking-tight">
-          {settings ? "Browser settings" : "Persistent browser"}
-        </h1>
+        <h1 className="font-semibold text-2xl tracking-tight">Browser settings</h1>
         <p className="mt-1.5 text-muted-foreground text-sm leading-5">
           These tabs stay on this Mac. Panther’s agent browser tools can’t see or control them.
         </p>
-        {!settings && (
-          <div className="mt-6">
-            <Button size="sm" variant="outline" onClick={() => send({ type: "titlecat" })}>
-              Open TitleCat
-            </Button>
-          </div>
-        )}
         <h2 className="mt-8 border-border/70 border-b pb-2 font-medium text-muted-foreground text-xs">
           Extensions
         </h2>
@@ -116,8 +100,8 @@ function WorkBrowserHome({
                     : descriptions[extension.name]}
                 </p>
               </div>
-              {extension.name === "1Password" ? (
-                <Button size="sm" disabled={!ready} onClick={() => send({ type: "setup" })}>
+              {extension.name === "1Password" && state.onePasswordReady === false && ready ? (
+                <Button size="sm" onClick={() => send({ type: "setup" })}>
                   Set up
                 </Button>
               ) : (
@@ -133,55 +117,11 @@ function WorkBrowserHome({
             </div>
           );
         })}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-40 flex-1">
-            <h2 className="font-medium text-sm">Desktop integration</h2>
-            <p className="mt-1 text-muted-foreground text-xs leading-4.5">
-              {connected
-                ? "Allowed for this session · " +
-                  state.helpers.join(", ") +
-                  ". The apps may still require approval."
-                : "Optional. Let the extensions talk to their Mac apps until you close this tab."}
-            </p>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => send({ type: "helpers" })}>
-            {connected ? (
-              <>
-                <CheckIcon />
-                Disconnect
-              </>
-            ) : (
-              "Allow…"
-            )}
+        <div className="mt-6">
+          <Button size="sm" variant="outline" onClick={() => send({ type: "clear" })}>
+            Clear Persistent browser data…
           </Button>
         </div>
-        {settings && (
-          <>
-            <div className="mt-6 flex flex-col gap-2 border-border/60 border-t pt-5">
-              <h2 className="flex items-center gap-2 font-medium text-sm">
-                <KeyRoundIcon className="size-4" />
-                Passkeys
-              </h2>
-              <p className="text-muted-foreground text-sm leading-5">
-                Set up the extension to use 1Password passkeys. For iCloud Keychain, open the site
-                in your default browser. That sign-in stays there.
-              </p>
-              {state.address.startsWith("https://") && (
-                <div>
-                  <Button size="sm" variant="outline" onClick={() => send({ type: "external" })}>
-                    Open site in default browser
-                    <ExternalLinkIcon />
-                  </Button>
-                </div>
-              )}
-            </div>
-            <div className="mt-6 border-border/60 border-t pt-5">
-              <Button size="sm" variant="outline" onClick={() => send({ type: "clear" })}>
-                Clear Persistent browser data…
-              </Button>
-            </div>
-          </>
-        )}
       </div>
     </div>
   );
@@ -213,8 +153,7 @@ function Browser({
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [state?.active]);
   const act = (action: WorkBrowserAction) => {
-    if (action.type !== "helpers" && action.type !== "external" && action.type !== "clear")
-      setSettings(false);
+    if (action.type !== "clear") setSettings(false);
     setAddressError(null);
     setEditing(null);
     send(action);
@@ -255,7 +194,6 @@ function Browser({
   const error = failed
     ? "Couldn’t reach Persistent browser. Close and reopen this tab."
     : (addressError ?? state?.error);
-  const site = state?.address.startsWith("https://");
   return (
     <div
       ref={root}
@@ -396,6 +334,19 @@ function Browser({
             </button>
           )}
         </form>
+        {panel?.active &&
+          panel.environmentId &&
+          state?.active &&
+          !state.loading &&
+          !settings &&
+          !state.error &&
+          titlecatSiteUrl(state.address) && (
+            <TitlecatRecordAction
+              threadRef={workspaceBrowserRef(panel.environmentId)}
+              persistentTab={state.active}
+              url={state.address}
+            />
+          )}
         {state?.extensions.map((extension) => (
           <div
             key={extension.name}
@@ -415,8 +366,15 @@ function Browser({
                   ? "Webshare · " + proxyStatus[state.proxy]
                   : extension.name
               }
+              data-browser-extension={extension.name}
               aria-label={"Open " + extension.name + " extension"}
-              onClick={() => act({ type: "extension", name: extension.name })}
+              onClick={() =>
+                act(
+                  extension.name === "1Password" && state.onePasswordReady === false
+                    ? { type: "setup" }
+                    : { type: "extension", name: extension.name },
+                )
+              }
             >
               <span className="relative">
                 <ExtensionIcon extension={extension} small />
@@ -449,47 +407,6 @@ function Browser({
           <SlidersHorizontalIcon />
         </Button>
       </div>
-      {panel?.active &&
-        panel.environmentId &&
-        state?.active &&
-        !state.loading &&
-        !settings &&
-        !state.error &&
-        !state.popup &&
-        titlecatSiteUrl(state.address) && (
-          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/60 px-2 py-1">
-            <Button size="xs" variant="ghost-muted" onClick={() => panel.navigateHref("/records")}>
-              <FileSearchIcon />
-              Find records
-            </Button>
-            <TitlecatRecordAction
-              threadRef={workspaceBrowserRef(panel.environmentId)}
-              persistentTab={state.active}
-              url={state.address}
-            />
-          </div>
-        )}
-      {state?.popup && !settings && (
-        <div className="flex items-center justify-end gap-3 border-b border-border/60 px-2 py-1 text-xs">
-          <span className="font-medium">{state.popup}</span>
-          {state.popup === "Webshare" && (
-            <span className="text-muted-foreground">{proxyStatus[state.proxy]}</span>
-          )}
-          {state.popup === "1Password" && (
-            <Button variant="outline" size="compact" onClick={() => act({ type: "setup" })}>
-              Set up 1Password
-            </Button>
-          )}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Close extension"
-            onClick={() => state.popup && act({ type: "extension", name: state.popup })}
-          >
-            <XIcon />
-          </Button>
-        </div>
-      )}
       {error && (
         <div role="alert" className="px-4 py-2 text-destructive text-sm">
           {error}
@@ -505,9 +422,7 @@ function Browser({
             Opening Persistent browser…
           </div>
         )}
-        {state && (settings || !state.address || (!site && !!state.error)) && (
-          <WorkBrowserHome state={state} send={act} settings={settings} />
-        )}
+        {state && settings && <BrowserSettings state={state} send={act} />}
       </div>
     </div>
   );

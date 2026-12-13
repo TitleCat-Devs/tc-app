@@ -10,7 +10,9 @@ import {
   DialogTrigger,
 } from "../../components/ui/dialog";
 import { supportsWorkBrowser } from "../panel/pantherSurface";
-import { ConnectionRow } from "./ConnectionLayout";
+import { titlecatSessionId } from "../titlecat/titlecatAdmin";
+import { useOnePasswordSetup } from "../work-browser/onePasswordSetup";
+import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
 
 const Browser = lazy(async () => ({
   default: (await import("../work-browser/WorkBrowserPage")).WorkBrowserPage,
@@ -24,7 +26,9 @@ export function OnePasswordRow({
   readonly signedIn: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [configured] = useOnePasswordSetup(titlecatSessionId());
   if (!supportsWorkBrowser()) return null;
+  const ready = signedIn && configured;
   return (
     <ConnectionRow
       icon={KeyRoundIcon}
@@ -34,11 +38,14 @@ export function OnePasswordRow({
           ? "Fill logins and use saved passkeys in Persistent browser on this Mac."
           : "Sign in to TitleCat first to set up 1Password for your browser profile."
       }
+      status={ready && <ConnectionStatus tone="ok">Ready in Persistent browser</ConnectionStatus>}
       control={
         <Dialog open={signedIn && open} onOpenChange={setOpen}>
-          <DialogTrigger disabled={!signedIn} render={<Button size="sm" variant="outline" />}>
-            Set up 1Password
-          </DialogTrigger>
+          {!ready && (
+            <DialogTrigger disabled={!signedIn} render={<Button size="sm" variant="outline" />}>
+              Set up 1Password
+            </DialogTrigger>
+          )}
           <DialogPopup
             showCloseButton={false}
             bottomStickOnMobile={false}
@@ -49,7 +56,7 @@ export function OnePasswordRow({
                 <ArrowLeftIcon />
                 {mode === "setup" ? "Back to setup" : "Back to Accounts"}
               </DialogClose>
-              <DialogTitle>Set up 1Password</DialogTitle>
+              <DialogTitle>{ready ? "1Password is ready" : "Set up 1Password"}</DialogTitle>
             </div>
             <Suspense
               fallback={

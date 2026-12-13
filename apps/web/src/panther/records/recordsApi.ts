@@ -102,11 +102,9 @@ export async function listTitlecatRecords(query: string, company?: string, signa
   return { hasMore: page.hasMore, records: page.records.filter(validSummary).map(summaryOnly) };
 }
 
-export async function searchTitlecatRecords(
-  query: string,
-  signal?: AbortSignal,
-): Promise<ReadonlyArray<RecordSummary>> {
+export async function searchTitlecatRecords(query: string, signal?: AbortSignal) {
   const target = recordFromQuery(query);
-  if (target) return [summaryOnly(await getTitlecatRecord(target, signal))];
-  return (await listTitlecatRecords(query, undefined, signal)).records;
+  if (target)
+    return { records: [summaryOnly(await getTitlecatRecord(target, signal))], hasMore: false };
+  return listTitlecatRecords(query, undefined, signal);
 }

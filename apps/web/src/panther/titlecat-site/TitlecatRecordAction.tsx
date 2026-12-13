@@ -20,7 +20,6 @@ import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStor
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import {
   parseTitlecatRecordUrl,
-  recordHref,
   recordId,
   recordLabel,
   type RecordLocator,
@@ -30,6 +29,7 @@ import { getTitlecatRecord } from "../records/recordsApi";
 import { TitlecatChromeButton } from "../records/TitlecatChromeButton";
 import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+import { inspectRecord } from "../records/recordInspector";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import { isBrowserForOwner, isWorkspaceOwner } from "../panel/workspaceBrowser";
 
@@ -99,6 +99,7 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
+  const compact = props.persistentTab !== undefined;
   const label = recordLabel(record);
   const inspectLabel = `Inspect ${label} in Panther`;
   const addLabel = `Add ${label} to ${standalone ? "a new thread" : "this thread"}`;
@@ -113,10 +114,7 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
     };
   }, []);
 
-  const inspect = () => {
-    const href = recordHref(record);
-    useRightPanelStore.getState().openPanther(composer ?? threadRef, { section: "records", href });
-  };
+  const inspect = () => inspectRecord(record);
 
   const attach = async (newThread: boolean) => {
     if (pending.current) return;
@@ -165,22 +163,28 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
   return (
     <div
       data-titlecat-record-actions
-      className="@container flex min-w-40 max-w-56 flex-1 items-center gap-1 has-[[aria-haspopup=menu]]:min-w-48"
+      className={
+        compact
+          ? "flex shrink-0 items-center gap-0.5"
+          : "@container flex min-w-40 max-w-56 flex-1 items-center gap-1 has-[[aria-haspopup=menu]]:min-w-48"
+      }
     >
       <SharedTooltipTrigger
         label={inspectLabel}
         render={
           <Button
             type="button"
-            size="xs"
-            variant="secondary"
+            size={compact ? "icon-sm" : "xs"}
+            variant={compact ? "ghost" : "secondary"}
             aria-label={inspectLabel}
             onClick={inspect}
           />
         }
       >
         <FileSearchIcon />
-        <span className="hidden @min-[16rem]:inline sm:@min-[14rem]:inline">Inspect</span>
+        {!compact && (
+          <span className="hidden @min-[16rem]:inline sm:@min-[14rem]:inline">Inspect</span>
+        )}
       </SharedTooltipTrigger>
       {standalone || canOperate ? (
         <SharedTooltipTrigger
@@ -188,7 +192,7 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
           render={
             <Button
               type="button"
-              size="xs"
+              size={compact ? "icon-sm" : "xs"}
               disabled={busy}
               aria-label={addLabel}
               onClick={(event) => void attach(event.shiftKey)}
@@ -196,14 +200,16 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
           }
         >
           {busy ? <Spinner size="sm" /> : <MessageSquarePlusIcon />}
-          Add to thread
+          {!compact && "Add to thread"}
         </SharedTooltipTrigger>
       ) : null}
-      <TitlecatChromeButton
-        compact
-        record={record}
-        isCurrent={() => visibleTab(props, composer) !== null}
-      />
+      {!compact && (
+        <TitlecatChromeButton
+          compact
+          record={record}
+          isCurrent={() => visibleTab(props, composer) !== null}
+        />
+      )}
     </div>
   );
 }

@@ -49,7 +49,7 @@ function CompanyFiles({ companyId, compact }: CompanyRecordsProps) {
         )
       }
     >
-      {!compact ? <RecordSearch key={query} initial={query} company onSearch={setQuery} /> : null}
+      {!compact ? <RecordSearch key={query} initial={query} onSearch={setQuery} /> : null}
       {compact && page.status === "loading" ? (
         <p role="status" className="text-muted-foreground text-sm">
           Loading files…

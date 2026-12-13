@@ -69,6 +69,12 @@ it("resolves exact work links locally, discards signatures and preserves numeric
   });
   expect(canSearchWorkspace("rec: 2026/2718")).toBe(true);
   expect(canSearchWorkspace("rec: " + number)).toBe(true);
+  expect(workspaceSearchQuery("titlecat: rec: 2026/2718")).toEqual({
+    scope: "files",
+    text: "rec: 2026/2718",
+  });
+  expect(canSearchWorkspace(number, "files")).toBe(true);
+  expect(directWorkspaceResult(record!.href)).toEqual(record);
   expect(canSearchWorkspace("team@example.test")).toBe(true);
   for (const text of [
     "src/app.ts",
@@ -85,6 +91,7 @@ it("resolves exact work links locally, discards signatures and preserves numeric
     expect(await searchWorkspace("titlecat", text, new AbortController().signal)).toEqual({
       results: [],
       incomplete: false,
+      moreFiles: false,
     });
   }
   expect(fetch).not.toHaveBeenCalled();

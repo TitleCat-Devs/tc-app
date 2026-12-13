@@ -7,7 +7,7 @@ import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlec
 import { messageRecords } from "./messageRecords";
 import { recordId, recordLabel, type RecordLocator } from "./recordLinks";
 
-const RecordDetail = lazy(async () => ({ default: (await import("./RecordsPage")).RecordDetail }));
+const RecordDetail = lazy(async () => ({ default: (await import("./RecordDetail")).RecordDetail }));
 
 type Source = "email" | "issue" | "activity" | "comment";
 

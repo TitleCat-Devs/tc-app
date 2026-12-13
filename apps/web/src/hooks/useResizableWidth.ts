@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useState } from "react";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
-import { useResizeDrag } from "./useResizeDrag";
+import { type ResizeSession, useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
 const WidthSchema = Schema.Finite;
@@ -16,6 +16,7 @@ export interface UseResizableWidthOptions {
   readonly minWidth: number;
   readonly maxWidth: number;
   readonly edge: "left" | "right";
+  readonly wrapDrag?: ((session: ResizeSession) => ResizeSession) | undefined;
 }
 
 export interface ResizableWidthHandlers {
@@ -77,7 +78,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     // switches keys before the pointer is released.
     const startStorageKey = storageKey;
     const startWidth = clampedWidth;
-    return {
+    const session: ResizeSession = {
       width: startWidth,
       edge,
       bounds: { min: minWidth, max: maxWidth },
@@ -94,6 +95,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
         if (!committed) host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${startWidth}px`);
       },
     };
+    return options.wrapDrag?.(session) ?? session;
   });
 
   // Bounds can change mid-drag (sidebar opens, window narrows), and the render

@@ -62,9 +62,9 @@ The release script exports the pinned TitleCat extension Git tree from `~/tc/tit
 For Dev, copy `integrations/qualia-extension/` into the version directory under
 `~/Library/Application Support/panther-dev/work-browser-extensions/`.
 
-Use **Set up 1Password** during onboarding or under **Settings → Accounts**. Desktop
-integration lets the verified Mac helpers receive connection requests until this browser
-closes. Each app decides whether to trust Panther. Webshare's proxy belongs only to the
+Use **Set up 1Password** during onboarding or under **Settings → Accounts**. The persistent
+browser verifies the 1Password and Granola Mac helpers before starting their extensions.
+Each app decides whether to trust Panther. Webshare's proxy belongs only to the
 employee's native browser session. **Browser settings → Clear Persistent browser data**
 clears that login's local browsing and extension data.
 

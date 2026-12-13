@@ -7,8 +7,10 @@ import { extensionNames, extensionOrigin, packages } from "./extensions.ts";
 import { addressInput, canRead, webAddress, workBounds, workTabLabel } from "./policy.ts";
 import type { WorkProfile } from "./profile.ts";
 import { extensionAction, tabInfo, type WorkTab } from "./tabApi.ts";
-import { WORK_EXTENSION_EVENT } from "./protocol.ts";
+import { WORK_EXTENSION_EVENT, WORK_EXTENSION_LAYOUT } from "./protocol.ts";
 import { openWebshareLogin, webshareChallenge, webshareGoogleLogin } from "./webshare.ts";
+
+const popupWidths = { "1Password": 600, TitleCat: 380, Granola: 320, Webshare: 380 };
 
 const titlecatOrigin = "https://" + TITLECAT_ADMIN_HOSTNAME;
 
@@ -24,7 +26,12 @@ export class WorkBrowser {
   private workspace: { key: string; tab: number | null; setupTab?: number } | null = null;
   private bounds: Electron.Rectangle | null = null;
   private displayed: Electron.WebContentsView | null = null;
-  private popup: { name: WorkExtensionName; view: Electron.WebContentsView } | null = null;
+  private popup: {
+    name: WorkExtensionName;
+    view: Electron.WebContentsView;
+    width: number;
+    height: number;
+  } | null = null;
   private login: ReturnType<typeof openWebshareLogin> | null = null;
   private error: string | null = null;
   private disposed = false;
@@ -145,14 +152,13 @@ export class WorkBrowser {
     }
     if (rect && target) target.setBounds(rect);
     if (!this.popup) return;
-    const { view, name } = this.popup;
+    const { view, width: naturalWidth, height: naturalHeight } = this.popup;
     if (!rect) {
       this.host.contentView.removeChildView(view);
       return;
     }
-    const naturalWidth = name === "1Password" ? 600 : name === "TitleCat" ? 480 : 400;
     const width = Math.min(naturalWidth, rect.width);
-    const height = Math.min(600, rect.height);
+    const height = Math.min(naturalHeight, rect.height);
     view.setBounds({ x: rect.x + rect.width - width, y: rect.y, width, height });
     if (this.host.contentView.children.at(-1) !== view) this.host.contentView.addChildView(view);
   };
@@ -186,7 +192,7 @@ export class WorkBrowser {
       forward: contents?.navigationHistory.canGoForward() ?? false,
       loading: !!tab?.pending || !!contents?.isLoadingMainFrame(),
       extensions: this.profile.extensions,
-      helpers: this.profile.helpersEnabled,
+      onePasswordReady: this.profile.onePasswordReady,
       proxy: this.profile.proxy.status,
       error: this.error ?? tab?.failure ?? null,
     };
@@ -276,6 +282,12 @@ export class WorkBrowser {
     const tab = { view, createdBy, pending: url, failure: null } as WorkTab;
     this.tabs.set(id, tab);
     this.restrict(wc, createdBy);
+    wc.on("focus", () => {
+      if (this.popup && this.displayed === view && !this.login) {
+        this.closePopup();
+        this.changed();
+      }
+    });
     const navigation = (event: string, destination: string) => {
       if (!canRead("1Password", destination)) return;
       this.emit("1Password", "webNavigation." + event, [
@@ -504,7 +516,8 @@ export class WorkBrowser {
       return;
     const view = new Electron.WebContentsView({ webPreferences: this.preferences });
     view.setBorderRadius(8);
-    this.popup = { view, name };
+    const url = extensionOrigin(name) + packages[name].popup;
+    this.popup = { view, name, width: popupWidths[name], height: 1 };
     const contents = view.webContents;
     const close = () => {
       if (this.popup?.view !== view) return;
@@ -512,6 +525,29 @@ export class WorkBrowser {
       this.changed();
     };
     this.restrict(contents, name);
+    contents.on("dom-ready", () => {
+      if (this.popup?.view === view && contents.getURL() === url)
+        contents.send(WORK_EXTENSION_LAYOUT, name, popupWidths[name]);
+    });
+    contents.ipc.on(WORK_EXTENSION_LAYOUT, (event, width: unknown, height: unknown) => {
+      if (
+        this.popup?.view !== view ||
+        event.senderFrame !== contents.mainFrame ||
+        contents.getURL() !== url ||
+        typeof width !== "number" ||
+        !Number.isSafeInteger(width) ||
+        width < 1 ||
+        width > popupWidths[name] ||
+        typeof height !== "number" ||
+        !Number.isSafeInteger(height) ||
+        height < 1
+      )
+        return;
+      if (this.popup.width === width && this.popup.height === height) return;
+      this.popup.width = width;
+      this.popup.height = height;
+      this.draw();
+    });
     contents.once("destroyed", close);
     contents.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown" || input.key !== "Escape") return;
@@ -524,7 +560,7 @@ export class WorkBrowser {
       this.openTab(event.url, name);
     });
     this.draw();
-    void contents.loadURL(extensionOrigin(name) + packages[name].popup).then(
+    void contents.loadURL(url).then(
       () => {
         if (this.popup?.view === view && this.bounds) contents.focus();
       },
@@ -551,6 +587,14 @@ export class WorkBrowser {
 
   async perform(key: string, action: WorkBrowserAction) {
     if (!this.matches(key)) return false;
+    if (action.type === "dismiss" || (action.type === "place" && !action.bounds)) {
+      if (action.type === "place") this.bounds = null;
+      if (this.popup) {
+        this.closePopup();
+        this.changed();
+      } else this.draw();
+      return true;
+    }
     if (action.type === "place") {
       this.bounds = action.bounds;
       this.draw();
@@ -615,6 +659,10 @@ export class WorkBrowser {
             "The 1Password extension is unavailable. Check its installation in Browser settings.";
           break;
         }
+        if (this.profile.onePasswordReady) {
+          this.showExtension("1Password");
+          break;
+        }
         const url = extensionOrigin("1Password") + "app/app.html#/page/welcome";
         const existing = Array.from(this.tabs.values()).find(
           (t) => t.view.webContents.getURL() === url,
@@ -628,37 +676,6 @@ export class WorkBrowser {
       }
       case "extension":
         this.showExtension(action.name);
-        break;
-      case "external": {
-        const site = webAddress(wc.getURL());
-        if (!site) return false;
-        if (
-          (await this.confirm(
-            "Open " + site.host + " in your default browser?",
-            "Only the site’s home page will open. Your sign-in stays in that browser.",
-            "Open",
-          )) &&
-          !wc.isDestroyed() &&
-          this.current === tab &&
-          webAddress(wc.getURL())?.origin === site.origin
-        ) {
-          await Electron.shell.openExternal(site.origin + "/");
-        }
-        break;
-      }
-      case "helpers":
-        if (this.profile.helpersEnabled.length) this.profile.disableHelpers();
-        else if (
-          await this.confirm(
-            "Allow desktop integration for this session?",
-            "The 1Password and Granola extensions can connect to their signed Mac helpers. Each app decides whether to trust Panther. Closing Persistent browser disconnects them.",
-            "Allow",
-          )
-        ) {
-          await this.profile.enableHelpers();
-          if (!this.profile.helpersEnabled.length)
-            this.error = "No verified Mac helpers were found.";
-        }
         break;
       case "clear":
         if (

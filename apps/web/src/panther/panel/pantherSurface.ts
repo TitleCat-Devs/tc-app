@@ -11,7 +11,6 @@ export const PANTHER_SECTIONS = [
   "slack",
   "granola",
   "sessions",
-  "records",
 ] as const;
 
 export type PantherSectionId = (typeof PANTHER_SECTIONS)[number] | "persistent-browser";
@@ -45,7 +44,6 @@ const SECTION_LABELS: Readonly<Record<PantherSectionId, string>> = {
   slack: "Slack",
   granola: "Granola",
   sessions: "Team sessions",
-  records: "TitleCat records",
   "persistent-browser": "Persistent browser",
 };
 
@@ -57,7 +55,6 @@ const SECTION_DEFAULT_HREFS: Readonly<Record<PantherSectionId, string>> = {
   slack: "/slack",
   granola: "/granola",
   sessions: "/sessions",
-  records: "/records",
   "persistent-browser": "/browser?persistent=1",
 };
 

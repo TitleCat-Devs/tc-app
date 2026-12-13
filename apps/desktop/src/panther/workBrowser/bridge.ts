@@ -20,7 +20,7 @@ export function workBrowserBridge(
     workBrowser: {
       send: async (key, action) => {
         if (
-          !["attach", "detach", "place"].includes(action.type) &&
+          !["attach", "detach", "place", "dismiss"].includes(action.type) &&
           !navigator.userActivation.isActive
         )
           return false;

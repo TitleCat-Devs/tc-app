@@ -5,6 +5,7 @@ import { isElectron } from "../../env";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useHomeUnseen } from "../home/homeData";
 import { useMailUnseen } from "../mail/mailStore";
+import { RecordInspectorHost } from "../records/RecordInspectorHost";
 import { SlackHuddleNotifications } from "../slack/SlackHuddleNotifications";
 import { useSlackState } from "../slack/slackStore";
 import { usePantherWebviewStore } from "../webview/pantherWebviewStore";
@@ -44,6 +45,7 @@ export function WorkspaceBadges({ children }: { readonly children: ReactNode }) 
       {isElectron && window.desktopBridge?.getSlackWebviewConfig ? (
         <SlackHuddleNotifications />
       ) : null}
+      <RecordInspectorHost />
       {children}
     </Badges>
   );

@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AuthPreviewOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
-import { FileSearchIcon } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -15,7 +14,6 @@ import {
 
 import { usePreviewAvailable } from "../../browser/previewRuntime";
 import { RightPanelTabs, type RightPanelTabsHandle } from "../../components/RightPanelTabs";
-import { Button } from "../../components/ui/button";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { isElectron } from "../../env";
 import { useRightPanelSurfaceClose } from "../../hooks/useRightPanelSurfaceClose";
@@ -220,19 +218,6 @@ function WorkspacePanel({ owner }: { readonly owner: ScopedThreadRef }) {
         }
         onAddPanther={(section) => openWorkspaceTab(owner, section)}
         onDuplicateBrowser={(surface) => duplicatePersistentBrowser(owner, surface)}
-        layoutControls={
-          titlecat ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              className="[-webkit-app-region:no-drag]"
-              onClick={() => openWorkspaceTab(owner, "records")}
-            >
-              <FileSearchIcon />
-              Find records
-            </Button>
-          ) : null
-        }
         browserAvailable={browserAvailable}
         onCopyFilePath={noop}
         onAddBrowser={noop}

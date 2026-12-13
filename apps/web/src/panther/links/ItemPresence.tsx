@@ -1,3 +1,4 @@
+import { inspectRecordHref } from "../records/recordInspector";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -122,6 +123,10 @@ export function LinkedItemRow({
   const external = externalItemUrl(item);
   const openHref = () => {
     if (href === null) return;
+    if (inspectRecordHref(href)) {
+      onOpen?.();
+      return;
+    }
     const pantherTarget = parsePantherHref(href);
     if (pantherTarget !== null && activeThreadRef !== null) {
       useRightPanelStore.getState().openPanther(activeThreadRef, pantherTarget);

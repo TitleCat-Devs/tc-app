@@ -51,8 +51,12 @@ Open **Home → Needs you** to review questions, handovers, drafts and Support c
 Use **Find** in the sidebar for a TitleCat search. You can also press **⌘K** on Mac or
 **Ctrl+K** elsewhere. Try `customers: Harborlight`, `issues: invoice`,
 `support: missing exhibit` or `archive: county index`. A regular search stays local until you
-choose **Search TitleCat**. Paste a TitleCat link or enter `commitment:8421` to open a record.
-Use **Choose fields** when your agent only needs part of it.
+choose **Search TitleCat**.
+
+In **Find → Files and recordings**, enter a file number, address or ID. For a recording, try
+`rec:123456`. You can also paste a TitleCat link or enter `commitment:8421` directly in Find.
+Select a result to inspect related records without leaving your current page. Use **Choose
+fields** to add just those details to your draft. Shift-click **Add to thread** for a new draft.
 
 Open a company in **CRM** to see its people, conversations, issues, investigations and files.
 Select a contact’s email address to write from your own mailbox. **All CRM mail** is read-only.
@@ -216,13 +220,19 @@ Check whether an external action has already completed before asking the agent t
 ## Work with a browser or terminal
 
 Use **+ → Workspace → Persistent browser** to keep a page open as you switch threads or
-projects. Workspace tabs last for the current session on that computer. Choose **Browser**
+projects. Drag the divider toward the left edge to close the thread and give the workspace
+the full window. Reopen the thread from the sidebar to return to the split.
+Workspace tabs last for the current session on that computer. Choose **Browser**
 in a chat for a tab that belongs to the thread. The address bar uses Google for searches by
 default. Choose a different provider in Settings.
 
 On Mac, choose **Set up 1Password** during setup or in
 **Settings → Accounts → On this device**. Sign in with the extension to fill logins and
-use saved passkeys. The **TitleCat** sidebar button returns to your last TitleCat tab in
+use saved passkeys. When setup finishes, Accounts shows **Ready in Persistent browser**.
+Panther connects to 1Password and Granola automatically when their Mac apps are available.
+Each app may ask you to approve the connection.
+
+The **TitleCat** sidebar button returns to your last TitleCat tab in
 **Persistent browser**. Use **+** inside the browser to open another site. With focus in
 the browser, **⌘T** opens a tab and **⌘W** closes it. When a website offers a download,
 choose where to save it in the Mac save dialog.
@@ -245,8 +255,8 @@ interact. If a link expires, open the file again.
 On Mac, right-click an editable field on a secure page and choose **Enable accessibility for
 Autofill** to let a password manager work with the field for one minute. Verify the destination
 before filling. Try **Open 1Password** or open the site in your default browser if suggestions
-don’t appear. For orders and commitments that need the TitleCat
-extension, choose **Open in Chrome** and use your existing Chrome profile.
+don’t appear. For orders and commitments, use the TitleCat extension in Persistent browser.
+You can also choose **Open in Chrome** from the record details to use your existing Chrome profile.
 
 Open the terminal with **⌘J** on Mac or **Ctrl+J** elsewhere. For Git and project controls,
 open **Thread details** in the header or press **⌘⇧B** on Mac or **Ctrl+Shift+B** elsewhere.

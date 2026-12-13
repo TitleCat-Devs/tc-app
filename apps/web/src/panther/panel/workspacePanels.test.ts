@@ -10,6 +10,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { threadDivider } from "./threadDivider";
 import { workspaceBrowserRef } from "./workspaceBrowser";
 import { decodePantherSurface, pantherSurface, parsePantherHref } from "./pantherSurface";
 import { requestWorkSite, receiveWorkSites, workSite } from "../work-browser/workSite";
@@ -393,4 +394,38 @@ it("uses the current desktop route for v17 tabs, including a thread with no work
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("previews a full workspace at the far left and closes only on a completed drag without saving full width", () => {
+  const close = vi.fn();
+  const finish = vi.fn();
+  const divider = threadDivider({ clientWidth: 1400 } as HTMLElement, close)!({
+    edge: "left",
+    bounds: { min: 360, max: 900 },
+    width: 800,
+    resize: (width) => width,
+    finish,
+  });
+  expect(divider.cancelOnInterrupt).toBe(true);
+  expect(divider.resize(900, 1150)).toBe(900);
+  expect(divider.resize(900, 1300)).toBe(1400);
+  expect(close).not.toHaveBeenCalled();
+  divider.finish(divider.resize(870, 870), true);
+  expect(finish).toHaveBeenLastCalledWith(870, true);
+  expect(close).not.toHaveBeenCalled();
+  divider.finish(divider.resize(900, 1350), true);
+  expect(finish).toHaveBeenLastCalledWith(1400, false);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("retires stored record tabs while keeping the rest of the workspace", () => {
+  expect(parsePantherHref("/records")).toBeNull();
+  expect(
+    decodePantherSurface({
+      kind: "panther",
+      section: "records",
+      href: "/records?kind=order&id=55",
+    }),
+  ).toBeNull();
+  expect(parsePantherHref("/calendar")?.section).toBe("calendar");
 });

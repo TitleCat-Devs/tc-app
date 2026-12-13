@@ -34,10 +34,9 @@ export const WorkBrowserAction = Schema.Union([
       "back",
       "forward",
       "reload",
-      "external",
       "detach",
       "clear",
-      "helpers",
+      "dismiss",
       "setup",
     ]),
   }),
@@ -58,7 +57,7 @@ export interface WorkBrowserState {
     readonly icon?: string;
     readonly status: "loading" | "ready" | "missing" | "unverified" | "failed";
   }[];
-  readonly helpers: readonly WorkExtensionName[];
+  readonly onePasswordReady: boolean | null;
   readonly proxy: "off" | "connecting" | "on" | "error";
   readonly error: string | null;
 }

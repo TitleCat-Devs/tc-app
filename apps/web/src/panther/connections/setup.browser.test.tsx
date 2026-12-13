@@ -974,7 +974,7 @@ function localBrowserFixture() {
     popup: null,
     back: false,
     forward: false,
-    helpers: [],
+    onePasswordReady: null,
     error: null,
     proxy: "off",
     extensions: [
@@ -1016,8 +1016,44 @@ function localBrowserFixture() {
     getPreferredSystemLanguages: () => ["en-US"],
     getWebAppSignInStatus: async () => ({ google: false, slack: false }),
   });
-  return { send, [Symbol.dispose]: () => bridge[Symbol.dispose]() };
+  return {
+    send,
+    update: (patch: Partial<WorkBrowserState>) => {
+      Object.assign(snapshot, patch);
+      for (const publishState of publish.values()) publishState({ ...snapshot });
+    },
+    [Symbol.dispose]: () => bridge[Symbol.dispose](),
+  };
 }
+
+it("keeps new tabs clear and remembers extension readiness only for the current browser profile", async () => {
+  using account = connectionFixture();
+  using browser = localBrowserFixture();
+  await using screen = await render(<AccountRows mode="setup" />, { router: "/setup" });
+  await userEvent.click(screen.getByRole("button", { name: "Set up 1Password" }));
+  await expect.element(page.getByRole("button", { name: "Browser settings" })).toBeVisible();
+  expect(page.getByText("Extensions").query()).toBeNull();
+  browser.update({ onePasswordReady: true, popup: "1Password" });
+  await expect.element(page.getByRole("heading", { name: "1Password is ready" })).toBeVisible();
+  expect(page.getByRole("button", { name: "Close extension" }).query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() =>
+    expect(browser.send).toHaveBeenCalledWith(expect.any(String), { type: "dismiss" }),
+  );
+  browser.update({ popup: null });
+  await userEvent.click(page.getByRole("button", { name: "Browser settings" }));
+  await expect.element(page.getByText("Extensions", { exact: true })).toBeVisible();
+  expect(page.getByText("Desktop integration").query()).toBeNull();
+  expect(page.getByText("Passkeys", { exact: true }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Set up", exact: true }).query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Back to setup" }));
+  await expect.element(page.getByText("Ready in Persistent browser")).toBeVisible();
+  await screen.rerender(<AccountRows mode="settings" />);
+  await expect.element(page.getByText("Ready in Persistent browser")).toBeVisible();
+  expect(page.getByRole("button", { name: "Set up 1Password" }).query()).toBeNull();
+  account.employee("second");
+  await expect.element(page.getByRole("button", { name: "Set up 1Password" })).toBeVisible();
+});
 
 it("opens 1Password in the employee’s browser from setup without completing or leaving setup", async () => {
   using account = connectionFixture();

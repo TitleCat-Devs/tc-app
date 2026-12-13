@@ -6,7 +6,6 @@ import {
   HouseIcon,
   Globe2Icon,
   MailIcon,
-  FileSearchIcon,
   NotebookTextIcon,
   UsersRoundIcon,
   type LucideIcon,
@@ -38,7 +37,6 @@ const SECTION_ICONS: Readonly<Record<PantherLauncherSectionId, LucideIcon>> = {
   slack: HashIcon,
   granola: NotebookTextIcon,
   sessions: UsersRoundIcon,
-  records: FileSearchIcon,
   titlecat: CatIcon,
   "persistent-browser": Globe2Icon,
 };

@@ -39,6 +39,13 @@ export function recordHref({ kind, id }: RecordLocator) {
   return `/records?${new URLSearchParams({ kind, id: value })}`;
 }
 
+export function recordFromHref(href: string) {
+  if (!href.startsWith("/records?")) return null;
+  const query = new URLSearchParams(href.slice("/records?".length));
+  const id = query.get("id")?.replace(/^"(\d+)"$/, "$1");
+  return recordLocator(query.get("kind"), id ?? null);
+}
+
 export function recordId({ kind, id }: RecordLocator) {
   return `titlecat-record:${kind}:${id}`;
 }
@@ -117,7 +124,7 @@ export function recordFromQuery(input: string): RecordLocator | null {
   const text = input.trim();
   const qualified = /^(?:titlecat-record:)?([a-z-]+):([\da-f-]+)$/i.exec(text);
   if (qualified) return recordLocator(qualified[1]!.toLowerCase(), qualified[2]!);
-  return parseTitlecatRecordUrl(text);
+  return recordFromHref(text) ?? parseTitlecatRecordUrl(text);
 }
 
 export function isRecordSearch(text: string) {

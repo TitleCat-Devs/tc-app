@@ -7,16 +7,13 @@ import { workspaceLocation } from "./workspaceNavigation";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 
-/** Closes the left thread pane so the right-panel workspace tabs fill the full window. */
-export function PantherCloseThreadButton({
-  threadRef,
-  onClick,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly onClick: () => void;
-}) {
+export function useClosePantherThread(threadRef: ScopedThreadRef, maximize: () => void) {
   const navigate = useNavigate();
   const view = useOwnerWindow();
+  return view === window ? () => void navigate(workspaceLocation(threadRef)) : maximize;
+}
+
+export function PantherCloseThreadButton({ onClick }: { readonly onClick: () => void }) {
   return (
     <SharedTooltipTrigger
       label="Close thread"
@@ -27,7 +24,7 @@ export function PantherCloseThreadButton({
           variant="ghost"
           aria-label="Close thread"
           className="shrink-0 [-webkit-app-region:no-drag]"
-          onClick={view === window ? () => void navigate(workspaceLocation(threadRef)) : onClick}
+          onClick={onClick}
         />
       }
     >

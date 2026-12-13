@@ -228,7 +228,10 @@ import {
 import { hasPantherDraftContext } from "../panther/panel/pantherComposerContextStore";
 import { openWorkspaceTab } from "../panther/panel/openWorkspaceTab";
 import { isWorkspaceBrowser, isWorkspaceSurface } from "../panther/panel/workspaceBrowser";
-import { PantherCloseThreadButton } from "../panther/panel/PantherCloseThreadButton";
+import {
+  PantherCloseThreadButton,
+  useClosePantherThread,
+} from "../panther/panel/PantherCloseThreadButton";
 import { scratchComposerHint } from "../panther/project/scratchLabel";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
@@ -3879,6 +3882,7 @@ export default function ChatView(props: ChatViewProps) {
     if (activeThreadRef) openWorkspaceTab(activeThreadRef, section);
   });
   const workspaceOpen = renderedRightPanelSurfaces.some(isWorkspaceSurface);
+  const closePantherThread = useClosePantherThread(routeThreadRef, toggleRightPanelMaximizedStable);
   const pantherRightPanelSurfaces = renderedRightPanelSurfaces.filter(
     (surface): surface is PantherSurface => surface.kind === "panther",
   );
@@ -3985,12 +3989,7 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = (
     <ThreadPanelHeaderControl
       {...panelToggleControlProps}
-      trailing={
-        <PantherCloseThreadButton
-          threadRef={routeThreadRef}
-          onClick={toggleRightPanelMaximizedStable}
-        />
-      }
+      trailing={<PantherCloseThreadButton onClick={closePantherThread} />}
     />
   );
   const panelLayoutControls = (
@@ -4750,6 +4749,9 @@ export default function ChatView(props: ChatViewProps) {
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
+          onCollapseThread={
+            isWorkspaceSurface(activeRightPanelSurface) ? closePantherThread : undefined
+          }
           widthStorageKey={
             workspaceOpen
               ? PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY

@@ -31,6 +31,7 @@ import { useCachedCrmViews } from "./crm/crmData";
 import { hasGranolaBridge, useGranolaGeneration } from "./granola/granola";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
+import { inspectRecordHref } from "./records/recordInspector";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 import {
@@ -90,16 +91,6 @@ export function useWorkspaceDestinations() {
     };
   }
   return [
-    link(
-      "Open TitleCat records",
-      "/records",
-      FileSearchIcon,
-      "files",
-      "orders",
-      "recordings",
-      "commitments",
-      "kit fixes",
-    ),
     link("Open Support inbox", "/mail?mailbox=support", HeadphonesIcon, "support mail"),
     link("Open all CRM mail", "/mail?mailbox=crm", MailIcon, "shared mail", "teammate"),
     link("Review handovers", "/sessions?view=handovers", Repeat2Icon, "incoming", "handoffs"),
@@ -122,6 +113,9 @@ export function workspaceSearchMenu(
     kind: "submenu",
     value: initialQuery ? value + ":query" : value,
     title,
+    ...(scope === "files"
+      ? { description: "File number, address, ID, TitleCat link or rec:12345" }
+      : {}),
     ...(scope === "titlecat"
       ? { description: "Companies, people, issues and files" }
       : {
@@ -141,6 +135,9 @@ export function workspaceSearchMenu(
       "contacts",
       "meetings",
       "files",
+      ...(scope === "files"
+        ? ["orders", "commitments", "recordings", "feedback", "Kit fixes"]
+        : []),
     ],
     icon: <Icon className={ITEM_ICON_CLASS} />,
     addonIcon: <Icon className={ADDON_ICON_CLASS} />,
@@ -200,7 +197,7 @@ export function useWorkspaceSearchGroups(input: {
   const desktopRequired = scope === "meetings" && !hasGranolaBridge();
   const [matches, setMatches] = useState<Matches | null>(null);
   const key =
-    enabled && signedIn && !direct && scope && !desktopRequired && canSearchWorkspace(text)
+    enabled && signedIn && !direct && scope && !desktopRequired && canSearchWorkspace(text, scope)
       ? `${epoch}:${scope}:${scope === "meetings" ? generation : 0}:${text}`
       : null;
 
@@ -214,7 +211,8 @@ export function useWorkspaceSearchGroups(input: {
           if (!controller.signal.aborted) setMatches({ key, ...result });
         },
         () => {
-          if (!controller.signal.aborted) setMatches({ key, results: [], incomplete: true });
+          if (!controller.signal.aborted)
+            setMatches({ key, results: [], incomplete: true, moreFiles: false });
         },
       );
     }, 250);
@@ -234,7 +232,14 @@ export function useWorkspaceSearchGroups(input: {
       description: result.detail,
       searchTerms: [],
       icon: <Icon className={ITEM_ICON_CLASS} />,
-      run: () => open(result.href),
+      run: async () => {
+        if (
+          result.scope === "files" &&
+          inspectRecordHref(result.href, !direct && scope ? `${scope}: ${text}` : undefined)
+        )
+          return;
+        await open(result.href);
+      },
     };
   }
   if (direct) return [{ value: PREFIX + "direct", label: "TitleCat", items: [action(direct)] }];
@@ -264,6 +269,14 @@ export function useWorkspaceSearchGroups(input: {
     ];
   }
   if (!text && scope === "titlecat") return [scopePicker()];
+  if (!text && scope === "files")
+    return [
+      statusGroup(
+        "Enter a file number, address, ID or TitleCat link. Use rec:12345 for a recording.",
+      ),
+    ];
+  if (!key && scope === "files" && /^rec:/i.test(text))
+    return [statusGroup("Enter the full reception number after rec: using 3 to 64 characters.")];
   if (desktopRequired) return [statusGroup("Use Panther desktop to search your Granola meetings")];
   if (!key)
     return [
@@ -278,7 +291,11 @@ export function useWorkspaceSearchGroups(input: {
   for (const id of new Set(matches.results.map((result) => result.scope))) {
     if (id === "slack") continue;
     const items = matches.results.filter((result) => result.scope === id).map(action);
-    groups.push({ value: PREFIX + id, label: SEARCH_SCOPES[id], items });
+    const label =
+      id === "files" && matches.moreFiles
+        ? `Files and recordings · First ${items.length} matches. Refine your search to see others.`
+        : SEARCH_SCOPES[id];
+    groups.push({ value: PREFIX + id, label, items });
   }
   if (scope === "meetings" && (!matches.results.length || matches.incomplete)) {
     if (!matches.incomplete) groups.push(statusGroup("No matching meetings"));

@@ -36,7 +36,7 @@ it("only exposes browser commands in the local Mac app and requires a gesture fo
   const userActivation = { isActive: false };
   vi.stubGlobal("navigator", { userActivation });
   expect(await api.send("work", { type: "setup" })).toBe(false);
-  expect(await api.send("work", { type: "helpers" })).toBe(false);
+  expect(await api.send("work", { type: "clear" })).toBe(false);
   expect(ipc.invoke).not.toHaveBeenCalled();
   userActivation.isActive = true;
   expect(await api.send("work", { type: "setup" })).toBe(true);

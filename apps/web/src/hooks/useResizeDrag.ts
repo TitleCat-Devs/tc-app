@@ -5,7 +5,7 @@ export interface ResizeBounds {
   readonly max: number;
 }
 
-interface ResizeSession {
+export interface ResizeSession {
   width: number;
   edge: "left" | "right";
   /** The first `resize` argument is clamped; the second retains pointer intent. */

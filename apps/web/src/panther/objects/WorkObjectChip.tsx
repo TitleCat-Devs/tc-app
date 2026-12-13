@@ -1,3 +1,4 @@
+import { inspectRecordHref } from "../records/recordInspector";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -180,6 +181,7 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
     ref !== null && (activeSession?.items.some((item) => item.id === ref.id) ?? false);
   const openHref = () => {
     if (href === null) return;
+    if (inspectRecordHref(href)) return;
     const pantherTarget = parsePantherHref(href);
     if (pantherTarget !== null && activeThreadRef !== null) {
       useRightPanelStore.getState().openPanther(activeThreadRef, pantherTarget);

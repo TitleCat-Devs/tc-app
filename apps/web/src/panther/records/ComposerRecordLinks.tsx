@@ -4,14 +4,8 @@ import { useState } from "react";
 
 import { ComposerBanner } from "../../components/chat/ComposerBanner";
 import { Button } from "../../components/ui/button";
-import { useRightPanelStore } from "../../rightPanelStore";
-import {
-  composerRecordLinks,
-  recordHref,
-  recordId,
-  recordLabel,
-  replaceRecordLinks,
-} from "./recordLinks";
+import { inspectRecord } from "./recordInspector";
+import { composerRecordLinks, recordId, recordLabel, replaceRecordLinks } from "./recordLinks";
 
 interface ComposerRecordProps {
   readonly threadRef: ScopedThreadRef;
@@ -28,7 +22,6 @@ export function ComposerRecordLinks({
 
 function RecordActions({
   links,
-  threadRef,
   editPrompt,
 }: ComposerRecordProps & { readonly links: ReturnType<typeof composerRecordLinks> }) {
   const [dismissed, setDismissed] = useState<ReadonlyArray<string>>([]);
@@ -65,12 +58,7 @@ function RecordActions({
                   size="xs"
                   variant="ghost"
                   aria-label={`Inspect ${label} in Panther`}
-                  onClick={() =>
-                    useRightPanelStore.getState().openPanther(threadRef, {
-                      section: "records",
-                      href: recordHref(locator),
-                    })
-                  }
+                  onClick={() => inspectRecord(locator)}
                 >
                   Inspect
                 </Button>

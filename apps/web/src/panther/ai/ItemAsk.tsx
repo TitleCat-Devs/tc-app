@@ -14,7 +14,7 @@ import { activityItem, type ItemRef } from "../links/itemRef";
 import { unlinkItemsFromSession, useMySessions } from "../links/itemSessionsStore";
 import type { WorkObject } from "../objects/workObject";
 import { usePantherPanelHost } from "../panel/pantherRouter";
-import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { type AttachmentTarget, useAddItemsToThread } from "../panel/useAddItemsToThread";
 
 /**
  * Adds the open item's `WorkObject` chip to the open thread (or a new draft thread, without
@@ -26,9 +26,13 @@ export function ItemAsk({
   loadObjects,
   disabled = false,
   primary = false,
+  composer,
+  onAdded,
   className,
 }: {
   readonly noun: string;
+  readonly composer?: AttachmentTarget | undefined;
+  readonly onAdded?: (() => void) | undefined;
   readonly links?: ReadonlyArray<ItemRef>;
   readonly loadObjects: (signal: AbortSignal) => Promise<ReadonlyArray<WorkObject>>;
   readonly disabled?: boolean;
@@ -40,7 +44,8 @@ export function ItemAsk({
   const mySessions = useMySessions();
   const [busy, setBusy] = useState(false);
   const request = useRef<{ controller: AbortController; destination: string } | null>(null);
-  const threadKey = panelHost?.threadRef ? scopedThreadKey(panelHost.threadRef) : null;
+  const thread = composer?.threadRef ?? panelHost?.threadRef;
+  const threadKey = thread ? scopedThreadKey(thread) : null;
   const destination = JSON.stringify([threadKey, panelHost?.active, panelHost?.href]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel a pending source read when its page or destination changes.
@@ -68,7 +73,13 @@ export function ItemAsk({
     try {
       const objects = await loadObjects(controller.signal);
       if (!controller.signal.aborted && epoch === titlecatSessionEpoch()) {
-        await addToThread({ objects, links, newThread });
+        const added = await addToThread({
+          objects,
+          links,
+          newThread,
+          ...(composer ? { composer } : {}),
+        });
+        if (added !== null && !controller.signal.aborted) onAdded?.();
       }
     } catch {
       if (!controller.signal.aborted && epoch === titlecatSessionEpoch()) {
@@ -95,7 +106,7 @@ export function ItemAsk({
         {busy ? <Spinner size="sm" tone="muted" /> : <MessageSquarePlusIcon />}
         Add {noun} to thread
       </Button>
-      {panelHost?.threadRef && isLinkedToThread ? (
+      {thread && isLinkedToThread ? (
         <div className="flex items-center gap-1">
           <Badge variant="secondary" size="sm">
             Linked to thread
@@ -105,7 +116,7 @@ export function ItemAsk({
             variant="ghost-muted"
             onClick={() =>
               unlinkItemsFromSession(
-                panelHost.threadRef,
+                thread,
                 links.map((link) => link.id),
               )
             }

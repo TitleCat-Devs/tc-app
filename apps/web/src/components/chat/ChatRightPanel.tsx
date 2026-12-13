@@ -8,6 +8,7 @@ type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "ma
   readonly workspaceLayoutElement: HTMLElement | null;
   readonly widthStorageKey: string;
   readonly sheetAnimationDurationMs: number;
+  readonly onCollapseThread?: (() => void) | undefined;
   readonly onCloseSheet: () => void;
 };
 
@@ -24,12 +25,14 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     defaultWidth,
     sheetAnimationDurationMs,
     onCloseSheet,
+    onCollapseThread,
     maximized,
     layoutControls,
     ...tabs
   } = props;
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
+    onCollapseThread,
     widthStorageKey,
     defaultWidth,
   });

@@ -11,11 +11,11 @@ import { useState } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { PantherLink } from "../panel/pantherRouter";
+import { inspectRecord } from "./recordInspector";
 import {
   RECORD_LABELS,
   isRecordSearch,
-  recordFromQuery,
+  recordHref,
   recordId,
   type RecordLocator,
 } from "./recordLinks";
@@ -48,12 +48,10 @@ export function RecordList({
           const Icon = icons[record.kind];
           return (
             <li key={recordId(record)}>
-              <PantherLink
-                to="/records"
-                search={{ kind: record.kind, id: record.id }}
+              <a
+                href={recordHref(record)}
                 onClick={(event) => {
                   if (
-                    onOpen &&
                     event.button === 0 &&
                     !event.metaKey &&
                     !event.ctrlKey &&
@@ -61,7 +59,7 @@ export function RecordList({
                     !event.altKey
                   ) {
                     event.preventDefault();
-                    onOpen({ kind: record.kind, id: record.id });
+                    (onOpen ?? inspectRecord)({ kind: record.kind, id: record.id });
                   }
                 }}
                 className="group flex min-h-14 min-w-0 items-center gap-2 px-1 py-3 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @sm:gap-3 @sm:px-2"
@@ -84,7 +82,7 @@ export function RecordList({
                   aria-hidden
                   className="size-3.5 text-muted-foreground/70 group-hover:text-foreground"
                 />
-              </PantherLink>
+              </a>
             </li>
           );
         })}
@@ -101,11 +99,9 @@ export function RecordList({
 
 export function RecordSearch({
   initial = "",
-  company = false,
   onSearch,
 }: {
   readonly initial?: string;
-  readonly company?: boolean;
   readonly onSearch: (text: string) => void;
 }) {
   const [value, setValue] = useState(initial);
@@ -117,19 +113,15 @@ export function RecordSearch({
       onSubmit={(event) => {
         event.preventDefault();
         const text = value.trim();
-        if (!text && company) return onSearch("");
-        const locator = company ? null : recordFromQuery(text);
-        if (!locator && !isRecordSearch(text)) {
+        if (!text) return onSearch("");
+        if (!isRecordSearch(text)) {
           setError(
             /^rec:/i.test(text)
               ? "Enter the full reception number after rec: using 3 to 64 characters."
-              : company
-                ? "Enter a file number, address or ID between 2 and 100 characters."
-                : "Enter a file number, address or ID, or paste a supported TitleCat link.",
+              : "Enter a file number, address or ID between 2 and 100 characters.",
           );
           return;
         }
-        if (locator) setValue("");
         onSearch(text);
       }}
     >
@@ -138,11 +130,9 @@ export function RecordSearch({
           <Input
             type="search"
             autoComplete="off"
-            aria-label={company ? "Search company files" : "Search TitleCat records"}
+            aria-label="Search company files"
             aria-invalid={Boolean(error)}
-            placeholder={
-              company ? "File number, address or ID" : "File number, address, ID or TitleCat link"
-            }
+            placeholder="File number, address or ID"
             value={value}
             onChange={(event) => {
               setValue(event.target.value);
@@ -150,7 +140,7 @@ export function RecordSearch({
             }}
           />
         </div>
-        <Button type="submit" aria-label="Search" variant={company ? "outline" : "default"}>
+        <Button type="submit" aria-label="Search" variant="outline">
           <SearchIcon />
           <span className="hidden @sm/search:inline">Search</span>
         </Button>

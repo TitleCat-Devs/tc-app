@@ -7,11 +7,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Switch } from "../../components/ui/switch";
 import { useEnvironmentScope } from "../../state/session";
 import { usePublication } from "../capture/publicThreads";
-import {
-  privateWithdrawalFailed,
-  retryPrivateWithdrawal,
-  useMySessions,
-} from "../links/itemSessionsStore";
+import { retryPrivateWithdrawal, usePrivateMarker } from "../links/itemSessionsStore";
 import { usePrivateDraft } from "../panel/pantherComposerContextStore";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { CopyTeamLink } from "./CopyTeamLink";
@@ -50,17 +46,15 @@ function VisibilityControl({
   readonly draft: boolean;
   readonly header: boolean;
 }) {
-  const mine = useMySessions();
+  const marker = usePrivateMarker(threadRef);
   const publication = usePublication(threadRef);
   const privateDraft = usePrivateDraft(draft ? threadRef : null);
-  const hidden = draft ? privateDraft : mine.get(scopedThreadKey(threadRef))?.private === true;
+  const hidden = draft ? privateDraft : marker !== null;
   const sharing = useSharingThread(threadRef);
   const isPublic = sharing || (!hidden && (draft || !!publication));
   const label = isPublic ? "Public" : "Private";
   const failed =
-    !draft &&
-    !sharing &&
-    (hidden ? privateWithdrawalFailed(threadRef) : publication?.status === "retry");
+    !draft && !sharing && (hidden ? marker === "retry" : publication?.status === "retry");
   const retryLabel = hidden
     ? "TitleCat couldn’t confirm privacy. Earlier messages may still be visible. Retry now."
     : "The latest messages haven’t synced to TitleCat. Retry now.";

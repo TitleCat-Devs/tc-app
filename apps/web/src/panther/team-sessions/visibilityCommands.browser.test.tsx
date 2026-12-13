@@ -165,9 +165,13 @@ it("switches immediately in either direction while a withdrawal is still in flig
   const request = vi.mocked(requestTitlecat);
   const serve = request.getMockImplementation()!;
   const from = request.mock.calls.length;
+  let offline = true;
   await request.withImplementation(
     async (path, options) => {
-      if (path === "/api/item-sessions") await reply.promise;
+      if (path === "/api/item-sessions") {
+        await reply.promise;
+        if (offline) throw new Error("Offline");
+      }
       return serve(path, options);
     },
     async () => {
@@ -181,11 +185,17 @@ it("switches immediately in either direction while a withdrawal is still in flig
       } finally {
         reply.resolve();
       }
+      const retry = page.getByRole("button", { name: /couldn’t confirm privacy/ });
+      await expect.element(retry).toBeVisible();
+      await expect.element(visibility("Private")).toBeVisible();
+      offline = false;
+      await userEvent.click(retry);
       await vi.waitFor(() => expect(isPrivateWithdrawalPending(ref)).toBe(false));
+      await expect.element(retry).not.toBeInTheDocument();
     },
   );
   const writes = request.mock.calls.slice(from).map(([path]) => path);
-  expect(writes.filter((path) => path === "/api/item-sessions")).toHaveLength(1);
+  expect(writes.filter((path) => path === "/api/item-sessions").length).toBeGreaterThanOrEqual(2);
   expect(writes).not.toContain("/api/sessions/sync-thread");
   await expect.element(visibility("Private")).toBeVisible();
 });

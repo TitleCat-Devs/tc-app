@@ -401,8 +401,12 @@ const pendingPrivate = new Map<
   { ref: ScopedThreadRef; storageKey: string; failed?: boolean }
 >();
 
-export function privateWithdrawalFailed(ref: ScopedThreadRef) {
-  return pendingPrivate.get(scopedThreadKey(ref))?.failed === true;
+export function usePrivateMarker(ref: ScopedThreadRef) {
+  const key = scopedThreadKey(ref);
+  return useSyncExternalStore(subscribe, () => {
+    if (!mine.get(key)?.private) return null;
+    return pendingPrivate.get(key)?.failed ? "retry" : "private";
+  });
 }
 
 export function isPrivateWithdrawalPending(ref: ScopedThreadRef) {
@@ -504,7 +508,7 @@ function setLocal(ref: ScopedThreadRef, session: MySession | undefined) {
   const key = scopedThreadKey(ref);
   if (loadingMine) touchedDuringLoad.add(key);
   const previous = mine.get(key) ?? writes.get(key)?.base;
-  // Privacy sync failures and receipts change the retry affordance even if the marker is unchanged.
+  // A private receipt must wake subscribers even if the local choice hasn’t changed.
   if (!session?.private && sameSession(previous, session)) return;
   const next = new Map(mine);
   if (session) next.set(key, session);
@@ -656,7 +660,7 @@ function failed(write: Write) {
   const pending = pendingPrivate.get(key);
   if (write.action === "private" && pending && !pending.failed) {
     pending.failed = true;
-    setLocal(write.ref, privateMarker(write.ref));
+    notify();
   }
   const delay = RETRY_MS[write.retries++];
   if (delay !== undefined) {

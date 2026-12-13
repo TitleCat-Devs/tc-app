@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Launch Services accepts a bundle ID and a URL without a shell.
+// oxlint-disable effecttsgo/node-builtin-import -- Launch Services accepts a bundle ID and a URL without a shell.
 import * as NodeChildProcess from "node:child_process";
 
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";

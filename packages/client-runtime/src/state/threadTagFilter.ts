@@ -6,6 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
+import { FORK_HIDDEN_THREAD_TAGS } from "@t3tools/shared/forkBrand";
 import { threadKey } from "./entities.ts";
 
 type FilterableThread = Pick<
@@ -62,6 +63,11 @@ function hasHiddenTag(
   return hiddenTags?.some((tag) => tags?.includes(tag) === true) === true;
 }
 
+// Panther's internal briefs can be filtered locally without hiding remote tasks whose parent is offline.
+export function hasUserTagFilter(tags: ReadonlyArray<string> | null): boolean {
+  return tags?.some((tag) => !FORK_HIDDEN_THREAD_TAGS.includes(tag)) === true;
+}
+
 /**
  * Keys of threads the tag filter hides. Children (subagents, side chats, delegated tasks) follow
  * their parent; while any environment hides tags, a child whose parent is not loaded stays hidden.
@@ -72,9 +78,16 @@ export function hiddenThreadKeys(
   environments: ReadonlyArray<TagFilteredEnvironment>,
   alreadyHidden: ReadonlySet<string> = NO_HIDDEN_THREADS,
   loadedElsewhere: ReadonlySet<string> = NO_HIDDEN_THREADS,
-  hidingAnywhere: boolean = environments.some((environment) => environment.hiddenTags !== null),
+  hidingAnywhere: boolean = environments.some((environment) =>
+    hasUserTagFilter(environment.hiddenTags),
+  ),
 ): ReadonlySet<string> {
-  if (alreadyHidden.size === 0 && !hidingAnywhere) return NO_HIDDEN_THREADS;
+  if (
+    alreadyHidden.size === 0 &&
+    !hidingAnywhere &&
+    environments.every((env) => env.hiddenTags === null)
+  )
+    return NO_HIDDEN_THREADS;
   const byKey = new Map<
     string,
     { thread: FilterableThread; environment: TagFilteredEnvironment }

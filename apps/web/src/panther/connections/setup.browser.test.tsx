@@ -34,7 +34,7 @@ import { usePantherWebviewStore } from "../webview/pantherWebviewStore";
 import { AccountsSettings } from "./AccountsSettings";
 import { PantherSetup } from "./PantherSetup";
 import { AccountRows } from "./AccountRows";
-import { setupNeeded } from "./setupState";
+import { completeSetup, setupNeeded } from "./setupState";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -180,6 +180,7 @@ it("starts from Home in General, reveals the composer from a maximized panel and
 it("starts a new thread in the active checkout when no default folder is available", async () => {
   await page.viewport(1440, 900);
   using _storage = stubGlobal("localStorage", createMemoryStorage());
+  completeSetup();
   const thread = threadWithHistory("delivery", 1);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);

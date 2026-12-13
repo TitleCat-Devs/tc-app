@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque per-employee filenames and in-flight identity checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque per-employee filenames and in-flight identity checks.
 import * as NodeCrypto from "node:crypto";
 import { GranolaRequest, type GranolaResponse } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";

@@ -115,7 +115,7 @@ function CalendarWebviewBody() {
       <BrowserSurfaceSlot
         tabId={pantherWebviewTabId("calendar")}
         visible={visible}
-        className="flex min-h-0 flex-1 bg-white"
+        className="flex min-h-0 flex-1"
       />
       {!domReady ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/80">

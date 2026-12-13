@@ -53,6 +53,14 @@ const key = (environmentId: EnvironmentId, id: string) =>
   threadKey({ environmentId, threadId: ThreadId.make(id) });
 
 describe("hiddenThreadKeys", () => {
+  it("keeps a delegated task visible with an offline parent when only Panther briefs are hidden", () => {
+    const threads = [thread("brief", ["panther-brief"]), ...linkedThreads];
+    const hidden = hiddenThreadKeys([
+      { environmentId: linked, threads, hiddenTags: ["panther-brief"] },
+    ]);
+    expect([...hidden]).toEqual([key(linked, "brief")]);
+  });
+
   it("hides a tagged thread with its subagents and linked tasks, but not its forks", () => {
     expect(hiddenIds(["private"], null)).toEqual(
       [

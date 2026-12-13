@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Check local login changes without sending cookie values across IPC.
+// oxlint-disable effecttsgo/node-builtin-import -- Check local login changes without sending cookie values across IPC.
 import * as NodeCrypto from "node:crypto";
 import {
   BrowserImportResult,

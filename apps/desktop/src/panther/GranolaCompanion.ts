@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Electron hands this a Session and runs Granola's relay as a Node child process.
+// oxlint-disable effecttsgo/node-builtin-import -- Electron hands this a Session and runs Granola's relay as a Node child process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

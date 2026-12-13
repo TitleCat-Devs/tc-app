@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native menu clicks invoke macOS Launch Services outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Native menu clicks invoke macOS Launch Services outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as Electron from "electron";
 

@@ -11,7 +11,11 @@ import {
 import * as Option from "effect/Option";
 
 import type { ComposerFileAttachment } from "../../composerDraftStore";
-import { fileAttachmentCapabilityBlockReason } from "../../components/chat/composerAttachmentFiles";
+import { readPreparedConnection } from "../../state/session";
+import {
+  environmentFileAttachmentBytes,
+  fileAttachmentCapabilityBlockReason,
+} from "../../components/chat/composerAttachmentFiles";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -242,11 +246,14 @@ export function workItemUploads(
       throw new Error("Too many attachments. Send these items in smaller groups.");
     const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
     const reason = fileAttachmentCapabilityBlockReason({
+      environmentId,
       files: [...files, ...recovered],
       attachmentUploadsCapabilityKnown: !!config,
       supportsAttachmentUploads: !!config,
-      maxFileAttachmentBytes:
-        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+      maxFileAttachmentBytes: environmentFileAttachmentBytes(
+        config ?? null,
+        readPreparedConnection(environmentId),
+      ),
     });
     if (reason) throw new Error(reason);
     return (upload ??= uploadFiles());

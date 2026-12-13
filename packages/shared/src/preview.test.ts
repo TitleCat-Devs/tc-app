@@ -108,7 +108,9 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("what is 10:30")).toBe(
       "https://www.google.com/search?q=what%20is%2010%3A30",
     );
-    expect(resolveAddressBarInput("std::vector")).toBe("https://duckduckgo.com/?q=std%3A%3Avector");
+    expect(resolveAddressBarInput("std::vector")).toBe(
+      "https://www.google.com/search?q=std%3A%3Avector",
+    );
     expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
       expect.objectContaining({ reason: "unsupported-protocol", protocol: "mailto:" }),
     );

@@ -12,6 +12,7 @@ import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { AgentSettings } from "./AgentSettings";
 import { ConnectionGroup, ConnectionRow, ConnectionStatus as Status } from "./ConnectionLayout";
 import { DictationRow } from "./DictationRow";
+import { OnePasswordRow } from "./OnePasswordRow";
 import { TitlecatAccount } from "./TitlecatAccount";
 import { WebAppSignInRows, signOutWebApp } from "./WebAppSignInRows";
 import { SlackSignIn, useDesktopLogins, type DesktopLogins } from "./slackSignIn";
@@ -341,6 +342,7 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
               />
             </>
           )}
+          <OnePasswordRow mode={mode} signedIn={signedIn} key={logins.epoch} />
           <GranolaAccountRow mode={mode} />
         </ConnectionGroup>
         <ConnectionGroup title="Optional">
@@ -370,6 +372,7 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
         <TitlecatProjectRow mode={mode} />
       </ConnectionGroup>
       <ConnectionGroup id="desktop-apps" title="On this device">
+        <OnePasswordRow mode={mode} signedIn={signedIn} key={logins.epoch} />
         <DictationRow />
         <GranolaAccountRow mode={mode} />
         {webApps}

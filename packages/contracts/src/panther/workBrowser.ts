@@ -1,0 +1,73 @@
+import * as Schema from "effect/Schema";
+
+const WorkExtensionName = Schema.Literals(["1Password", "TitleCat", "Granola", "Webshare"]);
+export type WorkExtensionName = typeof WorkExtensionName.Type;
+
+export const WorkBrowserAction = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("attach"),
+    login: Schema.NullOr(Schema.String),
+    setup: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("place"),
+    bounds: Schema.NullOr(
+      Schema.Struct({
+        x: Schema.Number,
+        y: Schema.Number,
+        width: Schema.Number,
+        height: Schema.Number,
+      }),
+    ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("visit"),
+    url: Schema.String,
+    newTab: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({ type: Schema.Literal("titlecat"), url: Schema.optional(Schema.String) }),
+  Schema.Struct({ type: Schema.Literals(["select", "close"]), tab: Schema.Int }),
+  Schema.Struct({ type: Schema.Literal("extension"), name: WorkExtensionName }),
+  Schema.Struct({
+    type: Schema.Literals([
+      "new",
+      "back",
+      "forward",
+      "reload",
+      "external",
+      "detach",
+      "clear",
+      "helpers",
+      "setup",
+    ]),
+  }),
+]);
+export type WorkBrowserAction = typeof WorkBrowserAction.Type;
+
+export interface WorkBrowserState {
+  readonly tabs: readonly { readonly id: number; readonly title: string }[];
+  readonly active: number | null;
+  readonly address: string;
+  readonly popup: WorkExtensionName | null;
+  readonly back: boolean;
+  readonly forward: boolean;
+  readonly loading: boolean;
+  readonly extensions: readonly {
+    readonly name: WorkExtensionName;
+    readonly version: string | null;
+    readonly icon?: string;
+    readonly status: "loading" | "ready" | "missing" | "unverified" | "failed";
+  }[];
+  readonly helpers: readonly WorkExtensionName[];
+  readonly proxy: "off" | "connecting" | "on" | "error";
+  readonly error: string | null;
+}
+
+export interface WorkBrowserBridge {
+  send: (key: string, action: WorkBrowserAction) => Promise<boolean>;
+  subscribe: (
+    key: string,
+    onState: (state: WorkBrowserState) => void,
+    focusAddress: () => void,
+  ) => () => void;
+}

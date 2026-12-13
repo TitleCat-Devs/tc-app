@@ -65,8 +65,9 @@ function installConnectNative(native: NativeBridge) {
       hasListeners: () => listeners.size > 0,
     };
   };
-  const runtime = (globalThis as { chrome?: { runtime?: Record<string, unknown> } }).chrome
-    ?.runtime;
+  type ExtensionApi = { runtime?: Record<string, unknown> };
+  const apis = globalThis as { chrome?: ExtensionApi; browser?: ExtensionApi };
+  const runtime = apis.chrome?.runtime;
   if (runtime === undefined) return;
   runtime.connectNative = (name: string) => {
     type Port = { readonly name: string };
@@ -98,6 +99,7 @@ function installConnectNative(native: NativeBridge) {
     );
     return port;
   };
+  if (apis.browser?.runtime) apis.browser.runtime.connectNative = runtime.connectNative;
 }
 
 contextBridge.executeInMainWorld({ func: installConnectNative, args: [bridge] });

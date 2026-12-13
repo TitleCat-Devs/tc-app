@@ -1,18 +1,8 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Electron hands this a Session and runs Granola's relay as a Node child process.
-import * as NodeChildProcess from "node:child_process";
+// oxlint-disable effecttsgo/node-builtin-import -- Chrome stores the installed companion and its native messaging manifest as local files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import type * as NodeStream from "node:stream";
-
-import type { ServiceWorkerMain, Session } from "electron";
-
-import {
-  GRANOLA_NATIVE_CLOSE,
-  GRANOLA_NATIVE_DISCONNECT,
-  GRANOLA_NATIVE_MESSAGE,
-  GRANOLA_NATIVE_OPEN,
-  GRANOLA_NATIVE_POST,
-} from "./channels.ts";
+import type { Session } from "electron";
+import { bridgeNativeMessaging } from "./NativeMessaging.ts";
 
 const EXTENSION_ID = "opaadbjlebbbnmjjgdmdllingedoleml";
 const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}/`;
@@ -96,93 +86,6 @@ async function findNativeHost(supportDirectory: string): Promise<string | null> 
   return null;
 }
 
-/** Chrome's native messaging framing: a 32-bit native-order length, then UTF-8 JSON. */
-const frame = (message: unknown): Buffer => {
-  const body = Buffer.from(JSON.stringify(message), "utf8");
-  const header = Buffer.alloc(4);
-  header.writeUInt32LE(body.length);
-  return Buffer.concat([header, body]);
-};
-
-function readFrames(stream: NodeStream.Readable, onMessage: (message: unknown) => void): void {
-  let buffer = Buffer.alloc(0);
-  stream.on("data", (chunk: Buffer) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    while (buffer.length >= 4) {
-      const length = buffer.readUInt32LE(0);
-      if (buffer.length < 4 + length) return;
-      const body = buffer.subarray(4, 4 + length).toString("utf8");
-      buffer = buffer.subarray(4 + length);
-      try {
-        onMessage(JSON.parse(body));
-      } catch {
-        // Not JSON; Chrome drops such a message too.
-      }
-    }
-  });
-}
-
-/** Serves the companion's `connectNative` ports by running Granola's relay, as Chrome would. */
-function bridgeNativeMessaging(session: Session, hostPath: string): void {
-  const bridged = new WeakSet<ServiceWorkerMain>();
-  const closeWorkerPorts = new Map<number, () => void>();
-  session.serviceWorkers.on("running-status-changed", ({ versionId, runningStatus }) => {
-    if (runningStatus === "stopping" || runningStatus === "stopped") {
-      closeWorkerPorts.get(versionId)?.();
-      return;
-    }
-    if (runningStatus !== "starting") return;
-    const worker = session.serviceWorkers.getWorkerFromVersionID(versionId);
-    if (worker === undefined || worker.scope !== EXTENSION_ORIGIN || bridged.has(worker)) return;
-    bridged.add(worker);
-
-    const ports = new Map<
-      number,
-      { readonly child: NodeChildProcess.ChildProcess; readonly endTask: () => void }
-    >();
-    const notify = (channel: string, ...args: ReadonlyArray<unknown>) => {
-      if (!worker.isDestroyed()) worker.send(channel, ...args);
-    };
-    const close = (id: number, notifyWorker: boolean) => {
-      const port = ports.get(id);
-      if (port === undefined) return;
-      ports.delete(id);
-      port.endTask();
-      port.child.kill();
-      if (notifyWorker) notify(GRANOLA_NATIVE_DISCONNECT, id);
-    };
-    closeWorkerPorts.set(versionId, () => {
-      for (const id of ports.keys()) close(id, false);
-    });
-
-    worker.ipc.on(GRANOLA_NATIVE_OPEN, (_event, id: unknown, name: unknown) => {
-      if (typeof id !== "number" || ports.has(id)) return;
-      if (name !== NATIVE_HOST) {
-        notify(GRANOLA_NATIVE_DISCONNECT, id);
-        return;
-      }
-      // Chrome passes the caller's origin, and the relay exits once its stdin closes.
-      const child = NodeChildProcess.spawn(hostPath, [EXTENSION_ORIGIN], {
-        stdio: ["pipe", "pipe", "ignore"],
-      });
-      // An open native port keeps a Chrome extension's worker alive; hold this one the same way.
-      const task = worker.startTask();
-      ports.set(id, { child, endTask: () => task.end() });
-      child.stdin?.on("error", () => close(id, true));
-      child.once("error", () => close(id, true));
-      child.once("exit", () => close(id, true));
-      if (child.stdout)
-        readFrames(child.stdout, (message) => notify(GRANOLA_NATIVE_MESSAGE, id, message));
-    });
-    worker.ipc.on(GRANOLA_NATIVE_POST, (_event, id: unknown, message: unknown) => {
-      if (typeof id === "number") ports.get(id)?.child.stdin?.write(frame(message));
-    });
-    worker.ipc.on(GRANOLA_NATIVE_CLOSE, (_event, id: unknown) => {
-      if (typeof id === "number") close(id, false);
-    });
-  });
-}
-
 /**
  * Loads Granola's browser companion into a session, taken from a Chromium browser that installed
  * it, and connects it to the Granola app. Returns the loaded version, or null when Granola or its
@@ -215,7 +118,7 @@ export async function installGranolaCompanion(
     filePath: options.serviceWorkerPreloadPath,
     matches: [`${EXTENSION_ORIGIN}*`],
   });
-  bridgeNativeMessaging(session, hostPath);
+  bridgeNativeMessaging(session, EXTENSION_ORIGIN, NATIVE_HOST, hostPath);
   const extension = await session.extensions.loadExtension(directory);
   return extension.version;
 }

@@ -12,7 +12,7 @@ import {
   SquarePenIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import {
   SidebarMenu,
@@ -41,6 +41,7 @@ import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { browserOwner } from "./panel/workspaceBrowser";
 import { openWorkspaceTab } from "./panel/openWorkspaceTab";
 import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
+import { titlecatSiteSelection } from "./work-browser/workSite";
 import { isTitlecatPreviewSession } from "./titlecat-site/openTitlecatBrowser";
 import { WORKSPACE_SEARCH_QUERY } from "./workspaceSearch";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
@@ -152,6 +153,10 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
       ? browserOwner(panelRef, activeRightPanelSurface)
       : null,
   );
+  const titlecatSite = useSyncExternalStore(
+    titlecatSiteSelection.subscribe,
+    titlecatSiteSelection.current,
+  );
   const badges = useWorkspaceBadges();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const newThreadShortcut = shortcutLabelForCommand(keybindings, "chat.new");
@@ -212,11 +217,14 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
         const active =
           panelRef !== null
             ? to === "/titlecat"
-              ? activeRightPanelSurface?.kind === "preview" &&
-                activeRightPanelSurface.resourceId !== null &&
-                isTitlecatPreviewSession(
-                  activePreviewState.sessions[activeRightPanelSurface.resourceId],
-                )
+              ? activeRightPanelSurface?.kind === "panther"
+                ? activeRightPanelSurface.section === "persistent-browser" &&
+                  titlecatSite === panelRef.environmentId
+                : activeRightPanelSurface?.kind === "preview" &&
+                  activeRightPanelSurface.resourceId !== null &&
+                  isTitlecatPreviewSession(
+                    activePreviewState.sessions[activeRightPanelSurface.resourceId],
+                  )
               : activeRightPanelSurface?.kind === "panther" &&
                 activeRightPanelSurface.section === panelTarget?.section
             : isAt(pathname, to);

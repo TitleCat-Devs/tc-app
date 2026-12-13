@@ -37,7 +37,7 @@ import {
   parseHrefParts,
   type PantherWorkspaceHost,
 } from "./pantherRouter";
-import { parsePantherHref, type PantherSurface } from "./pantherSurface";
+import { parsePantherHref, supportsWorkBrowser, type PantherSurface } from "./pantherSurface";
 import { revealPantherThread } from "./usePromotePageToPanel";
 
 const GranolaPage = lazy(async () => ({
@@ -50,7 +50,12 @@ const RecordsPage = lazy(async () => ({
   default: (await import("../records/RecordsPage")).RecordsPage,
 }));
 
+const WorkBrowserPage = lazy(async () => ({
+  default: (await import("../work-browser/WorkBrowserPage")).WorkBrowserPage,
+}));
+
 function renderPantherRoute(href: string) {
+  if (supportsWorkBrowser() && href === "/browser?persistent=1") return <WorkBrowserPage />;
   const { pathname } = parseHrefParts(href);
   if (pathname === "/home") return <HomePage />;
   if (pathname === "/mail") return <MailPage />;

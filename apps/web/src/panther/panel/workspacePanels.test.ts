@@ -11,9 +11,66 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { workspaceBrowserRef } from "./workspaceBrowser";
+import { decodePantherSurface, pantherSurface, parsePantherHref } from "./pantherSurface";
+import { requestWorkSite, receiveWorkSites, workSite } from "../work-browser/workSite";
 
 const refA = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
 const refB = scopeThreadRef(refA.environmentId, ThreadId.make("thread-B"));
+
+it("hands only a site or login path to the active employee’s persistent browser once", () => {
+  expect(workSite("https://app.privacy.com/login?token=test#test")).toBe(
+    "https://app.privacy.com/login",
+  );
+  expect(workSite("https://app.titlecat.com/title-commitments/record/address?token=example")).toBe(
+    "https://app.titlecat.com/",
+  );
+  for (const url of [
+    "https://localhost/preview",
+    "file:///tmp/x",
+    "http://example.test/",
+    "https://user@other.test/",
+    "https://192.168.1.1/",
+    "https://[::1]/",
+  ]) {
+    expect(workSite(url)).toBeNull();
+  }
+  const action = { type: "visit", url: "https://app.privacy.com/login", newTab: true } as const;
+  const visit = vi.fn();
+  requestWorkSite(refA.environmentId, "first", action);
+  receiveWorkSites(refA.environmentId, "second", visit)();
+  receiveWorkSites(EnvironmentId.make("another"), "first", visit)();
+  expect(visit).not.toHaveBeenCalled();
+  const stop = receiveWorkSites(refA.environmentId, "first", visit);
+  expect(visit).toHaveBeenCalledExactlyOnceWith(action);
+  requestWorkSite(refA.environmentId, "first", { type: "titlecat" });
+  expect(visit).toHaveBeenLastCalledWith({ type: "titlecat" });
+  stop();
+  receiveWorkSites(refA.environmentId, "first", visit)();
+  expect(visit).toHaveBeenCalledTimes(2);
+});
+
+it("migrates the old launcher and keeps persistent navigation out of shared panel state", () => {
+  const section = "persistent-browser";
+  const href = "/browser?work=1&url=https%3A%2F%2Fexample.test%2F#private";
+  const surface = pantherSurface({ section, href, title: "Local tab title" });
+  expect(surface).toEqual({
+    id: "panther:persistent-browser",
+    kind: "panther",
+    section,
+    href: "/browser?persistent=1",
+  });
+  try {
+    vi.stubGlobal("window", {});
+    expect(parsePantherHref(href)).toBeNull();
+    expect(decodePantherSurface(surface)).toBeNull();
+    vi.stubGlobal("window", { desktopBridge: { workBrowser: {} } });
+    expect(parsePantherHref(href)).toEqual({ section, href: "/browser?persistent=1" });
+    expect(decodePantherSurface({ ...surface, section: "work-browser", href })).toEqual(surface);
+    expect(decodePantherSurface({ ...surface, href, title: "Local tab title" })).toEqual(surface);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
@@ -143,6 +200,47 @@ it("remembers a maximized workspace independently of per-thread tools and backgr
   expect(useClosedViewStore.getState().entries).toMatchObject([
     { kind: "panel-tab", surface: { id: "panther:crm", href: "/crm/people/1" } },
   ]);
+});
+
+it("restores selected and recently closed browser tabs from the prototype layout", async () => {
+  const storage = createMemoryStorage();
+  vi.stubGlobal("window", { desktopBridge: { workBrowser: {} }, localStorage: storage });
+  vi.stubGlobal("localStorage", storage);
+  try {
+    const old = {
+      kind: "panther",
+      id: "panther:work-browser",
+      section: "work-browser",
+      href: "/browser?work=1",
+    } as unknown as ReturnType<typeof pantherSurface>;
+    const current = pantherSurface({
+      section: "persistent-browser",
+      href: "/browser?persistent=1",
+    });
+    const home = pantherSurface({ section: "home", href: "/home" });
+    const open = useRightPanelStore.persist.getOptions();
+    await open.storage!.setItem(open.name!, {
+      version: 18,
+      state: {
+        byThreadKey: {
+          ":panther:env-1": { isOpen: true, activeSurfaceId: old.id, surfaces: [home, old] },
+        },
+        threadPanelVisibilityByThreadKey: {},
+        terminalObservationsByThreadKey: {},
+      },
+    });
+    await useRightPanelStore.persist.rehydrate();
+    expect(panel(refA)).toMatchObject({ activeSurfaceId: current.id, surfaces: [home, current] });
+    const closed = useClosedViewStore.persist.getOptions();
+    await closed.storage!.setItem(closed.name!, {
+      version: 3,
+      state: { entries: [{ kind: "panel-tab", id: "last", threadRef: refA, surface: old }] },
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries).toMatchObject([{ surface: current }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("migrates one v17 snapshot per environment and retains the terminal baseline", async () => {

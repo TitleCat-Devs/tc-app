@@ -44,7 +44,11 @@ import {
   releaseWorkspaceBrowsers,
   selectWorkspaceTab,
 } from "./openWorkspaceTab";
-import { defaultPantherSurfaceTarget, parsePantherHref } from "./pantherSurface";
+import {
+  defaultPantherSurfaceTarget,
+  parsePantherHref,
+  supportsWorkBrowser,
+} from "./pantherSurface";
 import { PantherRightPanelHost, PantherWorkspaceProvider } from "./PantherSurfaceContent";
 import { isWorkspaceBrowser, isWorkspaceOwner } from "./workspaceBrowser";
 import {
@@ -99,7 +103,7 @@ function useWorkspaceRoute(owner: ScopedThreadRef, browserAvailable: boolean) {
         void router.navigate({ ...workspaceLocation(owner), replace: true });
         return;
       }
-    } else if (browserAvailable) {
+    } else if (supportsWorkBrowser() || browserAvailable) {
       const resumed = openTitlecatBrowserTab(owner, { reuseExisting: true });
       if (resumed) {
         void router.navigate({ ...workspaceLocation(owner, resumed), replace: true });

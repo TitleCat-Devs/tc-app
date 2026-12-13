@@ -14,6 +14,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 import { titlecatChromeBridge } from "./panther/TitlecatChromeBridge.ts";
+import { workBrowserBridge } from "./panther/workBrowser/bridge.ts";
 import { granolaAgentBridge } from "./panther/GranolaAgentBridge.ts";
 import {
   PANTHER_CANCEL_SLACK_CONNECT_CHANNEL,
@@ -166,6 +167,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   openMeeting: (url) => ipcRenderer.invoke(PANTHER_OPEN_MEETING_CHANNEL, url),
   ...titlecatChromeBridge(clientPlatform, ipcRenderer),
+  ...workBrowserBridge(clientPlatform, ipcRenderer),
   granola: (request) => ipcRenderer.invoke(PANTHER_GRANOLA_CHANNEL, request),
   onGranolaAgentRead: granolaAgentBridge(ipcRenderer),
   checkTitlecatCloneAccess: (action) => ipcRenderer.invoke(PANTHER_CLONE_ACCESS_CHANNEL, action),

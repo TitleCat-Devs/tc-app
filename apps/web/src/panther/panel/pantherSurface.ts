@@ -14,10 +14,14 @@ export const PANTHER_SECTIONS = [
   "records",
 ] as const;
 
-export type PantherSectionId = (typeof PANTHER_SECTIONS)[number];
+export type PantherSectionId = (typeof PANTHER_SECTIONS)[number] | "persistent-browser";
 
-/** Workspace launchers in the right-panel `+` menu; `"titlecat"` opens a native T3 Browser tab. */
-export type PantherLauncherSectionId = PantherSectionId | "titlecat" | "persistent-browser";
+export function supportsWorkBrowser() {
+  return typeof window !== "undefined" && !!window.desktopBridge?.workBrowser;
+}
+
+/** TitleCat goes to the persistent browser through the sidebar or the command palette. */
+export type PantherLauncherSectionId = PantherSectionId | "titlecat";
 
 export interface PantherSurfaceTarget {
   readonly section: PantherSectionId;
@@ -42,6 +46,7 @@ const SECTION_LABELS: Readonly<Record<PantherSectionId, string>> = {
   granola: "Granola",
   sessions: "Team sessions",
   records: "TitleCat records",
+  "persistent-browser": "Persistent browser",
 };
 
 const SECTION_DEFAULT_HREFS: Readonly<Record<PantherSectionId, string>> = {
@@ -53,9 +58,11 @@ const SECTION_DEFAULT_HREFS: Readonly<Record<PantherSectionId, string>> = {
   granola: "/granola",
   sessions: "/sessions",
   records: "/records",
+  "persistent-browser": "/browser?persistent=1",
 };
 
 function isPantherSectionId(value: unknown): value is PantherSectionId {
+  if (value === "persistent-browser") return supportsWorkBrowser();
   return typeof value === "string" && (PANTHER_SECTIONS as ReadonlyArray<string>).includes(value);
 }
 
@@ -72,6 +79,14 @@ function defaultPantherHref(section: PantherSectionId): string {
 }
 
 export function pantherSurface(target: PantherSurfaceTarget): PantherSurface {
+  // Only persist the launcher. Page titles and addresses belong to the local desktop.
+  if (target.section === "persistent-browser")
+    return {
+      id: pantherSurfaceId(target.section),
+      kind: "panther",
+      section: target.section,
+      href: defaultPantherHref(target.section),
+    };
   const title = target.title?.trim();
   return {
     id: pantherSurfaceId(target.section),
@@ -97,6 +112,13 @@ export function parsePantherHref(href: string): PantherSurfaceTarget | null {
   if (parsed?.origin !== "http://panther.local") return null;
   const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
   const normalizedHref = `${pathname}${parsed.search}`;
+  if (
+    pathname === "/browser" &&
+    (parsed.searchParams.get("persistent") === "1" || parsed.searchParams.get("work") === "1") &&
+    supportsWorkBrowser()
+  ) {
+    return defaultPantherSurfaceTarget("persistent-browser");
+  }
   for (const section of PANTHER_SECTIONS) {
     const root = `/${section}`;
     if (pathname === root || pathname.startsWith(`${root}/`)) {
@@ -122,7 +144,10 @@ export function pantherRightPanelDefaultWidth(container: HTMLElement | null): nu
 
 export function decodePantherSurface(surface: object): PantherSurface | null {
   const record = surface as Record<string, unknown>;
-  if (record.kind !== "panther" || !isPantherSectionId(record.section)) return null;
+  if (record.kind !== "panther") return null;
+  if (record.section === "work-browser" && supportsWorkBrowser())
+    return pantherSurface(defaultPantherSurfaceTarget("persistent-browser"));
+  if (!isPantherSectionId(record.section)) return null;
   const target = typeof record.href === "string" ? parsePantherHref(record.href) : null;
   if (target?.section !== record.section) {
     return pantherSurface(defaultPantherSurfaceTarget(record.section));

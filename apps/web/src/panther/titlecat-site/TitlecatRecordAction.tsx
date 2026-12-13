@@ -36,6 +36,7 @@ import { isBrowserForOwner, isWorkspaceOwner } from "../panel/workspaceBrowser";
 interface RecordPage {
   readonly url: string;
   readonly threadRef: ScopedThreadRef;
+  readonly persistentTab?: number;
 }
 
 export function TitlecatRecordAction(page: RecordPage) {
@@ -43,7 +44,7 @@ export function TitlecatRecordAction(page: RecordPage) {
   if (!record) return null;
   return (
     <RecordActions
-      key={`${scopedThreadKey(page.threadRef)}:${recordId(record)}`}
+      key={`${scopedThreadKey(page.threadRef)}:${recordId(record)}:${page.persistentTab ?? "preview"}`}
       {...page}
       record={record}
     />
@@ -52,13 +53,22 @@ export function TitlecatRecordAction(page: RecordPage) {
 
 // A browser surface sits beside the Panther panel host. Its selected tab can differ from
 // the last tab the preview server opened, and Electron can navigate ahead of the server.
-function visibleTab({ threadRef, url }: RecordPage, composer: ScopedThreadRef | null) {
-  const preview = readThreadPreviewState(threadRef);
+function visibleTab(
+  { threadRef, url, persistentTab }: RecordPage,
+  composer: ScopedThreadRef | null,
+) {
   const surface = selectActiveRightPanelSurface(
     useRightPanelStore.getState().byThreadKey,
     composer ?? threadRef,
   );
+  // The native browser renders this action only for its active, committed record.
+  // A tab or page change unmounts it and aborts any in-flight record read.
+  if (persistentTab !== undefined)
+    return surface?.kind === "panther" && surface.section === "persistent-browser"
+      ? "persistent:" + persistentTab
+      : null;
   if (!isBrowserForOwner(threadRef, surface)) return null;
+  const preview = readThreadPreviewState(threadRef);
   const tabId = surface.resourceId;
   const snapshot = tabId && preview.sessions[tabId];
   if (!snapshot || preview.suppressedTabIds.has(snapshot.tabId)) return null;

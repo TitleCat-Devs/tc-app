@@ -834,6 +834,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     }
                     if (surface.kind === "panther") {
                       const decoded = decodePantherSurface(surface);
+                      if (decoded && decoded.id !== surface.id)
+                        renamedSurfaceIds.set(surface.id, decoded.id);
                       return decoded === null ? [] : [decoded];
                     }
                     if (
@@ -1834,8 +1836,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     }),
     {
       name: RIGHT_PANEL_STORAGE_KEY,
-      // Panther: migrate shared tabs now and still run the next upstream version bump.
-      version: RIGHT_PANEL_STORAGE_VERSION + 1,
+      // Panther: migrate shared tabs and the old browser launcher, keeping upstream bumps effective.
+      version: RIGHT_PANEL_STORAGE_VERSION + 2,
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),

@@ -43,6 +43,31 @@ on top of T3 Code and merges upstream every week
   own authorization. The service checks each read and write, including access to linked issues.
   Visibility of a checkpoint, conversation or company alone grants no access to linked records.
 
+## Persistent browser extensions on macOS
+
+Open **+ → Persistent browser** or select **TitleCat** in the sidebar. TitleCat resumes
+its most recent tab. A record link opens that record. The puzzle icon on a thread browser
+reopens the site locally, keeping login paths and dropping queries, fragments and record
+paths. Keep these native tabs and extensions outside the preview service.
+
+The Mac app loads approved 1Password, Webshare and Granola builds from
+`work-browser-extensions/<id>-<version>/` under its own user data directory. It verifies
+Chrome program files locally or retrieves the pinned release directly from the Chrome
+Web Store. Keep cookies and extension storage separate. When changing a pin, verify both
+the CRX and the unpacked files in [extensions.ts](apps/desktop/src/panther/workBrowser/extensions.ts).
+Keep the existing partition names so upgrades retain the user's sign-ins.
+
+The release script exports the pinned TitleCat extension Git tree from `~/tc/titlecat`
+(override with `PANTHER_TITLECAT_REPO`). Update the tree and packaged digest together.
+For Dev, copy `integrations/qualia-extension/` into the version directory under
+`~/Library/Application Support/panther-dev/work-browser-extensions/`.
+
+Use **Set up 1Password** during onboarding or under **Settings → Accounts**. Desktop
+integration lets the verified Mac helpers receive connection requests until this browser
+closes. Each app decides whether to trust Panther. Webshare's proxy belongs only to the
+employee's native browser session. **Browser settings → Clear Persistent browser data**
+clears that login's local browsing and extension data.
+
 ## Merging upstream
 
 The sync workflow opens a pull request, or an issue listing the conflicts. To resolve locally:

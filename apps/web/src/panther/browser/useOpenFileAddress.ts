@@ -26,7 +26,7 @@ import { readProject, readThreadShell } from "../../state/entities";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { isThreadRoutePathname } from "../../threadRoutes";
 
-function isFileAddress(address: string) {
+export function isFileAddress(address: string) {
   // An empty search template distinguishes web addresses like //example.com from paths.
   if (address.startsWith("//")) return resolveAddressBarInput(address, "") === "";
   if (isHostPath(address) || isExplicitRelativePath(address) || /^(?:file\s*:|\\)/i.test(address))

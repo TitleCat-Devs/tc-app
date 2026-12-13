@@ -16,6 +16,13 @@ import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPane
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { previewEnvironment } from "../../state/preview";
 import { titlecatSiteUrl } from "../records/recordLinks";
+import {
+  defaultPantherSurfaceTarget,
+  pantherSurface,
+  supportsWorkBrowser,
+} from "../panel/pantherSurface";
+import { requestWorkSite } from "../work-browser/workSite";
+import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 
 export const TITLECAT_SITE_URL = `https://${TITLECAT_ADMIN_HOSTNAME}/`;
 
@@ -28,7 +35,7 @@ export function isTitlecatPreviewSession(snapshot: PreviewSessionSnapshot | null
   return previewUrl(snapshot) !== undefined;
 }
 
-/** The rail resumes an existing TitleCat page. The plus menu always opens another. */
+/** Resume the site from the rail and preserve exact destinations from records. */
 export function openTitlecatBrowserTab(
   ref: ScopedThreadRef,
   options?: {
@@ -38,6 +45,15 @@ export function openTitlecatBrowserTab(
 ) {
   const threadRef = workspaceBrowserRef(ref.environmentId);
   const requestedUrl = options?.url ? titlecatSiteUrl(options.url)?.href : undefined;
+  if (supportsWorkBrowser()) {
+    const target = defaultPantherSurfaceTarget("persistent-browser");
+    requestWorkSite(ref.environmentId, titlecatSessionId(), {
+      type: "titlecat",
+      ...(requestedUrl ? { url: requestedUrl } : {}),
+    });
+    useRightPanelStore.getState().openPanther(ref, target, { preserveExistingHref: true });
+    return pantherSurface(target);
+  }
   const targetUrl = requestedUrl ?? TITLECAT_SITE_URL;
   if (options?.reuseExisting) {
     const preview = readThreadPreviewState(threadRef);

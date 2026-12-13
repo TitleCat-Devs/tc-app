@@ -1,0 +1,217 @@
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { workBrowserBridge } from "./bridge.ts";
+import { extensionOrigin } from "./extensions.ts";
+import { addressInput, workBounds, workTabLabel } from "./policy.ts";
+import { workPartition } from "./profile.ts";
+import {
+  WebshareProxy,
+  webshareCookie,
+  webshareEndpoint,
+  webshareGoogleLogin,
+} from "./webshare.ts";
+import { extensionAction, type WorkTab } from "./tabApi.ts";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it("only exposes browser commands in the local Mac app and requires a gesture for navigation", async () => {
+  const ipc = { invoke: vi.fn(async () => true), on: vi.fn(), off: vi.fn() };
+  for (const url of [
+    "https://app/",
+    "panther://app.example/",
+    "panther://user@app/",
+    "panther-dev://app.example/",
+  ]) {
+    vi.stubGlobal("location", new URL(url));
+    expect(workBrowserBridge("darwin", ipc).workBrowser).toBeUndefined();
+  }
+  vi.stubGlobal("location", new URL("panther-dev://app/"));
+  expect(workBrowserBridge("linux", ipc).workBrowser).toBeUndefined();
+  expect(workBrowserBridge("darwin", ipc).workBrowser).toBeDefined();
+  vi.stubGlobal("location", new URL("panther://app/"));
+  expect(workBrowserBridge("win32", ipc).workBrowser).toBeUndefined();
+  const api = workBrowserBridge("darwin", ipc).workBrowser!;
+  const userActivation = { isActive: false };
+  vi.stubGlobal("navigator", { userActivation });
+  expect(await api.send("work", { type: "setup" })).toBe(false);
+  expect(await api.send("work", { type: "helpers" })).toBe(false);
+  expect(ipc.invoke).not.toHaveBeenCalled();
+  userActivation.isActive = true;
+  expect(await api.send("work", { type: "setup" })).toBe(true);
+  expect(ipc.invoke).toHaveBeenCalledOnce();
+});
+
+it("separates logins and keeps privileged addresses out of the omnibox", () => {
+  expect(
+    new Set([null, "local", "first", "second"].map((login) => workPartition(login))).size,
+  ).toBe(4);
+  expect(workPartition("first", true)).not.toBe(workPartition("first"));
+  expect(workPartition("first")).not.toContain("first");
+  expect(workPartition("first")).not.toMatch(/preview/);
+  expect(addressInput("app.privacy.com/login")?.href).toBe("https://app.privacy.com/login");
+  const address = "https://app.privacy.com/login?private=123#secret";
+  expect(workTabLabel(address, "app.privacy.com/login?private=123#secret")).toBe("app.privacy.com");
+  expect(workTabLabel(address, "Privacy | Login")).toBe("Privacy | Login");
+  expect(workTabLabel(extensionOrigin("1Password") + "app/app.html#/welcome", "Page")).toBe(
+    "1Password",
+  );
+  for (const raw of [
+    "",
+    "http://example.test",
+    "file:///tmp/x",
+    "javascript:alert(1)",
+    "https://name:password@example.test/",
+    extensionOrigin("1Password"),
+    "data:text/html,test",
+  ]) {
+    expect(addressInput(raw)).toBeNull();
+  }
+  expect(workBounds({ x: 10, y: 15, width: 500, height: 300 }, 2, [300, 200])).toEqual({
+    x: 20,
+    y: 30,
+    width: 280,
+    height: 170,
+  });
+  expect(workBounds({ x: 1000, y: 0, width: 400, height: 1 }, 1, [300, 200])).toBeNull();
+});
+
+function tab(id: number, url: string, createdBy: WorkTab["createdBy"] = null): WorkTab {
+  const view = {
+    webContents: {
+      id,
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => false,
+      getURL: () => url,
+      getTitle: () => "Page " + id,
+    },
+  } as unknown as Electron.WebContentsView;
+  return { view, createdBy, pending: "", failure: null };
+}
+
+it("limits extension discovery and control to permitted browser tabs, including during redirects", () => {
+  const order = tab(1, "https://secure.qualia.io/orders/abc", "TitleCat");
+  const owner = {
+    host: { id: 4 } as Electron.BrowserWindow,
+    active: 2,
+    tabs: new Map([
+      [1, order],
+      [2, tab(2, "https://app.privacy.com/login")],
+      [3, tab(3, "https://qualia.io.example.test/")],
+      [4, tab(4, extensionOrigin("1Password") + "app/app.html", "1Password")],
+    ]),
+    menus: new Map(),
+    create: vi.fn(),
+    visit: vi.fn(),
+    select: vi.fn(),
+    close: vi.fn(),
+  };
+  const query = (method: string, ...args: unknown[]) =>
+    extensionAction(owner, "TitleCat", method, args);
+  expect(query("tabs.query", { url: "https://*.qualia.io/*" })).toMatchObject([
+    { id: 1, title: "Page 1", status: "complete" },
+  ]);
+  for (const id of [2, 3, 4]) {
+    const result = query("tabs.get", id);
+    expect(result).not.toHaveProperty("url");
+    expect(result).not.toHaveProperty("title");
+  }
+  expect(() => query("tabs.get", 1234)).toThrow();
+  expect(() => query("tabs.create", { url: extensionOrigin("1Password") })).toThrow();
+  expect(() => query("tabs.update", 2, { url: "https://app.titlecat.com/" })).toThrow();
+  expect(() => query("tabs.remove", [1, 2])).toThrow();
+  expect(() => query("menus.create", { id: "pretend" })).toThrow();
+  expect(() => extensionAction(owner, "Granola", "tabs.query", [{}])).toThrow();
+  expect(() => extensionAction(owner, "Webshare", "tabs.query", [{}])).toThrow();
+  expect(() =>
+    extensionAction(owner, "Webshare", "tabs.create", [{ url: "https://app.titlecat.com/" }]),
+  ).toThrow();
+  expect(extensionAction(owner, "1Password", "tabs.query", [{ active: true }])).toMatchObject([
+    { id: 2, url: "https://app.privacy.com/login" },
+  ]);
+  expect(() => extensionAction(owner, "1Password", "tabs.get", [888])).toThrow();
+  order.pending = "https://other.example.test/";
+  expect(query("tabs.get", 1)).not.toHaveProperty("pendingUrl");
+  expect(() => query("tabs.remove", 1)).toThrow();
+  expect(owner.close).not.toHaveBeenCalled();
+  order.pending = "";
+  query("tabs.remove", 1);
+  expect(owner.close).toHaveBeenCalledWith(1);
+});
+it("only accepts Webshare destinations, proxy settings and dashboard cookies in their own scope", async () => {
+  const settings = (host: string, port = 8000, scope = "regular") => ({
+    scope,
+    value: { mode: "fixed_servers", rules: { singleProxy: { scheme: "http", host, port } } },
+  });
+  expect(webshareEndpoint(settings("p.webshare.io"))).toEqual({
+    host: "p.webshare.io",
+    port: 8000,
+  });
+  expect(webshareEndpoint(settings("16.30.0.10")).host).toBe("16.30.0.10");
+  for (const bad of [
+    settings("p.webshare.io.example"),
+    settings("10.0.0.5"),
+    settings("127.0.0.1"),
+    settings("169.254.169.254"),
+    settings("127.1"),
+    settings("p.webshare.io", 65536),
+    settings("p.webshare.io", 80, "incognito_session_only"),
+  ])
+    expect(() => webshareEndpoint(bad)).toThrow();
+  const get = vi.fn(async () => []);
+  const session = { cookies: { get } } as unknown as Electron.Session;
+  for (const options of [
+    { url: "https://other.example.test", name: "ssotoken" },
+    { url: "https://dashboard.webshare.io", name: "session" },
+  ])
+    await expect(webshareCookie(session, "cookies.get", options)).rejects.toThrow();
+  expect(get).not.toHaveBeenCalled();
+  const query = new URLSearchParams({
+    client_id: "186704426882-l16ev1p3h8eai6btjq3b929csie3kgm5.apps.googleusercontent.com",
+    redirect_uri: "https://bdokeillmfmaogjpficejjcjekcflkdh.chromiumapp.org/auth/google",
+    scope: "openid profile email",
+    response_type: "code",
+  });
+  const url = "https://accounts.google.com/o/oauth2/v2/auth?" + query;
+  expect(webshareGoogleLogin({ url, interactive: true })).toBe(url);
+  expect(
+    webshareGoogleLogin({ url: url + "&redirect_uri=https://example.test", interactive: true }),
+  ).toBeNull();
+  expect(webshareGoogleLogin({ url, interactive: false })).toBeNull();
+});
+
+it("waits for the saved Webshare route and drains pooled connections before navigating", async () => {
+  const closed = Promise.withResolvers<void>();
+  const closing = Promise.withResolvers<void>();
+  const setProxy = vi.fn(async () => {});
+  const clearAuthCache = vi.fn(async () => {});
+  const session = {
+    setProxy,
+    clearAuthCache,
+    closeAllConnections: () => {
+      closing.resolve();
+      return closed.promise;
+    },
+  } as unknown as Electron.Session;
+  const proxy = new WebshareProxy(session, () => {});
+  proxy.beginRestore();
+  const ready = proxy.restored();
+  const connecting = proxy.configure({ host: "p.webshare.io", port: 8000 });
+  await closing.promise;
+  expect(proxy.waitingForSettings).toBe(true);
+  closed.resolve();
+  await Promise.all([ready, connecting]);
+  expect(proxy.waitingForSettings).toBe(false);
+  expect(proxy.status).toBe("on");
+  expect(setProxy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      mode: "fixed_servers",
+      proxyRules: "http://p.webshare.io:8000",
+    }),
+  );
+  await proxy.configure(null);
+  expect(proxy.status).toBe("off");
+  expect(setProxy).toHaveBeenLastCalledWith({ mode: "system" });
+  expect(clearAuthCache).toHaveBeenCalledTimes(2);
+});

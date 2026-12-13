@@ -141,11 +141,14 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   }
 };
 
-/** A closed side chat tab saved before its surface became `thread`. */
-const renamedSideChatTab = (entry: unknown): unknown => {
+const migratePanelTab = (entry: unknown): unknown => {
   const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
-  if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
-  return { ...view, surface: decodeThreadSurface(view.surface) };
+  if (view?.kind !== "panel-tab") return entry;
+  if (view.surface?.kind === "side-chat")
+    return { ...view, surface: decodeThreadSurface(view.surface) };
+  if (view.surface?.kind === "panther")
+    return { ...view, surface: decodePantherSurface(view.surface) };
+  return entry;
 };
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
@@ -188,13 +191,13 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 3,
+      version: 4,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;
         return {
           entries: Array.isArray(entries)
-            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+            ? entries.map(migratePanelTab).filter(isClosedViewEntry).filter(isPersistentView)
             : [],
         };
       },

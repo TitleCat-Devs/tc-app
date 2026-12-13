@@ -19,6 +19,7 @@ import { MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../../compon
 import {
   PANTHER_SECTIONS,
   pantherSectionLabel,
+  supportsWorkBrowser,
   type PantherLauncherSectionId,
   type PantherSectionId,
 } from "./pantherSurface";
@@ -42,10 +43,9 @@ const SECTION_ICONS: Readonly<Record<PantherLauncherSectionId, LucideIcon>> = {
   "persistent-browser": Globe2Icon,
 };
 
-export const PERSISTENT_BROWSER_LABEL = "Persistent browser";
+export const PERSISTENT_BROWSER_LABEL = pantherSectionLabel("persistent-browser");
 
 function launcherLabel(section: PantherLauncherSectionId): string {
-  if (section === "persistent-browser") return PERSISTENT_BROWSER_LABEL;
   return section === "titlecat" ? "TitleCat" : pantherSectionLabel(section);
 }
 
@@ -85,6 +85,7 @@ export function PantherAddSurfaceMenuItems({
   readonly onAddPanther: (section: PantherLauncherSectionId) => void;
   readonly onSelect?: () => void;
 }) {
+  const native = supportsWorkBrowser();
   const open = new Set(
     surfaces.flatMap((surface) => (surface.kind === "panther" ? [surface.section] : [])),
   );
@@ -92,13 +93,13 @@ export function PantherAddSurfaceMenuItems({
     <MenuGroup>
       <MenuGroupLabel>Workspace</MenuGroupLabel>
       {LAUNCHER_SECTIONS.map((section) => {
-        if (section !== "titlecat" && section !== "persistent-browser" && open.has(section))
-          return null;
+        if (section === "titlecat" && native) return null;
+        if (section !== "titlecat" && open.has(section)) return null;
         const Icon = SECTION_ICONS[section];
         return (
           <MenuItem
             key={section}
-            disabled={section === "persistent-browser" && !browserAvailable}
+            disabled={section === "persistent-browser" && !native && !browserAvailable}
             onClick={() => {
               onSelect?.();
               onAddPanther(section);
@@ -121,16 +122,18 @@ export function PantherEmptyStateSection({
   readonly browserAvailable: boolean;
   readonly onAddPanther: (section: PantherLauncherSectionId) => void;
 }) {
+  const native = supportsWorkBrowser();
   return (
     <div className="@container/launchers mt-3 flex flex-col gap-2 border-t pt-3">
       <div className="px-2 font-medium text-xs text-muted-foreground">Workspace</div>
       <div className="grid gap-1.5 px-1 @min-[260px]/launchers:grid-cols-2 @min-[430px]/launchers:grid-cols-3">
         {LAUNCHER_SECTIONS.map((section) => {
+          if (section === "titlecat" && native) return null;
           const Icon = SECTION_ICONS[section];
           return (
             <Button
               key={section}
-              disabled={section === "persistent-browser" && !browserAvailable}
+              disabled={section === "persistent-browser" && !native && !browserAvailable}
               size="sm"
               variant="outline"
               onClick={() => onAddPanther(section)}

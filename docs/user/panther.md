@@ -220,8 +220,25 @@ projects. Workspace tabs last for the current session on that computer. Choose *
 in a chat for a tab that belongs to the thread. The address bar uses Google for searches by
 default. Choose a different provider in Settings.
 
-Paste an absolute path or a **file://** address for a project HTML file into the browser address
-bar. The file opens in File Preview. Choose **Open in browser** to let an agent with browser
+On Mac, choose **Set up 1Password** during setup or in
+**Settings → Accounts → On this device**. Sign in with the extension to fill logins and
+use saved passkeys. The **TitleCat** sidebar button returns to your last TitleCat tab in
+**Persistent browser**. Use **+** inside the browser to open another site. With focus in
+the browser, **⌘T** opens a tab and **⌘W** closes it. When a website offers a download,
+choose where to save it in the Mac save dialog.
+
+On first use, Panther checks for compatible extensions installed in Chrome and downloads
+missing ones from the Chrome Web Store. Sign in separately in Panther. Your saved Chrome
+and Panther Dev logins stay in their own profiles.
+
+To use a proxy on Mac, open **Webshare** in the same toolbar, sign in and choose
+**Connect** beside a proxy. Use **Disconnect** there to turn it off. This affects the
+Persistent browser on this Mac. Thread browsers and other apps keep their own network settings.
+Agents can interact with the **Browser** in a thread. Your Persistent browser tabs stay
+outside the agent’s browser tools.
+
+Paste an absolute path or a **file://** address for a project HTML file into the thread browser
+address bar. The file opens in File Preview. Choose **Open in browser** to let an agent with browser
 access inspect it in this thread. In a streamed tab, choose **Release control** to let the agent
 interact. If a link expires, open the file again.
 

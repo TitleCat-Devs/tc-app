@@ -15,6 +15,7 @@ import {
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { supportsWorkBrowser } from "../panel/pantherSurface";
 import { useWorkspacePanelRef } from "../panel/workspaceNavigation";
 import { openTitlecatBrowserTab } from "../titlecat-site/openTitlecatBrowser";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
@@ -227,7 +228,7 @@ function RecordContent({
               <Button
                 size="xs"
                 variant="ghost-muted"
-                {...(panel && canPreview
+                {...(panel && (canPreview || supportsWorkBrowser())
                   ? { onClick: () => openTitlecatBrowserTab(panel, { url: source }) }
                   : { render: <a href={source} target="_blank" rel="noreferrer" /> })}
               >

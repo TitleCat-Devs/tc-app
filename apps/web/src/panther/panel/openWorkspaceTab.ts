@@ -19,7 +19,11 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
 import { openTitlecatBrowserTab } from "../titlecat-site/openTitlecatBrowser";
-import { defaultPantherSurfaceTarget, type PantherLauncherSectionId } from "./pantherSurface";
+import {
+  defaultPantherSurfaceTarget,
+  supportsWorkBrowser,
+  type PantherLauncherSectionId,
+} from "./pantherSurface";
 import { isWorkspaceBrowser, workspaceBrowserRef } from "./workspaceBrowser";
 
 export function releaseWorkspaceBrowsers(owner: ScopedThreadRef["threadId"]) {
@@ -35,7 +39,7 @@ export function releaseWorkspaceBrowsers(owner: ScopedThreadRef["threadId"]) {
   }
 }
 
-function openPersistentBrowser(ref: ScopedThreadRef, duplicateFrom?: PreviewSessionSnapshot) {
+function openWorkspacePreview(ref: ScopedThreadRef, duplicateFrom?: PreviewSessionSnapshot) {
   const { environmentId } = ref;
   if (
     !isPreviewAvailableFor(environmentId) ||
@@ -58,7 +62,7 @@ export function duplicatePersistentBrowser(ref: ScopedThreadRef, surface: RightP
   const snapshot = readThreadPreviewState(workspaceBrowserRef(ref.environmentId)).sessions[
     surface.resourceId
   ];
-  if (snapshot) openPersistentBrowser(ref, snapshot);
+  if (snapshot) openWorkspacePreview(ref, snapshot);
 }
 
 export function openWorkspaceTab(
@@ -68,8 +72,8 @@ export function openWorkspaceTab(
 ) {
   if (section === "titlecat") {
     openTitlecatBrowserTab(ref, { reuseExisting });
-  } else if (section === "persistent-browser") {
-    openPersistentBrowser(ref);
+  } else if (section === "persistent-browser" && !supportsWorkBrowser()) {
+    openWorkspacePreview(ref);
   } else {
     useRightPanelStore
       .getState()

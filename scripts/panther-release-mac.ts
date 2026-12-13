@@ -147,6 +147,30 @@ const releaseCheckout = (repoRoot: string) =>
       ),
   );
 
+// Export only the reviewed TitleCat extension tree, independent of the local checkout's branch and edits.
+const stageTitlecat = Effect.fn("release.stageTitlecat")(function* (repository: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const work = yield* fs.makeTempDirectoryScoped({ prefix: "panther-titlecat-" });
+  const directory = path.join(work, "extension");
+  const archive = path.join(work, "extension.tar");
+  yield* fs.makeDirectory(directory);
+  yield* run("git", [
+    "-C",
+    repository,
+    "archive",
+    "--format=tar",
+    "--output",
+    archive,
+    "7a623b51b2f152e92d69843fc41385768d179d25",
+    "--",
+    ".",
+    ":(exclude)QUALIA_DOM.md",
+  ]);
+  yield* run("tar", ["-xf", archive, "-C", directory]);
+  return directory;
+});
+
 /** Every file the packaged app's boot entry requires is inside its app.asar. */
 const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPath: string) {
   const path = yield* Path.Path;
@@ -158,7 +182,15 @@ const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPat
   if (!files.has(entry)) return yield* fail(`The app has no ${entry}.`);
   const boot = extractFile(asar, entry.slice(1)).toString("utf8");
   const required = [...boot.matchAll(/require\("\.\/([^"]+)"\)/g)].map((match) => match[1]);
-  const missing = required.filter((name) => !files.has(`/apps/desktop/dist-electron/${name}`));
+  const missing = [...required, "work-extension-preload.cjs", "granola-sw-preload.cjs"].filter(
+    (name) => !files.has(`/apps/desktop/dist-electron/${name}`),
+  );
+  const fs = yield* FileSystem.FileSystem;
+  if (
+    !(yield* fs.exists(path.join(appPath, "Contents/Resources/panther-titlecat/manifest.json")))
+  ) {
+    return yield* fail("The app has no bundled TitleCat extension.");
+  }
   if (required.length === 0 || missing.length > 0) {
     return yield* fail(
       `The app can't start: its boot entry needs ${missing.join(", ") || "nothing it names"}.`,
@@ -278,6 +310,10 @@ const command = Command.make(
       }
 
       yield* preflight();
+      const extension = yield* stageTitlecat(
+        hostEnv.PANTHER_TITLECAT_REPO?.trim() ||
+          path.join(yield* HostProcess.HomeDirectory, "tc", "titlecat"),
+      );
       const checkout = yield* releaseCheckout(repoRoot);
       const version = yield* nextVersion();
       yield* Effect.log(
@@ -306,6 +342,7 @@ const command = Command.make(
             PATH: `${path.join(yield* HostProcess.HomeDirectory, ".cargo/bin")}:${hostEnv.PATH ?? ""}`,
             ...passkeyEnv,
             T3CODE_DESKTOP_UPDATE_URL: FEED_URL,
+            PANTHER_TITLECAT_EXTENSION_DIR: extension,
             APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,
           },
         },

@@ -80,6 +80,7 @@ import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { isWorkspaceOwner } from "~/panther/panel/workspaceBrowser";
 import { TitlecatRecordAction } from "~/panther/titlecat-site/TitlecatRecordAction";
+import { OpenWorkSite } from "~/panther/work-browser/OpenWorkSite";
 import { isPreviewFileLabel, previewFileLabel } from "~/panther/browser/previewGrants";
 import { useOpenFileAddress } from "~/panther/browser/useOpenFileAddress";
 import { PreviewEmptyState } from "./PreviewEmptyState";
@@ -1058,7 +1059,12 @@ export function PreviewView({
         leadingActions={
           <>
             {visible && !loading && navStatus._tag === "Success" ? (
-              <TitlecatRecordAction url={url} threadRef={threadRef} />
+              <>
+                <TitlecatRecordAction url={url} threadRef={threadRef} />
+                {window.desktopBridge?.workBrowser && (
+                  <OpenWorkSite url={url} threadRef={threadRef} />
+                )}
+              </>
             ) : null}
             {activeProfileId !== browserDefaults.profileId ? (
               <SharedTooltipTrigger

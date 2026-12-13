@@ -9,6 +9,7 @@ import type {
 } from "./panther/granola.ts";
 import type { TitlecatCloneAccess, TitlecatCloneAction } from "./panther/titlecatClone.ts";
 import type { DesktopWebLinkReadiness } from "./panther/webLinks.ts";
+export * from "./panther/workBrowser.ts";
 export * from "./panther/granola.ts";
 export * from "./panther/titlecatClone.ts";
 export * from "./panther/webLinks.ts";
@@ -1153,6 +1154,7 @@ export const DesktopWebAppSignOutInputSchema = Schema.Struct({
 });
 
 export interface DesktopBridge {
+  readonly workBrowser?: import("./panther/workBrowser.ts").WorkBrowserBridge;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

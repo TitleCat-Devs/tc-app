@@ -1,6 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   type PreviewOpenInput,
+  type WorkBrowserBridge,
+  type WorkBrowserState,
   type PreviewSessionSnapshot,
   ProjectId,
   WS_METHODS,
@@ -278,6 +280,63 @@ it("starts from Home in General, reveals the composer from a maximized panel and
   await userEvent.click(create);
   await userEvent.click(page.getByRole("option", { name: /render/ }));
   await vi.waitFor(() => expect(project()).toMatch(/render/));
+});
+
+it("opens TitleCat from the rail in one persistent browser, even with no agent browser", async () => {
+  await page.viewport(1440, 900);
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  using _environment = installFakeEnvironment([], {
+    serverBrowser: false,
+    scratchWorkspaceRoot: "/workspace/scratch",
+  });
+  const initial = useRightPanelStore.getState();
+  using _reset = {
+    [Symbol.dispose]() {
+      useRightPanelStore.setState(initial);
+    },
+  };
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  completeSetup();
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/home"] }));
+  await router.load();
+  using browser = localBrowserFixture();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await userEvent.click(page.getByRole("button", { name: "Add panel surface" }));
+  expect(page.getByRole("menuitem", { name: "Work browser" }).query()).toBeNull();
+  expect(page.getByRole("menuitem", { name: "TitleCat", exact: true }).query()).toBeNull();
+  const menuItem = page.getByRole("menuitem", { name: /^Persistent browser/ });
+  await expect.element(menuItem).toBeEnabled();
+  await userEvent.click(menuItem);
+  await expect.element(page.getByRole("button", { name: "New browser tab" })).toBeVisible();
+  const address = page.getByRole("textbox", { name: "Persistent browser address" });
+  await userEvent.click(address);
+  const modifier = navigator.platform.includes("Mac") ? "Meta" : "Control";
+  await userEvent.keyboard(`{${modifier}>}t{/${modifier}}`);
+  expect(browser.send).toHaveBeenCalledWith(expect.any(String), { type: "new" });
+  await userEvent.keyboard(`{${modifier}>}w{/${modifier}}`);
+  expect(browser.send).toHaveBeenCalledWith(expect.any(String), { type: "close", tab: 1 });
+  await userEvent.click(page.getByRole("button", { name: "Open Webshare extension" }));
+  expect(browser.send).toHaveBeenCalledWith(expect.any(String), {
+    type: "extension",
+    name: "Webshare",
+  });
+  const rail = page.getByRole("button", { name: "TitleCat", exact: true });
+  await userEvent.click(rail);
+  await expect
+    .element(page.getByRole("button", { name: /Inspect Title commitment #123/ }))
+    .toBeVisible();
+  await expect.element(rail).toHaveAttribute("aria-current", "page");
+  await userEvent.click(page.getByRole("button", { name: "Home", exact: true }).first());
+  await userEvent.click(rail);
+  await vi.waitFor(() => {
+    expect(browser.send.mock.calls.filter(([, a]) => a.type === "titlecat")).toHaveLength(2);
+    expect(router.state.resolvedLocation?.href).toBe("/browser?persistent=1");
+  });
+  expect(document.querySelectorAll('[data-panther-tab="persistent-browser"]')).toHaveLength(1);
+  expect(JSON.stringify(useRightPanelStore.getState().byThreadKey)).not.toContain(
+    "app.titlecat.com",
+  );
 });
 
 it("keeps persistent browsers across projects and closes the TitleCat split without reopening the composer", async () => {
@@ -904,4 +963,89 @@ it("releases the previous employee’s Slack view without signing out the next e
   expect(connectionWrites).toEqual([]);
   expect(browser).not.toHaveBeenCalled();
   expect(importWebAppCookies).not.toHaveBeenCalled();
+});
+
+function localBrowserFixture() {
+  const snapshot: WorkBrowserState = {
+    address: "",
+    active: 1,
+    tabs: [{ id: 1, title: "New tab" }],
+    loading: false,
+    popup: null,
+    back: false,
+    forward: false,
+    helpers: [],
+    error: null,
+    proxy: "off",
+    extensions: [
+      { name: "1Password", status: "ready", version: "1.0" },
+      { name: "Webshare", status: "ready", version: "1.0" },
+    ],
+  };
+  const publish = new Map<string, (state: WorkBrowserState) => void>();
+  const send = vi.fn<WorkBrowserBridge["send"]>(async (key, action) => {
+    if (action.type === "attach") publish.get(key)?.(snapshot);
+    if (action.type === "titlecat")
+      publish.get(key)?.({
+        ...snapshot,
+        address: "https://app.titlecat.com/tc/123",
+        tabs: [{ id: 1, title: "TitleCat files" }],
+      });
+    return true;
+  });
+  const workBrowser: WorkBrowserBridge = {
+    send,
+    subscribe(key, onState) {
+      publish.set(key, onState);
+      return () => {
+        publish.delete(key);
+      };
+    },
+  };
+  const bridge = stubGlobal("desktopBridge", {
+    workBrowser,
+    getClientSettings: async () => ({}),
+    getLocalEnvironmentBootstraps: () => [],
+    onMenuAction: () => () => {},
+    onQuitShortcut: () => () => {},
+    onTrackpadScrollBegin: () => () => {},
+    onTrackpadScrollEnd: () => () => {},
+    onNotificationBadgeClear: () => () => {},
+    getLocalEnvironmentEnabled: () => true,
+    getClientPlatform: () => "darwin",
+    getPreferredSystemLanguages: () => ["en-US"],
+    getWebAppSignInStatus: async () => ({ google: false, slack: false }),
+  });
+  return { send, [Symbol.dispose]: () => bridge[Symbol.dispose]() };
+}
+
+it("opens 1Password in the employee’s browser from setup without completing or leaving setup", async () => {
+  using account = connectionFixture();
+  using browser = localBrowserFixture();
+  await using screen = await render(<AccountRows mode="setup" />, { router: "/setup" });
+  await userEvent.click(screen.getByRole("button", { name: "Set up 1Password" }));
+  await vi.waitFor(() => {
+    expect(browser.send).toHaveBeenCalledWith(expect.any(String), {
+      type: "attach",
+      login: "first",
+      setup: true,
+    });
+    expect(browser.send.mock.calls.filter(([, a]) => a.type === "setup")).toHaveLength(1);
+    expect(browser.send.mock.calls.some(([, a]) => a.type === "place" && a.bounds)).toBe(true);
+  });
+  await userEvent.click(page.getByRole("button", { name: "Back to setup" }));
+  await vi.waitFor(() =>
+    expect(browser.send).toHaveBeenCalledWith(expect.any(String), { type: "detach" }),
+  );
+  expect(setupNeeded()).toBe(true);
+  await screen.rerender(<AccountRows mode="settings" />);
+  await userEvent.click(screen.getByRole("button", { name: "Set up 1Password" }));
+  await expect.element(page.getByRole("button", { name: "Back to Accounts" })).toBeVisible();
+  account.employee("second");
+  await vi.waitFor(() => expect(page.getByRole("dialog").query()).toBeNull());
+  expect(browser.send).not.toHaveBeenCalledWith(expect.any(String), {
+    type: "attach",
+    login: "second",
+    setup: true,
+  });
 });

@@ -195,11 +195,28 @@ export async function startTitlecatSignIn(returnTo?: string, agentTools = false)
     resource: RESOURCE,
   }).toString();
   if (window.desktopBridge) {
-    await window.desktopBridge.openExternal(url.toString());
+    try {
+      if ((await window.desktopBridge.openExternal(url.toString())) === false) {
+        throw new Error("Couldn’t open your browser for TitleCat sign-in.");
+      }
+    } catch (error) {
+      retireAttempt(state);
+      throw error;
+    }
     return "external" as const;
   }
   window.location.assign(url.toString());
   return "redirected" as const;
+}
+
+// A late browser launch failure must not cancel a newer login in this or another window.
+function retireAttempt(state: string) {
+  if (readJson<PendingAuth>(sessionStorage, PENDING_KEY)?.state === state)
+    sessionStorage.removeItem(PENDING_KEY);
+  if (localStorage.getItem(PENDING_KEY) === state) localStorage.removeItem(PENDING_KEY);
+  const approved = localStorage.getItem(AGENT_CONSENT_KEY) === state;
+  if (approved) withdrawPendingAgentConsent();
+  return approved;
 }
 
 function isLatestAttempt(pending: PendingAuth) {
@@ -335,9 +352,7 @@ async function exchangeCode(search: URLSearchParams) {
   }
   const code = search.get("code");
   if (code === null) {
-    withdrawPendingAgentConsent();
-    sessionStorage.removeItem(PENDING_KEY);
-    localStorage.removeItem(PENDING_KEY);
+    retireAttempt(pending.state);
     throw new Error(search.get("error_description") ?? "TitleCat sign-in did not complete.");
   }
   await requestToken(
@@ -350,13 +365,8 @@ async function exchangeCode(search: URLSearchParams) {
     },
     pending,
   );
-  if (readJson<PendingAuth>(sessionStorage, PENDING_KEY)?.state === pending.state)
-    sessionStorage.removeItem(PENDING_KEY);
-  if (localStorage.getItem(PENDING_KEY) === pending.state) localStorage.removeItem(PENDING_KEY);
   // An employee can withdraw tool access even while the exchange is in flight.
-  const approved = localStorage.getItem(AGENT_CONSENT_KEY) === pending.state;
-  if (approved) withdrawPendingAgentConsent();
-  notifyAuthChanged(approved);
+  notifyAuthChanged(retireAttempt(pending.state));
   return titlecatReturnPath(pending.returnTo);
 }
 
@@ -424,6 +434,7 @@ const TitlecatErrorCode = Schema.Literals([
   "provider_error",
   "unsupported_method",
   "conflict",
+  "index_mismatch",
   "draft_changed",
   "send_not_started",
   "too_large",
@@ -488,6 +499,10 @@ function requestFailure(error: unknown): RequestFailure | null {
 /** HTTP status of a failed admin server request, or null when it never got a response. */
 export function titlecatErrorStatus(error: unknown): number | null {
   return requestFailure(error)?.status ?? null;
+}
+
+export function titlecatProviderStatus(error: unknown): number | null {
+  return requestFailure(error)?.providerStatus ?? null;
 }
 
 export function titlecatErrorCode(error: unknown): TitlecatErrorCode | null {
@@ -654,7 +669,7 @@ async function titlecatResponse(
 export async function openTitlecatStream(
   path: string,
   signal: AbortSignal,
-  body?: Readonly<Record<string, string>> | Blob,
+  body?: Readonly<Record<string, string | number>> | Blob,
 ): Promise<Response> {
   const sessionId = titlecatSessionId();
   const token = await accessToken();

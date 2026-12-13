@@ -1,3 +1,4 @@
+import { draftBody, inlinePhotoIds } from "./mailBody";
 import {
   bytesToBase64,
   bytesToBase64Url,
@@ -29,6 +30,7 @@ export function encodeHeaderText(value: string): string {
 }
 
 function encodeAddress(address: MailAddress): string {
+  if (/[\r\n]/.test(address.email)) throw new Error("Check the recipient address.");
   if (!address.name || isPrintableAscii(address.name)) return formatAddress(address);
   return `${encodeHeaderText(address.name)} <${address.email}>`;
 }
@@ -45,12 +47,22 @@ function quoteParam(value: string) {
   return `"${value.replace(/(["\\])/g, "\\$1").replace(/[\r\n]/g, " ")}"`;
 }
 
+const PHOTO_ID = /^[a-z\d_.+-]+(?:@[a-z\d.-]+)?$/i;
+export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
 function attachmentHeaders(attachment: OutgoingAttachment) {
-  const mimeType = attachment.mimeType || "application/octet-stream";
+  const { contentId } = attachment;
+  const mimeType = /^[\w.+-]+\/[\w.+-]+$/.test(attachment.mimeType)
+    ? attachment.mimeType
+    : "application/octet-stream";
+  if (contentId && (!PHOTO_ID.test(contentId) || !PHOTO_TYPES.includes(mimeType))) {
+    throw new Error("This inline photo cannot be saved. Remove it or attach it as a file.");
+  }
+  const disposition = contentId ? "inline" : "attachment";
   if (isPrintableAscii(attachment.filename)) {
     return [
       `Content-Type: ${mimeType}; name=${quoteParam(attachment.filename)}`,
-      `Content-Disposition: attachment; filename=${quoteParam(attachment.filename)}`,
+      `Content-Disposition: ${disposition}; filename=${quoteParam(attachment.filename)}`,
     ];
   }
   const extended = encodeURIComponent(attachment.filename).replace(
@@ -59,70 +71,100 @@ function attachmentHeaders(attachment: OutgoingAttachment) {
   );
   return [
     `Content-Type: ${mimeType}; name="${encodeHeaderText(attachment.filename).replace(/\r\n /g, " ")}"`,
-    `Content-Disposition: attachment; filename*=UTF-8''${extended}`,
+    `Content-Disposition: ${disposition}; filename*=UTF-8''${extended}`,
   ];
 }
 
 interface OutgoingAttachment {
+  readonly contentId?: string | undefined;
   readonly filename: string;
   readonly mimeType: string;
   readonly bytes: Uint8Array;
 }
 
 export interface OutgoingMessage {
+  readonly from?: string | undefined;
   readonly to: readonly MailAddress[];
   readonly cc?: readonly MailAddress[];
   readonly bcc?: readonly MailAddress[];
   readonly subject: string;
   readonly text: string;
+  readonly html?: string | undefined;
   readonly inReplyTo?: string | undefined;
   readonly references?: string | undefined;
   readonly attachments?: readonly OutgoingAttachment[];
 }
 
-/**
- * Builds an RFC 2822 message. Gmail fills in From, Date and Message-ID for the sender and honors
- * Bcc from the raw headers without delivering the header itself.
- */
+function textPart(type: "plain" | "html", body: string) {
+  return [
+    `Content-Type: text/${type}; charset=UTF-8`,
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrapBase64(encoder.encode(body.replace(/\r?\n/g, "\r\n"))),
+  ].join("\r\n");
+}
+
+function filePart(attachment: OutgoingAttachment) {
+  return [
+    ...attachmentHeaders(attachment),
+    ...(attachment.contentId ? [`Content-ID: <${attachment.contentId}>`] : []),
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrapBase64(attachment.bytes),
+  ].join("\r\n");
+}
+
+function multipart(type: "mixed" | "alternative" | "related", boundary: string, parts: string[]) {
+  return [
+    `Content-Type: multipart/${type}; boundary="${boundary}"`,
+    "",
+    ...parts.map((part) => `--${boundary}\r\n${part}`),
+    `--${boundary}--`,
+  ].join("\r\n");
+}
+
+export function isMailSender(email: string) {
+  return /^[\w!#$%&'*+\-/=?^_`{|}~]+(?:\.[\w!#$%&'*+\-/=?^_`{|}~]+)*@(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z\d]+$/i.test(
+    email,
+  );
+}
+
 export function buildMimeMessage(message: OutgoingMessage, boundary: string): string {
   const headers = ["MIME-Version: 1.0"];
+  if (message.from !== undefined) {
+    if (!isMailSender(message.from)) {
+      throw new Error("Choose a valid sending address.");
+    }
+    headers.push(`From: ${message.from}`);
+  }
   if (message.to.length > 0) headers.push(`To: ${encodeAddressList(message.to)}`);
   if (message.cc && message.cc.length > 0) headers.push(`Cc: ${encodeAddressList(message.cc)}`);
   if (message.bcc && message.bcc.length > 0) {
     headers.push(`Bcc: ${encodeAddressList(message.bcc)}`);
   }
   headers.push(`Subject: ${encodeHeaderText(message.subject.replace(/[\r\n]+/g, " "))}`);
-  if (message.inReplyTo) headers.push(`In-Reply-To: ${message.inReplyTo}`);
-  if (message.references) headers.push(`References: ${message.references}`);
+  if (message.inReplyTo) headers.push(`In-Reply-To: ${message.inReplyTo.replace(/[\r\n]+/g, " ")}`);
+  if (message.references)
+    headers.push(`References: ${message.references.replace(/[\r\n]+/g, " ")}`);
 
-  const textHeaders = [
-    "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
-  ];
-  const textBody = wrapBase64(encoder.encode(message.text.replace(/\r?\n/g, "\r\n")));
+  let body = textPart("plain", message.text);
   const attachments = message.attachments ?? [];
-  if (attachments.length === 0) {
-    return [...headers, ...textHeaders, "", textBody, ""].join("\r\n");
+  const files = attachments.filter((item) => !item.contentId);
+  const photos = attachments.filter((item) => item.contentId);
+  if (
+    photos.some((photo) => !photo.bytes.length || !message.html?.includes(`cid:${photo.contentId}`))
+  ) {
+    throw new Error("An inline photo is missing from this message.");
   }
-  const parts = [
-    [...textHeaders, "", textBody].join("\r\n"),
-    ...attachments.map((attachment) =>
-      [
-        ...attachmentHeaders(attachment),
-        "Content-Transfer-Encoding: base64",
-        "",
-        wrapBase64(attachment.bytes),
-      ].join("\r\n"),
-    ),
-  ];
-  return [
-    ...headers,
-    `Content-Type: multipart/mixed; boundary="${boundary}"`,
-    "",
-    ...parts.map((part) => `--${boundary}\r\n${part}`),
-    `--${boundary}--`,
-    "",
-  ].join("\r\n");
+  if (message.html) {
+    let html = textPart("html", message.html);
+    if (photos.length) {
+      html = multipart("related", `photos-${boundary}`, [html, ...photos.map(filePart)]);
+    }
+    body = multipart("alternative", `body-${boundary}`, [body, html]);
+  }
+  if (files.length) body = multipart("mixed", boundary, [body, ...files.map(filePart)]);
+  return [...headers, body, ""].join("\r\n");
 }
 
 export function encodeRawMessage(mime: string): string {
@@ -132,21 +174,19 @@ export function encodeRawMessage(mime: string): string {
 export type ReplyMode = "reply" | "replyAll" | "forward";
 
 export interface ComposeSeed {
+  readonly from?: string | undefined;
   readonly to: readonly MailAddress[];
   readonly cc: readonly MailAddress[];
   readonly bcc?: readonly MailAddress[];
   readonly subject: string;
   readonly text: string;
+  readonly html?: string | undefined;
   readonly threadId?: string;
   readonly inReplyTo?: string;
   readonly references?: string;
 }
 
-function sameEmail(left: string, right: string) {
-  return left.trim().toLowerCase() === right.trim().toLowerCase();
-}
-
-function uniqueAddresses(addresses: readonly MailAddress[], exclude: readonly string[]) {
+function uniqueAddresses(addresses: readonly MailAddress[], exclude: readonly string[] = []) {
   const seen = new Set(exclude.map((email) => email.trim().toLowerCase()));
   return addresses.filter((address) => {
     const key = address.email.trim().toLowerCase();
@@ -196,18 +236,32 @@ function htmlToText(html: string): string {
 }
 
 export function replyEnvelope(
-  original: Pick<ParsedMessage, "from" | "to" | "cc" | "replyTo" | "subject">,
+  original: Pick<ParsedMessage, "from" | "to" | "cc" | "replyTo" | "subject"> & {
+    readonly labelIds?: readonly string[];
+  },
   mode: Exclude<ReplyMode, "forward">,
   myEmails: readonly string[],
   support?: { readonly direction?: "inbound" | "outbound" },
 ) {
-  const fromMe =
-    original.from !== null && myEmails.some((email) => sameEmail(email, original.from!.email));
-  const replyTo = support ? uniqueAddresses(original.replyTo, myEmails) : original.replyTo;
+  // A group can rewrite From to a verified alias. Older Gmail copies default to an empty label list.
+  const sent =
+    !support && original.labelIds?.length ? original.labelIds.includes("SENT") : undefined;
+  const own = new Set(myEmails.map((email) => email.trim().toLowerCase()));
+  if (sent && original.from) own.add(original.from.email.trim().toLowerCase());
+  const isMine = ({ email }: MailAddress) => {
+    const key = email.trim().toLowerCase();
+    return own.has(key) || (!support && own.has(key.replace(/\+[^@]+@/, "@")));
+  };
+  const others = (addresses: readonly MailAddress[]) =>
+    addresses.filter((address) => !isMine(address));
+  const fromMe = original.from !== null && isMine(original.from);
+  const replyTo = others(original.replyTo);
   // A group can rewrite From to Support. Older copies may have no direction or be marked outbound.
-  const outbound = fromMe
-    ? !support || (support.direction !== "inbound" && replyTo.length === 0)
-    : support?.direction === "outbound";
+  const outbound = support
+    ? fromMe
+      ? support.direction !== "inbound" && replyTo.length === 0
+      : support.direction === "outbound"
+    : (sent ?? fromMe);
   const primary = outbound
     ? original.to
     : replyTo.length > 0
@@ -215,16 +269,17 @@ export function replyEnvelope(
       : original.from
         ? [original.from]
         : [];
-  const to = uniqueAddresses(primary, outbound && !support ? [] : myEmails);
+  const targets = others(primary);
+  const to = uniqueAddresses(support || targets.length ? targets : primary);
   const cc =
-    mode === "replyAll" && (!support || to.length > 0)
-      ? uniqueAddresses(outbound ? original.cc : [...original.to, ...original.cc], [
-          ...myEmails,
-          ...to.map((address) => address.email),
-        ])
+    mode === "replyAll" && to.length > 0
+      ? uniqueAddresses(
+          others(outbound ? original.cc : [...original.to, ...original.cc]),
+          to.map((address) => address.email),
+        )
       : [];
   return {
-    to: support || to.length > 0 ? to : primary,
+    to,
     cc,
     subject: prefixedSubject(original.subject, "Re"),
   };
@@ -285,13 +340,33 @@ export function deriveReply(
 
 export function draftSeed(draft: ParsedMessage): ComposeSeed {
   return {
+    from: draft.from?.email,
     to: draft.to,
     cc: draft.cc,
     bcc: draft.bcc,
     subject: draft.subject,
-    text: messageText(draft),
+    ...draftBody(draft.content.html, messageText(draft)),
     threadId: draft.threadId,
     ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}),
     ...(draft.references ? { references: draft.references } : {}),
   };
+}
+
+export function canEditDraft(draft: ParsedMessage) {
+  const { html, pendingBodies, attachments } = draft.content;
+  if (pendingBodies.length) return false;
+  const ids = inlinePhotoIds(html);
+  if (!ids) return false;
+  for (const file of attachments) {
+    if (!file.inline) continue;
+    if (
+      !file.contentId ||
+      !PHOTO_ID.test(file.contentId) ||
+      !PHOTO_TYPES.includes(file.mimeType) ||
+      (!file.attachmentId && !file.data) ||
+      !ids.delete(file.contentId)
+    )
+      return false;
+  }
+  return ids.size === 0;
 }

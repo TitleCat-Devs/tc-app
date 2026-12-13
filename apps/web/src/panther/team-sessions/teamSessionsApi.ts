@@ -34,6 +34,8 @@ const Summary = Schema.Union([
     source: Schema.Literal("thread"),
     tool: Schema.Literal("panther"),
     completed: Schema.Boolean,
+    settled: Schema.optionalKey(Schema.Boolean),
+    archiveVersion: Schema.optionalKey(Schema.Int),
     historyVersion: Schema.optionalKey(Schema.Int),
     readyOutputs: Schema.optionalKey(Schema.Array(VisualId)),
     nativeRead: Schema.optionalKey(Schema.Boolean),

@@ -37,12 +37,11 @@ import { usePantherSessionCapture } from "./capture/usePantherSessionCapture";
 import { useItemSessionReporter } from "./links/useItemSessionReporter";
 import { useWorkspaceBadges } from "./panel/workspaceBadges";
 import { parsePantherHref } from "./panel/pantherSurface";
-import { useActiveThreadRef } from "./panel/useActiveThreadRef";
+import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
+import { browserOwner } from "./panel/workspaceBrowser";
+import { openWorkspaceTab } from "./panel/openWorkspaceTab";
 import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
-import {
-  isTitlecatPreviewSession,
-  openTitlecatBrowserTab,
-} from "./titlecat-site/openTitlecatBrowser";
+import { isTitlecatPreviewSession } from "./titlecat-site/openTitlecatBrowser";
 import { WORKSPACE_SEARCH_QUERY } from "./workspaceSearch";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
@@ -121,22 +120,13 @@ const isAt = (pathname: string, to: WorkspacePagePath) =>
 
 function useGoToWorkspace() {
   const navigate = useNavigate();
-  const activeThreadRef = useActiveThreadRef();
+  const panelRef = useWorkspacePanelRef();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   return (to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
-    if (activeThreadRef !== null) {
-      if (to === "/titlecat") {
-        openTitlecatBrowserTab(activeThreadRef, { reuseExisting: true });
-        return;
-      }
-      const target = parsePantherHref(to);
-      if (target !== null) {
-        useRightPanelStore
-          .getState()
-          .openPanther(activeThreadRef, target, { preserveExistingHref: true });
-        return;
-      }
+    if (panelRef !== null) {
+      const section = to === "/titlecat" ? "titlecat" : parsePantherHref(to)?.section;
+      if (section) return openWorkspaceTab(panelRef, section, true);
     }
     void navigate({ to });
   };
@@ -153,13 +143,15 @@ const RAIL_LABEL =
 
 function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | "horizontal" }) {
   const pathname = useLocation({ select: (location) => location.pathname });
-  const activeThreadRef = useActiveThreadRef();
+  const panelRef = useWorkspacePanelRef();
   const activeRightPanelSurface = useRightPanelStore((state) =>
-    activeThreadRef === null
-      ? null
-      : selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
+    panelRef === null ? null : selectActiveRightPanelSurface(state.byThreadKey, panelRef),
   );
-  const activePreviewState = useThreadPreviewState(activeThreadRef);
+  const activePreviewState = useThreadPreviewState(
+    panelRef && activeRightPanelSurface?.kind === "preview"
+      ? browserOwner(panelRef, activeRightPanelSurface)
+      : null,
+  );
   const badges = useWorkspaceBadges();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const newThreadShortcut = shortcutLabelForCommand(keybindings, "chat.new");
@@ -218,7 +210,7 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
       {WORKSPACE_PAGES.map(({ to, label, Icon, command }) => {
         const panelTarget = parsePantherHref(to);
         const active =
-          activeThreadRef !== null
+          panelRef !== null
             ? to === "/titlecat"
               ? activeRightPanelSurface?.kind === "preview" &&
                 activeRightPanelSurface.resourceId !== null &&

@@ -3,7 +3,6 @@ import {
   ArrowRightLeftIcon,
   CheckIcon,
   ChevronDownIcon,
-  LockKeyholeIcon,
   MessagesSquareIcon,
   NotebookPenIcon,
   SearchIcon,
@@ -278,25 +277,9 @@ export function SessionToolbar({
           </button>
         ))}
       </div>
-      <div className="flex items-start gap-2 text-muted-foreground text-xs leading-4.5">
-        {archive ? (
-          <>
-            <ArchiveIcon className="size-4 shrink-0" />
-            <p>Read-only conversations from Claude, Codex and Cursor. Tool calls are excluded.</p>
-          </>
-        ) : (
-          <>
-            <LockKeyholeIcon className="size-4 shrink-0" />
-            <p>
-              New threads are shared with TitleCat. Choose Private to hide a thread or Public to
-              share it again. You can also use{" "}
-              <strong className="font-medium text-foreground">/private</strong> or{" "}
-              <strong className="font-medium text-foreground">/public</strong> as a standalone
-              command.
-            </p>
-          </>
-        )}
-      </div>
+      {archive ? (
+        <p className="text-muted-foreground text-xs">Read-only archive. Tool calls are excluded.</p>
+      ) : null}
     </div>
   );
 }

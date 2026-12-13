@@ -88,7 +88,7 @@ export function useSessionDraftOpener() {
 }
 
 export function sessionDraftDescription(destination: string) {
-  return `Your draft in ${destination} includes this text and a link. Choose Private before sending to keep messages, tools and files out of Team sessions.`;
+  return `Your draft in ${destination} includes this text and a link.`;
 }
 
 interface DraftProps {
@@ -206,7 +206,7 @@ export function SessionDraft(
               {session.source === "panther"
                 ? "Checkpoint"
                 : session.source === "thread"
-                  ? "Team conversation"
+                  ? "Public thread"
                   : "Archived conversation"}
             </p>
           </div>

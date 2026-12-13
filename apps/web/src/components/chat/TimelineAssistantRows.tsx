@@ -12,6 +12,7 @@ import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basen
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { TeamTranscriptContext } from "../../panther/team-sessions/threadAuthor";
+import { TeamAppNotice } from "../../panther/team-sessions/TeamVisual";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
@@ -411,6 +412,9 @@ export function HtmlRenderTimelineRow({
 export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mcp-app" }> }) {
   const ctx = use(TimelineRowCtx);
   const { awaitingUser } = use(TimelineRowActivityCtx);
+  if (use(TeamTranscriptContext)) {
+    return <TeamAppNotice server={row.mcpApp.server} tool={row.mcpApp.tool} />;
+  }
 
   return (
     <div className="min-w-0 px-1">

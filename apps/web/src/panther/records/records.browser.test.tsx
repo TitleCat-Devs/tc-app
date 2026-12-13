@@ -18,7 +18,7 @@ import {
   readPantherDraftContextRecords,
 } from "../panel/pantherComposerContextStore";
 import { usePromotePageToPanel } from "../panel/usePromotePageToPanel";
-import { titlecatPageThreadRef } from "../titlecat-site/openTitlecatBrowser";
+import { workspaceBrowserRef } from "../panel/workspaceBrowser";
 import { TitlecatRecordAction } from "../titlecat-site/TitlecatRecordAction";
 import { CompanyRecords } from "./CompanyRecords";
 import { ComposerRecordLinks } from "./ComposerRecordLinks";
@@ -263,19 +263,22 @@ it("adds only the authorized file to the visible draft and discards late tab or 
 });
 
 it("starts a fresh draft from the standalone website without promoting the signed page", async () => {
-  const thread = titlecatPageThreadRef(EnvironmentId.make("local"));
   const url = `https://${TITLECAT_ADMIN_HOSTNAME}/documents/51/viewer?token=secret`;
   const storage = createMemoryStorage();
   using _storage = stubGlobal("localStorage", storage);
   changeAccount(storage, "reader");
+  const thread = workspaceBrowserRef(EnvironmentId.make("local"));
+  const panel = useRightPanelStore.getState();
   const drafts = useComposerDraftStore.getState();
   using _restore = {
     [Symbol.dispose]() {
       resetPreviewStateForTests();
+      useRightPanelStore.setState(panel);
       useComposerDraftStore.setState(drafts);
       draft.mockClear();
     },
   };
+  panel.openBrowser(thread, "standalone");
   applyPreviewServerSnapshot(thread, {
     threadId: thread.threadId,
     tabId: "standalone",
@@ -314,7 +317,11 @@ it("starts a fresh draft from the standalone website without promoting the signe
   expect(open).not.toHaveBeenCalled();
   await act(() => screen.router!.navigate({ href: "/titlecat" }));
   await act(() => screen.router!.navigate({ href: "/draft/fresh" }));
-  expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+  expect(open).not.toHaveBeenCalled();
+  const fresh = scopeThreadRef(thread.environmentId, ThreadId.make("new"));
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, fresh).surfaces,
+  ).toMatchObject([{ id: "panther:browser:standalone" }]);
 });
 
 it("keeps the company filter when moving from recent files to a recording search", async () => {

@@ -5,6 +5,7 @@ import { mailReference, resolveMailReference } from "../links/mailReference";
 import { activityItem } from "../links/itemRef";
 import { publishedItems } from "../links/publishedItems";
 import { readWorkObject, workObjectRecord, workObjectRefs } from "../objects/workObject";
+import { subscribeCache } from "../persistedCache";
 import { requestTitlecat } from "../titlecat/titlecatAdmin";
 import { mailThreadObject } from "./agentPrompt";
 import type { GmailMessage, GmailThread } from "./gmailApi";
@@ -13,11 +14,27 @@ import {
   gmailThreadRef,
   mergeFirstPage,
   summarizeThread,
+  SYSTEM_FOLDERS,
   type ThreadSummary,
   unreadBadge,
 } from "./mailModel";
-import { readThreadBody, writeMailAccount, writeThreadBody } from "./mailStore";
-import { clearPersonalMailbox, currentMailbox, loadThreadBody } from "./mailSync";
+import {
+  readThreadBody,
+  readThreadList,
+  removeDraftFromCache,
+  writeMailAccount,
+  writeThreadBody,
+  writeThreadList,
+} from "./mailStore";
+import {
+  clearPersonalMailbox,
+  currentMailbox,
+  loadThreadBody,
+  refreshDrafts,
+  refreshMailView,
+  watchMailView,
+} from "./mailSync";
+import { getGmailSenders, openMailDrive, validateGmailSender } from "./mailWritingApi";
 import { parseMessage } from "./mime";
 import { mergeMailPages, sharedAttachmentUrl, sharedMailbox, sharedThreadRef } from "./sharedMail";
 
@@ -45,6 +62,199 @@ describe("Gmail conversation reads", () => {
   afterEach(() => {
     clearPersonalMailbox();
     request.mockReset();
+  });
+
+  it("bounds personal read-ahead to first pages, sharing unchanged thread metadata between folders", async () => {
+    const folder = (labelId: string) => ({ kind: "label", labelId }) as const;
+    const lists: string[] = [];
+    const metadata: string[] = [];
+    const ready = Promise.withResolvers<void>();
+    const pair = Promise.withResolvers<void>();
+    let active = 0;
+    let peak = 0;
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as {
+        path: string;
+        query?: { labelIds?: string[]; pageToken?: string; maxResults: number };
+      };
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId: "1" };
+      if (path.endsWith("/labels")) return { labels: [] };
+      if (path.endsWith("/threads")) {
+        const label = query?.labelIds?.[0] ?? "ALL";
+        lists.push(query?.pageToken ?? label);
+        const group = label === "ALL" ? "INBOX" : label;
+        const threads = Array.from({ length: query!.maxResults }, (_, i) => ({
+          id: `${group}-${i}`,
+          historyId: "1",
+        }));
+        return { threads, nextPageToken: "later" };
+      }
+      const id = path.split("/").at(-1)!;
+      const label = id.split("-")[0]!;
+      metadata.push(id);
+      if (label !== "INBOX") {
+        peak = Math.max(peak, ++active);
+        if (active === 2) pair.resolve();
+        await pair.promise;
+        active--;
+      }
+      return { id, historyId: "1", messages: [{ id, threadId: id, labelIds: [label] }] };
+    });
+    const stop = watchMailView(folder("INBOX"));
+    const unsubscribe = subscribeCache(() => {
+      if (SYSTEM_FOLDERS.every(({ id }) => readThreadList(email, folder(id)))) ready.resolve();
+    });
+    await refreshMailView(folder("INBOX"));
+    await ready.promise;
+    unsubscribe();
+    for (const id of ["INBOX", "STARRED", "DRAFT"]) {
+      const cached = readThreadList(email, folder(id));
+      expect(cached?.threads).toHaveLength(25);
+      await refreshMailView(folder(id));
+      expect(readThreadList(email, folder(id))).toBe(cached);
+    }
+    stop();
+    expect(lists).toEqual(SYSTEM_FOLDERS.map(({ id }) => id));
+    expect(peak).toBe(2);
+    expect(metadata).toHaveLength(150);
+    expect(new Set(metadata).size).toBe(metadata.length);
+  });
+
+  it("refreshes a legacy draft row and removes just its discarded revision from pages and bodies", async () => {
+    writeMailAccount(email);
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const drafts = { kind: "label", labelId: "DRAFT" } as const;
+    const received = { ...message("received"), labelIds: ["INBOX"] };
+    const draft = { ...message("old"), labelIds: ["DRAFT"] };
+    const reply = { id: "t", historyId: "1", messages: [received, draft] };
+    const alone = { id: "test", messages: [{ ...draft, id: "other", threadId: "test" }] };
+    writeThreadBody(email, reply);
+    writeThreadBody(email, alone);
+    const summary = summarizeThread(reply, email);
+    const page = { fetchedAt: 0, nextPageToken: undefined };
+    const { draftMessageId: _, ...legacy } = summary;
+    writeThreadList(email, { ...page, view: inbox, threads: [legacy] });
+    request
+      .mockResolvedValueOnce({ emailAddress: email, historyId: "1" })
+      .mockResolvedValueOnce({ threads: [{ id: "t", historyId: "1" }] })
+      .mockResolvedValueOnce({ labels: [] })
+      .mockResolvedValueOnce(reply);
+    await refreshMailView(inbox);
+    expect(readThreadList(email, inbox)?.threads[0]?.draftMessageId).toBe("old");
+    writeThreadList(email, {
+      ...page,
+      view: drafts,
+      threads: [summary, summarizeThread(alone, email)],
+    });
+    removeDraftFromCache("other@example.org", "old");
+    expect(readThreadBody(email, "t")).toBe(reply);
+    removeDraftFromCache(email, "old");
+    expect(readThreadBody(email, "t")?.messages).toEqual([received]);
+    expect(readThreadList(email, inbox)?.threads[0]?.labelIds).toEqual(["INBOX"]);
+    expect(readThreadList(email, drafts)?.threads.map((row) => row.id)).toEqual(["test"]);
+    removeDraftFromCache(email, "other");
+    expect(readThreadBody(email, "test")).toBeUndefined();
+    expect(readThreadList(email, drafts)?.threads).toEqual([]);
+    expect(readThreadBody(email, "t")?.messages).toEqual([received]);
+  });
+
+  it("keeps a personal first page through an outage and removes it when Gmail revokes the grant", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    writeMailAccount(email);
+    const page = { view: inbox, threads: [], nextPageToken: undefined, fetchedAt: 0 };
+    writeThreadList(email, page);
+    request
+      .mockRejectedValueOnce(new Error("Outage", { cause: { status: 502, code: "unavailable" } }))
+      .mockRejectedValueOnce(
+        new Error("Grant expired", { cause: { status: 502, code: "reconnect_required" } }),
+      );
+    await expect(currentMailbox()).rejects.toThrow("Outage");
+    expect(readThreadList(email, inbox)).toBe(page);
+    await expect(currentMailbox()).rejects.toThrow("Grant expired");
+    expect(readThreadList(email, inbox)).toBeUndefined();
+  });
+
+  it("does not restore a discarded draft when a speculative page finishes after the discard", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const drafts = { kind: "label", labelId: "DRAFT" } as const;
+    const old = Promise.withResolvers<unknown>();
+    const started = Promise.withResolvers<void>();
+    let reads = 0;
+    let metadata = 0;
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as { path: string; query?: { labelIds?: string[] } };
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId: "1" };
+      if (path.endsWith("/labels")) return { labels: [] };
+      if (path.endsWith("/threads/t")) {
+        metadata++;
+        return { id: "t", historyId: "1", messages: [{ ...message("old"), labelIds: ["DRAFT"] }] };
+      }
+      if (query?.labelIds?.[0] === "DRAFT" && ++reads === 1) {
+        started.resolve();
+        return old.promise;
+      }
+      return { threads: [] };
+    });
+    const stop = watchMailView(inbox);
+    await refreshMailView(inbox);
+    await started.promise;
+    const fresh = refreshDrafts();
+    old.resolve({ threads: [{ id: "t", historyId: "1" }] });
+    await fresh;
+    stop();
+    expect(readThreadList(email, drafts)?.threads).toEqual([]);
+    expect(reads).toBe(2);
+    expect(metadata).toBe(0);
+  });
+
+  it("matches the primary Gmail address and rechecks a selected alias before sending", async () => {
+    writeMailAccount(email);
+    const signal = new AbortController().signal;
+    const primary = { sendAsEmail: email, isPrimary: true };
+    const alias = {
+      sendAsEmail: "alias@example.org",
+      verificationStatus: "accepted",
+      signature: "<b>Lee</b>",
+    };
+    const pending = { sendAsEmail: "pending@example.org", verificationStatus: "pending" };
+    request
+      .mockResolvedValueOnce({ sendAs: [primary, alias, pending] })
+      .mockResolvedValueOnce({ sendAs: [primary] });
+    const senders = getGmailSenders(email, signal);
+    await expect(getGmailSenders("someone@example.org", signal)).rejects.toThrow("current mailbox");
+    await expect(senders).resolves.toEqual([primary, alias]);
+    await expect(validateGmailSender(alias.sendAsEmail, signal)).rejects.toThrow("can’t send");
+  });
+
+  it("keeps Drive searches in the original mailbox and inserts only a file link", async () => {
+    const signal = new AbortController().signal;
+    request
+      .mockResolvedValueOnce({ user: { emailAddress: "other@example.org" } })
+      .mockResolvedValueOnce({ user: { emailAddress: email } })
+      .mockResolvedValueOnce({
+        files: [
+          {
+            id: "A_b-123",
+            name: "Lee’s report",
+            webViewLink: "https://example.org/?token=private",
+          },
+          { id: "123&authuser=wrong", name: "Other" },
+        ],
+      });
+    await expect(openMailDrive(email, signal)).rejects.toThrow("different Google account");
+    const search = await openMailDrive(email, signal);
+    const page = await search("Lee's \\ report", undefined, signal);
+    expect(page.files).toMatchObject([
+      { name: "Lee’s report", url: "https://drive.google.com/open?id=A_b-123" },
+    ]);
+    expect(request.mock.calls[2]?.[1]?.body).toMatchObject({
+      query: { q: expect.stringContaining("name contains 'Lee\\'s \\\\ report'") },
+    });
+    clearPersonalMailbox();
+    await expect(search("another file", undefined, signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(request).toHaveBeenCalledTimes(3);
   });
 
   it("shares a 75-message read, then revalidates the cached bodies without redownloading them", async () => {
@@ -449,7 +659,15 @@ describe("shared mail visibility", () => {
     expect(sharedMailbox(accounts, target("other@example.com"))).toBeNull();
     expect(sharedMailbox(accounts, target("support"))).toBeNull();
     const teammate = sharedMailbox(accounts, target("LEE@example.com"))!;
-    expect(teammate).toMatchObject({ mailbox: "lee@example.com", folder: "all", support: false });
+    expect(teammate).toMatchObject({ mailbox: "lee@example.com", folder: "sent", support: false });
+    expect(sharedMailbox(accounts, target("crm"))?.folder).toBe("all");
+    const inbox = target("lee@example.com");
+    inbox.set("label", "INBOX");
+    expect(sharedMailbox(accounts, inbox)).toMatchObject({
+      mailbox: "lee@example.com",
+      folder: "inbox",
+      search: "private query",
+    });
     const ref = sharedThreadRef(teammate, "conversation");
     expect(ref).toEqual({
       kind: "shared-mail",
@@ -622,5 +840,10 @@ describe("mergeFirstPage", () => {
     const previous = { view, threads: [a, b, c, d], nextPageToken: undefined, fetchedAt: noon };
     const fresh = { view, threads: [a, b], nextPageToken: "p2" };
     expect(mergeFirstPage(previous, fresh, noon)).toEqual({ ...fresh, fetchedAt: noon });
+    const last = { ...fresh, nextPageToken: undefined };
+    expect(mergeFirstPage({ ...previous, nextPageToken: "p3" }, last, noon)).toEqual({
+      ...last,
+      fetchedAt: noon,
+    });
   });
 });

@@ -1,4 +1,7 @@
-import { isWebUrl } from "../../browser/webUrl";
+import {
+  isGoogleAuthorization,
+  slackAuthorization,
+} from "@t3tools/shared/panther/providerAuthorization";
 import { toastManager } from "../../components/ui/toast";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { accountChanged, onAccountChange } from "./accountChanges";
@@ -122,7 +125,7 @@ export async function connectSlackInApp() {
   try {
     const url = await fetchConnectLink("slack");
     if (!current()) return;
-    if (!isWebUrl(url)) throw new Error("Invalid sign-in link");
+    if (!slackAuthorization(url)) throw new Error("Invalid sign-in link");
     if (watch?.provider === "slack") watch.stop();
     unsubscribe = onTitlecatSessionReset(() => {
       void bridge.cancelSlackConnect?.().catch(() => undefined);
@@ -164,7 +167,9 @@ export async function connectAccount(provider: ConnectionProvider, onReturn?: ()
       tab?.close();
       return false;
     }
-    if (!isWebUrl(url)) throw new Error("The sign-in link is invalid. Try again.");
+    if (provider === "slack" ? !slackAuthorization(url) : !isGoogleAuthorization(url)) {
+      throw new Error("The sign-in link is invalid. Try again.");
+    }
     if (shell) await shell.openExternal(url);
     else if (tab && !tab.closed) tab.location.replace(url);
     else return false;

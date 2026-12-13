@@ -25,6 +25,7 @@ const ItemSessionSchema = Schema.Struct({
   mine: Schema.Boolean,
   private: Schema.Boolean,
   status: Schema.String,
+  settled: Schema.optionalKey(Schema.Boolean),
   updatedAt: Schema.String,
   title: Schema.NullOr(Schema.String),
   environmentId: Schema.NullOr(Schema.String),
@@ -107,12 +108,14 @@ export async function deleteItemSession(
 
 export async function queryItemSessions(
   ids: ReadonlyArray<string>,
+  signal?: AbortSignal,
 ): Promise<ReadonlyArray<ItemSession>> {
+  const timeout = AbortSignal.timeout(30_000);
   const response = await requestTitlecat<unknown>("/api/item-sessions/query", {
     method: "POST",
     body: { items: ids.slice(0, MAX_QUERY_IDS) },
     read: true,
-    signal: AbortSignal.timeout(30_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   return decodeTitlecatResponse(SessionList, response, "Item sessions").sessions;
 }

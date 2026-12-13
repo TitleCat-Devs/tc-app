@@ -14,7 +14,7 @@ import { toastManager } from "../../components/ui/toast";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { randomUUID } from "../../lib/utils";
 import { connectAccount } from "../connections/connections";
-import { MailComposer } from "../mail/MailComposer";
+import { MailComposer, type MailComposerHandle } from "../mail/MailComposer";
 import { useMailAccount } from "../mail/mailStore";
 import { currentMailbox, invalidateMailSync, mailboxSignal } from "../mail/mailSync";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
@@ -79,7 +79,7 @@ function ContactMessage({
   readonly email: string;
   readonly onClose: () => void;
 }) {
-  const closeEditor = useRef<() => void>(null);
+  const closeEditor = useRef<MailComposerHandle>(null);
   const [key] = useState(() => randomUUID());
   const account = useMailAccount();
   const profile = useTitlecatQuery("crm-compose-sender", async () => {
@@ -100,27 +100,31 @@ function ContactMessage({
     <Dialog
       open
       onOpenChange={(next) => {
-        if (!next) (closeEditor.current ?? onClose)();
+        if (!next) (closeEditor.current?.close ?? onClose)();
       }}
     >
       <DialogPopup showCloseButton={!sender}>
         <DialogHeader>
           <DialogTitle>New message</DialogTitle>
-          <DialogDescription>{sender ? `From ${sender}` : `To ${email}`}</DialogDescription>
+          <DialogDescription>
+            {sender ? `Gmail account ${sender}` : `To ${email}`}
+          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {sender ? (
             <MailComposer
               request={{
                 key,
+                myEmail: sender,
                 title: "Autosaves to Gmail drafts",
                 placement: "inline",
                 seed: { to: [{ name: "", email }], cc: [], subject: "", text: "" },
                 attachments: [],
               }}
-              closeRef={closeEditor}
+              editorRef={closeEditor}
+              inDialog
               onClose={onClose}
-              onSaved={invalidateMailSync}
+              onSaved={(draft) => invalidateMailSync(draft.message.threadId)}
               onSent={onClose}
             />
           ) : profile.status === "loading" ? (

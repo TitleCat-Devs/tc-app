@@ -12,19 +12,14 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "../../threadRoutes";
-import { parsePantherHref } from "../panel/pantherSurface";
+import { isStandaloneWorkspace } from "../panel/workspaceNavigation";
+import { isWorkspaceSurface } from "../panel/workspaceBrowser";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { isTitlecatPreviewSession } from "../titlecat-site/openTitlecatBrowser";
 import { resolveSessionProject } from "./sessionProject";
 
-export function isStandaloneWorkspace(pathname: string) {
-  return (
-    pathname === "/titlecat" ||
-    pathname.startsWith("/titlecat/") ||
-    parsePantherHref(pathname) !== null
-  );
-}
+export { isStandaloneWorkspace };
 
 /** In a split view the chat still owns New thread. A maximized workspace owns it instead. */
 export function workspaceOwnsNewThread(router: AnyRouter) {
@@ -47,7 +42,7 @@ export function workspaceOwnsNewThread(router: AnyRouter) {
   if (!selectThreadRightPanelState(byThreadKey, thread).maximized) return false;
   const surface = selectActiveRightPanelSurface(byThreadKey, thread);
   return (
-    surface?.kind === "panther" ||
+    isWorkspaceSurface(surface) ||
     (surface?.kind === "preview" &&
       surface.resourceId !== null &&
       isTitlecatPreviewSession(readThreadPreviewState(thread).sessions[surface.resourceId]))

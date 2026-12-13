@@ -8,7 +8,6 @@ import { registerPageCommands } from "../pageShortcuts";
 import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
-import { mailReplySource } from "./AgentReply";
 import { MailContextError, sharedMailObject } from "./agentPrompt";
 import { MailAgentActions } from "./MailAgentActions";
 import { MailText, MessageHeader } from "./MailMessageView";
@@ -19,6 +18,7 @@ import {
   mergeMailPages,
   sharedAttachmentUrl,
   sharedThreadRef,
+  supportReplyEnvelope,
   type SharedMailbox,
   type SupportReply,
 } from "./sharedMail";
@@ -74,6 +74,7 @@ export function SharedMailReader({
   onBack,
   onPrevious,
   onNext,
+  composerOpen,
   onReply,
   onCaseChange,
   onResumeDraft,
@@ -83,6 +84,7 @@ export function SharedMailReader({
   readonly onBack: () => void;
   readonly onPrevious: (() => void) | undefined;
   readonly onNext: (() => void) | undefined;
+  readonly composerOpen: boolean;
   readonly onReply: (reply: SupportReply) => void;
   readonly onCaseChange: () => void;
   readonly onResumeDraft: (id: string) => void;
@@ -104,8 +106,9 @@ export function SharedMailReader({
   const messages = thread.data?.messages ?? [];
   const newest = messages.at(-1);
   const conversation = sharedThreadRef(account, threadId);
+  const canReply = account.support && !changing && !composerOpen;
   const replyState = (message: SharedMessage) =>
-    account.support && !changing ? supportReplyState(item, drafts, message) : "blocked";
+    canReply ? supportReplyState(item, drafts, message) : "blocked";
   const visible = showAll ? messages : messages.slice(-3);
   const hidden = messages.length - visible.length;
   const onCommand = useEffectEvent((command: KeybindingCommand) => {
@@ -115,7 +118,11 @@ export function SharedMailReader({
       message: newest,
       threadId,
       latestId: newest.id,
-      mode: command === "panther.mail.replyAll" ? "replyAll" : "reply",
+      mode:
+        command === "panther.mail.replyAll" &&
+        supportReplyEnvelope(account.mailbox, newest, "replyAll").cc.length
+          ? "replyAll"
+          : "reply",
     });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes reply shortcuts to the newest Support message only
@@ -169,12 +176,11 @@ export function SharedMailReader({
           conversationId={conversation.id}
           actions={
             <MailAgentActions
-              key={`${newest.id}:${item?.version}:${changing}`}
+              key={`${newest.id}:${item?.version}:${canReply}`}
               links={[conversation]}
-              reply={
+              helpWrite={
                 replyState(newest) === "available"
                   ? {
-                      source: mailReplySource("support", account.mailbox, threadId, newest.id),
                       check: async (signal) => {
                         if (item)
                           await checkSupportReply(
@@ -191,6 +197,7 @@ export function SharedMailReader({
                           threadId,
                           latestId: newest.id,
                           mode: "reply",
+                          helpWrite: true,
                         }),
                     }
                   : undefined
@@ -296,10 +303,12 @@ function SharedMessageView({
                 <ReplyIcon className="text-info-foreground" />
                 Reply
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => onReply("replyAll")}>
-                <ReplyAllIcon />
-                Reply all
-              </Button>
+              {supportReplyEnvelope(account.mailbox, message, "replyAll").cc.length ? (
+                <Button size="sm" variant="ghost" onClick={() => onReply("replyAll")}>
+                  <ReplyAllIcon />
+                  Reply all
+                </Button>
+              ) : null}
             </div>
           ) : replyState === "reserved" ? (
             <p className="text-muted-foreground text-xs">

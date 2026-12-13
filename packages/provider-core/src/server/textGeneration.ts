@@ -122,6 +122,9 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  /** Panther: opt in only when the runner can exclude tools, project context and persistence. */
+  readonly generateMail?: import("./panther/mail.ts").MailWriter;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

@@ -1,6 +1,6 @@
 import type { LinkedThreadView } from "@t3tools/client-runtime/linked-thread";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { ExpandedImageDialog } from "../../components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../../components/chat/ExpandedImagePreview";
@@ -12,7 +12,7 @@ import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
 import type { ChatFileAttachment } from "../../types";
 import { generatedImagePath } from "../capture/threadPresentation";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
-import { readLiveThread, type TeamReader } from "./readLiveThread";
+import { readTeamThread, type TeamReader } from "./readLiveThread";
 import type { TeamSession } from "./teamSessionsApi";
 import { TeamVisual, teamDocumentHeader } from "./TeamVisual";
 import { TeamTranscriptContext } from "./threadAuthor";
@@ -119,78 +119,139 @@ interface Connection {
   readonly view: LinkedThreadView;
 }
 
+type Preview =
+  | { readId: string; file: ChatFileAttachment }
+  | { readId: string; image: ExpandedImagePreview };
+
 export function ConnectedTeamThread({
   session,
   onChanged,
   children,
 }: {
-  readonly session: TeamSession;
+  readonly session: Extract<TeamSession, { source: "thread" }>;
   readonly onChanged: () => void;
   readonly children: ReactNode;
 }) {
-  const { id } = session;
-  const [connection, setConnection] = useState<Connection | null>();
-  const [file, setFile] = useState<ChatFileAttachment | null>(null);
-  const [image, setImage] = useState<ExpandedImagePreview | null>(null);
+  const { id, archiveVersion } = session;
+  const canReadLive = session.nativeRead ?? archiveVersion === undefined;
+  const [live, setLive] = useState<Connection | null | undefined>(canReadLive ? undefined : null);
+  const [saved, setSaved] = useState<Connection | null>();
+  const [invalidated, setInvalidated] = useState(false);
+  const previous = useRef<LinkedThreadView | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const changed = useEffectEvent(onChanged);
+  if (!canReadLive && live) setLive(null);
+  const invalidate = useEffectEvent(() => {
+    setInvalidated(true);
+    onChanged();
+  });
+  const ended = useEffectEvent(() => {
+    // A clean EOF can mean withdrawal. A saved read checks access again itself.
+    if (archiveVersion === undefined) onChanged();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the original T3 thread only while its authorized session is on screen
   useEffect(() => {
+    if (!canReadLive || invalidated) return;
     const page = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    let previous: LinkedThreadView | null = null;
+    // Give a nearby owner a head start without waiting the full relay timeout for a sleeping host.
+    const fallback = setTimeout(() => setLive(null), 1_000);
     const stop = () => {
       page.abort();
       clearTimeout(timer);
+      clearTimeout(fallback);
     };
-    const off = onTitlecatSessionReset(stop);
+    const off = onTitlecatSessionReset(() => {
+      stop();
+      setInvalidated(true);
+    });
     const open = async () => {
       if (page.signal.aborted) return;
       const lifetime = new AbortController();
       const signal = AbortSignal.any([page.signal, lifetime.signal]);
-      const reader = readLiveThread(id, signal, () => {
-        stop();
-        setConnection(null);
-        changed();
-      });
+      const reader = readTeamThread(id, signal, invalidate);
+      let connected = false;
       try {
-        await reader.follow((view) => {
-          previous = view;
-          setConnection({ reader, view });
-        }, previous);
-        // Ending a live subscription can mean that the author withdrew it.
-        if (!signal.aborted) changed();
+        await reader.follow(
+          (view) => {
+            if (!connected) {
+              connected = true;
+              clearTimeout(fallback);
+              setSaved(undefined);
+            }
+            previous.current = view;
+            setLive({ reader, view });
+          },
+          () => previous.current,
+        );
+        if (!signal.aborted) ended();
       } catch {
         // A sleeping host or a host on an older release can still have a saved conversation.
       }
       lifetime.abort();
       if (page.signal.aborted) return;
-      setConnection(null);
-      setImage(null);
-      setFile(null);
-      timer = setTimeout(() => void open(), previous ? 5_000 : attempt ? 30_000 : 60_000);
+      clearTimeout(fallback);
+      setLive(null);
+      timer = setTimeout(() => void open(), connected ? 5_000 : attempt ? 30_000 : 60_000);
     };
     void open();
     return () => {
       off();
       stop();
     };
-  }, [id, attempt]);
+  }, [id, attempt, canReadLive, invalidated]);
 
+  const version = !invalidated && (!canReadLive || live === null) ? archiveVersion : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new publication version replaces the saved snapshot and all reads scoped to it
+  useEffect(() => {
+    if (version === undefined) return;
+    const page = new AbortController();
+    const off = onTitlecatSessionReset(() => {
+      page.abort();
+      setInvalidated(true);
+    });
+    const reader = readTeamThread(id, page.signal, invalidate, version);
+    void reader
+      .follow(
+        (view) => {
+          previous.current = view;
+          setSaved({ reader, view });
+        },
+        () => previous.current,
+      )
+      .catch(() => {
+        if (!page.signal.aborted) setSaved(null);
+      });
+    return () => {
+      off();
+      page.abort();
+    };
+  }, [id, version]);
+
+  if (invalidated) return null;
+  const connection =
+    canReadLive && live ? live : saved?.reader.archiveVersion === version ? saved : undefined;
   const projection = connection?.view.thread.projection;
   if (!connection || !projection) {
+    if (archiveVersion !== undefined && saved !== null) {
+      return (
+        <div role="status" className="m-auto text-sm text-muted-foreground">
+          Loading thread…
+        </div>
+      );
+    }
     return (
       <>
-        {connection === null ? (
+        {live === null || saved === null ? (
           <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-            <span>
-              Showing a saved copy. Tools and attachments need the owner’s Panther to be online.
-            </span>
+            <span>Showing saved messages. Some tools and attachments are unavailable.</span>
             <Button
               size="xs"
               variant="ghost"
               onClick={() => {
-                setConnection(undefined);
+                if (!canReadLive) return onChanged();
+                setLive(undefined);
+                setSaved(undefined);
                 setAttempt((n) => n + 1);
               }}
             >
@@ -203,6 +264,7 @@ export function ConnectedTeamThread({
     );
   }
   const { reader, view } = connection;
+  const open = preview?.readId === reader.readId ? preview : null;
   const generated = new Map<string, string>();
   for (const { item } of projection.visibleTurnItems) {
     if (item.type !== "dynamic_tool") continue;
@@ -241,8 +303,8 @@ export function ConnectedTeamThread({
                 }
           }
           attachmentUrls={attachmentUrls}
-          onImageExpand={setImage}
-          onFileOpen={setFile}
+          onImageExpand={(image) => setPreview({ readId: reader.readId, image })}
+          onFileOpen={(file) => setPreview({ readId: reader.readId, file })}
           renderHtmlRender={({ htmlRender }) => (
             <TeamVisual
               key={htmlRender.attachmentId}
@@ -254,8 +316,17 @@ export function ConnectedTeamThread({
         >
           {none}
         </ReadOnlyThreadTimeline>
-        {file && <SentFile key={file.id} reader={reader} file={file} close={() => setFile(null)} />}
-        {image && <ExpandedImageDialog preview={image} onClose={() => setImage(null)} />}
+        {open && "file" in open && (
+          <SentFile
+            key={open.file.id}
+            reader={reader}
+            file={open.file}
+            close={() => setPreview(null)}
+          />
+        )}
+        {open && "image" in open && (
+          <ExpandedImageDialog preview={open.image} onClose={() => setPreview(null)} />
+        )}
       </TeamTranscriptContext>
     </div>
   );

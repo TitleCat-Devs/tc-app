@@ -109,9 +109,13 @@ try {
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
     // Panther: a fresh Electron profile opens setup even when the server already has threads.
     step = "opening the local workspace";
-    const skipSetup = page.getByRole("button", { name: "Skip for now", exact: true });
-    await skipSetup.or(thread).first().waitFor({ timeout: STEP_TIMEOUT_MS });
-    if (await skipSetup.isVisible()) await skipSetup.click({ timeout: STEP_TIMEOUT_MS });
+    const setup = page.getByRole("heading", { name: "Set up Panther", exact: true });
+    await setup.or(thread).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (await setup.isVisible()) {
+      // Open the existing local fixture directly, without completing setup or using a company login.
+      await page.evaluate(() => window.history.replaceState(window.history.state, "", "#/home"));
+      await page.reload({ timeout: STEP_TIMEOUT_MS });
+    }
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
     step = "opening the thread";

@@ -98,6 +98,95 @@ function session(items: readonly ItemRef[]) {
 }
 
 describe("Panther item session synchronization", () => {
+  it("reuses verified Slack links only for the same account, even across a late refresh", async () => {
+    const store = await start();
+    const { clearSlackWorkspace } = await import("../slack/slackStore");
+    const message = { id: "slack:C1:1712345678.000100", kind: "slack-message", title: "Message" };
+    const reply = { ...message, id: "slack:D2:1712345679.000200" };
+    const linked = session([message, reply]);
+    const pending = Promise.withResolvers<Response>();
+    const queries: string[][] = [];
+    const signals: Array<AbortSignal | null | undefined> = [];
+    vi.stubGlobal("fetch", (_url: URL, init: RequestInit) => {
+      queries.push(JSON.parse(String(init.body)).items);
+      signals.push(init.signal);
+      if (queries.length === 2) return pending.promise;
+      return Response.json({ sessions: queries.length <= 3 ? [linked] : [] });
+    });
+    const leave = store.holdItem(message.id);
+    const leaveReply = store.holdItem(reply.id);
+    await vi.advanceTimersToNextTimerAsync();
+    expect(queries).toEqual([[message.id, reply.id]]);
+    expect(store.readItemSessions(message.id)).toHaveLength(1);
+    leave();
+    leaveReply();
+    const returnToMessage = store.holdItem(message.id);
+    expect(store.readItemSessions(message.id)).toHaveLength(1);
+    await vi.advanceTimersToNextTimerAsync();
+    clearSlackWorkspace();
+    expect(signals[1]?.aborted).toBe(true);
+    expect(store.readItemSessions(message.id)).toEqual([]);
+    returnToMessage();
+    const secondMessage = store.holdItem(message.id);
+    const second = store.holdItem(reply.id);
+    expect(store.readItemSessions(reply.id)).toEqual([]);
+    pending.resolve(Response.json({ sessions: [linked] }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.readItemSessions(message.id)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(store.readItemSessions(reply.id)).toHaveLength(1);
+    expect(queries).toEqual([[message.id, reply.id], [message.id], [message.id, reply.id]]);
+    secondMessage();
+    second();
+    await vi.advanceTimersByTimeAsync(16_000);
+    const afterExpiry = store.holdItem(reply.id);
+    expect(store.readItemSessions(reply.id)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(store.readItemSessions(reply.id)).toEqual([]);
+    afterExpiry();
+  });
+
+  it("keeps a deleted reply out of late queries without removing the parent or writing to history", async () => {
+    const store = await start();
+    const root = { id: "slack:C1:1712345678.000100", kind: "slack-message", title: "Message" };
+    const reply = { ...root, id: "slack:C1:1712345679.000200" };
+    const linked = session([root, reply]);
+    const pending = Promise.withResolvers<Response>();
+    let queries = 0;
+    const writes = api(() =>
+      ++queries === 2 ? pending.promise : Response.json({ sessions: [linked] }),
+    );
+    const leave = store.holdItem(root.id);
+    const leaveReply = store.holdItem(reply.id);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(store.readItemSessions(reply.id)).toHaveLength(1);
+    store.routePresenceEvent(refresh);
+    await vi.advanceTimersByTimeAsync(300);
+    store.routePresenceEvent({
+      kind: "change",
+      notice: {
+        source: "slack",
+        type: "message_deleted",
+        channel: "C1",
+        ts: "1712345679.000200",
+        threadTs: "1712345678.000100",
+        user: null,
+      },
+    });
+    expect(store.readItemSessions(reply.id)).toEqual([]);
+    pending.resolve(Response.json({ sessions: [linked] }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.readItemSessions(root.id)).toHaveLength(1);
+    expect(store.readItemSessions(reply.id)).toEqual([]);
+    store.reportLiveSessions(new Map());
+    expect(store.readItemSessions(root.id)).toHaveLength(1);
+    store.reportLiveSessions(new Map(), new Set([key]));
+    expect(store.readItemSessions(root.id)).toEqual([]);
+    expect(writes).toEqual([]);
+    leave();
+    leaveReply();
+  });
+
   it("discards a late customer read across a handover and coalesces the change notices", async () => {
     const store = await start();
     const { acceptHandover, revokeTeamSession } = await import("../team-sessions/teamSessionsApi");
@@ -415,16 +504,25 @@ describe("Panther item session synchronization", () => {
     });
   });
 
-  it("hides a cached presence row when a different client marks the thread private", async () => {
+  it("reconciles cached activity with the returning owner and a later private marker", async () => {
     const store = await start();
     const release = store.holdItem(company.id);
+    const linked = { ...session([company]), settled: true };
+    let hidden = false;
     const writes = api((path) =>
       Response.json({
-        sessions: [path === "mine" ? { ...session([]), private: true } : session([company])],
+        sessions: [path === "mine" && hidden ? { ...session([]), private: true } : linked],
       }),
     );
     await vi.advanceTimersByTimeAsync(300);
-    expect(store.readItemSessions(company.id)).toHaveLength(1);
+    await store.loadMySessions();
+    expect(store.readItemSessions(company.id)[0]?.settled).toBe(true);
+    const idle = new Map([[key, "idle" as const]]);
+    store.reportLiveSessions(idle);
+    expect(store.readItemSessions(company.id)[0]?.settled).toBe(false);
+    store.reportLiveSessions(idle, new Set(), new Set([key]));
+    expect(store.readItemSessions(company.id)[0]?.settled).toBe(true);
+    hidden = true;
     await store.loadMySessions();
     expect(store.readItemSessions(company.id)).toEqual([]);
     store.refreshPresence();

@@ -4,6 +4,7 @@ import {
   isTitlecatSignedIn,
   isTitlecatSignInRequired,
   subscribeTitlecatAuth,
+  titlecatErrorStatus,
 } from "./titlecat/titlecatAdmin";
 import { errorMessage } from "./errorMessage";
 import { cacheKeys, cacheReady, clearCacheKeys, readCache, writeCache } from "./persistedCache";
@@ -17,13 +18,13 @@ export function useTitlecatSignedIn() {
 export type TitlecatQueryState<A> =
   | { readonly status: "loading" }
   | { readonly status: "signed-out" }
-  | { readonly status: "error"; readonly message: string }
+  | { readonly status: "error"; readonly message: string; readonly httpStatus?: number | null }
   | { readonly status: "ready"; readonly data: A };
 
 function failedState(error: unknown): TitlecatQueryState<never> {
   return isTitlecatSignInRequired(error)
     ? { status: "signed-out" }
-    : { status: "error", message: errorMessage(error) };
+    : { status: "error", message: errorMessage(error), httpStatus: titlecatErrorStatus(error) };
 }
 
 /**
@@ -137,13 +138,14 @@ function startShared(
       writeCache(`${PERSISTED_PREFIX}${key}`, state.data);
     notifyShared();
   };
-  load(entry.controller.signal).then(
+  const done = load(entry.controller.signal).then(
     (data) => settle({ status: "ready", data }),
     (error: unknown) => {
       if (!entry.controller.signal.aborted) settle(failedState(error));
     },
   );
   notifyShared();
+  return done;
 }
 
 // Results from before a restart show until their first refetch lands; loadedAt 0 makes them stale.
@@ -182,6 +184,40 @@ export function refreshSharedTitlecatQuery<A>(
   startShared(key, generation, load);
 }
 
+/** Warms a missing or stale page, leaving a visible reader's request alone. */
+export async function prefetchSharedTitlecatQuery<A>(
+  key: string,
+  load: (signal: AbortSignal) => Promise<A>,
+  staleMs = SHARED_STALE_MS,
+) {
+  if (!isTitlecatSignedIn()) return;
+  const current = sharedEntries.get(key);
+  const generation = sharedGenerations.get(key) ?? 0;
+  if (current?.epoch === titlecatSessionEpoch() && current.generation === generation) {
+    if (current.inFlight || Date.now() - current.loadedAt < staleMs) return;
+    sharedGenerations.set(key, generation + 1);
+  }
+  await startShared(key, sharedGenerations.get(key) ?? 0, load);
+}
+
+/** Revoke cached data and its cursor. Keep a denial for active readers so they don't retry each other. */
+export function evictVolatileTitlecatQuery(key: `volatile:${string}`, denial?: unknown) {
+  const entry = sharedEntries.get(key);
+  entry?.controller.abort();
+  if (entry && denial !== undefined) {
+    sharedEntries.set(key, {
+      ...entry,
+      state: failedState(denial),
+      inFlight: false,
+      loadedAt: Date.now(),
+    });
+  } else {
+    sharedEntries.delete(key);
+    sharedGenerations.delete(key);
+  }
+  notifyShared();
+}
+
 /** A shared query's last result, without fetching it. */
 export function useSharedTitlecatData<A>(key: string): A | undefined {
   const signedIn = useTitlecatSignedIn();
@@ -210,6 +246,7 @@ export function reloadSharedTitlecatQueries(...keys: ReadonlyArray<string>) {
 export function useSharedTitlecatQuery<A>(
   key: string,
   load: (signal: AbortSignal) => Promise<A>,
+  enabled = true,
 ): TitlecatQueryState<A> & { readonly reload: () => void } {
   const signedIn = useTitlecatSignedIn();
   const generation = useSyncExternalStore(subscribeShared, () => sharedGenerations.get(key) ?? 0);
@@ -219,7 +256,7 @@ export function useSharedTitlecatQuery<A>(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches remote TitleCat/Google data into the shared cache
   useEffect(() => {
-    if (!signedIn || epoch !== titlecatSessionEpoch()) return;
+    if (!enabled || !signedIn || epoch !== titlecatSessionEpoch()) return;
     const current = sharedEntries.get(key);
     if (
       current?.epoch === epoch &&
@@ -232,7 +269,7 @@ export function useSharedTitlecatQuery<A>(
       return;
     }
     startShared(key, generation, (signal) => loadLatest(signal));
-  }, [key, generation, epoch, signedIn]);
+  }, [key, generation, epoch, signedIn, enabled]);
 
   // Every view passes the same `load` for a key, so its entry holds an A.
   const state = (

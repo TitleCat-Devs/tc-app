@@ -17,6 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, type ScopedProjectRef } from "@t3tools/contracts";
+import { TITLECAT_REMOTE_URL, TITLECAT_SSH_REMOTE_URL } from "@t3tools/shared/forkBrand";
 import { Atom } from "effect/reactivity";
 import {
   ChevronDownIcon,
@@ -54,7 +55,8 @@ import { expectsPrimaryEnvironment } from "../../state/shell";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveProjectPickerTarget } from "../../wslPaths";
-import { TITLECAT_REMOTE_URL, useTitlecatProject } from "./titlecatProject";
+import { CloneAccessNotice, useTitlecatCloneAccess } from "./TitlecatCloneAccess";
+import { useTitlecatProject } from "./titlecatProject";
 
 type Failure = Parameters<typeof isAtomCommandInterrupted>[0] &
   Parameters<typeof squashAtomCommandFailure>[0];
@@ -113,13 +115,18 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const access = useTitlecatCloneAccess();
+  const [retrying, setRetrying] = useState(false);
 
-  const save = (next: ScopedProjectRef | null) =>
-    setProject(next) ? null : "Couldn't save the choice on this device. Check your storage.";
+  const save = (next: ScopedProjectRef | null) => {
+    access.clear();
+    return setProject(next) ? null : "Couldn't save the choice on this device. Check your storage.";
+  };
 
   const run = (action: () => Promise<string | null>) => {
     if (busy) return;
     setBusy(true);
+    access.clear();
     setError(null);
     void action()
       .then(setError, () => setError("Couldn't open the project. Try again."))
@@ -174,7 +181,7 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
         : save(scopeProjectRef(environmentId, projectId));
     });
 
-  const cloneTitlecat = () =>
+  const startTitlecat = (signIn: boolean) =>
     run(async () => {
       const settings = primary?.serverConfig?.settings;
       const root = primary?.serverConfig?.newProjectsRoot;
@@ -189,13 +196,16 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
       if (findRegistered(destinationPath)) {
         return "A project already uses this folder. Select it from the list of existing projects.";
       }
+      setRetrying(false);
+      const remoteUrl = await access.check(environmentId, signIn);
+      if (!remoteUrl) return null;
       const result = await startClone({
         environmentId,
         input: {
           projectId: newProjectId(),
           title: "titlecat",
           createdAt: new Date().toISOString(),
-          remoteUrl: TITLECAT_REMOTE_URL,
+          remoteUrl,
           destinationPath,
         },
       });
@@ -204,9 +214,16 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
         : save(scopeProjectRef(environmentId, result.value.projectId));
     });
 
-  const retry = () =>
+  const retryTitlecat = (signIn: boolean) =>
     run(async () => {
       if (ref === null || !canRetry) return null;
+      if (
+        clone?.remoteUrl === TITLECAT_REMOTE_URL ||
+        clone?.remoteUrl === TITLECAT_SSH_REMOTE_URL
+      ) {
+        setRetrying(true);
+        if (!(await access.check(ref.environmentId, signIn))) return null;
+      }
       const result = await retryClone({
         environmentId: ref.environmentId,
         input: { projectId: ref.projectId },
@@ -214,6 +231,8 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
       return result._tag === "Failure" ? failureText(result) : null;
     });
 
+  const cloneTitlecat = () => startTitlecat(false);
+  const retry = () => retryTitlecat(false);
   const offerFolder = isElectron && primary !== undefined;
   const offerClone = canClone && Boolean(primary?.serverConfig?.newProjectsRoot);
   const projectRequired = expectsPrimaryEnvironment()
@@ -222,10 +241,18 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
       connected.every((host) => host.serverConfig !== null) &&
       connected.filter((host) => host.serverConfig?.scratchWorkspaceRoot).length !== 1;
   const hasChoices = offerFolder || offerClone || existing.length > 0;
-  if (mode === "setup" && ref === null && !hasChoices && !projectRequired) return null;
+  const promote = mode === "setup" && ref === null;
+  const offerAdd =
+    !offerFolder && existing.length === 0 && (projectRequired || (promote && connected.length > 0));
   const cloneFailed = clone?.phase === "failed" || clone?.phase === "cancelled";
   const status =
-    error !== null ? (
+    access.status !== null ? (
+      <CloneAccessNotice
+        status={access.status}
+        onSignIn={() => (retrying ? retryTitlecat(true) : startTitlecat(true))}
+        onCancel={access.cancel}
+      />
+    ) : error !== null ? (
       <Warn>{error}</Warn>
     ) : clone?.phase === "running" ? (
       <span className="inline-flex items-center gap-1.5">
@@ -237,7 +264,7 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
     ) : ref === null ? (
       projectRequired ? (
         <Warn>Choose a project to start agent threads. A default folder isn’t available.</Warn>
-      ) : hasChoices ? null : (
+      ) : hasChoices || offerAdd ? null : (
         <span>Connect a computer with project access to choose a folder.</span>
       )
     ) : project === null || selectedHost === undefined ? (
@@ -257,14 +284,20 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
       title={
         <span className="inline-flex items-center gap-2">
           <FolderGit2Icon className="size-4 text-muted-foreground" />
-          {ref === null && !projectRequired ? "Working with code?" : "Project for new sessions"}
+          {promote
+            ? "TitleCat project"
+            : ref === null && !projectRequired
+              ? "Working with code?"
+              : "Project for new sessions"}
         </span>
       }
       description={
         ref === null
-          ? mode === "setup" || projectRequired
+          ? projectRequired
             ? undefined
-            : "Threads start in General with their own folder. Choose a project if your agent needs its files and instructions."
+            : promote
+              ? "Recommended for code. Choose a checkout or keep General for everyday work."
+              : "Threads start in General with their own folder. Choose a project if your agent needs its files and instructions."
           : "New sessions start in this folder. Changing the selection leaves your files in place."
       }
       status={status}
@@ -276,7 +309,17 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
               Retry clone
             </Button>
           ) : null}
-          {hasChoices ? (
+          {promote && offerFolder ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={chooseFolder}>
+              <FolderOpenIcon /> Choose folder
+            </Button>
+          ) : null}
+          {promote && offerClone ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={cloneTitlecat}>
+              <GitForkIcon /> Clone TitleCat
+            </Button>
+          ) : null}
+          {(promote ? existing.length > 0 : hasChoices) ? (
             <MenuPrimitive.FilterProvider filter={null}>
               <Menu>
                 <MenuTrigger render={<Button size="sm" variant="outline" disabled={busy} />}>
@@ -285,13 +328,13 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
                 </MenuTrigger>
                 <MenuPopup align="end">
                   <ProjectChoices projects={existing} onChoose={(next) => setError(save(next))}>
-                    {offerFolder ? (
+                    {!promote && offerFolder ? (
                       <MenuItem onClick={chooseFolder}>
                         <FolderOpenIcon />
                         Choose folder…
                       </MenuItem>
                     ) : null}
-                    {offerClone ? (
+                    {!promote && offerClone ? (
                       <MenuItem onClick={cloneTitlecat}>
                         <GitForkIcon />
                         Clone TitleCat
@@ -302,7 +345,7 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
               </Menu>
             </MenuPrimitive.FilterProvider>
           ) : null}
-          {projectRequired && !offerFolder && existing.length === 0 ? (
+          {offerAdd ? (
             <Button
               size="sm"
               variant="outline"

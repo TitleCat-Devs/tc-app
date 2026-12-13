@@ -1,13 +1,26 @@
-import { PaperclipIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import { MessageSquarePlusIcon, PaperclipIcon, StarIcon, XIcon } from "lucide-react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
+import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Skeleton } from "../../components/ui/skeleton";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { formatRelativeElapsed } from "../../timestampFormat";
+import { NEW_THREAD_HINT } from "../keybindingLabels";
 import { ItemPresence } from "../links/ItemPresence";
 import type { ItemSessionIds } from "../links/itemSessionsStore";
 import { usePantherPanelHost } from "../panel/pantherRouter";
+import type { ThreadProgress } from "./gmailApi";
 import { formatListDate } from "./mailModel";
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -91,9 +104,158 @@ export function MailList({
 }
 
 const rowLayout =
-  "flex min-h-16 items-start gap-2 border-b border-border/70 py-3 pe-3 ps-6 @2xl/threads:gap-4 @2xl/threads:pe-5 @2xl/threads:ps-9";
+  "flex min-h-10 items-center gap-2 border-b border-border/70 py-1 ps-4 pe-2 @xl/threads:gap-3 @xl/threads:pe-3 pointer-coarse:min-h-11";
 const messageLayout =
-  "grid min-w-0 flex-1 grid-cols-1 items-start gap-y-0.5 text-start text-sm @2xl/threads:grid-cols-[clamp(10rem,23cqi,18rem)_minmax(0,1fr)] @2xl/threads:gap-x-5";
+  "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 text-start text-sm @xl/threads:grid-cols-[clamp(8rem,21cqi,16rem)_auto_minmax(0,1fr)] @xl/threads:gap-x-3";
+
+export function MailRowAction({
+  label,
+  hint,
+  pressed,
+  destructive,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly hint?: string;
+  readonly pressed?: boolean;
+  readonly destructive?: boolean;
+  readonly onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <SharedTooltipTrigger
+      label={hint ?? label}
+      side="top"
+      render={
+        <Button
+          size="icon-sm"
+          variant={destructive ? "ghost-destructive" : "ghost-muted"}
+          aria-label={label}
+          aria-pressed={pressed}
+          onClick={onClick}
+        />
+      }
+    >
+      {children}
+    </SharedTooltipTrigger>
+  );
+}
+
+type AddConversation = (
+  signal: AbortSignal,
+  newThread: boolean,
+  onProgress: ThreadProgress,
+) => Promise<void>;
+
+function MailRowEnd({
+  timeId,
+  timestamp,
+  itemId,
+  unread,
+  starred,
+  actions,
+  onAddToThread,
+}: {
+  readonly timeId: string;
+  readonly timestamp: number;
+  readonly itemId: ItemSessionIds;
+  readonly unread: boolean;
+  readonly starred: boolean;
+  readonly actions: ReactNode;
+  readonly onAddToThread: AddConversation | undefined;
+}) {
+  const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const enabled = !!onAddToThread;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop the conversation read when its row or mailbox goes away
+  useEffect(() => {
+    if (!enabled) return;
+    return () => request.current?.abort();
+  }, [enabled]);
+
+  const attach = async (newThread: boolean) => {
+    if (request.current) {
+      request.current.abort();
+      return;
+    }
+    if (!onAddToThread) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setProgress({ loaded: 0, total: 0 });
+    await onAddToThread(controller.signal, newThread, (loaded, total) =>
+      setProgress({ loaded, total }),
+    );
+    request.current = null;
+    setProgress(null);
+  };
+
+  return (
+    <div className="flex shrink-0 items-center gap-2 @xl/threads:gap-3">
+      <div className="contents @max-md/threads:pointer-coarse:flex @max-md/threads:pointer-coarse:flex-col-reverse @max-md/threads:pointer-coarse:items-center">
+        {itemId && <ItemPresence itemId={itemId} className="relative" compact maxVisible={1} />}
+        <span
+          id={timeId}
+          className={cn(
+            "pointer-events-none flex items-center gap-1.5",
+            progress && "sr-only",
+            (actions || onAddToThread) &&
+              "not-pointer-coarse:group-focus-within/row:sr-only not-pointer-coarse:group-hover/row:sr-only",
+            unread ? "font-medium text-info-foreground" : "text-muted-foreground",
+          )}
+        >
+          <MailTime timestamp={timestamp} />
+          {starred && (
+            <StarIcon
+              aria-label="Starred"
+              className="size-4 fill-warning text-warning pointer-coarse:hidden"
+            />
+          )}
+        </span>
+      </div>
+      {actions || onAddToThread ? (
+        <div
+          className={cn(
+            "-me-1.5 relative items-center whitespace-nowrap group-focus-within/row:flex group-hover/row:flex pointer-coarse:me-0 pointer-coarse:flex pointer-coarse:gap-3 sm:pointer-coarse:gap-4",
+            progress ? "flex" : "hidden",
+          )}
+        >
+          {progress && (
+            <span className="inline-flex items-center gap-1 text-muted-foreground text-xs tabular-nums">
+              {progress.total > 0 && progress.loaded < progress.total ? (
+                <span
+                  role="progressbar"
+                  aria-label="Loading conversation"
+                  aria-valuenow={progress.loaded}
+                  aria-valuemax={progress.total}
+                >
+                  {progress.loaded}/{progress.total}
+                </span>
+              ) : (
+                <span role="status">{progress.total ? "Preparing…" : "Loading…"}</span>
+              )}
+            </span>
+          )}
+          {onAddToThread && (
+            <MailRowAction
+              label={progress ? "Cancel loading conversation" : "Add conversation to thread"}
+              hint={
+                progress
+                  ? "Cancel loading conversation"
+                  : `Add conversation to thread. ${NEW_THREAD_HINT}`
+              }
+              onClick={(event) => void attach(event.shiftKey)}
+            >
+              {progress ? <XIcon /> : <MessageSquarePlusIcon className="text-info-foreground" />}
+            </MailRowAction>
+          )}
+          {!progress && actions}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export function MailListRow({
   id,
@@ -103,11 +265,12 @@ export function MailListRow({
   snippet,
   timestamp,
   attachment,
-  unread,
+  unread = false,
+  starred = false,
   itemId,
   metadata,
   actions,
-  quickActions,
+  onAddToThread,
   onOpen,
 }: {
   readonly id: string;
@@ -118,13 +281,15 @@ export function MailListRow({
   readonly timestamp: number;
   readonly attachment?: boolean | undefined;
   readonly unread?: boolean;
+  readonly starred?: boolean;
   readonly itemId: ItemSessionIds;
   readonly metadata?: ReactNode;
   readonly actions?: ReactNode;
-  readonly quickActions?: ReactNode;
+  readonly onAddToThread?: AddConversation | undefined;
   readonly onOpen: () => void;
 }) {
   const timeId = useId();
+  const active = usePantherPanelHost()?.active !== false;
   return (
     <li
       data-thread-id={id}
@@ -146,74 +311,62 @@ export function MailListRow({
       >
         <span className="flex min-w-0 items-center gap-1.5 text-start">
           {unread ? (
-            <span className="absolute start-2.5 size-2 rounded-full bg-info @2xl/threads:start-4">
+            <span className="absolute start-1.5 size-1.5 rounded-full bg-info">
               <span className="sr-only">Unread</span>
             </span>
           ) : null}
-          <span dir="auto" className={cn("truncate", unread ? "font-bold" : "font-semibold")}>
+          <span dir="auto" className="truncate font-normal">
             {sender}
           </span>
           {count > 1 ? (
-            <span className="text-muted-foreground text-xs tabular-nums">{count}</span>
-          ) : null}
-        </span>
-        <span className="min-w-0 @2xl/threads:col-start-2 @2xl/threads:row-span-2">
-          <span className="flex items-center gap-1.5">
-            <span
-              dir="auto"
-              className={cn("truncate", unread ? "font-semibold" : "text-foreground/90")}
-            >
-              {subject || "(no subject)"}
-            </span>
-            {attachment ? (
-              <PaperclipIcon
-                aria-label="Has attachments"
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-            ) : null}
-          </span>
-          {snippet ? (
-            <span
-              dir="auto"
-              className="mt-0.5 line-clamp-2 text-muted-foreground text-xs leading-4.5 wrap-anywhere @lg/threads:line-clamp-1"
-            >
-              {snippet}
-            </span>
+            <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{count}</span>
           ) : null}
         </span>
         {metadata ? (
-          <span className="relative mt-0.5 flex min-w-0 items-center gap-1 text-xs @2xl/threads:col-start-1">
+          <span
+            className={cn(
+              "relative flex min-w-0 max-w-[25cqi] items-center gap-1 overflow-hidden text-xs @xl/threads:max-w-[18cqi]",
+              actions &&
+                "@max-sm/threads:group-hover/row:sr-only @max-sm/threads:group-focus-within/row:sr-only @max-md/threads:pointer-coarse:sr-only",
+            )}
+          >
             {metadata}
           </span>
         ) : null}
-      </button>
-      <div
-        className={cn(
-          "flex shrink-0 flex-col items-end",
-          actions && "-my-1 min-w-20 max-sm:min-w-23",
-        )}
-      >
         <span
-          id={timeId}
           className={cn(
-            "pointer-events-none flex items-center",
-            actions ? "h-7 max-sm:h-8" : "h-5",
-            quickActions && "group-focus-within/row:sr-only group-hover/row:sr-only",
-            unread ? "font-medium text-info-foreground" : "text-muted-foreground",
+            "col-span-full flex min-w-0 items-center gap-1.5",
+            metadata ? "@xl/threads:col-start-3" : "@xl/threads:col-start-2",
           )}
         >
-          <MailTime timestamp={timestamp} />
+          <span className="truncate">
+            <bdi className={unread ? "font-semibold" : "text-foreground/90"}>
+              {subject || "(no subject)"}
+            </bdi>
+            {snippet && (
+              <span className="text-muted-foreground">
+                {" "}
+                · <bdi>{snippet}</bdi>
+              </span>
+            )}
+          </span>
+          {attachment ? (
+            <PaperclipIcon
+              aria-label="Has attachments"
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+          ) : null}
         </span>
-        {quickActions ? (
-          <div className="-me-1.5 relative hidden items-center group-focus-within/row:flex group-hover/row:flex">
-            {quickActions}
-          </div>
-        ) : null}
-        <div className="relative flex items-center gap-1.5">
-          {itemId && <ItemPresence itemId={itemId} compact />}
-          {actions}
-        </div>
-      </div>
+      </button>
+      <MailRowEnd
+        timeId={timeId}
+        timestamp={timestamp}
+        itemId={active ? itemId : null}
+        unread={unread}
+        starred={starred}
+        actions={actions}
+        onAddToThread={active ? onAddToThread : undefined}
+      />
     </li>
   );
 }
@@ -225,12 +378,9 @@ export function MailListSkeleton() {
         <li key={index} className={rowLayout}>
           <div className={messageLayout}>
             <Skeleton className="my-1 h-3 w-3/5" />
-            <div className="min-w-0">
-              <Skeleton className="my-1 h-3 w-4/5" />
-              <Skeleton className="mt-2.5 h-3 w-full" />
-            </div>
+            <Skeleton className="col-span-full my-1 h-3 w-4/5 @xl/threads:col-start-2" />
           </div>
-          <Skeleton className="mt-1 h-3 w-12" />
+          <Skeleton className="h-3 w-12" />
         </li>
       ))}
     </ul>

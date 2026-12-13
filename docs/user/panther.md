@@ -1,23 +1,23 @@
 # Work in Panther
 
-Sign in with TitleCat to open your team workspace. You can read customer records, shared mail
-and team requests before connecting an AI agent. Return to **Settings → Accounts** whenever
-you want to change a connection or reopen setup.
+On a new Mac, sign in with TitleCat, check **TitleCat tools for agents** and connect an AI
+agent. Once the required checks pass, choose **Open Panther**. Return to **Settings → Accounts**
+to change a connection or reopen setup.
 
 ## Set up the work you do
 
 - **For everyday work**, keep the default folder. Threads in **General** get their own folders.
-  Connect Google for your mailbox and agenda. On Mac, **Connect Slack** opens your workspace
-  and app approval in the same window. Close it once approved. If your company requires an
-  external browser, use **Use browser**. You might still need to sign in on this device.
+  Connect Google for mail and your agenda, and Slack for messages. Approve access in your
+  usual browser. Calendar, Meet and Slack also need a web login on this computer. Import
+  existing browser sessions or sign in on the device if prompted.
 - **For code**, choose a project if your agent needs that checkout and its instructions. Pick
   an existing project, open a folder on desktop or clone TitleCat where available. To return to
-  General, choose **Use default folder**. Your checkout stays where it is. Some computers require
-  you to choose a project.
-- **For agent help**, connect an agent. On the desktop, keep **Let agents on this computer use
-  TitleCat** checked at sign-in to connect company tools and Kit. Agents can take actions through
-  your connected services. This enables the MCP gateway for HTTP tools. Other tools may ask
-  you to sign in again.
+  General, choose **Use default folder**. Your checkout stays where it is. If Git asks, sign in
+  to GitHub with an account that can read the repository. Git Credential Manager can save
+  that login on the Mac.
+- **For agent help**, desktop sign-in connects company tools and Kit on this computer.
+  Agents can take actions through your connected services. This enables the MCP gateway for
+  HTTP tools. Other tools may ask you to sign in again.
 
 Already signed in? Open **Settings → Accounts** and find **TitleCat tools for agents**. You can
 enable, check or disconnect access here. Start a new thread or restart the agent in an existing
@@ -31,9 +31,11 @@ Keep Slack connected and signed in on this computer to receive huddle invitation
 work elsewhere in Panther. **Open Slack** lets you respond. To see the alert when another
 app has focus, allow Panther notifications in your system settings.
 
-To share from a huddle on Mac or Windows, choose **Allow Once**, then pick a window or screen.
-If the macOS picker doesn’t open, try sharing again and check **Use Panther’s list until restart**.
-That option needs Screen Recording access for Panther in macOS **Privacy & Security**.
+To share from a huddle, choose **Allow Once**, then pick a window or screen. On Mac, follow
+any system prompts for screen recording. You can review that permission in **System Settings →
+Privacy & Security**. Open the huddle in its own window to switch between **Full**, **Floating**
+and **Bar**. Sharing starts in the full window. Leave macOS full screen before switching to a
+compact layout. Slack’s controls still handle muting and stopping the share.
 
 For [dictation](voice-input.md), open **Voice settings** during setup or use **Settings → Voice**.
 Choose Apple Speech on a supported Mac or select your own computer and download a local
@@ -56,14 +58,37 @@ Open a company in **CRM** to see its people, conversations, issues, investigatio
 Select a contact’s email address to write from your own mailbox. **All CRM mail** is read-only.
 Reading a teammate’s CRM-labelled mail leaves their Gmail read state alone.
 
-For a Support reply, claim the case and review the conversation. **Draft with my agent**
-prepares a prompt with the conversation. Panther opens a separate draft when an existing chat
-or another attachment could mix customers. Send the prompt when you’re ready. Once the agent
-finishes, use **Review agent reply** and **Insert into reply** to edit the suggestion. Check
-the sender and recipients before sending. You can resume a saved reply from the conversation.
+Select a teammate’s mailbox to switch between **Inbox** and **Sent**. You can use
+**Add to thread** directly on a row. On touch screens, open **More** for additional actions.
+
+For a Support reply, claim the case and review the conversation. Check the sender and
+recipients before sending. You can resume a saved reply from the conversation.
 Review the whole conversation before sending. If a correction arrives, Panther asks you to
 review it again. A new owner writes their own reply. Your unsent draft stays private.
 If delivery is uncertain, check the attempt before sending again.
+
+## Write and save mail
+
+Start typing in **To**, **Cc** or **Bcc** to see matching recipients. Use the writing
+toolbar to insert a link, inline photo or Google Drive link. Sharing a Drive link leaves
+the file’s permissions unchanged. For a Gmail signature, choose the sending address, preview
+its signature and insert it. **Manage signatures in Gmail** opens your Google settings.
+
+In a new message, reply or saved draft, choose **Help me write**. Describe what you want to
+say or how to revise the text. **Generate** sends your instructions and draft text to the
+model shown in the editor. Review the suggestion, then choose **Apply**, try again or discard
+it. You can undo an applied suggestion. You decide when to send the email.
+
+If the model is unavailable, choose a supported text generator in **Settings → Threads →
+Text generation** on your primary computer. A standard Codex CLI login alone can’t generate
+inline suggestions. To use ChatGPT, open **Settings → Providers → Add provider → Codex**,
+choose **Connect a ChatGPT account instead**, and select that account’s model for text generation.
+
+Close a personal draft to keep it in Gmail. **Discard** removes it. If Gmail has a newer
+version, choose which copy to keep. Save local edits as a separate draft if the original
+was deleted or you need both versions. Wait for the save to finish before leaving Panther.
+
+## Link work to a thread
 
 Use **Add to thread** to put an item in the open draft. Hold **Shift** as you click to start
 a separate thread with that item. Both actions leave it unsent. After you send, teammates
@@ -81,8 +106,9 @@ items through TitleCat, Panther can link them after it answers. A search result 
 subject alone won’t create a link. Use the link count in the thread header to review or unlink
 items. Unlinking leaves the team conversation visible.
 
-On desktop, Slack keeps your place as you switch projects. A dot on the Slack tab signals
-unread activity. Incoming huddle invitations can still reach you on other pages.
+In Calendar, open the event and choose **Add to thread**. In Slack, find the action in
+the message toolbar. On desktop, Slack keeps your place as you switch projects. A dot on
+the Slack tab signals unread activity. Incoming huddle invitations can reach you on other pages.
 
 To move between open tabs, press **⌘⇧←** or **⌘⇧→** on Mac, or **Ctrl+Shift+Left/Right**
 elsewhere. Text selection takes priority while editing. For a page shortcut like **G then M**
@@ -100,9 +126,15 @@ Browse notes or search transcripts. Granola lists meetings once a summary is rea
 From **Home → Today**, use **Find notes** after a meeting to narrow the list to that date.
 Check the meeting title and time before attaching it.
 
-Choose **Add full transcript** for the whole conversation, including passages outside a
-search result. **Link only** includes the title, date and a link that reopens the meeting in
-Panther. You can also add a summary or select individual passages. Private notes stay separate.
+Choose **Add to thread** from the list or an open meeting. Shift-click to start a new draft.
+The link includes the title and date. Open it to return to that meeting. When you send it,
+a local agent with TitleCat tools can read the summary or transcript for that turn. Private
+notes stay separate. Keep Panther desktop open. To ask again after a restart or account
+change, open the meeting and send a fresh link.
+
+If your agent can’t open meeting links, **Add full transcript** lets you attach the whole
+conversation, including passages outside a search result.
+
 Open the attachment in the draft to check what will go to the agent. Large sources travel as
 text files when you send. If a draft says **Reattach**, remove the expired chip and add the
 source again. Panther saves encrypted draft items on this device for the current sign-in.
@@ -131,11 +163,14 @@ The recipient can open it in Panther with their TitleCat account. **Working…**
 latest message means the owner’s agent is still running. **Connection lost** means Panther
 has stopped receiving updates. An interrupted turn is marked separately.
 
-When the original computer is offline, Panther shows the saved conversation and any synced
-visuals. Open the updated Panther on that computer to restore access to the original thread.
-Choose **Retry** to reconnect immediately. Self-contained HTML works inside the reader. External
-resources stay blocked. A result that no longer exists on the original computer may stay
-unavailable.
+Panther saves a read-only copy of each public thread so teammates can open the synced
+timeline, tool details, files and visuals while the original computer is offline.
+Open the updated Panther on that computer to fill gaps in older conversations. A file that
+was removed before it synced may stay unavailable. Self-contained HTML works inside the
+reader. External resources and access to the owner’s signed-in apps stay blocked.
+
+Settle a thread to show a green **Done** badge on its linked items. Reopen it to clear
+the badge. A thread in use shows **Working**.
 
 Choose **Private** in the thread header or send `/private` on its own to hide the whole
 conversation and its linked checkpoints. You can do this before your first message. Choose
@@ -175,21 +210,25 @@ earlier messages at the top of the conversation.
 
 On Mac, check download progress in the Panther menu, sidebar or **Settings → About**.
 If local threads are busy when the update is ready, wait for the restart prompt. Restarting
-can interrupt work. Use **Continue** on a stopped turn when available. If a resumed task
-finished early, **Draft follow-up** prepares a message you can review before sending.
+can interrupt work. Use **Continue** on a stopped turn when available.
 Check whether an external action has already completed before asking the agent to repeat it.
 
 ## Work with a browser or terminal
 
-The address bar uses Google for searches by default. Choose a different provider in Settings.
+Use **+ → Workspace → Persistent browser** to keep a page open as you switch threads or
+projects. Workspace tabs last for the current session on that computer. Choose **Browser**
+in a chat for a tab that belongs to the thread. The address bar uses Google for searches by
+default. Choose a different provider in Settings.
 
 Paste an absolute path or a **file://** address for a project HTML file into the browser address
 bar. The file opens in File Preview. Choose **Open in browser** to let an agent with browser
 access inspect it in this thread. In a streamed tab, choose **Release control** to let the agent
-interact. Browser tabs and files stay with their thread. If a link expires, open the file again.
+interact. If a link expires, open the file again.
 
-On Mac, right-click an editable field on a secure page and choose **Open 1Password**.
-Verify the site in the menu before filling. For orders and commitments that need the TitleCat
+On Mac, right-click an editable field on a secure page and choose **Enable accessibility for
+Autofill** to let a password manager work with the field for one minute. Verify the destination
+before filling. Try **Open 1Password** or open the site in your default browser if suggestions
+don’t appear. For orders and commitments that need the TitleCat
 extension, choose **Open in Chrome** and use your existing Chrome profile.
 
 Open the terminal with **⌘J** on Mac or **Ctrl+J** elsewhere. For Git and project controls,

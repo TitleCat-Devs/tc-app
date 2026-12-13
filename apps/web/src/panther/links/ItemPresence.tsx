@@ -5,6 +5,7 @@ import {
   BugIcon,
   CalendarIcon,
   CircleDotIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   HashIcon,
   LinkIcon,
@@ -34,7 +35,8 @@ import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { PersonAvatar } from "../people/PersonAvatar";
 import { usePerson } from "../people/peopleDirectory";
 import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
-import type { ItemSession, SessionStatus } from "./itemSessionsApi";
+import type { ItemSession } from "./itemSessionsApi";
+import { ThreadActivity } from "../team-sessions/SessionParts";
 import {
   sessionRef,
   unlinkItemsFromSession,
@@ -75,44 +77,25 @@ function ItemKindIcon({
   return <Icon aria-hidden className={cn("size-3.5 shrink-0", className)} />;
 }
 
-function StatusDot({
-  status,
-  className,
-}: {
-  readonly status: SessionStatus;
-  readonly className?: string;
-}) {
-  if (status === "idle") return null;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "size-1.5 shrink-0 rounded-full",
-        status === "needs-you" ? "bg-warning" : "bg-info",
-        className,
-      )}
-    />
-  );
-}
-
 function OwnerAvatar({
   session,
   size,
+  status = "idle",
 }: {
   readonly session: ItemSession;
   readonly size: "sm" | "md";
+  readonly status?: SessionDisplay["status"];
 }) {
   const person = usePerson(session.owner);
-  const { status } = sessionDisplay(session);
   const name = person?.name ?? session.ownerName ?? session.owner;
   return (
     <span aria-hidden className="relative flex shrink-0 rounded-full ring-2 ring-background">
       <PersonAvatar name={name} photo={person?.photo} size={size} />
       {status === "idle" ? null : (
-        <StatusDot
-          status={status}
+        <span
           className={cn(
-            "-end-0.5 -bottom-0.5 absolute ring-2 ring-background",
+            "-end-0.5 -bottom-0.5 absolute size-1.5 rounded-full ring-2 ring-background",
+            status === "done" ? "bg-success" : status === "needs-you" ? "bg-warning" : "bg-info",
             size === "md" && "size-2",
           )}
         />
@@ -198,10 +181,22 @@ export function LinkedItemRow({
 
 function useInvestigationDisplay(session: ItemSession) {
   const display = sessionDisplay(session);
-  const local = useQuietThreadShell(
-    display.thread && !display.checkpointId ? sessionRef(display.thread) : null,
-  );
-  return local?.title.trim() ? { ...display, title: local.title } : display;
+  const local = useQuietThreadShell(display.thread ? sessionRef(display.thread) : null);
+  const original = local && !local.deletedAt && !local.archivedAt;
+  return {
+    ...display,
+    openThread: original || !display.publicThreadId ? display.thread : null,
+    title: original && !display.checkpointId && local.title.trim() ? local.title : display.title,
+  };
+}
+
+function useOpenOriginal() {
+  const navigate = useNavigate();
+  return (thread: NonNullable<SessionDisplay["thread"]>) => {
+    const ref = sessionRef(thread);
+    revealPantherThread(ref);
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+  };
 }
 
 function SessionActions({
@@ -209,36 +204,29 @@ function SessionActions({
   currentItemId,
   onOpen,
 }: {
-  readonly display: SessionDisplay;
+  readonly display: ReturnType<typeof useInvestigationDisplay>;
   readonly currentItemId?: string | null;
   readonly onOpen?: (() => void) | undefined;
 }) {
-  const navigate = useNavigate();
-  const { thread, checkpointId, publicThreadId } = display;
-  if (!thread && !checkpointId && !publicThreadId) {
-    return <span className="text-muted-foreground text-xs">No shared checkpoint</span>;
-  }
+  const openOriginal = useOpenOriginal();
+  const { thread, openThread, checkpointId, publicThreadId } = display;
+  if (!thread && !checkpointId && !publicThreadId) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {thread ? (
+      {openThread ? (
         <Button
           size="xs"
           variant="outline"
           onClick={() => {
-            const ref = sessionRef(thread);
             onOpen?.();
-            revealPantherThread(ref);
-            void navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(ref),
-            });
+            openOriginal(openThread);
           }}
         >
           <ExternalLinkIcon />
           Open thread
         </Button>
       ) : null}
-      {publicThreadId && !thread ? (
+      {publicThreadId && !openThread ? (
         <Button
           size="xs"
           variant="outline"
@@ -301,10 +289,11 @@ function SessionDetails({
           <PopoverTitle>
             <span className="block truncate">{display.name}</span>
           </PopoverTitle>
-          <p className="mt-1 flex items-center gap-1.5 text-muted-foreground text-xs">
-            <StatusDot status={display.status} />
-            {display.statusLabel}
-          </p>
+          {display.statusLabel ? (
+            <p className="mt-1 text-muted-foreground text-xs">
+              <ThreadActivity status={display.statusLabel} />
+            </p>
+          ) : null}
         </div>
       </div>
       <p className="wrap-anywhere text-sm">{display.title}</p>
@@ -354,10 +343,8 @@ function LinkedSessionRow({
         <div className="min-w-0 flex-1">
           <p className="wrap-anywhere text-sm">{showTitle ? display.title : display.name}</p>
           <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-muted-foreground text-xs">
-            <span className="wrap-anywhere">
-              {showTitle ? `${display.name} · ` : null}
-              {display.statusLabel}
-            </span>
+            {showTitle ? <span className="wrap-anywhere">{display.name}</span> : null}
+            <ThreadActivity status={display.statusLabel} />
             {Number.isFinite(timestamp) ? (
               <time dateTime={session.updatedAt}>{activityTime.format(timestamp)}</time>
             ) : null}
@@ -401,54 +388,109 @@ export function LinkedSessionRows({
   ));
 }
 
-const AVATAR_BUTTON = "flex shrink-0 rounded-full outline-ring focus-visible:outline-2";
-
 function SessionAvatar({
   session,
   currentItemId,
   size,
+  showName,
+  overflow,
 }: {
   readonly session: ItemSession;
   readonly currentItemId: string | null;
   readonly size: "sm" | "md";
+  readonly showName: boolean;
+  readonly overflow: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const display = sessionDisplay(session);
-  const label = session.mine
-    ? `Your session: ${display.title} (${display.statusLabel})`
-    : `${display.name}: ${display.title} (${display.statusLabel})`;
+  const display = useInvestigationDisplay(session);
+  const openOriginal = useOpenOriginal();
+  const { openThread, publicThreadId, checkpointId } = display;
+  const shared = publicThreadId ?? checkpointId;
+  const action =
+    openThread || publicThreadId ? "Open thread" : checkpointId ? "View checkpoint" : "";
+  const label = [action, display.name, display.title, display.statusLabel]
+    .filter(Boolean)
+    .join(" · ");
+  const badge = (
+    <>
+      <OwnerAvatar session={session} size={size} status={showName ? "idle" : display.status} />
+      {showName ? (
+        <>
+          <span className="truncate">{display.name}</span>
+          <ThreadActivity status={display.statusLabel} compact />
+          {action ? <ExternalLinkIcon aria-hidden className="size-3 shrink-0" /> : null}
+        </>
+      ) : null}
+    </>
+  );
+  const badgeClass =
+    "relative flex min-w-0 items-center gap-1.5 rounded-full text-muted-foreground text-xs outline-ring hover:text-foreground focus-visible:z-10 focus-visible:outline-2";
+  const direct = openThread ? (
+    <button
+      type="button"
+      className={badgeClass}
+      aria-label={label}
+      onClick={() => openOriginal(openThread)}
+    >
+      {badge}
+    </button>
+  ) : shared ? (
+    <PantherLink
+      to="/sessions"
+      search={{ session: shared }}
+      className={badgeClass}
+      aria-label={label}
+    >
+      {badge}
+    </PantherLink>
+  ) : null;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <SharedTooltipTrigger
-        label={label}
-        side="bottom"
-        render={
-          <PopoverTrigger
-            render={<button type="button" aria-label={label} className={AVATAR_BUTTON} />}
-          >
-            <OwnerAvatar session={session} size={size} />
-          </PopoverTrigger>
-        }
-      />
-      <PopoverPopup align="start">
-        <SessionDetails
-          session={session}
-          currentItemId={currentItemId}
-          onClose={() => setOpen(false)}
-        />
-      </PopoverPopup>
-    </Popover>
+    <>
+      {direct ? <SharedTooltipTrigger label={label} side="bottom" render={direct} /> : null}
+      {!direct || (!overflow && (display.thread || (publicThreadId && checkpointId))) ? (
+        <Popover open={open} onOpenChange={setOpen}>
+          <SharedTooltipTrigger
+            label={direct ? "Thread links" : label}
+            side="bottom"
+            render={
+              <PopoverTrigger
+                render={
+                  direct ? (
+                    <Button
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      aria-label={`Links for ${display.title}`}
+                    />
+                  ) : (
+                    <button type="button" aria-label={label} className={badgeClass} />
+                  )
+                }
+              >
+                {direct ? <EllipsisIcon /> : badge}
+              </PopoverTrigger>
+            }
+          />
+          <PopoverPopup align="start">
+            <SessionDetails
+              session={session}
+              currentItemId={currentItemId}
+              onClose={() => setOpen(false)}
+            />
+          </PopoverPopup>
+        </Popover>
+      ) : null}
+    </>
   );
 }
-
-const MAX_AVATARS = 4;
 
 function SessionOverflow({
   sessions,
   itemId,
+  hidden,
 }: {
   readonly sessions: ReadonlyArray<ItemSession>;
   readonly itemId: ItemSessionIds;
+  readonly hidden: number;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -462,7 +504,7 @@ function SessionOverflow({
           />
         }
       >
-        +{sessions.length - MAX_AVATARS}
+        +{hidden}
       </PopoverTrigger>
       <PopoverPopup align="end" width="lg" padding="none" touchBackdrop>
         <div className="flex items-center gap-2 border-b px-4 py-3">
@@ -481,39 +523,38 @@ function SessionOverflow({
   );
 }
 
-/**
- * Who has an agent session on the item: a face per session, your own opening its thread and
- * a teammate's showing what they're on. Renders nothing while nobody is.
- */
 export function ItemPresence({
   itemId,
   compact = false,
+  maxVisible = 4,
   className,
 }: {
   readonly itemId: ItemSessionIds;
   /** Faces only, for tight spots such as a Slack message. */
   readonly compact?: boolean;
+  readonly maxVisible?: number;
   readonly className?: string;
 }) {
   const sessions = visibleItemSessions(useItemSessions(itemId));
   if (sessions.length === 0) return null;
-  const shown = sessions.slice(0, MAX_AVATARS);
+  const shown = sessions.slice(0, maxVisible);
+  const hidden = sessions.length - shown.length;
   return (
-    <div className={cn("flex min-w-0 items-center gap-2", className)}>
-      <div className="-space-x-1 flex items-center">
+    <div className={cn("flex min-w-0 items-center", compact ? "gap-1" : "gap-2", className)}>
+      <div className="flex min-w-0 items-center gap-1">
         {shown.map((session, index) => (
           <SessionAvatar
             key={sessionKey(session, index)}
             session={session}
             currentItemId={matchedItemId(session, itemId)}
             size={compact ? "sm" : "md"}
+            showName={!compact && sessions.length === 1}
+            overflow={hidden > 0}
           />
         ))}
       </div>
-      {sessions.length > MAX_AVATARS ? (
-        <SessionOverflow sessions={sessions} itemId={itemId} />
-      ) : null}
-      {compact ? null : (
+      {hidden > 0 ? <SessionOverflow sessions={sessions} itemId={itemId} hidden={hidden} /> : null}
+      {compact || sessions.length === 1 ? null : (
         <span className="min-w-0 truncate text-muted-foreground text-xs">
           {presenceSummary(sessions)}
         </span>

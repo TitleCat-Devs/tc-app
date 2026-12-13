@@ -1,5 +1,14 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -22,6 +31,7 @@ import {
 } from "../links/itemSessionsStore";
 import { workObjectRecord } from "../objects/workObject";
 import { PantherPanelHostContext } from "../panel/pantherRouter";
+import { completeTitlecatSignIn } from "../titlecat/titlecatAdmin";
 import { ShareCheckpoint } from "./CheckpointEditor";
 import { estimateFreshTokens, handoverSource, sessionContext } from "./teamSessions";
 import { TeamSessionsPage } from "./TeamSessionsPage";
@@ -48,6 +58,45 @@ vi.mock(import("../capture/usePrivatePantherThread"), async (load) => ({
   ...(await load()),
   canSharePantherThread: () => true,
 }));
+
+it("returns to the linked team conversation after signing in from another thread's panel", async () => {
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  using _session = stubGlobal("sessionStorage", createMemoryStorage());
+  const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("private-thread"));
+  const href = "/sessions?session=thread%3A" + "b".repeat(32);
+  await using screen = await render(
+    <PantherPanelHostContext
+      value={{
+        threadRef,
+        composerDraftTarget: threadRef,
+        section: "sessions",
+        surfaceId: "panther:sessions",
+        active: true,
+        href,
+        navigateHref: vi.fn(),
+        setTitle: vi.fn(),
+        attachToThread: vi.fn(),
+      }}
+    >
+      <TeamSessionsPage />
+    </PantherPanelHostContext>,
+    { router: "/local/private-thread" },
+  );
+  const openExternal = vi.fn(async (_url: string) => true);
+  using _bridge = stubGlobal("desktopBridge", {
+    openExternal,
+    getLocalEnvironmentEnabled: () => true,
+  });
+  using _fetch = stubGlobal("fetch", async (url: string) =>
+    Response.json(url.endsWith("/register") ? { client_id: "desktop" } : { access_token: "test" }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Sign in with TitleCat" }));
+  await expect.element(screen.getByRole("button", { name: "Open sign-in again" })).toBeVisible();
+  const state = new URL(openExternal.mock.lastCall![0]).searchParams.get("state")!;
+  await screen.unmount();
+  const target = await completeTitlecatSignIn(new URLSearchParams({ state, code: "ok" }));
+  expect(target).toBe(href);
+});
 
 it("requires fresh consent after edits and clears the pending checkpoint when the employee changes", async () => {
   const owner = "lee@example.test";
@@ -486,6 +535,237 @@ const queued: TeamQuestion = {
 };
 const sessionLink = `/sessions?session=${encodeURIComponent(shared.id)}`;
 const questionLink = `${sessionLink}&question=${encodeURIComponent(queued.id)}`;
+const encodeSnapshot = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2ThreadStreamItem));
+const encodeHistory = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+
+it("replays the native timeline offline, follows a returning owner and drops saved files on withdrawal", async () => {
+  const storage = createMemoryStorage();
+  storage.setItem(
+    "panther:titlecat-auth",
+    JSON.stringify({ clientId: "test", accessToken: "test" }),
+  );
+  using _storage = stubGlobal("localStorage", storage);
+  const id = "thread:" + "2".repeat(32);
+  const { threadId, visibleTurnItems: rows } = makeStreamingTimelineFixture();
+  const projection = makeThreadProjectionFixture();
+  const prompt = rows[3]!.item;
+  const tool = rows[4]!.item;
+  const reply = rows[5]!.item;
+  if (
+    prompt.type !== "user_message" ||
+    tool.type !== "dynamic_tool" ||
+    reply.type !== "assistant_message"
+  )
+    throw new Error("Missing timeline fixture");
+  const attachmentId = "streaming-thread-9f293217-5eaf-44ab-9c22-bbe878bfd3c0-html";
+  const imageId = "b".repeat(32);
+  const savedPath = "/tmp/generated_images/demo/ig_" + imageId + ".png";
+  const itemId = TurnItemId.make("generate-preview");
+  const questionId = TurnItemId.make("receipt-question");
+  const requestId = RuntimeRequestId.make("receipt");
+  const png = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const receipt = {
+    type: "image" as const,
+    id: "streaming-thread-837577af-9716-4251-94ae-a7db5d7d29a6-png",
+    name: "receipt.png",
+    sizeBytes: png.length,
+    mimeType: "image/png",
+  };
+  const file = {
+    type: "file" as const,
+    id: "streaming-thread-837577af-9716-4251-94ae-a7db5d7d29a6-txt",
+    name: "totals.txt",
+    sizeBytes: 4,
+    mimeType: "text/plain",
+  };
+  const snapshot = (sequence: number, text: string, historyCursor = "earlier") =>
+    encodeSnapshot({
+      kind: "snapshot",
+      snapshotSequence: sequence,
+      historyCursor,
+      hasMoreHistory: true,
+      projection: {
+        ...projection,
+        thread: { ...projection.thread, id: threadId },
+        visibleTurnItems: [
+          { ...rows[3]!, item: prompt },
+          {
+            ...rows[4]!,
+            sourceItemId: questionId,
+            item: {
+              ...tool,
+              id: questionId,
+              type: "user_input_request",
+              requestId,
+              questions: [],
+              questionAnswer: {
+                requestId,
+                questionTextById: { receipt: "Which receipt?" },
+                answers: { receipt: "The attached one" },
+                attachmentsByQuestionId: { receipt: [receipt, file] },
+              },
+            },
+          },
+          {
+            ...rows[4]!,
+            item: {
+              ...tool,
+              ordinal: 7,
+              toolName: "html_render",
+              output: { htmlRender: { attachmentId, title: "Report", height: 150 } },
+            },
+          },
+          {
+            ...rows[4]!,
+            sourceItemId: itemId,
+            item: {
+              ...tool,
+              id: itemId,
+              ordinal: 8,
+              toolName: "image_gen.imagegen",
+              output: { status: "completed", savedPath },
+            },
+          },
+          {
+            ...rows[5]!,
+            item: {
+              ...reply,
+              ordinal: 9,
+              text: text + "\n\n![Preview](" + savedPath + ")",
+              streaming: false,
+              status: "completed",
+            },
+          },
+        ],
+      },
+    }) + "\n";
+  const history = (snapshotSequence: number) =>
+    encodeHistory({
+      snapshotSequence,
+      items: rows.slice(0, 3),
+      nextCursor: null,
+      hasMoreHistory: false,
+    });
+  let version = 1;
+  let nativeRead = true;
+  let withdrawn = false;
+  const saved: number[] = [];
+  const pending = Promise.withResolvers<Response>();
+  using _fetch = stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    const path = new URL(input).pathname;
+    if (!path.includes("/api/sessions/")) return new Response(null, { status: 404 });
+    if (withdrawn) return Response.json({ code: "private_session" }, { status: 403 });
+    if (path.endsWith("/api/sessions/read"))
+      return Response.json({
+        session: {
+          ...shared,
+          id,
+          source: "thread",
+          title: "Team version " + version,
+          nativeRead,
+          archiveVersion: version,
+          version: 17,
+          status: "idle",
+          completed: true,
+          omitted: 0,
+          offeredTo: null,
+        },
+        messages: [],
+        nextCursor: null,
+        checkpoint: null,
+        viewer: sender,
+      });
+    const body = JSON.parse(String(init?.body));
+    if (body.id !== id || new Headers(init?.headers).get("Authorization") !== "Bearer test")
+      return new Response(null, { status: 403 });
+    if (path.endsWith("/read-live") && body.op === "stream") return pending.promise;
+    if (body.op === "attachment" && body.target === attachmentId)
+      return new Response("<button>Check totals</button>");
+    if (body.op === "attachment" && body.target === file.id)
+      return new Response(path.endsWith("/read-live") ? "1030" : "1010");
+    if (body.op === "attachment" && (body.target === imageId || body.target === receipt.id))
+      return new Response(png);
+    if (body.op === "history") {
+      if (path.endsWith("/read-live") && body.target === "native-cursor")
+        return Response.json(history(43));
+      if (path.endsWith("/thread-archive/read") && body.target === "earlier")
+        return Response.json(history(0));
+    }
+    if (path.endsWith("/thread-archive/read") && body.op === "stream" && body.target === "") {
+      saved.push(Number(body.version));
+      return new Response(snapshot(version + 40, "Saved answer " + version));
+    }
+    return new Response(null, { status: 400 });
+  });
+  await using screen = await render(
+    <div className="flex h-[900px] flex-col">
+      <TeamSessionsPage />
+    </div>,
+    { router: "/sessions?session=" + id },
+  );
+  await expect.element(screen.getByText("Saved answer 1")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Load earlier turns" }));
+  await expect.element(screen.getByText("Inspect")).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "Generated image" })).toBeVisible();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("iframe")?.srcdoc).toContain("Check totals"),
+  );
+  const stream = new TransformStream<Uint8Array, Uint8Array>();
+  const live = stream.writable.getWriter();
+  pending.resolve(new Response(stream.readable));
+  await live.write(new TextEncoder().encode(snapshot(41, "Live answer", "native-cursor")));
+  await expect.element(screen.getByText("Live answer")).toBeVisible();
+  await expect.element(screen.getByText("Inspect")).toBeVisible();
+  const question = screen.getByText("Which receipt?").first();
+  const thumbnail = screen.getByRole("img", { name: receipt.name });
+  const totals = screen.getByRole("button", { name: file.name });
+  const checkAnswerAttachments = async (expectedTotal: string) => {
+    await userEvent.click(question);
+    await vi.waitFor(() => expect(thumbnail.element()).toMatchObject({ naturalWidth: 1 }));
+    await userEvent.click(thumbnail);
+    await expect
+      .element(page.getByRole("dialog", { name: "Expanded image preview" }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(totals);
+    await expect.element(page.getByText(expectedTotal).first()).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  };
+  await checkAnswerAttachments("1030");
+  await userEvent.click(question);
+  version = 2;
+  refreshTeamThreads();
+  await expect.element(screen.getByText("Team version 2")).toBeVisible();
+  expect(saved).toEqual([1]);
+  await live.write(new TextEncoder().encode(snapshot(43, "Latest reply", "native-cursor")));
+  await expect.element(screen.getByText("Latest reply")).toBeVisible();
+  await live.close();
+  await vi.waitFor(() => expect(saved).toEqual([1, 2]));
+  await expect.element(screen.getByText("Latest reply")).toBeVisible();
+  expect(screen.getByText("Saved answer 2").query()).toBeNull();
+  await expect.element(screen.getByText("Inspect")).toBeVisible();
+  version = 3;
+  nativeRead = false;
+  refreshTeamThreads();
+  await expect.element(screen.getByText("Saved answer 3")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("iframe")?.srcdoc).toContain("Check totals"),
+  );
+  await checkAnswerAttachments("1010");
+  withdrawn = true;
+  await userEvent.click(totals);
+  await expect.element(screen.getByText(/session is unavailable/)).toBeVisible();
+  expect(screen.getByText("Saved answer 3").query()).toBeNull();
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  expect(page.getByRole("dialog").query()).toBeNull();
+});
 
 it("reads live T3 results in place as a teammate and withdraws the visual with the session", async () => {
   const storage = createMemoryStorage();
@@ -661,7 +941,7 @@ it("keeps all loaded turns when a public reply arrives during pagination and cle
     </div>,
     { router: `/sessions?session=${thread.id}` },
   );
-  await expect.element(screen.getByText("Live", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Working", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Confirm the number")).toBeVisible();
   const load = screen.getByRole("button", { name: "Load earlier turns" });
   await userEvent.click(load);
@@ -669,7 +949,8 @@ it("keeps all loaded turns when a public reply arrives during pagination and cle
   count = 6;
   refreshTeamThreads();
   await expect.element(screen.getByText("Confirmed 2026023145987")).toBeVisible();
-  await expect.element(screen.getByText("Idle", { exact: true })).toBeVisible();
+  expect(screen.getByText("Working", { exact: true }).query()).toBeNull();
+  expect(screen.getByText("Idle", { exact: true }).query()).toBeNull();
   earlier.resolve();
   await expect.element(screen.getByText("Deed located")).toBeVisible();
   await userEvent.click(load);

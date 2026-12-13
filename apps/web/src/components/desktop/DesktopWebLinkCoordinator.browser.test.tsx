@@ -1,14 +1,24 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  type DesktopWebLinkReadiness,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
+import { openUrlInPreview } from "../../browser/openFileInPreview";
+import { createMemoryStorage } from "../../lib/storage";
+import { completeSetup, setupDefersDesktopLinks } from "../../panther/connections/setupState";
+import { workspaceBrowserRef } from "../../panther/panel/workspaceBrowser";
 
 const state = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
   routeParams: {} as Record<string, string>,
+  standaloneBrowser: false,
   preview: vi.fn(),
   openLink: vi.fn(async () => undefined),
   navigate: vi.fn(async (): Promise<void> => undefined),
@@ -26,7 +36,12 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   useRouter: (() => ({
     navigate: state.navigate,
     subscribe: () => () => undefined,
-    state: { matches: [{ params: state.routeParams }] },
+    state: {
+      matches: [
+        { params: state.routeParams, pathname: state.standaloneBrowser ? "/browser" : "/" },
+      ],
+      location: { state: { pantherEnvironmentId: "local" } },
+    },
   })) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -81,6 +96,10 @@ vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => state.preview,
 }));
 vi.mock("../../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
+vi.mock(import("../../browser/openFileInPreview"), async (original) => ({
+  ...(await original()),
+  openUrlInPreview: vi.fn(async () => AsyncResult.success(undefined)),
+}));
 vi.mock(import("../../confirmDialog"), async (original) => ({
   ...(await original()),
   requestConfirmDialog: state.confirm,
@@ -147,6 +166,7 @@ function setup() {
   state.localEnvironmentDisabled = false;
   state.projects = [];
   state.routeParams = {};
+  state.standaloneBrowser = false;
   state.preview
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ sources: [{ kind: "commit", headRef: sha }] }));
@@ -155,24 +175,29 @@ function setup() {
   appAtomRegistry.set(discoverySettled, false);
 }
 
+function desktopLinks(...urls: string[]) {
+  let deliver: ((url: string) => void) | undefined;
+  return {
+    getClientSettings: async () => null,
+    preview: {},
+    webLinks: {
+      onOpen: (listener: (url: string) => void) => {
+        deliver = listener;
+        return () => {
+          deliver = undefined;
+        };
+      },
+      setReady: vi.fn(async (ready: DesktopWebLinkReadiness) => {
+        if (ready === true) for (const url of urls.splice(0)) deliver?.(url);
+      }),
+    },
+  };
+}
+
 /** Mounts the coordinator behind a desktop bridge that hands over `urls` once the renderer is ready. */
 async function mount(...urls: string[]) {
-  let deliver: ((url: string) => void) | undefined;
   await using stack = new AsyncDisposableStack();
-  stack.use(
-    stubGlobal("desktopBridge", {
-      getClientSettings: async () => null,
-      webLinks: {
-        onOpen: (listener: (url: string) => void) => {
-          deliver = listener;
-          return () => undefined;
-        },
-        setReady: async (ready: boolean) => {
-          if (ready) for (const url of urls.splice(0)) deliver?.(url);
-        },
-      },
-    }),
-  );
+  stack.use(stubGlobal("desktopBridge", desktopLinks(...urls)));
   stack.use(
     await render(
       <AppAtomRegistryProvider>
@@ -182,6 +207,33 @@ async function mount(...urls: string[]) {
   );
   return stack.move();
 }
+
+it("receives a desktop team link once setup has released navigation", async () => {
+  setup();
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  const part = "b".repeat(32);
+  const bridge = desktopLinks("panther://app/team/" + part);
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  const coordinator = (path: string) => (
+    <AppAtomRegistryProvider>
+      <DesktopWebLinkCoordinator pairingOnly={setupDefersDesktopLinks(path)} />
+    </AppAtomRegistryProvider>
+  );
+  await using screen = await render(coordinator("/setup"));
+  const ready = bridge.webLinks.setReady;
+  await vi.waitFor(() => expect(ready).toHaveBeenLastCalledWith("pairing"));
+  await screen.rerender(coordinator("/settings/accounts"));
+  await screen.rerender(coordinator("/titlecat-callback"));
+  expect(ready).not.toHaveBeenCalledWith(true);
+  expect(state.navigate).not.toHaveBeenCalled();
+  completeSetup();
+  await screen.rerender(coordinator("/home"));
+  await vi.waitFor(() =>
+    expect(state.navigate).toHaveBeenCalledExactlyOnceWith({
+      href: "/sessions?session=thread%3A" + part,
+    }),
+  );
+});
 
 it("opens a Panther team link as a conversation without creating a scratch project or agent", async () => {
   setup();
@@ -262,6 +314,28 @@ it.each([["github.com", "pull/9339/commits"]])(
     expect(state.openLink).not.toHaveBeenCalled();
   },
 );
+
+it("keeps OS links with the visible browser owner when switching between workspace and thread", async () => {
+  const workspace = workspaceBrowserRef(environmentId);
+  const url = "https://example.com/docs";
+  for (const mode of ["standalone", "split", "thread"]) {
+    setup();
+    state.standaloneBrowser = mode === "standalone";
+    if (!state.standaloneBrowser)
+      state.routeParams = { environmentId, threadId: threadRef.threadId };
+    const store = useRightPanelStore.getState();
+    store.openBrowser(threadRef, "same-id");
+    store.openBrowser(workspace, "same-id");
+    if (mode === "thread") store.activateSurface(threadRef, "browser:same-id");
+    await using _coordinator = await mount(url);
+    await vi.waitFor(() =>
+      expect(openUrlInPreview).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ url, threadRef: mode === "thread" ? threadRef : workspace }),
+      ),
+    );
+    expect(state.openScratchProject).not.toHaveBeenCalled();
+  }
+});
 
 it("starts a webpage's browser thread on the backend of the thread on screen", async () => {
   setup();

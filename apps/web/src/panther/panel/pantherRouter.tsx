@@ -14,17 +14,21 @@ import type { WorkObject } from "../objects/workObject";
 import type { PantherSectionId } from "./pantherSurface";
 import { parsePantherHref } from "./pantherSurface";
 
-export interface PantherPanelHost {
+interface WorkspaceTab {
+  readonly environmentId?: ScopedThreadRef["environmentId"];
   readonly surfaceId: string;
   readonly section: PantherSectionId;
   readonly href: string;
   readonly active: boolean;
-  readonly threadRef: ScopedThreadRef;
-  readonly composerDraftTarget: ComposerThreadTarget;
   /** Navigates within the right panel (updates this tab in place or opens/focuses another Panther tab). */
   readonly navigateHref: (href: string) => void;
   /** Updates the right-panel tab's title (e.g. "TIT-36545" or email subject). */
   readonly setTitle: (title: string | undefined) => void;
+}
+
+export interface PantherPanelHost extends WorkspaceTab {
+  readonly threadRef: ScopedThreadRef;
+  readonly composerDraftTarget: ComposerThreadTarget;
   /** Attaches work items as inline `panther-item` chips in the left thread's composer for review. */
   readonly attachToThread: (input: {
     readonly objects: ReadonlyArray<WorkObject>;
@@ -32,9 +36,13 @@ export interface PantherPanelHost {
   }) => void;
 }
 
-export const PantherPanelHostContext = createContext<PantherPanelHost | null>(null);
+export type PantherWorkspaceHost =
+  | PantherPanelHost
+  | (WorkspaceTab & { readonly threadRef: null; readonly composerDraftTarget: null });
 
-export function usePantherPanelHost(): PantherPanelHost | null {
+export const PantherPanelHostContext = createContext<PantherWorkspaceHost | null>(null);
+
+export function usePantherPanelHost(): PantherWorkspaceHost | null {
   return use(PantherPanelHostContext);
 }
 

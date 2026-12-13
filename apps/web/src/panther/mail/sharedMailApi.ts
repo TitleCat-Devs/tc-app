@@ -87,6 +87,7 @@ const SharedRow = Schema.Struct({
 export type SharedRow = typeof SharedRow.Type;
 
 const SharedList = Schema.Struct({
+  available: Schema.optionalKey(Schema.Boolean),
   account: Schema.Struct({ email: Schema.String, can_compose: Schema.Boolean }),
   threads: Schema.Array(SharedRow),
   next_page: Schema.String,
@@ -179,7 +180,12 @@ export async function fetchSharedMail(account: SharedMailbox, signal: AbortSigna
                 "All CRM mail is unavailable. Select a teammate to see their CRM mail.",
               );
             }
-            if (folder === "inbox") {
+            if (!account.support && (folder === "inbox" || folder === "sent")) {
+              throw new Error(
+                "This server can’t filter a teammate’s CRM mail yet. Choose All to see incoming and sent messages together.",
+              );
+            }
+            if (account.support && folder === "inbox") {
               throw new Error(
                 "The Support inbox is unavailable. Open All mail to see incoming and sent messages together.",
               );
@@ -187,9 +193,17 @@ export async function fetchSharedMail(account: SharedMailbox, signal: AbortSigna
           }
           throw error;
         });
+  if (list.available === false) {
+    throw new Error("This mailbox is unavailable. Refresh access or choose another mailbox.");
+  }
   if (
     list.account.email !== mailbox ||
-    list.threads.some((row) => row.draft !== (folder === "drafts"))
+    list.threads.some(
+      (row) =>
+        row.draft !== (folder === "drafts") ||
+        (row.direction === "inbound" && folder === "sent") ||
+        (row.direction === "outbound" && folder === "inbox"),
+    )
   ) {
     throw new Error("The server returned a different mailbox. Refresh and try again.");
   }

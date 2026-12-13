@@ -122,6 +122,7 @@ export function fromRunner(
   name: string,
   runner: Runner,
   options?: {
+    readonly pantherMail?: boolean;
     readonly timesResponse?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
@@ -245,6 +246,7 @@ export function fromRunner(
   });
 
   return {
+    ...(options?.pantherMail ? { generateMail: run } : {}),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

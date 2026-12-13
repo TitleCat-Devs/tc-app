@@ -20,8 +20,16 @@ import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { matchesFilter, sessionActivity } from "../home/homeLogic";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
+import { usePeople } from "../people/peopleDirectory";
 import { scratchLabel } from "../project/scratchLabel";
-import { SessionTime, ThreadActivity } from "./SessionParts";
+import {
+  SESSION_LINK,
+  SessionAvatar,
+  sessionName,
+  SessionRow,
+  SessionRowContent,
+  ThreadActivity,
+} from "./SessionParts";
 import type { SessionFilters } from "./teamSessions";
 import { ThreadVisibility } from "./ThreadVisibility";
 
@@ -30,11 +38,12 @@ const PAGE_SIZE = 10;
 function threadStatus(thread: EnvironmentThreadShell) {
   const activity = sessionActivity(thread);
   if (activity?.state === "needs-you") return "Needs you";
-  if (activity?.state === "working") return "Running";
+  if (activity?.state === "working") return "Working";
+  if (thread.settledOverride === "settled") return "Done";
   const status = thread.latestRun?.status;
   if (status === "failed") return "Failed";
   if (status === "interrupted" || status === "cancelled") return "Stopped";
-  return status === "completed" ? "Completed" : "Idle";
+  return "";
 }
 
 export function useMyThreads(filters: SessionFilters, search: string, viewer: string | undefined) {
@@ -65,14 +74,14 @@ export function useMyThreads(filters: SessionFilters, search: string, viewer: st
     const status = liveEnvironments.has(thread.environmentId)
       ? threadStatus(thread)
       : "Status unavailable";
-    if (filters.view === "live" && status !== "Running" && status !== "Needs you") continue;
+    if (filters.view === "live" && status !== "Working" && status !== "Needs you") continue;
     const project = projectNames.get(
       scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
     );
     const machine = machineNames.size > 1 ? machineNames.get(thread.environmentId) : null;
     const detail = [project, machine, thread.runtime?.providerName].filter(Boolean).join(" · ");
     const title = thread.title.trim() || "Untitled thread";
-    if (!matchesFilter(search, title, detail, status, status === "Running" ? "Live" : "")) continue;
+    if (!matchesFilter(search, title, detail, status, status === "Working" ? "Live" : "")) continue;
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     const at = resolveThreadActivityTimestamp(thread) ?? thread.createdAt;
     rows.push({
@@ -91,11 +100,16 @@ export function useMyThreads(filters: SessionFilters, search: string, viewer: st
 export function MyThreads({
   rows,
   preview,
+  viewer,
 }: {
   readonly rows: ReturnType<typeof useMyThreads>;
   readonly preview: boolean;
+  readonly viewer: string | undefined;
 }) {
   const navigate = useNavigate();
+  const people = usePeople();
+  const name = viewer ? sessionName(viewer, people) : "You";
+  const photo = viewer ? people?.get(viewer.toLowerCase())?.photo : undefined;
   const [extra, setExtra] = useState(0);
   const limit = (preview ? 3 : PAGE_SIZE) + extra;
   return (
@@ -103,9 +117,10 @@ export function MyThreads({
       {rows.slice(0, limit).map((row) => {
         const params = buildThreadRouteParams(row.ref);
         return (
-          <li
+          <SessionRow
             key={row.key}
-            className="flex min-h-14 items-center gap-1 hover:bg-accent has-aria-[current=page]:bg-accent"
+            updatedAt={row.at}
+            trailing={<ThreadVisibility threadRef={row.ref} />}
           >
             <Link
               to="/$environmentId/$threadId"
@@ -128,26 +143,26 @@ export function MyThreads({
                   revealPantherThread(row.ref);
                 });
               }}
-              className="flex min-w-0 flex-1 flex-col gap-1 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              className={SESSION_LINK}
             >
-              <span className="line-clamp-2 text-sm font-medium wrap-anywhere" dir="auto">
-                {row.title}
-              </span>
-              <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-                <ThreadActivity status={row.status} compact />
+              <SessionRowContent
+                avatar={<SessionAvatar name={name} photo={photo} mine />}
+                title={row.title}
+                status={<ThreadActivity status={row.status} compact />}
+              >
+                <span className="shrink-0">You</span>
                 {row.detail ? (
-                  <SharedTooltipTrigger
-                    label={row.detail}
-                    render={<span className="truncate">{row.detail}</span>}
-                  />
+                  <>
+                    <span aria-hidden>·</span>
+                    <SharedTooltipTrigger
+                      label={row.detail}
+                      render={<span className="truncate">{row.detail}</span>}
+                    />
+                  </>
                 ) : null}
-                <span className="ms-auto shrink-0">
-                  <SessionTime value={row.at} />
-                </span>
-              </div>
+              </SessionRowContent>
             </Link>
-            <ThreadVisibility threadRef={row.ref} />
-          </li>
+          </SessionRow>
         );
       })}
       {rows.length > limit ? (

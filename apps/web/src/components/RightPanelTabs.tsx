@@ -137,11 +137,15 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { useWorkspacePreviews } from "~/panther/panel/useWorkspacePreviews";
+import { isWorkspaceBrowser } from "~/panther/panel/workspaceBrowser";
 import { PantherTabBadge } from "~/panther/panel/workspaceBadges";
 import { handlePanelTabShortcut, PanelTabShortcutHints } from "~/panther/panel/panelTabShortcuts";
 import { pantherSurfaceTitle, type PantherLauncherSectionId } from "~/panther/panel/pantherSurface";
 import {
   PantherAddSurfaceMenuItems,
+  PantherThreadMenuGroup,
+  PERSISTENT_BROWSER_LABEL,
   PantherEmptyStateSection,
   PantherSurfaceIcon,
 } from "~/panther/panel/pantherSurfaceMeta";
@@ -153,6 +157,7 @@ export interface RightPanelTabsHandle {
 export interface RightPanelTabsProps {
   ref?: Ref<RightPanelTabsHandle>;
   mode: PreviewPanelMode;
+  workspaceOnly?: boolean;
   maximized?: boolean;
   open?: boolean;
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
@@ -665,7 +670,12 @@ function RightPanelEmptyState(props: {
             ),
           )}
         </div>
-        {props.onAddPanther ? <PantherEmptyStateSection onAddPanther={props.onAddPanther} /> : null}
+        {props.onAddPanther ? (
+          <PantherEmptyStateSection
+            onAddPanther={props.onAddPanther}
+            browserAvailable={props.browserAvailable}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -713,7 +723,8 @@ function surfaceTitle(
       return pantherSurfaceTitle(surface);
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
-      if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
+      if (!snapshot || snapshot.navStatus._tag === "Idle")
+        return isWorkspaceBrowser(surface) ? PERSISTENT_BROWSER_LABEL : resolve(msg("Browser"));
       if (snapshot.navStatus.title.trim().length > 0) return snapshot.navStatus.title;
       try {
         return new URL(snapshot.navStatus.url).host || resolve(msg("Browser"));
@@ -1275,6 +1286,9 @@ function RightPanelTab(
               ) : (
                 title
               )}
+              {isWorkspaceBrowser(surface) && title !== PERSISTENT_BROWSER_LABEL ? (
+                <span className="block text-muted-foreground">{PERSISTENT_BROWSER_LABEL}</span>
+              ) : null}
               {props.shortcutHints}
             </>
           }
@@ -1319,6 +1333,7 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
+  const previewsFor = useWorkspacePreviews(props);
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const shortcutHints =
     props.surfaces.length > 1 ? <PanelTabShortcutHints keybindings={props.keybindings} /> : null;
@@ -1534,6 +1549,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   }, [props.open, canAddSurface, view]);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (props.workspaceOnly) return;
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
     if (!action) return;
     event.preventDefault();
@@ -1569,8 +1585,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (surface.kind === "file" && surface.attachment === undefined) {
       items.push({ id: "copy-path", label: gt`Copy path` });
     }
-    const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
-    const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
+    const preview = previewsFor(surface);
+    const menuPreviewTabId = previewTabIdOf(surface, preview.previewSessions);
+    const menuOverlay = menuPreviewTabId
+      ? (preview.desktopByTabId[menuPreviewTabId] ?? null)
+      : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
     if (surface.kind === "preview") {
       items.push({
@@ -1583,7 +1602,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ...tabMuteMenuItem(
           {
             overlay: menuOverlay,
-            canResolveRuntimeTabId: props.previewRuntimeTabId !== undefined,
+            canResolveRuntimeTabId: preview.previewRuntimeTabId !== undefined,
           },
           messages,
         ),
@@ -1644,7 +1663,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       case "toggle-mute": {
         const runtimeTabId =
           menuPreviewTabId && menuOverlay
-            ? (props.previewRuntimeTabId?.(menuPreviewTabId) ?? null)
+            ? (preview.previewRuntimeTabId?.(menuPreviewTabId) ?? null)
             : null;
         if (runtimeTabId) {
           void previewBridge?.setAudioMuted(runtimeTabId, !menuMuted).catch(() => undefined);
@@ -1762,7 +1781,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           ? gt`Workspace panel: ${{
               title: surfaceTitle(
                 focusedSurface,
-                props.previewSessions,
+                previewsFor(focusedSurface).previewSessions,
                 props.terminalLabelsById,
                 messages,
               ),
@@ -1791,7 +1810,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.mode === "inline" && !props.layoutControls && !props.workspaceOnly
+            ? "pr-28"
+            : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -1824,11 +1845,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 onMove={props.onMoveSurfaces}
               >
                 {props.surfaces.map((surface) => {
-                  const previewTabId = previewTabIdOf(surface, props.previewSessions);
+                  const preview = previewsFor(surface);
+                  const previewTabId = previewTabIdOf(surface, preview.previewSessions);
                   const favicon = previewFaviconOf(
                     surface,
-                    props.previewSessions,
-                    props.desktopByTabId,
+                    preview.previewSessions,
+                    preview.desktopByTabId,
                   );
                   return (
                     <RightPanelTab
@@ -1842,15 +1864,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       shortcutHints={shortcutHints}
                       title={surfaceTitle(
                         surface,
-                        props.previewSessions,
+                        preview.previewSessions,
                         props.terminalLabelsById,
                         messages,
                       )}
                       audio={tabAudioState(
-                        previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
+                        previewTabId ? (preview.desktopByTabId[previewTabId] ?? null) : null,
                       )}
                       audioRuntimeTabId={
-                        previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
+                        previewTabId ? (preview.previewRuntimeTabId?.(previewTabId) ?? null) : null
                       }
                       previewUrl={favicon.url}
                       previewCapturedUrl={favicon.capturedUrl}
@@ -1904,59 +1926,65 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     sideOffset={6}
                     onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                   >
-                    {addSurfaceActions.map((action) => {
-                      const Icon = action.icon;
-                      if (action.label === "Browser" && action.available) {
-                        return (
-                          <MenuSub key={action.label}>
-                            <MenuSubTrigger
-                              className="[&>svg:last-child]:ms-0"
-                              aria-keyshortcuts={action.shortcut}
-                              onClick={(event) => {
-                                const pointerType =
-                                  "pointerType" in event.nativeEvent &&
-                                  typeof event.nativeEvent.pointerType === "string"
-                                    ? event.nativeEvent.pointerType
-                                    : undefined;
-                                if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
-                                  return;
-                                setAddSurfaceMenuOpen(false);
-                                action.onClick();
-                              }}
+                    {!props.workspaceOnly ? (
+                      <PantherThreadMenuGroup grouped={props.onAddPanther !== undefined}>
+                        {addSurfaceActions.map((action) => {
+                          const Icon = action.icon;
+                          if (action.label === "Browser" && action.available) {
+                            return (
+                              <MenuSub key={action.label}>
+                                <MenuSubTrigger
+                                  className="[&>svg:last-child]:ms-0"
+                                  aria-keyshortcuts={action.shortcut}
+                                  onClick={(event) => {
+                                    const pointerType =
+                                      "pointerType" in event.nativeEvent &&
+                                      typeof event.nativeEvent.pointerType === "string"
+                                        ? event.nativeEvent.pointerType
+                                        : undefined;
+                                    if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
+                                      return;
+                                    setAddSurfaceMenuOpen(false);
+                                    action.onClick();
+                                  }}
+                                >
+                                  <Icon />
+                                  {messages(action.label)}
+                                  <MenuShortcut>{action.shortcut}</MenuShortcut>
+                                </MenuSubTrigger>
+                                <MenuSubPopup className="max-w-56">
+                                  {browserProfiles.map((profile) => (
+                                    <MenuItem
+                                      key={profile.id}
+                                      onClick={() => props.onAddBrowserInProfile(profile.id)}
+                                    >
+                                      <span className="min-w-0 truncate">{profile.name}</span>
+                                    </MenuItem>
+                                  ))}
+                                </MenuSubPopup>
+                              </MenuSub>
+                            );
+                          }
+                          return (
+                            <SurfaceMenuItem
+                              key={action.label}
+                              available={action.available}
+                              disabledReason={action.disabledReason}
+                              shortcut={action.shortcut}
+                              {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
+                              onClick={action.onClick}
                             >
                               <Icon />
                               {messages(action.label)}
-                              <MenuShortcut>{action.shortcut}</MenuShortcut>
-                            </MenuSubTrigger>
-                            <MenuSubPopup className="max-w-56">
-                              {browserProfiles.map((profile) => (
-                                <MenuItem
-                                  key={profile.id}
-                                  onClick={() => props.onAddBrowserInProfile(profile.id)}
-                                >
-                                  <span className="min-w-0 truncate">{profile.name}</span>
-                                </MenuItem>
-                              ))}
-                            </MenuSubPopup>
-                          </MenuSub>
-                        );
-                      }
-                      return (
-                        <SurfaceMenuItem
-                          key={action.label}
-                          available={action.available}
-                          disabledReason={action.disabledReason}
-                          shortcut={action.shortcut}
-                          {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
-                          onClick={action.onClick}
-                        >
-                          <Icon />
-                          {messages(action.label)}
-                        </SurfaceMenuItem>
-                      );
-                    })}
+                            </SurfaceMenuItem>
+                          );
+                        })}
+                      </PantherThreadMenuGroup>
+                    ) : null}
                     {props.onAddPanther ? (
                       <PantherAddSurfaceMenuItems
+                        surfaces={props.surfaces}
+                        browserAvailable={props.browserAvailable}
                         onAddPanther={props.onAddPanther}
                         onSelect={() => setAddSurfaceMenuOpen(false)}
                       />
@@ -2027,7 +2055,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ) : null}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
-        {props.activeSurfaceId === null ? (
+        {props.activeSurfaceId === null && !props.workspaceOnly ? (
           <RightPanelEmptyState
             open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}

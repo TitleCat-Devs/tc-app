@@ -27,6 +27,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateReviewGuide",
   "generateTranscriptionPostProcessing",
 ]);
+const supportsOperation = Schema.is(Schema.Struct({ operation: OpenCodeTextGenerationOperation }));
 
 const openCodeTextGenerationErrorContext = {
   operation: OpenCodeTextGenerationOperation,
@@ -191,6 +192,13 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const runOpenCodeJson = Effect.fn("runOpenCodeJson")(function* <S extends Schema.Top>(
     input: TextGenerationOperations.Request<S>,
   ) {
+    // Panther: OpenCode keeps a read tool enabled, so reject unsupported work before opening a session.
+    if (!supportsOperation(input)) {
+      return yield* new TextGenerationError({
+        operation: input.operation,
+        detail: "OpenCode cannot perform this text generation operation.",
+      });
+    }
     const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(input.modelSelection.model);
     if (!parsedModel) {
       return yield* new TextGenerationError({

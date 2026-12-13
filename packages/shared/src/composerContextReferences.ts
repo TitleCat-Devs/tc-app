@@ -15,6 +15,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { meetingProviderPayload } from "./panther/granola.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
@@ -465,7 +466,7 @@ function formatEnvelopeEntry(
   if (!record) return `${open} unavailable="true"/>`;
   const body =
     "payload" in record
-      ? JSON.stringify(record.payload)
+      ? JSON.stringify(meetingProviderPayload(record))
       : formatComposerContextProviderPayload(record);
   // Panther: older Cursor archive clients skip a line that parses as JSON, so mark the opening tag too.
   const privacy =

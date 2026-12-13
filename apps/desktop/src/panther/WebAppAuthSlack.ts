@@ -3,52 +3,29 @@ import {
   TITLECAT_SLACK_HOSTNAME,
   TITLECAT_SLACK_WORKSPACE_URL,
 } from "@t3tools/shared/forkBrand";
+import {
+  SLACK_CALLBACK,
+  type slackAuthorization,
+} from "@t3tools/shared/panther/providerAuthorization";
 import type * as Electron from "electron";
 
-const SLACK_AUTHORIZE = "https://slack.com/oauth/v2/authorize";
-const PLUGIN_CALLBACK = `https://${TITLECAT_ADMIN_HOSTNAME}/session-archive/plugin/connections/slack/callback`;
 const EMAIL_CALLBACK = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-email/slack/oauth/callback`;
 
-interface SlackAuthorization {
-  readonly url: string;
-  readonly team: string | null;
-}
-
-// Keep the workspace's URL intact. A second redirect_uri must never reach Slack.
-export function slackAuthorization(raw: unknown): SlackAuthorization | null {
-  if (
-    typeof raw !== "string" ||
-    raw.length > 8192 ||
-    !raw.startsWith(`${SLACK_AUTHORIZE}?`) ||
-    /[\s#]/.test(raw)
-  ) {
-    return null;
-  }
-  const params = new URL(raw).searchParams;
-  const team = params.get("team");
-  if (
-    params.size !== (team === null ? 4 : 5) ||
-    params.get("redirect_uri") !== PLUGIN_CALLBACK ||
-    !params.get("client_id")?.trim() ||
-    !params.get("user_scope")?.trim() ||
-    !/^[\w-]{1,150}$/.test(params.get("state") ?? "") ||
-    (team !== null && !/^[TE][A-Z0-9]+$/.test(team))
-  ) {
-    return null;
-  }
-  return { url: raw, team };
-}
-
-function allowedDestination(raw: string, approving: boolean) {
+function allowedDestination(raw: string, expectedState?: string) {
   const url = URL.parse(raw);
   if (!url || url.protocol !== "https:" || url.port || url.username || url.password) return false;
   if (url.hostname === "slack.com" || url.hostname.endsWith(".slack.com")) return true;
   if (url.hostname === "accounts.google.com" || url.hostname === "appleid.apple.com") return true;
   const target = url.origin + url.pathname;
-  return approving && (target === PLUGIN_CALLBACK || target === EMAIL_CALLBACK);
+  return (
+    expectedState !== undefined &&
+    (target === SLACK_CALLBACK || target === EMAIL_CALLBACK) &&
+    url.searchParams.getAll("state").length === 1 &&
+    url.searchParams.get("state") === expectedState
+  );
 }
 
-function reachedWorkspace(raw: string, team: string | null) {
+export function reachedSlackWorkspace(raw: string, team: string | null) {
   const url = URL.parse(raw);
   if (!url || url.protocol !== "https:" || url.username || url.password) return false;
   if (url.host === "app.slack.com") {
@@ -70,17 +47,22 @@ function reachedWorkspace(raw: string, team: string | null) {
 
 export function startSlackConnect(
   window: Electron.BrowserWindow,
-  authorization: SlackAuthorization,
+  authorization: NonNullable<ReturnType<typeof slackAuthorization>>,
+  onWorkspace: () => void,
 ) {
   const contents = window.webContents;
   let approving = false;
+  const allowed = (url: string) =>
+    allowedDestination(url, approving ? authorization.state : undefined);
   const load = (url: string) => {
     // Chromium displays its retry page. Its load error can include the entire authorization URL.
     void window.loadURL(url).catch(() => undefined);
   };
   const approve = (url: string) => {
-    if (approving || window.isDestroyed() || !reachedWorkspace(url, authorization.team)) return;
+    if (approving || window.isDestroyed() || !reachedSlackWorkspace(url, authorization.team))
+      return;
     approving = true;
+    onWorkspace();
     load(authorization.url);
   };
   contents.on("did-navigate", (_event, url) => approve(url));
@@ -88,14 +70,14 @@ export function startSlackConnect(
     if (main) approve(url);
   });
   contents.on("will-navigate", (event) => {
-    if (!allowedDestination(event.url, approving)) event.preventDefault();
+    if (!allowed(event.url)) event.preventDefault();
   });
   contents.on("will-redirect", (event) => {
-    if (event.isMainFrame && !allowedDestination(event.url, approving)) event.preventDefault();
+    if (event.isMainFrame && !allowed(event.url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
     // Keep SSO in this window. A popup must not retain an opener or outlive cancellation.
-    if (!approving && allowedDestination(url, false)) load(url);
+    if (!approving && allowed(url)) load(url);
     return { action: "deny" };
   });
   load(TITLECAT_SLACK_WORKSPACE_URL);

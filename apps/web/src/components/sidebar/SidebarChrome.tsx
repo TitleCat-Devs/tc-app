@@ -272,6 +272,26 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     void navigateToMainApp();
   };
 
+  const settings = (
+    <SidebarUtilityItem
+      icon={
+        <>
+          <SettingsIcon />
+          {hasMcpFailures ? (
+            <span
+              aria-hidden
+              className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+            />
+          ) : null}
+        </>
+      }
+      label={gt`Settings`}
+      active={pathname === "/settings" || pathname.startsWith("/settings/")}
+      tooltipSide={tooltipSide}
+      onClick={handleSettingsClick}
+    />
+  );
+
   return (
     <SidebarMenu className={vertical ? "items-center" : "flex-row items-center"}>
       {isOnUtilityPage ? (
@@ -294,23 +314,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         )
       ) : (
         <>
-          <SidebarUtilityItem
-            icon={
-              <>
-                <SettingsIcon />
-                {hasMcpFailures ? (
-                  <span
-                    aria-hidden
-                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-                  />
-                ) : null}
-              </>
-            }
-            label={gt`Settings`}
-            active={pathname === "/settings" || pathname.startsWith("/settings/")}
-            tooltipSide={tooltipSide}
-            onClick={handleSettingsClick}
-          />
+          {vertical ? null : settings}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
@@ -327,6 +331,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handleIssuesClick}
             />
           ) : null}
+          {vertical ? <SidebarUpdatePill orientation={orientation} /> : null}
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
@@ -336,11 +341,13 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handleUsageClick}
             />
           ) : null}
+          {vertical ? settings : null}
         </>
       )}
+      {vertical && isOnUtilityPage ? <SidebarUpdatePill orientation={orientation} /> : null}
       <PantherAccountMenu side={tooltipSide} />
       {vertical ? null : <SidebarThreadUndoNotice />}
-      <SidebarUpdatePill orientation={orientation} />
+      {vertical ? null : <SidebarUpdatePill orientation={orientation} />}
     </SidebarMenu>
   );
 });

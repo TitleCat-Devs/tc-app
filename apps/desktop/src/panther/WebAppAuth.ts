@@ -7,8 +7,10 @@ import {
   DesktopWebAppSignInStatusSchema,
   DesktopWebAppSignOutInputSchema,
   type DesktopWebApp,
+  type DesktopWebAppSignInStatus,
 } from "@t3tools/contracts";
 import { TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/shared/forkBrand";
+import { slackAuthorization } from "@t3tools/shared/panther/providerAuthorization";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,7 +32,7 @@ import {
 import { MEETING_BROWSER_SCOPE } from "./MeetingWindow.ts";
 import { installWebAppEditMenu } from "./OnePassword.ts";
 import { SLACK_BROWSER_SCOPE } from "./SlackWebview.ts";
-import { slackAuthorization, startSlackConnect } from "./WebAppAuthSlack.ts";
+import { reachedSlackWorkspace, startSlackConnect } from "./WebAppAuthSlack.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 import {
   isTrustedMeetMediaOrigin,
@@ -51,7 +53,8 @@ const WebAppImportCookiesResultSchema = Schema.Struct({
   status: DesktopWebAppSignInStatusSchema,
 });
 
-const GOOGLE_CALENDAR_CONTINUE = encodeURIComponent("https://calendar.google.com/calendar/u/0/r");
+const GOOGLE_CALENDAR_URL = "https://calendar.google.com/calendar/u/0/r";
+const GOOGLE_CALENDAR_CONTINUE = encodeURIComponent(GOOGLE_CALENDAR_URL);
 const GOOGLE_CALENDAR_SIGN_IN_URL = `https://accounts.google.com/ServiceLogin?continue=${GOOGLE_CALENDAR_CONTINUE}`;
 const GOOGLE_CALENDAR_SWITCH_URL = `https://accounts.google.com/AccountChooser?continue=${GOOGLE_CALENDAR_CONTINUE}`;
 
@@ -74,13 +77,13 @@ function hostMatchesSuffixes(host: string, suffixes: ReadonlyArray<string>): boo
 }
 
 async function getSlackAuthCookie(session: Electron.Session): Promise<string | null> {
-  const cookies = await session.cookies.get({ domain: "slack.com", name: "d" });
+  const cookies = await session.cookies.get({ url: "https://app.slack.com/client/", name: "d" });
   const match = cookies.find((cookie) => cookie.value.length > 0);
   return match?.value ?? null;
 }
 
 async function getGoogleAuthFingerprint(session: Electron.Session): Promise<string | null> {
-  const cookies = await session.cookies.get({ domain: "google.com" });
+  const cookies = await session.cookies.get({ url: GOOGLE_CALENDAR_URL });
   const auth = cookies
     .filter((cookie) => GOOGLE_AUTH_COOKIE_NAMES.has(cookie.name) && cookie.value.length > 0)
     .map((cookie) => `${cookie.name}=${cookie.value}`)
@@ -102,12 +105,24 @@ const readLoginId = (app: DesktopWebApp, session: Electron.Session) =>
       new PreviewManager.PreviewOperationError({ operation: "readWebAppLogin", cause }),
   });
 
-const readWebAppSignInStatus = Effect.fn("panther.readWebAppSignInStatus")(function* (
-  expectedSlackSession?: Electron.Session,
-) {
+function guestNeedsSignIn(contents: Electron.WebContents) {
+  const url = URL.parse(contents.getURL());
+  if (!url || url.protocol !== "https:") return false;
+  return (
+    url.host === "accounts.google.com" ||
+    (hostMatchesSuffixes(url.host, ["slack.com"]) &&
+      /^\/(?:signin|workspace-signin|signout|login)(?:\/|$)/.test(url.pathname))
+  );
+}
+
+const readWebAppSignInStatus = Effect.fn("panther.readWebAppSignInStatus")(function* (options?: {
+  readonly expectedSlackSession?: Electron.Session;
+  readonly refreshed?: DesktopWebApp;
+  readonly beforeImport?: DesktopWebAppSignInStatus["loginIds"];
+}) {
   const manager = yield* PreviewManager.PreviewManager;
   const slackSession = yield* manager.getBrowserSession(SLACK_BROWSER_SCOPE, true);
-  if (expectedSlackSession && slackSession !== expectedSlackSession) {
+  if (options?.expectedSlackSession && slackSession !== options.expectedSlackSession) {
     return yield* slackConnectError("Slack browser profile changed.");
   }
   const googleSession = yield* manager.getBrowserSession(MEETING_BROWSER_SCOPE, true);
@@ -118,7 +133,23 @@ const readWebAppSignInStatus = Effect.fn("panther.readWebAppSignInStatus")(funct
     },
     { concurrency: "unbounded" },
   );
-  return { loginIds, slack: loginIds.slack !== null, google: loginIds.google !== null };
+  const guests =
+    loginIds.google || loginIds.slack
+      ? Electron.webContents
+          .getAllWebContents()
+          .filter((contents) => !contents.isDestroyed() && contents.getType() === "webview")
+      : [];
+  // A parked guest may still be showing the login page from before an import or a separate sign-in.
+  const available = (app: DesktopWebApp, session: Electron.Session) =>
+    loginIds[app] !== null &&
+    (options?.refreshed === app ||
+      (options?.beforeImport && options.beforeImport[app] !== loginIds[app]) ||
+      !guests.some((contents) => contents.session === session && guestNeedsSignIn(contents)));
+  return {
+    loginIds,
+    slack: available("slack", slackSession),
+    google: available("google", googleSession),
+  };
 });
 
 const clearWebAppLogin = Effect.fn("panther.clearWebAppLogin")(function* ({
@@ -158,22 +189,12 @@ const clearWebAppLogin = Effect.fn("panther.clearWebAppLogin")(function* ({
 });
 
 function hasReachedSignedInApp(app: DesktopWebApp, rawUrl: string): boolean {
+  if (app === "slack") return reachedSlackWorkspace(rawUrl, null);
   const parsed = URL.parse(rawUrl);
-  if (parsed === null || parsed.protocol !== "https:") return false;
-  if (app === "slack") {
-    const isSlackHost = parsed.hostname === "slack.com" || parsed.hostname.endsWith(".slack.com");
-    if (!isSlackHost) return false;
-    if (parsed.hostname === "app.slack.com" && /^\/client\/[TE][A-Z0-9]+/.test(parsed.pathname)) {
-      return true;
-    }
-    // Slack's post-auth desktop-app handoff ("Launching TitleCat — Click Open Slack...").
-    return (
-      /^\/ssb\/(?:redirect|signin_redirect)(?:\/|$)/i.test(parsed.pathname) ||
-      parsed.pathname === "/app_redirect" ||
-      parsed.pathname.startsWith("/checkcookie")
-    );
-  }
-  return parsed.hostname === "calendar.google.com";
+  return (
+    parsed?.origin === "https://calendar.google.com" &&
+    /^\/calendar\/u\/\d+\//.test(parsed.pathname)
+  );
 }
 
 function createSignInWindow(
@@ -247,13 +268,19 @@ const openSlackConnect = Effect.fn("panther.openSlackConnect")(function* (
   yield* prepareWebAppPermissions(session, isTrustedSlackMediaOrigin);
   const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
   if (cancelled) return yield* slackConnectError("Slack connection cancelled.");
+  let reachedWorkspace = false;
   yield* Effect.callback<void>((resume) => {
     window = createSignInWindow("slack", session, platform);
     window.once("closed", () => resume(Effect.void));
-    startSlackConnect(window, authorization);
+    startSlackConnect(window, authorization, () => {
+      reachedWorkspace = true;
+    });
   });
   if (cancelled) return yield* slackConnectError("Slack connection cancelled.");
-  const status = yield* readWebAppSignInStatus(session);
+  const status = yield* readWebAppSignInStatus({
+    expectedSlackSession: session,
+    ...(reachedWorkspace ? { refreshed: "slack" } : {}),
+  });
   if (cancelled) return yield* slackConnectError("Slack connection cancelled.");
   return status;
 }, Effect.scoped);
@@ -292,6 +319,7 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
         ? GOOGLE_CALENDAR_SWITCH_URL
         : GOOGLE_CALENDAR_SIGN_IN_URL;
 
+  let reachedApp = false;
   yield* Effect.callback<void>((resume) => {
     if (app === "slack" && cancelPendingSlackConnect) {
       resume(Effect.void);
@@ -313,7 +341,13 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
       checking = true;
       void (app === "slack" ? getSlackAuthCookie(session) : getGoogleAuthFingerprint(session))
         .then((currentAuth) => {
-          if (currentAuth === null || window.isDestroyed()) return;
+          if (
+            currentAuth === null ||
+            window.isDestroyed() ||
+            !hasReachedSignedInApp(app, window.webContents.getURL())
+          )
+            return;
+          reachedApp = true;
           const authChanged = initialAuth === null || currentAuth !== initialAuth;
           if (authChanged || sawSignInFlow) {
             window.close();
@@ -353,9 +387,6 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
     window.webContents.on("did-navigate", (_event, url) => maybeCloseIfSignedIn(url));
     window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
       if (isMainFrame) maybeCloseIfSignedIn(url);
-    });
-    window.webContents.on("did-redirect-navigation", (event) => {
-      if (event.isMainFrame) maybeCloseIfSignedIn(event.url);
     });
     window.webContents.on("did-finish-load", () => {
       if (!window.isDestroyed()) maybeCloseIfSignedIn(window.webContents.getURL());
@@ -397,7 +428,7 @@ const openWebAppSignInWindow = Effect.fn("panther.openWebAppSignInWindow")(funct
     });
   });
 
-  return yield* readWebAppSignInStatus();
+  return yield* readWebAppSignInStatus(reachedApp ? { refreshed: app } : undefined);
 });
 
 const runImportWebAppCookies = Effect.fn("panther.importWebAppCookies")(function* (
@@ -425,6 +456,8 @@ const runImportWebAppCookies = Effect.fn("panther.importWebAppCookies")(function
     });
   }
 
+  // An import can write preferences without replacing a rejected login, or update only one app.
+  const before = yield* readWebAppSignInStatus();
   const result = yield* browserImport.importCookiesToTargets({
     input: {
       sourceId: input.sourceId,
@@ -432,7 +465,9 @@ const runImportWebAppCookies = Effect.fn("panther.importWebAppCookies")(function
     },
     targets,
   });
-  const status = yield* readWebAppSignInStatus();
+  const status = yield* readWebAppSignInStatus(
+    result.imported ? { beforeImport: before.loginIds } : undefined,
+  );
   return { result, status };
 });
 

@@ -5,6 +5,7 @@ import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
+  GranolaAgentReply,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
 } from "@t3tools/contracts";
@@ -24,9 +25,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 
 import * as ServerConfig from "../config.ts";
+import { granolaChannel } from "../panther/GranolaAgentChannel.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 
-const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
+const decodeEvent = Schema.decodeUnknownEffect(
+  Schema.Union([DesktopBrowserEvent, GranolaAgentReply]),
+);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
 
 export interface DesktopTabKey {
@@ -40,6 +44,7 @@ export class DesktopBrowserChannel extends Context.Service<
   DesktopBrowserChannel,
   {
     readonly available: boolean;
+    readonly granola?: ReturnType<typeof granolaChannel>["read"];
     /** Subscribe before checking so concurrent attaches cannot be missed. */
     readonly awaitAttached: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     readonly detached: Stream.Stream<DesktopTabKey>;
@@ -109,15 +114,14 @@ const make = Effect.gen(function* () {
     });
   }
 
+  const send = (line: string) =>
+    writeLock.withPermits(1)(writeAllToFileDescriptor(controlFd, Buffer.from(`${line}\n`)));
   const command = (message: DesktopBrowserCommandType) =>
-    writeLock.withPermits(1)(
-      encodeCommand(message).pipe(
-        Effect.flatMap((line) => writeAllToFileDescriptor(controlFd, Buffer.from(`${line}\n`))),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("desktop browser command failed", { cause }),
-        ),
-      ),
+    encodeCommand(message).pipe(
+      Effect.flatMap(send),
+      Effect.catchCause((cause) => Effect.logWarning("desktop browser command failed", { cause })),
     );
+  const granola = granolaChannel(send);
 
   // Use cancellable socket reads; filesystem pipe reads keep Node alive after scope shutdown.
   const readable = yield* Effect.acquireRelease(
@@ -134,6 +138,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((decoded) => {
       if (Option.isNone(decoded)) return Effect.void;
       const event = decoded.value;
+      if (event.type === "granolaReply") return granola.receive(event);
       const key = { threadId: event.threadId, tabId: event.tabId };
       const id = keyOf(key);
       switch (event.type) {
@@ -241,6 +246,7 @@ const make = Effect.gen(function* () {
 
   return DesktopBrowserChannel.of({
     available: true,
+    granola: granola.read,
     awaitAttached: Effect.fn("DesktopBrowserChannel.awaitAttached")(function (key, timeout) {
       return Effect.scoped(
         Effect.gen(function* () {

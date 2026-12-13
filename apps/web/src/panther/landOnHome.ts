@@ -3,7 +3,7 @@ import { FORK_SETUP_PATH } from "@t3tools/shared/forkBrand";
 import { setupNeeded } from "./connections/setupState";
 
 /**
- * Panther opens on Home after the user finishes or skips setup. Only a fresh page load
+ * Panther opens on Home after the user finishes setup. Only a fresh page load
  * of the bare root (app launch, a reload after pairing) moves
  * there; in-app navigation to `/`, such as after archiving a thread, keeps
  * T3's behavior of starting a draft. Runs before the router reads the address.

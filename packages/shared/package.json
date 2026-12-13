@@ -12,6 +12,10 @@
       "types": "./src/panther/turnDigest.ts",
       "import": "./src/panther/turnDigest.ts"
     },
+    "./panther/providerAuthorization": {
+      "types": "./src/panther/providerAuthorization.ts",
+      "import": "./src/panther/providerAuthorization.ts"
+    },
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"

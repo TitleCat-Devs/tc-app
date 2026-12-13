@@ -27,11 +27,21 @@ import {
 } from "./panther/panel/pantherSurface";
 import {
   migrateWorkspacePanels,
+  persistWorkspacePanel,
   resetWorkspacePanelsOnSessionChange,
   selectPanelByKey,
   updateWorkspaceTab,
   writeWorkspacePanel,
 } from "./panther/panel/workspacePanels";
+import {
+  isRetiredWorkspaceOwner,
+  isWorkspaceBrowser,
+  isWorkspaceOwner,
+  isWorkspaceSurface,
+  workspaceBrowserSurface,
+  type WorkspaceBrowserSurface,
+} from "./panther/panel/workspaceBrowser";
+import { beforeWorkspaceClose } from "./panther/panel/workspaceClose";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -64,6 +74,7 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
+  | WorkspaceBrowserSurface
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -392,10 +403,12 @@ const singletonSurface = (
   }
 };
 
-const browserSurface = (tabId: string | null): RightPanelSurface =>
-  tabId
-    ? { id: `browser:${tabId}`, kind: "preview", resourceId: tabId }
-    : { id: "browser:new", kind: "preview", resourceId: null };
+const browserSurface = (tabId: string | null, ref?: ScopedThreadRef): RightPanelSurface => {
+  if (!tabId) return { id: "browser:new", kind: "preview", resourceId: null };
+  return ref && isWorkspaceOwner(ref)
+    ? workspaceBrowserSurface(tabId)
+    : { id: `browser:${tabId}`, kind: "preview", resourceId: tabId };
+};
 
 type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
@@ -1090,7 +1103,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision &&
               activePanel !== "diff" &&
-              activePanel !== "panther" &&
+              !isWorkspaceSurface(selectActiveRightPanelSurface(state.byThreadKey, ref)) &&
               !pullRequestActive;
             // Record the offer even when refused, so a revisit does not retry this turn.
             return automaticUpdate(state, threadKey, (thread) => ({
@@ -1098,7 +1111,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               proactiveDiffTurnId: request.turnId,
             }));
           }
-          if (selectActiveRightPanel(state.byThreadKey, ref) === "panther") return state;
+          if (isWorkspaceSurface(selectActiveRightPanelSurface(state.byThreadKey, ref)))
+            return state;
           if (request.kind === "subagents") {
             const current = selectThreadRightPanelState(state.byThreadKey, ref);
             if (subagentsKeyAlreadySeen(current.proactiveSubagentsKey, request.key)) {
@@ -1145,7 +1159,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (kind === "preview") {
-              const existing = current.surfaces.find((surface) => surface.kind === "preview");
+              const existing = current.surfaces.find(
+                (surface) => surface.kind === "preview" && !isWorkspaceBrowser(surface),
+              );
               return upsertSurface(current, existing ?? browserSurface(null));
             }
             return upsertSurface(current, singletonSurface(kind));
@@ -1234,7 +1250,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openBrowser: (ref, tabId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = browserSurface(tabId);
+            if (isRetiredWorkspaceOwner(ref)) return current;
+            const surface = browserSurface(tabId, ref);
             const withoutPlaceholder = tabId
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
               : current.surfaces;
@@ -1432,20 +1449,40 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             upsertSurface(current, terminalSurface(terminalId)),
           ),
         ),
-      openPanther: (ref, target, options) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            const tab = pantherSurface(target);
-            const next = upsertSurface(current, tab);
-            return options?.preserveExistingHref ? next : updateWorkspaceTab(next, tab.id, tab);
-          }),
-        ),
-      updatePantherSurface: (ref, surfaceId, patch) =>
-        set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) =>
-            updateWorkspaceTab(current, surfaceId, patch),
-          ),
-        ),
+      openPanther: (ref, target, options) => {
+        const tab = pantherSurface(target);
+        const open = () =>
+          set((state) =>
+            userAction(state, scopedThreadKey(ref), (current) => {
+              const next = upsertSurface(current, tab);
+              return options?.preserveExistingHref ? next : updateWorkspaceTab(next, tab.id, tab);
+            }),
+          );
+        if (options?.preserveExistingHref) return open();
+        beforeWorkspaceClose(
+          ref.environmentId,
+          [tab],
+          open,
+          (id) => get().activateSurface(ref, id),
+          tab.href,
+        );
+      },
+      updatePantherSurface: (ref, surfaceId, patch) => {
+        const update = () =>
+          set((state) =>
+            automaticUpdate(state, scopedThreadKey(ref), (current) =>
+              updateWorkspaceTab(current, surfaceId, patch),
+            ),
+          );
+        if (!patch.href) return update();
+        beforeWorkspaceClose(
+          ref.environmentId,
+          [{ id: surfaceId }],
+          update,
+          (id) => get().activateSurface(ref, id),
+          patch.href,
+        );
+      },
       splitTerminal: (ref, surfaceId, terminalId, direction = "horizontal") =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({
@@ -1592,17 +1629,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds, openerTabIds) => {
         const state = get();
-        const next = reconcileThreadTools(state, scopedThreadKey(ref), (current) => {
-          const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
+        if (isRetiredWorkspaceOwner(ref)) return;
+        const reconcile = isWorkspaceOwner(ref) ? automaticUpdate : reconcileThreadTools;
+        const next = reconcile(state, scopedThreadKey(ref), (current) => {
+          const validIds = new Set(tabIds);
           const kept = current.surfaces.filter(
             (surface) =>
               surface.kind !== "preview" ||
-              (surface.id !== "browser:new" && validIds.has(surface.id)),
+              (surface.resourceId !== null && validIds.has(surface.resourceId)),
           );
-          const knownIds = new Set(kept.map((surface) => surface.id));
+          const knownIds = new Set(
+            kept.flatMap((surface) => (surface.kind === "preview" ? [surface.resourceId] : [])),
+          );
           const added = tabIds
-            .filter((tabId) => !knownIds.has(`browser:${tabId}`) && !hiddenTabIds?.has(tabId))
-            .map((tabId) => browserSurface(tabId));
+            .filter((tabId) => !knownIds.has(tabId) && !hiddenTabIds?.has(tabId))
+            .map((tabId) => browserSurface(tabId, ref));
           if (
             kept.length === current.surfaces.length &&
             added.length === 0 &&
@@ -1806,7 +1847,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               : [
                   [
                     threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
+                    persistWorkspacePanel(threadKey, {
+                      ...threadState,
+                      surfaces: threadState.surfaces.map(withoutReveal),
+                    }),
                   ],
                 ],
           ),

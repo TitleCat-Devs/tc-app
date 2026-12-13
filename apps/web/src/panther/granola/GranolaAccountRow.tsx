@@ -41,9 +41,11 @@ export function openGranola(url = "https://grano.la/app") {
 export function ConnectGranolaButton({
   replace = false,
   compact = false,
+  setup = false,
 }: {
   readonly replace?: boolean;
   readonly compact?: boolean;
+  readonly setup?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -88,7 +90,7 @@ export function ConnectGranolaButton({
         variant={compact ? "outline" : "default"}
         onClick={() => changeOpen(true)}
       >
-        {replace ? "Replace key" : compact ? "Connect" : "Connect Granola"}
+        {replace ? "Replace key" : compact && !setup ? "Connect" : "Connect Granola"}
       </Button>
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogPopup initialFocus={field} showCloseButton={!busy}>
@@ -189,17 +191,19 @@ function DisconnectButton() {
   );
 }
 
+const granolaTitle = (
+  <span className="inline-flex items-center gap-2">
+    <NotebookPenIcon className="size-4 text-muted-foreground" />
+    Granola
+  </span>
+);
+
 function GranolaSettings({ mode }: { readonly mode: "settings" | "setup" }) {
   const status = useGranolaConnection();
   const connected = status.status === "ready" && status.data;
   return (
     <SettingsRow
-      title={
-        <span className="inline-flex items-center gap-2">
-          <NotebookPenIcon className="size-4 text-muted-foreground" />
-          Granola
-        </span>
-      }
+      title={granolaTitle}
       description="Search your meeting notes and transcripts with a personal API key."
       status={
         status.status === "loading" ? (
@@ -223,7 +227,7 @@ function GranolaSettings({ mode }: { readonly mode: "settings" | "setup" }) {
             </Button>
           )}
           {status.status === "ready" && (!connected || status.rejected || mode === "settings") && (
-            <ConnectGranolaButton compact replace={connected} />
+            <ConnectGranolaButton compact replace={connected} setup={mode === "setup"} />
           )}
           {mode === "settings" && (connected || status.status === "error") && <DisconnectButton />}
         </div>
@@ -235,10 +239,9 @@ function GranolaSettings({ mode }: { readonly mode: "settings" | "setup" }) {
 export function GranolaAccountRow({ mode = "settings" }: { readonly mode?: "settings" | "setup" }) {
   const signedIn = useTitlecatSignedIn();
   if (!hasGranolaBridge() || !signedIn) {
-    if (mode === "setup") return null;
     return (
       <SettingsRow
-        title="Granola"
+        title={granolaTitle}
         description={
           hasGranolaBridge()
             ? "Sign in with TitleCat to connect your personal Granola key."

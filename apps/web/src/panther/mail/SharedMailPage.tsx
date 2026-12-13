@@ -2,6 +2,7 @@ import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
+import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { reloadWork } from "../home/workApi";
 import { registerPageCommands } from "../pageShortcuts";
 import {
@@ -16,18 +17,26 @@ import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
 import { MailListEmpty, MailPaneSkeleton, SharedMailError, SharedMailMore } from "./MailStates";
 import { MailToolbar } from "./MailToolbar";
 import { SharedMailList } from "./SharedMailList";
-import { mergeMailPages, sharedMailbox, type SharedMailbox, type SupportReply } from "./sharedMail";
-import { fetchSharedMail } from "./sharedMailApi";
+import {
+  sharedMailbox,
+  TEAMMATE_FOLDERS,
+  type SharedMailbox,
+  type SupportReply,
+} from "./sharedMail";
 import { SharedMailReader } from "./SharedMailReader";
 import { SupportComposer } from "./SupportComposer";
-import { useSharedMailPages } from "./useSharedMailPages";
+import { useSharedMailList } from "./useSharedMailPages";
 
 export function SharedMailPage({ accounts }: { readonly accounts: MailAccountsQuery }) {
   const { searchParams } = usePantherLocation();
   const account = accounts.status === "ready" ? sharedMailbox(accounts.data, searchParams) : null;
   if (account) {
     return (
-      <SharedMailboxClient key={JSON.stringify(account)} accounts={accounts} account={account} />
+      <SharedMailboxClient
+        key={JSON.stringify([account.mailbox, account.search, account.support && account.folder])}
+        accounts={accounts}
+        account={account}
+      />
     );
   }
 
@@ -78,7 +87,7 @@ function SharedMailboxClient({
   const [generation, setGeneration] = useState(0);
   const drafts = account.folder === "drafts";
   const threadId = drafts ? null : searchParams.get("thread");
-  const listRef = useMailListFocus(threadId, account.route);
+  const listRef = useMailListFocus(threadId, account.folder);
   const composer = selection === "new" || selection?.threadId === threadId ? selection : null;
   // A personal draft opened inside a shared conversation stays out of that conversation's URL.
   const draftId = drafts
@@ -86,11 +95,14 @@ function SharedMailboxClient({
     : composer && composer !== "new" && "draftId" in composer
       ? composer.draftId
       : null;
-  const list = useSharedMailPages(
-    "shared-mail-list",
-    (signal, page) => fetchSharedMail(account, signal, page),
-    (current, next) => ({ ...next, threads: mergeMailPages(current.threads, next.threads) }),
-  );
+  const list = useSharedMailList(account);
+  const denied =
+    list.state.status === "signed-out" ||
+    (list.state.status === "error" &&
+      (list.state.httpStatus === 403 || list.state.httpStatus === 404));
+  // An aggregate conversation can lose some or all of its messages when staff access changes.
+  const owners =
+    account.route === "crm" && accounts.status === "ready" ? accounts.data.accounts : null;
   const rows = list.data?.threads ?? [];
   const index = rows.findIndex((item) => item.id === threadId);
   const previous = rows[index - 1];
@@ -137,11 +149,6 @@ function SharedMailboxClient({
       sidebar={<MailSectionNav accounts={accounts} />}
       sidebarLabel="Mail folders"
       sidebarScrollKey="mail"
-      actions={
-        account.support ? (
-          <span className="truncate text-muted-foreground text-xs">{account.mailbox}</span>
-        ) : null
-      }
     >
       <div className="flex min-h-0 flex-1 flex-col">
         <MailToolbar
@@ -161,6 +168,32 @@ function SharedMailboxClient({
           onRefresh={refresh}
           onCompose={compose}
           composeLabel="Write as Support"
+          filters={
+            !account.support && account.route !== "crm" ? (
+              <ToggleGroup
+                aria-label="Teammate CRM mail"
+                value={[account.folder]}
+                onValueChange={([next]) => {
+                  const filter = TEAMMATE_FOLDERS.find(({ folder }) => folder === next);
+                  if (!filter) return;
+                  void navigate({
+                    to: "/mail",
+                    search: {
+                      mailbox: account.route,
+                      label: filter.folder === "all" ? undefined : filter.id,
+                      q: account.search,
+                    },
+                  });
+                }}
+              >
+                {TEAMMATE_FOLDERS.map(({ folder, name }) => (
+                  <Toggle key={folder} value={folder}>
+                    {name}
+                  </Toggle>
+                ))}
+              </ToggleGroup>
+            ) : null
+          }
           search={
             drafts ? null : (
               <MailSearch
@@ -178,8 +211,9 @@ function SharedMailboxClient({
           }
         />
         <section
+          key={account.folder}
           ref={listRef}
-          hidden={!!threadId}
+          hidden={!!threadId && !denied}
           aria-label={account.title}
           className="min-h-0 flex-1 overflow-y-auto"
         >
@@ -222,15 +256,20 @@ function SharedMailboxClient({
             </>
           )}
         </section>
-        {threadId ? (
+        {threadId && !denied ? (
           <SharedMailReader
-            key={`${threadId}:${generation}`}
+            key={JSON.stringify([threadId, generation, owners])}
             account={account}
             threadId={threadId}
             onBack={() => open()}
             onPrevious={previous ? () => open(previous.id) : undefined}
             onNext={next ? () => open(next.id) : undefined}
-            onReply={(reply) => setComposer(reply)}
+            composerOpen={!!(composer || draftId)}
+            onReply={(reply) =>
+              setComposer((current) =>
+                current === "new" || current?.threadId === threadId ? current : reply,
+              )
+            }
             onResumeDraft={(draftId) => setComposer({ threadId, draftId })}
             onCaseChange={list.state.reload}
           />

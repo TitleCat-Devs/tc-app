@@ -13,6 +13,12 @@ import type {
 } from "@t3tools/contracts";
 import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
 
+import {
+  isBrowserForOwner,
+  isRetiredWorkspaceOwner,
+  isWorkspaceBrowser,
+  isWorkspaceOwner,
+} from "../../panther/panel/workspaceBrowser";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -49,6 +55,7 @@ export function revealServerTabs(
   sessions: ReadonlyArray<PreviewSessionSnapshot>,
   options: { readonly autoShowFloatingPreview: boolean },
 ): void {
+  if (isWorkspaceOwner(threadRef) || isRetiredWorkspaceOwner(threadRef)) return;
   if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
   for (const session of sessions) {
     const force = session.revealRequest?.force === true;
@@ -107,7 +114,7 @@ export function followPreviewSessions(
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   );
-  const panelTabId = panelSurface?.kind === "preview" ? panelSurface.resourceId : null;
+  const panelTabId = isBrowserForOwner(threadRef, panelSurface) ? panelSurface.resourceId : null;
   useRightPanelStore.getState().reconcileBrowserSurfaces(
     threadRef,
     sessions.map((session) => session.tabId),
@@ -124,7 +131,7 @@ export function followPreviewSessions(
       useRightPanelStore.getState().byThreadKey,
       threadRef,
     );
-    if (next?.kind === "preview" && next.resourceId)
+    if (isBrowserForOwner(threadRef, next) && next.resourceId)
       setActivePreviewTab(threadRef, next.resourceId);
   }
   const miniPlayer = usePreviewMiniPlayerStore.getState();
@@ -320,7 +327,7 @@ function floatBrowserSurface(
 export function panelSurfaceMiniPlayerSource(
   surface: RightPanelSurface | null,
 ): PreviewMiniPlayerSource | null {
-  if (surface?.kind === "preview" && surface.resourceId) {
+  if (surface?.kind === "preview" && surface.resourceId && !isWorkspaceBrowser(surface)) {
     return browserMiniPlayerSource(surface.resourceId);
   }
   if (surface?.kind === "device" && surface.target) return { kind: "device", ...surface.target };

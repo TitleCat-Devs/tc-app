@@ -1,13 +1,13 @@
 import { type EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
 
-import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { readEnvironment, readPrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { requestTitlecat, signOutOfTitlecat } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { setAgentToolsDisconnected } from "./agentSetupIntent";
 import { isLocalAgentHost } from "./PantherAgentSetup";
 import { titlecatMcpPlan, workspaceAgentGrant } from "./titlecatMcp";
 
@@ -74,20 +74,15 @@ async function disconnectGrant(environmentId: EnvironmentId, epoch: number) {
   return true;
 }
 
-export function DisconnectAgentTools({
-  environmentId,
-  onDisconnected,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly onDisconnected: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
+export function useDisconnectAgentTools(environmentId: EnvironmentId, onDisconnected: () => void) {
+  const [disconnecting, setDisconnecting] = useState(false);
   const clear = useClearAgentLogin();
   const disconnect = async () => {
-    if (busy) return;
-    setBusy(true);
+    if (disconnecting) return;
+    setDisconnecting(true);
     const epoch = titlecatSessionEpoch();
     try {
+      setAgentToolsDisconnected(true);
       if ((await disconnectGrant(environmentId, epoch)) && titlecatSessionEpoch() === epoch)
         await clear(environmentId);
     } catch {
@@ -99,11 +94,7 @@ export function DisconnectAgentTools({
         });
     }
     if (titlecatSessionEpoch() === epoch) onDisconnected();
-    setBusy(false);
+    setDisconnecting(false);
   };
-  return (
-    <Button size="sm" variant="outline" onClick={() => void disconnect()} disabled={busy}>
-      {busy ? "Disconnecting…" : "Disconnect"}
-    </Button>
-  );
+  return { disconnecting, disconnect };
 }

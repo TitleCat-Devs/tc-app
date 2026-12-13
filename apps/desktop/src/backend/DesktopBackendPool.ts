@@ -34,6 +34,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
+import { withGranolaAgentReads } from "../panther/GranolaAgentHost.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -296,7 +297,9 @@ export const layer = Layer.effect(
           Effect.provideContext(homeOwnerContext),
           Effect.andThen(electronApp.quit),
         ),
-    });
+    }).pipe(
+      Effect.provideService(DesktopBrowserHost.DesktopBrowserHost, yield* withGranolaAgentReads),
+    );
 
     const instancesRef = yield* SynchronizedRef.make<
       ReadonlyMap<BackendInstanceId, RegisteredInstance>

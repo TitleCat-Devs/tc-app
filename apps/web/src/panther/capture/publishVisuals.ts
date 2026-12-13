@@ -60,7 +60,7 @@ export async function openThreadAsset(
     redirect: "error",
     signal,
   });
-  if (!response.ok || Number(response.headers.get("content-length")) > maxBytes) {
+  if (response.status !== 200 || Number(response.headers.get("content-length")) > maxBytes) {
     await response.body?.cancel();
     return;
   }

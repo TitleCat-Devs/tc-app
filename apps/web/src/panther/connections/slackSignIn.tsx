@@ -1,10 +1,12 @@
 import type { DesktopWebApp, DesktopWebAppSignInStatus } from "@t3tools/contracts";
+import { ExternalLinkIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { SLACK_WEB_HOME_URL } from "../slack/slackRoute";
+import { clearSlackWorkspace } from "../slack/slackStore";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { pantherWebviewLoadUrl, usePantherWebviewStore } from "../webview/pantherWebviewStore";
 import { connectAccount, connectSlackInApp, reloadConnections } from "./connections";
@@ -13,6 +15,37 @@ type LoginAction = {
   readonly app: DesktopWebApp;
   readonly kind: "sign-in" | "sign-out" | "disconnect";
 };
+
+// Accounts, Slack and huddle alerts all observe the same desktop session.
+type LoginUpdate = DesktopWebAppSignInStatus | "failed" | "loading";
+const loginListeners = new Set<(update: LoginUpdate) => void>();
+let pendingCheck: Promise<DesktopWebAppSignInStatus> | undefined;
+let slackLoginId: string | null | undefined;
+onTitlecatSessionReset(() => {
+  pendingCheck = undefined;
+  slackLoginId = undefined;
+});
+
+function updateDesktopLogins(status: LoginUpdate) {
+  pendingCheck = undefined;
+  if (typeof status !== "string") {
+    const previous = slackLoginId;
+    slackLoginId = status.loginIds?.slack;
+    if (previous !== undefined && slackLoginId !== previous) clearSlackWorkspace();
+  }
+  for (const listener of loginListeners) listener(status);
+}
+
+function checkDesktopLogins() {
+  if (pendingCheck) return;
+  const check = window.desktopBridge?.getWebAppSignInStatus?.();
+  if (!check) return;
+  pendingCheck = check;
+  const finish = (status: LoginUpdate) => {
+    if (check === pendingCheck) updateDesktopLogins(status);
+  };
+  void check.then(finish, () => finish("failed"));
+}
 
 export function useDesktopLogins() {
   const [result, setResult] = useState<{
@@ -28,35 +61,34 @@ export function useDesktopLogins() {
   const team = usePantherWebviewStore((state) => state.slackContext.teamId);
   const loginState = result?.epoch === epoch && result.team === team ? result.status : null;
   const loading = loginState === null;
-  const setStatus = (status: DesktopWebAppSignInStatus | "loading") =>
-    setResult(status === "loading" ? null : { epoch, team, status });
+  const setStatus = (status: DesktopWebAppSignInStatus | "loading") => {
+    if (epoch === titlecatSessionEpoch()) updateDesktopLogins(status);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Electron logins can change in another window or in the persistent Slack guest.
   useEffect(() => {
-    if (!supported || busy) return;
-    let request = 0;
-    const read = () => {
-      request += 1;
-      const current = request;
-      void window.desktopBridge?.getWebAppSignInStatus?.().then(
-        (next) => {
-          if (current === request) setResult({ epoch, team, status: next });
-        },
-        () => {
-          if (current === request) setResult({ epoch, team, status: "failed" });
-        },
-      );
+    if (!supported) return;
+    const receive = (status: LoginUpdate) => {
+      if (epoch === titlecatSessionEpoch()) {
+        setResult(status === "loading" ? null : { epoch, team, status });
+      }
     };
-    if (loading) read();
-    window.addEventListener("focus", read);
+    const onFocus = () => checkDesktopLogins();
+    loginListeners.add(receive);
+    if (!busy) {
+      if (loading) checkDesktopLogins();
+      window.addEventListener("focus", onFocus);
+    }
     return () => {
-      request += 1;
-      window.removeEventListener("focus", read);
+      loginListeners.delete(receive);
+      if (!loginListeners.size) pendingCheck = undefined;
+      window.removeEventListener("focus", onFocus);
     };
   }, [supported, loading, busy, epoch, team]);
 
   return {
     supported,
+    epoch,
     status: typeof loginState === "string" ? null : loginState,
     checkFailed: loginState === "failed",
     busy,
@@ -67,7 +99,7 @@ export function useDesktopLogins() {
 
 export type DesktopLogins = ReturnType<typeof useDesktopLogins>;
 
-function openSignedInSlack() {
+export function openSignedInSlack() {
   const { activated, slackContext } = usePantherWebviewStore.getState();
   if (activated.slack && !slackContext.teamId) {
     pantherWebviewLoadUrl("slack", activated.slack.initialUrl ?? SLACK_WEB_HOME_URL);
@@ -82,28 +114,29 @@ export function SlackSignIn({
   readonly action: "sign-in" | "connect" | "reconnect";
 }) {
   const { busy, setBusy, status, setStatus } = logins;
-  const [browser, setBrowser] = useState(false);
+  const [browserEpoch, setBrowserEpoch] = useState<number | null>(null);
   const embedded = window.desktopBridge?.connectSlack !== undefined;
   const localOnly = action === "sign-in";
 
-  const start = async (external: boolean) => {
+  const start = async (target: "device" | "browser" | "embedded") => {
     if (busy) return;
     const epoch = titlecatSessionEpoch();
     setBusy({ app: "slack", kind: "sign-in" });
-    setBrowser(false);
-    if (external) {
+    setBrowserEpoch(null);
+    if (target === "browser") {
       const opened = await connectAccount("slack");
-      if (epoch === titlecatSessionEpoch()) setBrowser(opened);
+      if (opened && epoch === titlecatSessionEpoch()) setBrowserEpoch(epoch);
     } else {
-      const next = localOnly
-        ? await window.desktopBridge?.signInWebApp?.("slack").catch(() => {
-            if (epoch === titlecatSessionEpoch()) {
-              toastManager.add({ type: "error", title: "Couldn't open Slack. Try again." });
-            }
-          })
-        : await connectSlackInApp();
+      const next =
+        target === "device"
+          ? await window.desktopBridge?.signInWebApp?.("slack").catch(() => {
+              if (epoch === titlecatSessionEpoch()) {
+                toastManager.add({ type: "error", title: "Couldn't open Slack. Try again." });
+              }
+            })
+          : await connectSlackInApp();
       if (epoch === titlecatSessionEpoch()) {
-        if (localOnly) reloadConnections();
+        if (target === "device") reloadConnections();
         setStatus(next ?? "loading");
         if (next?.slack && status?.slack === false) openSignedInSlack();
       }
@@ -111,7 +144,7 @@ export function SlackSignIn({
     setBusy(null);
   };
 
-  const waiting = browser && action === "connect";
+  const waiting = browserEpoch === logins.epoch && action === "connect";
   return (
     <>
       {waiting ? (
@@ -123,7 +156,8 @@ export function SlackSignIn({
         size="sm"
         variant={waiting ? "ghost-muted" : "outline"}
         disabled={busy !== null}
-        onClick={() => void start(!localOnly && !embedded)}
+        onClick={() => void start(localOnly ? "device" : "browser")}
+        title={localOnly ? "Sign in on this device" : "Approve Slack access in your browser"}
       >
         {busy?.app === "slack" && busy.kind === "sign-in" ? <Spinner /> : null}
         {localOnly
@@ -131,16 +165,17 @@ export function SlackSignIn({
           : action === "reconnect"
             ? "Reconnect Slack"
             : "Connect Slack"}
+        {!localOnly ? <ExternalLinkIcon aria-hidden /> : null}
       </Button>
       {!localOnly && embedded ? (
         <Button
           size="sm"
           variant="ghost-muted"
           disabled={busy !== null}
-          aria-label="Approve Slack access in browser"
-          onClick={() => void start(true)}
+          aria-label="Approve Slack access in Panther"
+          onClick={() => void start("embedded")}
         >
-          Use browser
+          Use Panther
         </Button>
       ) : null}
     </>

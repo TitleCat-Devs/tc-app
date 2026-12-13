@@ -38,6 +38,11 @@ export const FORK_HIDDEN_THREAD_TAGS: ReadonlyArray<string> = ["panther-brief"];
  */
 export const TITLECAT_ADMIN_HOSTNAME = "app.titlecat.com";
 
+export const TITLECAT_REPOSITORY = "TitleCat-Devs/titlecat";
+export const TITLECAT_REPOSITORY_URL = `https://github.com/${TITLECAT_REPOSITORY}`;
+export const TITLECAT_REMOTE_URL = `${TITLECAT_REPOSITORY_URL}.git`;
+export const TITLECAT_SSH_REMOTE_URL = `git@github.com:${TITLECAT_REPOSITORY}.git`;
+
 /** TitleCat's Slack workspace, used so embedded Slack opens straight on TitleCat's sign-in page. */
 export const TITLECAT_SLACK_HOSTNAME = "titlecat.slack.com";
 export const TITLECAT_SLACK_WORKSPACE_URL = `https://${TITLECAT_SLACK_HOSTNAME}/`;

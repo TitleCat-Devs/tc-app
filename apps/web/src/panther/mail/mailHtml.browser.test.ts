@@ -1,11 +1,116 @@
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { describe, expect, it } from "vite-plus/test";
 
+import { canEditDraft, draftSeed } from "./compose";
+import {
+  changeQuote,
+  changeSignature,
+  editedBody,
+  previewMailHtml,
+  reviseBody,
+  writingText,
+} from "./mailBody";
 import { prepareMailHtml } from "./mailHtml";
+import { bytesToBase64Url, parseMessage } from "./mime";
 
 function parse(srcDoc: string) {
   return new DOMParser().parseFromString(srcDoc, "text/html");
 }
+
+describe("Gmail draft editing", () => {
+  it("only sends authored text for revision and keeps the full forwarded message", () => {
+    const forwarded =
+      "\n\n---------- Forwarded message ---------\nFrom: Lee <lee@example.org>\n\nPrivate details";
+    const original = { text: "See below" + forwarded };
+    for (const body of [original, changeSignature(original, "<b>Jordan</b>")]) {
+      expect(writingText(body)).toBe("See below");
+      const revised = reviseBody(body, "Please review");
+      expect(writingText(revised)).toBe("Please review");
+      expect(revised.text.endsWith(forwarded)).toBe(true);
+    }
+  });
+
+  it("reopens inline photos, preserves their IDs through edits and keeps remote resources inert", () => {
+    const html = `<div onclick="bad()" class="absolute hidden" style="background:url(https://tracker.invalid);position:fixed">Hi
+      <a href="javascript:bad()">there</a><script>bad()</script><iframe src="https://tracker.invalid"></iframe>
+      <img src="cid:image@draft" alt="Photo" onerror="bad()">
+      <img src="https://tracker.invalid/logo" srcset="https://tracker.invalid/bigger" alt="Logo"></div>`;
+    const draft = parseMessage({
+      id: "m",
+      threadId: "t",
+      labelIds: ["DRAFT"],
+      payload: {
+        mimeType: "multipart/related",
+        parts: [
+          {
+            mimeType: "text/html",
+            body: { data: bytesToBase64Url(new TextEncoder().encode(html)) },
+          },
+          {
+            mimeType: "image/png",
+            filename: "photo.png",
+            headers: [{ name: "Content-ID", value: "<image@draft>" }],
+            body: { attachmentId: "image", size: 12 },
+          },
+        ],
+      },
+    });
+    expect(canEditDraft(draft)).toBe(true);
+    expect(canEditDraft({ ...draft, content: { ...draft.content, attachments: [] } })).toBe(false);
+    expect(
+      canEditDraft({
+        ...draft,
+        content: {
+          ...draft.content,
+          attachments: [],
+          html: '<img src="data:image/png;base64,AAAA">',
+        },
+      }),
+    ).toBe(false);
+    const seed = draftSeed(draft);
+    const editor = document.createElement("div");
+    editor.innerHTML = previewMailHtml(seed.html!);
+    expect(
+      editor.querySelector(
+        "[src], [srcset], [href], [style], [class], [onerror], [onclick], iframe, script",
+      ),
+    ).toBeNull();
+    expect(editor.querySelectorAll("img")).toHaveLength(2);
+    editor.querySelector("img")!.src = "blob:https://example.invalid/temporary";
+    editor.append("Added");
+    const edited = editedBody(editor);
+    expect(edited.text).toContain("[Photo]");
+    expect(edited.html).toContain('src="cid:image@draft"');
+    expect(edited.html).toContain('src="https://tracker.invalid/logo"');
+    expect(edited.html).not.toContain("blob:");
+    editor.querySelector("img")!.remove();
+    expect(editedBody(editor).ids.size).toBe(0);
+  });
+
+  it("keeps a single formatted signature above the quote and preserves links and photos on revision", () => {
+    const quote = "\n\nOn Monday, Lee wrote:\n> Which county?";
+    const first = changeSignature({ text: "Hello" + quote }, "<strong>First</strong>", quote);
+    const updated = changeSignature(first, '<b style="color: red">New</b>', quote);
+    expect(updated.html).not.toContain("First");
+    expect(updated.html?.match(/class="gmail_signature"/g)).toHaveLength(1);
+    expect(updated.html).toContain("color: red");
+    expect(writingText(updated, quote)).toBe("Hello");
+    const withItems = {
+      ...updated,
+      html: updated.html!.replace(
+        "Hello",
+        'Hello <a href="https://example.org">Lee</a><img src="cid:photo" alt="County">',
+      ),
+    };
+    const revised = reviseBody(withItems, "Hi Lee", quote);
+    expect(revised.html).toContain('<a href="https://example.org">Lee</a>');
+    expect(revised.html).toContain('src="cid:photo"');
+    expect(revised.text).toContain("Hi Lee <https://example.org>");
+    expect(revised.text.endsWith(quote)).toBe(true);
+    expect(changeQuote(revised, quote, true).text).not.toContain("Which county?");
+    expect(changeSignature(revised, null, quote).text).not.toContain("New");
+  });
+});
 
 describe("prepareMailHtml", () => {
   it("extracts only explicit record destinations from the displayed message", () => {

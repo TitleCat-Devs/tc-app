@@ -74,8 +74,13 @@ export function readSlackDirectory(): SlackDirectory | null {
   return state.directory.status === "ready" ? state.directory.directory : null;
 }
 
+// auth.test can finish well before Slack's paginated user and channel lists.
+export function readVerifiedSlackTeam() {
+  return state.directory.status === "error" ? null : (state.verifiedTeam ?? null);
+}
+
 // Directory membership is incomplete for deep links. The service authorizes each viewer's badges.
-export function isCurrentSlackWorkspace(directory: SlackDirectory | null, teamId: string | null) {
+function isCurrentSlackWorkspace(directory: SlackDirectory | null, teamId: string | null) {
   return !!teamId && !!directory?.verified && directory.identity.team_id === teamId;
 }
 

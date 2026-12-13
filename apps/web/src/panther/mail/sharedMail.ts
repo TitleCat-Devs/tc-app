@@ -21,6 +21,12 @@ export const SUPPORT_FOLDERS = [
   { id: "ALL", name: "All mail", folder: "all" },
 ] as const;
 
+export const TEAMMATE_FOLDERS = [
+  { id: "ALL", name: "All", folder: "all" },
+  { id: "INBOX", name: "Inbox", folder: "inbox" },
+  { id: "SENT", name: "Sent", folder: "sent" },
+] as const;
+
 // An unavailable shared link must never fall back to a similarly named personal Gmail thread.
 export function sharedMailbox(
   accounts: SharedAccounts,
@@ -46,12 +52,16 @@ export function sharedMailbox(
   const mailbox =
     route === "crm" ? route : accounts.accounts.find((email) => email.toLowerCase() === route);
   if (!mailbox || mailbox.toLowerCase() === accounts.support?.toLowerCase()) return null;
+  const filter =
+    route === "crm"
+      ? undefined
+      : TEAMMATE_FOLDERS.find((option) => option.id === params.get("label"));
   return {
     mailbox,
     route,
     support: false,
     title: route === "crm" ? "All CRM mail" : mailbox,
-    folder: "all",
+    folder: filter?.folder ?? "all",
     search,
   };
 }
@@ -95,6 +105,7 @@ export function sharedAttachmentUrl(value: string | null) {
 }
 
 export interface SupportReply {
+  readonly helpWrite?: boolean;
   readonly message: SharedMessage;
   readonly mode: "reply" | "replyAll";
   readonly latestId: string;
@@ -116,9 +127,12 @@ function supportAddresses(value: string) {
   });
 }
 
-export function supportRecipients(sender: string, reply: SupportReply): SupportFields {
-  const { message, mode } = reply;
-  const { to, cc, subject } = replyEnvelope(
+export function supportReplyEnvelope(
+  sender: string,
+  message: SharedMessage,
+  mode: SupportReply["mode"],
+) {
+  return replyEnvelope(
     {
       from: supportAddresses(message.from)[0] ?? null,
       to: supportAddresses(message.to),
@@ -130,6 +144,10 @@ export function supportRecipients(sender: string, reply: SupportReply): SupportF
     [sender, ...(message.support_aliases ?? [])],
     message,
   );
+}
+
+export function supportRecipients(sender: string, reply: SupportReply): SupportFields {
+  const { to, cc, subject } = supportReplyEnvelope(sender, reply.message, reply.mode);
   const recipients = (addresses: readonly MailAddress[]) =>
     addresses.map((address) => address.email).join(", ");
   return { to: recipients(to), cc: recipients(cc), bcc: "", subject, body: "" };

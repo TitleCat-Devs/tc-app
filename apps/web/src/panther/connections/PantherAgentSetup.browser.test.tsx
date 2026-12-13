@@ -11,47 +11,53 @@ import {
   installFakeEnvironment,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
+import { createMemoryStorage } from "../../lib/storage";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
-import { requestTitlecat } from "../titlecat/titlecatAdmin";
+import {
+  completeTitlecatSignIn,
+  requestTitlecat,
+  signOutOfTitlecat,
+} from "../titlecat/titlecatAdmin";
 import { PantherAgentSetup } from "./PantherAgentSetup";
+import { TitlecatAccount } from "./TitlecatAccount";
 import { TitlecatMcpRow } from "./TitlecatMcpRow";
-import { finishAgentSetupIntent, useAgentSetupIntent } from "./agentSetupIntent";
 import { TITLECAT_MCP_URL } from "./titlecatMcp";
 
+const primaryReady = vi.hoisted(() => Promise.withResolvers<void>());
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
   async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
+    const [actual, { fakeDriver }, Layer, Fx] = await Promise.all([
       importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
       import("../../../test/fakeEnvironment"),
       import("effect/Layer"),
+      import("effect/Effect"),
     ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+    const driver: FakeDriver = {
+      ...fakeDriver,
+      connect: (entry) =>
+        Fx.promise(() => primaryReady.promise).pipe(Fx.andThen(fakeDriver.connect(entry))),
+    };
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
   },
 );
 
 vi.mock(import("../titlecat/titlecatAdmin"), async (original) => ({
   ...(await original()),
-  isTitlecatSignedIn: () => true,
   requestTitlecat: vi.fn(),
 }));
 vi.mock(import("./titlecatMcp"), async (original) => ({
   ...(await original()),
+  hasLocalAgentBootstrap: () => true,
   isLocalAgentHost: () => true,
-}));
-vi.mock("./agentSetupIntent", () => ({
-  useAgentSetupIntent: vi.fn(),
-  finishAgentSetupIntent: vi.fn(),
 }));
 
 it("finishes an approved login after leaving setup, verifies before success and never reconsents after disconnect", async () => {
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  using _session = stubGlobal("sessionStorage", createMemoryStorage());
   using environment = new DisposableStack();
   environment.use(installFakeEnvironment([]));
-  vi.mocked(useAgentSetupIntent).mockReturnValue("approved");
-  vi.mocked(finishAgentSetupIntent).mockImplementation(() => {
-    vi.mocked(useAgentSetupIntent).mockReturnValue(null);
-  });
   const state = "z".repeat(22);
   const redirect = "http://127.0.0.1:41234/callback";
   const authorizationUrl = `https://app.titlecat.com/titlecat-admin/authorize?${new URLSearchParams(
@@ -69,10 +75,14 @@ it("finishes an approved login after leaving setup, verifies before success and 
   const callbackUrl = `${redirect}?state=${state}&code=one-time-code`;
   let signedIn = false;
   const grant = Promise.withResolvers<{ connected: boolean }>();
+  const revoked = Promise.withResolvers<void>();
   let disconnected = false;
   vi.mocked(requestTitlecat).mockImplementation(async (path) => {
     if (path === "/api/agent-tools/authorize") return { callbackUrl };
-    if (path === "/api/agent-tools/disconnect") disconnected = true;
+    if (path === "/api/agent-tools/disconnect") {
+      await revoked.promise;
+      disconnected = true;
+    }
     return disconnected ? { connected: false } : grant.promise;
   });
   const save = vi.fn(({ patch }: { patch: Record<string, unknown> }) =>
@@ -107,19 +117,54 @@ it("finishes an approved login after leaving setup, verifies before success and 
     }),
   );
 
-  const view = (show: boolean) => (
+  const view = (section: "login" | "away" | "tools") => (
     <StrictMode>
       <AppAtomRegistryProvider>
         <PantherAgentSetup />
-        {show ? (
+        {section === "login" ? <TitlecatAccount setup /> : null}
+        {section === "tools" ? (
           <TitlecatMcpRow mode="settings" environmentId={ENVIRONMENT_ID} label="Desktop" />
         ) : null}
       </AppAtomRegistryProvider>
     </StrictMode>
   );
-  await using screen = await render(view(false));
+  await using screen = await render(view("login"));
+  const notice = screen.getByText(/Signing in also lets agents/);
+  await expect.element(notice).toBeVisible();
+  expect(screen.getByRole("checkbox").query()).toBeNull();
+  const openExternal = vi.fn(async (_url: string) => true).mockResolvedValueOnce(false);
+  using _bridge = stubGlobal("desktopBridge", {
+    openExternal,
+    getLocalEnvironmentEnabled: () => true,
+  });
+  const environmentFetch = window.fetch;
+  const auth: typeof fetch = async (request, init) => {
+    const url = new URL(
+      request instanceof Request ? request.url : String(request),
+      window.location.href,
+    );
+    if (url.origin === window.location.origin) return environmentFetch(request, init);
+    return Response.json(
+      url.pathname.endsWith("/register") ? { client_id: "desktop" } : { access_token: "test" },
+    );
+  };
+  const signIn = async (code: string) => {
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with TitleCat" }));
+    await expect.element(screen.getByRole("button", { name: "Reopen sign-in" })).toBeVisible();
+    const state = new URL(openExternal.mock.lastCall![0]).searchParams.get("state")!;
+    await screen.rerender(view("away"));
+    await completeTitlecatSignIn(new URLSearchParams({ state, code }));
+  };
+  using _fetch = stubGlobal("fetch", auth);
+  await expect.element(screen.getByText(/When this computer connects/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Sign in with TitleCat" }));
+  await expect.element(screen.getByText(/Couldn’t start TitleCat sign-in/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Reopen sign-in" }).query()).toBeNull();
+  await signIn("employee-one");
+  expect(save).not.toHaveBeenCalled();
+  primaryReady.resolve();
   await vi.waitFor(() => expect(signedIn).toBe(true));
-  await screen.rerender(view(true));
+  await screen.rerender(view("tools"));
   await expect.element(screen.getByText("Connecting TitleCat tools…")).toBeVisible();
   expect(screen.getByRole("button", { name: "Disconnect" }).query()).toBeNull();
   grant.resolve({ connected: true });
@@ -127,9 +172,18 @@ it("finishes an approved login after leaving setup, verifies before success and 
     .element(screen.getByText(/Connected to your TitleCat account.*restart/))
     .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await expect.element(screen.getByText("Disconnecting TitleCat tools…")).toBeVisible();
+  expect(screen.getByText(/Connected to your TitleCat account/).query()).toBeNull();
+  revoked.resolve();
   await expect.element(screen.getByRole("button", { name: "Sign in for agents" })).toBeEnabled();
   expect(disconnected).toBe(true);
-  expect(finishAgentSetupIntent).toHaveBeenCalledOnce();
+  using _restoreFetch = stubGlobal("fetch", auth);
+  await signOutOfTitlecat();
+  await screen.rerender(view("login"));
+  expect(notice.query()).toBeNull();
+  await signIn("employee-two");
+  await screen.rerender(view("tools"));
+  await expect.element(screen.getByRole("button", { name: "Sign in for agents" })).toBeEnabled();
   expect(save).toHaveBeenCalledOnce();
   expect(start).toHaveBeenCalledOnce();
 });

@@ -12,8 +12,7 @@ import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
-import { isMailContextError, MAIL_DRAFT_PROMPT } from "./agentPrompt";
-import { rememberDraftRequest, useAgentReply } from "./AgentReply";
+import { isMailContextError } from "./agentPrompt";
 import { mailboxSignal } from "./mailSync";
 
 export function MailAgentActions({
@@ -22,26 +21,24 @@ export function MailAgentActions({
   personal = false,
   single = false,
   staffOnly = false,
-  reply,
+  helpWrite,
 }: {
   readonly links: readonly ItemRef[];
   readonly load: (signal: AbortSignal, onProgress: (loaded: number) => void) => Promise<WorkObject>;
   readonly personal?: boolean;
   readonly single?: boolean;
   readonly staffOnly?: boolean;
-  readonly reply?:
+  readonly helpWrite?:
     | {
-        readonly source: string;
         readonly open: () => void;
         readonly check?: (signal: AbortSignal) => Promise<void>;
       }
     | undefined;
 }) {
   const panel = usePantherPanelHost();
-  const suggestion = useAgentReply(reply?.source);
   const addToThread = useAddItemsToThread();
   const pending = useRef<{ controller: AbortController; opening: boolean } | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
+  const [progress, setProgress] = useState<number | "checking" | null>(null);
   const [error, setError] = useState("");
   const active = panel?.active !== false;
   const conversation = staffOnly && links.find((link) => link.kind === "shared-mail");
@@ -68,7 +65,7 @@ export function MailAgentActions({
     };
   }, [active]);
 
-  const attach = async (draft: boolean, newThread = false) => {
+  const run = async (intent: "write" | "attach", newThread = false) => {
     const login = titlecatSessionId();
     if (!active || !login || pending.current) return;
     const controller = new AbortController();
@@ -78,22 +75,21 @@ export function MailAgentActions({
     const signal = account ? AbortSignal.any([controller.signal, account]) : controller.signal;
     const isCurrent = () => titlecatSessionId() === login && !signal.aborted;
     setError("");
-    setProgress(0);
+    setProgress(intent === "write" ? "checking" : 0);
     try {
-      const object = await load(signal, setProgress);
-      if (draft && reply?.check && isCurrent()) await reply.check(signal);
-      if (isCurrent()) {
-        action.opening = true;
-        const thread = await addToThread({
-          objects: [object],
-          links: personal ? [...workObjectRefs(object), ...links] : links,
-          prompt: draft ? MAIL_DRAFT_PROMPT : undefined,
-          singleSource: draft,
-          newThread,
-          isCurrent,
-        });
-        if (draft && thread && reply && isCurrent()) {
-          rememberDraftRequest(thread, reply.source, object, login, account);
+      if (intent === "write") {
+        await helpWrite?.check?.(signal);
+        if (isCurrent()) helpWrite?.open();
+      } else {
+        const object = await load(signal, setProgress);
+        if (isCurrent()) {
+          action.opening = true;
+          await addToThread({
+            objects: [object],
+            links: personal ? [...workObjectRefs(object), ...links] : links,
+            newThread,
+            isCurrent,
+          });
         }
       }
     } catch (reason) {
@@ -101,7 +97,9 @@ export function MailAgentActions({
         setError(
           isMailContextError(reason)
             ? reason.message
-            : "Couldn’t load the full message history. Refresh mail and try again.",
+            : intent === "write"
+              ? "Couldn’t check this Support case. Refresh mail and try again."
+              : "Couldn’t load the full message history. Refresh mail and try again.",
         );
       }
       controller.abort();
@@ -120,9 +118,11 @@ export function MailAgentActions({
             className="inline-flex items-center gap-1.5 text-muted-foreground text-xs"
           >
             <Spinner size="sm" tone="muted" />
-            {progress
-              ? `Loaded ${progress} ${progress === 1 ? "message" : "messages"}…`
-              : "Preparing mail…"}
+            {progress === "checking"
+              ? "Checking case…"
+              : progress
+                ? `Loaded ${progress} ${progress === 1 ? "message" : "messages"}…`
+                : "Preparing mail…"}
           </span>
           <Button size="xs" variant="ghost" onClick={() => pending.current?.controller.abort()}>
             Cancel
@@ -137,7 +137,7 @@ export function MailAgentActions({
                 size="compact"
                 variant={single ? "ghost-muted" : "outline"}
                 aria-label={label}
-                onClick={(event) => void attach(false, event.shiftKey)}
+                onClick={(event) => void run("attach", event.shiftKey)}
               />
             }
           >
@@ -145,28 +145,22 @@ export function MailAgentActions({
             {label}
           </SharedTooltipTrigger>
           {staffOnly && <span className="text-muted-foreground text-xs">Staff messages only</span>}
-          {reply &&
-            (suggestion ? (
-              <Button size="compact" variant="outline" onClick={reply.open}>
-                <PenLineIcon className="size-4 text-info-foreground" />
-                Review agent reply
-              </Button>
-            ) : (
-              <SharedTooltipTrigger
-                label="Draft with my agent. Review a prompt with the full conversation. Panther opens a separate draft if the current thread already has context."
-                render={
-                  <Button
-                    size="compact"
-                    variant="ghost"
-                    aria-label="Draft with my agent"
-                    onClick={() => void attach(true)}
-                  />
-                }
-              >
-                <PenLineIcon className="size-4" />
-                <span className="@max-md/reader:sr-only">Draft with my agent</span>
-              </SharedTooltipTrigger>
-            ))}
+          {helpWrite && (
+            <SharedTooltipTrigger
+              label="Help me write a reply in Mail"
+              render={
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  aria-label="Help me write"
+                  onClick={() => void run("write")}
+                />
+              }
+            >
+              <PenLineIcon className="size-4" />
+              <span className="@max-md/reader:sr-only">Help me write</span>
+            </SharedTooltipTrigger>
+          )}
         </>
       )}
       {error && (

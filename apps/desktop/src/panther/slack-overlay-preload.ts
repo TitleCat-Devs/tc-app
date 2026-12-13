@@ -9,20 +9,19 @@ import {
   PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
   PANTHER_SLACK_VISIBLE_CHANNEL,
 } from "./channels.ts";
+import { installSlackHuddleLayout } from "./slackHuddleLayout.ts";
+import { installSlackHuddleTitle } from "./slackHuddleTitle.ts";
 import { installSlackScreenShare } from "./slackScreenShare.ts";
 
-// ID-only overlay bridge for Slack web (`https://app.slack.com/*`). Never reads message text:
-// only extracts channel and message timestamp IDs from URLs and container attributes so Panther
-// can render inline linked-thread pills and a bottom-left icon button to add messages to a thread.
+// Only Slack's message IDs cross to Panther. Never inspect a message's text.
 
 interface PresenceBadge {
   readonly badgeId: string;
-  readonly action: "thread" | "public" | "checkpoint" | null;
+  readonly action: "thread" | "public" | "checkpoint";
   readonly name: string;
   readonly photo?: string;
-  readonly status: "working" | "needs-you" | "idle";
+  readonly status: "working" | "needs-you" | "idle" | "done";
   readonly statusLabel: string;
-  readonly title: string;
 }
 
 interface ParsedMessageId {
@@ -41,10 +40,15 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const CLIENT_URL_RE = /^\/client\/([TE][A-Z0-9]+)(?:\/([CDG][A-Z0-9]+))?/;
 const ARCHIVES_RE = /^\/archives\/([CDG][A-Z0-9]+)\/p(\d{1,12})(\d{6})\/?$/;
 const VIRTUAL_ROW = '[data-qa="virtual-list-item"][data-item-key]';
-const MESSAGE_ROW = '[data-qa="message_container"]';
+const MESSAGE_ROW = '[data-qa="message_container"], [data-msg-ts][data-msg-channel-id]';
 const ROW_SELECTOR = `${VIRTUAL_ROW}, ${MESSAGE_ROW}`;
+// Slack also uses .c-message_actions__container for file and image actions.
+const MESSAGE_ACTIONS =
+  '[data-qa="message-actions"], .c-message__actions .c-message_actions__group, [data-qa="message_actions"]';
+const PLACEHOLDER =
+  '[data-qa-placeholder="true"], [data-qa-unprocessed="true"], [data-qa="privacy-reveal-overlay"], .c-message_kit__tombstone, .c-message__body--tombstone';
 const EMBEDDED_CONTENT =
-  'blockquote, [data-qa="message-text"], [data-qa="message_attachment"], .c-message_kit__text, .c-message_attachment, .c-unfurl';
+  'blockquote, [data-qa="message-text"], [data-qa="message_attachment"], .c-message_kit__text, .c-message_kit__attachments, .c-message_attachment, .c-unfurl';
 const ROW_BOUNDARY = `${ROW_SELECTOR}, ${EMBEDDED_CONTENT}`;
 const TIMESTAMP =
   '.c-timestamp, [data-qa="message_timestamp"], [data-qa="timestamp"], time[datetime]';
@@ -96,19 +100,26 @@ function parseMessageId(row: Element, fallbackChannelId: string | null): ParsedM
   ) {
     return null;
   }
-  if (row.closest(EMBEDDED_CONTENT)) return null;
+  if (row.closest(EMBEDDED_CONTENT) || row.matches(PLACEHOLDER) || rowPart(row, PLACEHOLDER))
+    return null;
   const parent = row.parentElement?.closest(ROW_SELECTOR);
   const wrapper =
     parent?.matches(VIRTUAL_ROW) && rowPart(parent, MESSAGE_ROW) === row ? parent : null;
   const timestamps = [
+    row.getAttribute("data-msg-ts"),
     row.getAttribute("data-ts"),
     row.getAttribute("data-item-key"),
     wrapper?.getAttribute("data-item-key"),
   ].filter((value): value is string => !!value && SLACK_TS_RE.test(value));
   const rowTs = timestamps[0];
   if (timestamps.some((ts) => ts !== rowTs)) return null;
-  const rowChannel =
-    row.getAttribute("data-channel-id") ?? wrapper?.getAttribute("data-channel-id");
+  const channels = [
+    row.getAttribute("data-msg-channel-id"),
+    row.getAttribute("data-channel-id"),
+    wrapper?.getAttribute("data-channel-id"),
+  ].filter((value): value is string => !!value);
+  const rowChannel = channels[0];
+  if (channels.some((channel) => channel !== rowChannel)) return null;
 
   let selected: ParsedMessageId | null = null;
   let conflict = false;
@@ -136,10 +147,11 @@ function parseMessageId(row: Element, fallbackChannelId: string | null): ParsedM
     const threadTs = thread && SLACK_TS_RE.test(thread) ? thread : null;
     selected = { key, channelId, ts, threadTs };
   }
-  if (selected) return selected;
   // Slack reuses virtual rows. Don't act while their own identifiers disagree.
+  if (conflict) return null;
+  if (selected) return selected;
   const channelId = rowChannel ?? fallbackChannelId;
-  if (conflict || !rowTs || !channelId || !/^[CDG][A-Z0-9]+$/.test(channelId)) return null;
+  if (!rowTs || !channelId || !/^[CDG][A-Z0-9]+$/.test(channelId)) return null;
   return { channelId, ts: rowTs, threadTs: null, key: `slack:${channelId}:${rowTs}` };
 }
 
@@ -218,66 +230,29 @@ function ensureStyles(): void {
   position: relative;
 }
 
-/* Keep the sender avatar / timestamp at top-left while anchoring Add to thread at bottom-left. */
-.c-message_kit__gutter__left:has(> [${OVERLAY_ATTR}="add-btn"]) {
-  position: relative;
-  align-self: stretch;
-  align-items: flex-start;
-}
 [${OVERLAY_ATTR}="add-btn"] {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  transform: translateX(-50%);
-  z-index: 6;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.18);
-  border-radius: 7px;
-  background: rgb(var(--sk_primary_background, 26, 29, 33));
-  color: #38bdf8;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 110ms ease,
-    background-color 110ms ease,
-    border-color 110ms ease,
-    color 110ms ease;
-}
-[${ROW_ATTR}] > [${OVERLAY_ATTR}="add-btn"] {
-  left: 26px;
-  bottom: 8px;
-  transform: none;
-}
-[${OVERLAY_ATTR}="add-btn"] svg {
-  flex-shrink: 0;
-}
-[${ROW_ATTR}]:hover .c-message_kit__gutter__left[data-panther-compact-short="true"] .c-timestamp {
-  opacity: 0 !important;
-}
-[${ROW_ATTR}]:hover [${OVERLAY_ATTR}="add-btn"],
-[${OVERLAY_ATTR}="add-btn"]:focus-visible,
-[${OVERLAY_ATTR}="add-btn"][aria-busy="true"] {
-  opacity: 1;
-  pointer-events: auto;
 }
 [${OVERLAY_ATTR}="add-btn"]:hover {
-  background: color-mix(in srgb, #38bdf8 16%, rgb(var(--sk_primary_background, 26, 29, 33)));
-  border-color: rgba(56, 189, 248, 0.45);
-  color: #7dd3fc;
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }
 [${OVERLAY_ATTR}="add-btn"][aria-busy="true"] {
   cursor: progress;
 }
 [${OVERLAY_ATTR}="add-btn"]:focus-visible {
-  outline: 2px solid #38bdf8;
-  outline-offset: 1px;
+  outline: 2px solid rgb(var(--sk_highlight, 29, 155, 209));
+  outline-offset: -2px;
 }
 
 /* Inline linked-thread footer aligned with the message body and reactions. */
@@ -413,6 +388,9 @@ function ensureStyles(): void {
 [${OVERLAY_ATTR}="pill-status"][data-status="needs-you"] [${OVERLAY_ATTR}="pill-dot"] {
   color: #e29911;
 }
+[${OVERLAY_ATTR}="pill-status"][data-status="done"] {
+  color: color-mix(in srgb, currentColor 32%, #16a34a);
+}
 [${OVERLAY_ATTR}="pill-dot"] {
   width: 6px;
   height: 6px;
@@ -468,16 +446,6 @@ function ensureStyles(): void {
 [${OVERLAY_ATTR}="popover-title"] {
   font-size: 12px;
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-[${OVERLAY_ATTR}="popover-meta"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  opacity: 0.65;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -539,29 +507,29 @@ function buildAvatarElement(badge: PresenceBadge, size: "sm" | "md" = "sm"): HTM
   return chip;
 }
 
-function createAddButton(
-  getMessage: () => ParsedMessageId | null,
-  onSyncPosition?: () => void,
-): HTMLButtonElement {
+function createAddButton(getMessage: () => ParsedMessageId | null): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.setAttribute(OVERLAY_ATTR, "add-btn");
+  button.className = "c-button-unstyled c-message_actions__button";
+  button.setAttribute("data-stringify-ignore", "true");
   const renderIdle = () => {
     button.removeAttribute("aria-busy");
     button.title =
-      "Add this message and its replies to Panther. Shift-click to start a new thread.";
+      "Add to thread in Panther. Shift-click to start a new thread with this message and its replies.";
     button.setAttribute("aria-label", button.title);
-    button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 14));
+    button.replaceChildren(createSvgIcon(ICON_ADD_TO_THREAD, 18));
   };
   renderIdle();
 
   let resetTimer: number | null = null;
-  button.addEventListener("focus", () => onSyncPosition?.());
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+  });
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!event.isTrusted) return;
-    onSyncPosition?.();
+    if (!event.isTrusted || !button.isConnected) return;
     const message = getMessage();
     if (message === null) return;
     sendToHost(PANTHER_SLACK_ASK_CHANNEL, {
@@ -591,10 +559,21 @@ function badgeLabel(badge: PresenceBadge) {
       ? "Open your thread"
       : badge.action === "public"
         ? "View read-only conversation"
-        : badge.action === "checkpoint"
-          ? "View shared checkpoint"
-          : "No shared conversation";
-  return [action, badge.name, badge.title, badge.statusLabel].join(" · ");
+        : "View shared checkpoint";
+  return [action, badge.name, badge.statusLabel].filter(Boolean).join(" · ");
+}
+
+function buildStatus(badge: PresenceBadge) {
+  const status = document.createElement("span");
+  status.setAttribute(OVERLAY_ATTR, "pill-status");
+  status.setAttribute("data-status", badge.status);
+  if (badge.status !== "idle") {
+    const dot = document.createElement("span");
+    dot.setAttribute(OVERLAY_ATTR, "pill-dot");
+    status.appendChild(dot);
+  }
+  status.append(badge.statusLabel);
+  return status;
 }
 
 function install(): void {
@@ -603,16 +582,23 @@ function install(): void {
   if (globalObj[INSTALL_FLAG] === true) return;
   globalObj[INSTALL_FLAG] = true;
 
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload.
-  if (process.platform === "darwin" && window.origin === "https://app.slack.com") {
-    contextBridge.executeInMainWorld({ func: installSlackScreenShare, args: [] });
+  if (window.origin === "https://app.slack.com") {
+    if (window.opener) {
+      installSlackHuddleTitle();
+      installSlackHuddleLayout();
+    }
+    // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload.
+    if (process.platform === "darwin") {
+      contextBridge.executeInMainWorld({ func: installSlackScreenShare, args: [] });
+    }
   }
   if (window.location.href === "about:blank") return;
 
   let lastContextKey = "";
   let lastVisibleSignature = "";
-  let presenceByKey: Readonly<Record<string, ReadonlyArray<PresenceBadge>>> = {};
+  let presenceByKey: Record<string, ReadonlyArray<PresenceBadge>> = {};
   const rowsByKey = new Map<string, Set<Element>>();
+  const inView = new WeakSet<Element>();
   const dirty = new WeakSet<Element>();
   let scanScheduled = false;
   let openPopover: {
@@ -688,54 +674,39 @@ function install(): void {
       info.setAttribute(OVERLAY_ATTR, "popover-info");
       const title = document.createElement("span");
       title.setAttribute(OVERLAY_ATTR, "popover-title");
-      title.textContent = badge.title || "Untitled thread";
-      const meta = document.createElement("span");
-      meta.setAttribute(OVERLAY_ATTR, "popover-meta");
-      if (badge.status !== "idle") {
-        const dot = document.createElement("span");
-        dot.setAttribute(OVERLAY_ATTR, "pill-dot");
-        dot.style.color = badge.status === "needs-you" ? "#fbbf24" : "#38bdf8";
-        meta.appendChild(dot);
-      }
-      meta.appendChild(document.createTextNode(`${badge.name} · ${badge.statusLabel}`));
+      title.textContent = badge.name;
       info.appendChild(title);
-      info.appendChild(meta);
+      if (badge.statusLabel) info.appendChild(buildStatus(badge));
       row.appendChild(info);
 
-      if (badge.action) {
-        const actions = document.createElement("div");
-        actions.setAttribute(OVERLAY_ATTR, "popover-actions");
-        const open = document.createElement("button");
-        open.type = "button";
-        open.setAttribute(OVERLAY_ATTR, "popover-btn");
-        open.setAttribute("aria-label", badgeLabel(badge));
-        open.title = badgeLabel(badge);
-        open.append(
-          createSvgIcon(ICON_EXTERNAL, 11),
-          badge.action === "thread"
-            ? "Open"
-            : badge.action === "checkpoint"
-              ? "Checkpoint"
-              : "View",
-        );
-        open.addEventListener("click", (event) => handleBadgeClick(event, key, badge, anchor));
-        actions.appendChild(open);
+      const actions = document.createElement("div");
+      actions.setAttribute(OVERLAY_ATTR, "popover-actions");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.setAttribute(OVERLAY_ATTR, "popover-btn");
+      open.setAttribute("aria-label", badgeLabel(badge));
+      open.title = badgeLabel(badge);
+      open.append(
+        createSvgIcon(ICON_EXTERNAL, 11),
+        badge.action === "thread" ? "Open" : badge.action === "checkpoint" ? "Checkpoint" : "View",
+      );
+      open.addEventListener("click", (event) => handleBadgeClick(event, key, badge, anchor));
+      actions.appendChild(open);
 
-        if (badge.action === "thread") {
-          const unlink = document.createElement("button");
-          unlink.type = "button";
-          unlink.setAttribute(OVERLAY_ATTR, "popover-btn");
-          unlink.setAttribute("data-tone", "danger");
-          unlink.title = `Unlink ${badge.title || "thread"}`;
-          unlink.setAttribute("aria-label", unlink.title);
-          unlink.appendChild(createSvgIcon(ICON_UNLINK, 13));
-          unlink.addEventListener("click", (event) =>
-            handleBadgeClick(event, key, badge, anchor, true),
-          );
-          actions.appendChild(unlink);
-        }
-        row.appendChild(actions);
+      if (badge.action === "thread") {
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.setAttribute(OVERLAY_ATTR, "popover-btn");
+        unlink.setAttribute("data-tone", "danger");
+        unlink.title = "Unlink your thread";
+        unlink.setAttribute("aria-label", unlink.title);
+        unlink.appendChild(createSvgIcon(ICON_UNLINK, 13));
+        unlink.addEventListener("click", (event) =>
+          handleBadgeClick(event, key, badge, anchor, true),
+        );
+        actions.appendChild(unlink);
       }
+      row.appendChild(actions);
       list.appendChild(row);
     }
 
@@ -784,7 +755,7 @@ function install(): void {
     key: string,
     linked: ReadonlyArray<PresenceBadge>,
     following: ReadonlyArray<PresenceBadge> | undefined,
-  ): boolean => {
+  ) => {
     const badges = following
       ? linked.filter(
           (badge) =>
@@ -793,14 +764,13 @@ function install(): void {
             ),
         )
       : linked;
-    const optionsOnly = badges.length === 0 && linked.length > 0;
+    const optionsOnly = badges.length === 0;
     const signature = JSON.stringify([key, badges, linked.length, optionsOnly]);
-    if (signatures.get(container) === signature) return false;
+    if (signatures.get(container) === signature) return;
     signatures.set(container, signature);
     container.replaceChildren();
     // Slack can keep the last matching row offscreen. Let each message open its own links.
     container.toggleAttribute("data-options-only", optionsOnly);
-    if (!badges.length && !optionsOnly) return true;
 
     for (const badge of badges.slice(0, 2)) {
       const pill = document.createElement("button");
@@ -813,27 +783,11 @@ function install(): void {
 
       const label = document.createElement("span");
       label.setAttribute(OVERLAY_ATTR, "pill-label");
-      label.textContent = badges.length === 1 ? `${badge.name} · ${badge.title}` : badge.name;
+      label.textContent = badge.name;
       pill.appendChild(label);
 
-      const status = document.createElement("span");
-      status.setAttribute(OVERLAY_ATTR, "pill-status");
-      status.setAttribute("data-status", badge.status);
-      if (badge.status !== "idle") {
-        const dot = document.createElement("span");
-        dot.setAttribute(OVERLAY_ATTR, "pill-dot");
-        status.appendChild(dot);
-      }
-      if (badges.length === 1) status.append(badge.statusLabel);
-      pill.appendChild(status);
-      pill.addEventListener("click", (event) => {
-        if (badge.action) handleBadgeClick(event, key, badge, pill);
-        else {
-          event.preventDefault();
-          event.stopPropagation();
-          togglePopoverFor(key, pill);
-        }
-      });
+      if (badge.statusLabel) pill.appendChild(buildStatus(badge));
+      pill.addEventListener("click", (event) => handleBadgeClick(event, key, badge, pill));
       container.appendChild(pill);
     }
     if (optionsOnly || linked.length > 1 || linked[0]?.action === "thread") {
@@ -854,7 +808,6 @@ function install(): void {
       });
       container.appendChild(details);
     }
-    return true;
   };
 
   const emitContext = () => {
@@ -901,75 +854,51 @@ function install(): void {
     if (!invite || (ringing && teamId)) previousInvite = invite ?? null;
   };
 
-  const syncAddButtonLayout = (row: Element): void => {
-    const gutterLeft = rowPart(row, ".c-message_kit__gutter__left");
-    if (gutterLeft === null) return;
-    const button = gutterLeft.querySelector<HTMLButtonElement>(
-      `:scope > [${OVERLAY_ATTR}="add-btn"]`,
-    );
-    if (button === null) return;
-    const leftRect = gutterLeft.getBoundingClientRect();
-    if (leftRect.height === 0) return;
-
-    const presence = rowPart(row, `[${OVERLAY_ATTR}="presence"]`);
-    const presenceRect =
-      presence !== null &&
-      !presence.hasAttribute("data-options-only") &&
-      presence.childElementCount > 0
-        ? presence.getBoundingClientRect()
-        : null;
-
-    let targetBottom: number | null =
-      presenceRect !== null && presenceRect.height > 0 ? presenceRect.bottom : null;
-    if (targetBottom === null) {
-      const gutterRight = rowPart(row, ".c-message_kit__gutter__right");
-      if (gutterRight !== null) {
-        const rightRect = gutterRight.getBoundingClientRect();
-        if (rightRect.height > 0) {
-          const rightStyle = window.getComputedStyle(gutterRight);
-          const rightInset =
-            (Number.parseFloat(rightStyle.paddingBottom) || 0) +
-            (Number.parseFloat(rightStyle.borderBottomWidth) || 0);
-          targetBottom = rightRect.bottom - rightInset;
-        }
-      }
+  const reportVisible = (selected?: string) => {
+    const keys: string[] = [];
+    for (const [key, rows] of rowsByKey) {
+      if (!viewport || Array.from(rows).some((row) => inView.has(row))) keys.push(key);
     }
-
-    if (targetBottom !== null) {
-      // Align Add-to-thread flush with the linked-session pill (or message bottom) despite
-      // Slack's negative bottom margin on .c-message_kit__gutter__right.
-      const delta = Math.round(leftRect.bottom - targetBottom);
-      const clamped = Math.max(-24, Math.min(24, delta));
-      button.style.bottom = `${clamped}px`;
-    }
-
-    const hasAvatar =
-      gutterLeft.querySelector('img, .c-avatar, [data-qa="message_avatar"]') !== null;
-    const contentHeight = targetBottom !== null ? targetBottom - leftRect.top : leftRect.height;
-    if (!hasAvatar && contentHeight < 44) {
-      gutterLeft.setAttribute("data-panther-compact-short", "true");
-    } else {
-      gutterLeft.removeAttribute("data-panther-compact-short");
-    }
+    keys.sort();
+    // A user can activate a just-mounted toolbar before the first intersection callback.
+    if (selected && !keys.includes(selected)) keys.unshift(selected);
+    const signature = keys.join(",");
+    if (signature === lastVisibleSignature) return;
+    lastVisibleSignature = signature;
+    sendToHost(PANTHER_SLACK_VISIBLE_CHANNEL, {
+      type: PANTHER_SLACK_VISIBLE_CHANNEL,
+      ...parseUrlContext(),
+      keys,
+    });
   };
+  const viewport =
+    typeof IntersectionObserver === "undefined"
+      ? null
+      : new IntersectionObserver((entries) => {
+          for (const { target, isIntersecting } of entries) {
+            if (isIntersecting) inView.add(target);
+            else inView.delete(target);
+          }
+          reportVisible();
+        });
 
-  const ensureAddButton = (row: Element): void => {
-    const host = rowPart(row, ".c-message_kit__gutter__left") ?? row;
-    const existing = host.querySelector(`:scope > [${OVERLAY_ATTR}="add-btn"]`);
-    if (existing !== null) return;
-    // Remove any previously mounted fallback button if Slack later rendered the left gutter.
-    for (const stale of row.querySelectorAll(`[${OVERLAY_ATTR}="add-btn"]`)) {
-      if (ownsPart(row, stale)) stale.remove();
-    }
-    host.appendChild(
-      createAddButton(
-        () => {
-          const message = parseMessageId(row, parseUrlContext().channelId);
-          return message?.key === row.getAttribute(ROW_ATTR) ? message : null;
-        },
-        () => syncAddButtonLayout(row),
-      ),
-    );
+  const buttonOwners = new WeakMap<Element, Element>();
+  const ensureAddButton = (row: Element, key: string): void => {
+    const host = rowPart(row, MESSAGE_ACTIONS);
+    const existing = rowPart(row, `[${OVERLAY_ATTR}="add-btn"]`);
+    if (existing && existing === host?.firstElementChild && buttonOwners.get(existing) === row)
+      return;
+    existing?.remove();
+    if (!host) return;
+    const button = createAddButton(() => {
+      if (button.parentElement !== host || !row.contains(host)) return null;
+      const message = parseMessageId(row, parseUrlContext().channelId);
+      if (message?.key !== key || row.getAttribute(ROW_ATTR) !== key) return null;
+      reportVisible(key);
+      return message;
+    });
+    buttonOwners.set(button, row);
+    host.prepend(button);
   };
 
   const ensurePresenceContainer = (row: Element): Element => {
@@ -978,6 +907,7 @@ function install(): void {
     if (presence === null) {
       presence = document.createElement("div");
       presence.setAttribute(OVERLAY_ATTR, "presence");
+      presence.setAttribute("data-stringify-ignore", "true");
       host.appendChild(presence);
     }
     return presence;
@@ -986,23 +916,25 @@ function install(): void {
   const neighborKeys = new WeakMap<Element, string | null>();
   const applyRowDecorations = (row: Element, key: string, nextKey: string | null) => {
     neighborKeys.set(row, nextKey);
-    const presenceEl = ensurePresenceContainer(row);
-    const badges = presenceByKey[key] ?? [];
-    if (renderPresenceInto(presenceEl, key, badges, nextKey ? presenceByKey[nextKey] : undefined)) {
-      syncAddButtonLayout(row);
+    const badges = presenceByKey[key];
+    if (!badges?.length) {
+      rowPart(row, `[${OVERLAY_ATTR}="presence"]`)?.remove();
+      return;
     }
+    renderPresenceInto(
+      ensurePresenceContainer(row),
+      key,
+      badges,
+      nextKey ? presenceByKey[nextKey] : undefined,
+    );
   };
 
   const applyAllDecorations = () => {
     for (const [key, rows] of rowsByKey) {
       for (const row of rows) {
-        if (!row.isConnected) {
-          rows.delete(row);
-          continue;
-        }
+        if (!row.isConnected) continue;
         applyRowDecorations(row, key, presenceByKey[key]?.length ? nextMessageKey(row, key) : null);
       }
-      if (rows.size === 0) rowsByKey.delete(key);
     }
     refreshOpenPopover();
   };
@@ -1028,8 +960,12 @@ function install(): void {
           const parsed = parseMessageId(target, urlChannelId);
           if (!parsed) continue;
           key = parsed.key;
-          if (previous !== key) target.setAttribute(ROW_ATTR, key);
-          ensureAddButton(target);
+          if (previous !== key) {
+            if (previous) clearRow(target);
+            target.setAttribute(ROW_ATTR, key);
+          }
+          viewport?.observe(target);
+          ensureAddButton(target, key);
           if (presenceByKey[key]?.length) neighborKeys.delete(target);
           else applyRowDecorations(target, key, null);
         }
@@ -1044,8 +980,11 @@ function install(): void {
 
       for (const [key, rows] of rowsByKey) {
         for (const row of rows) {
-          if (row.getAttribute(ROW_ATTR) === key && !nextRowsByKey.get(key)?.has(row))
+          if (row.getAttribute(ROW_ATTR) === key && !nextRowsByKey.get(key)?.has(row)) {
+            viewport?.unobserve(row);
+            inView.delete(row);
             clearRow(row);
+          }
         }
       }
       rowsByKey.clear();
@@ -1053,22 +992,19 @@ function install(): void {
 
       // Recycled or reordered neighbors can change a clean row's last visible badge.
       for (const key of Object.keys(presenceByKey)) {
-        for (const row of rowsByKey.get(key) ?? []) {
+        const rows = rowsByKey.get(key);
+        if (!rows) {
+          delete presenceByKey[key];
+          continue;
+        }
+        for (const row of rows) {
           const nextKey = nextMessageKey(row, key);
           if (neighborKeys.get(row) !== nextKey) applyRowDecorations(row, key, nextKey);
         }
       }
 
       if (openPopover && !openPopover.anchor.isConnected) closePopover();
-      const visibleKeys = [...rowsByKey.keys()].sort();
-      const signature = visibleKeys.join(",");
-      if (signature !== lastVisibleSignature) {
-        lastVisibleSignature = signature;
-        sendToHost(PANTHER_SLACK_VISIBLE_CHANNEL, {
-          type: PANTHER_SLACK_VISIBLE_CHANNEL,
-          keys: visibleKeys,
-        });
-      }
+      reportVisible();
     } catch {
       // Fail silently if Slack's DOM changes so Slack itself never breaks.
     }
@@ -1085,9 +1021,21 @@ function install(): void {
   ipcRenderer.on(PANTHER_SLACK_PRESENCE_CHANNEL, (_event, payload: unknown) => {
     try {
       if (typeof payload !== "object" || payload === null || !("items" in payload)) return;
-      const items = (payload as { items?: unknown }).items;
+      const { teamId, channelId } = parseUrlContext();
+      if (
+        !teamId ||
+        !("teamId" in payload) ||
+        payload.teamId !== teamId ||
+        !("channelId" in payload) ||
+        payload.channelId !== channelId
+      )
+        return;
+      const { items } = payload;
       if (typeof items !== "object" || items === null) return;
-      presenceByKey = items as Readonly<Record<string, ReadonlyArray<PresenceBadge>>>;
+      // Discard late replies for retired rows, even if Slack later recycles them.
+      presenceByKey = Object.fromEntries(
+        Object.entries(items).filter(([key]) => rowsByKey.has(key)),
+      );
       applyAllDecorations();
     } catch {
       // Ignore malformed host payloads.
@@ -1099,20 +1047,6 @@ function install(): void {
       window.addEventListener("popstate", scheduleScan);
       window.addEventListener("hashchange", scheduleScan);
       window.addEventListener("resize", closePopover);
-      let lastHoveredRow: Element | null = null;
-      window.addEventListener(
-        "pointerover",
-        (event) => {
-          const target = event.target;
-          if (!(target instanceof Element)) return;
-          const row = target.closest(`[${ROW_ATTR}]`);
-          if (row !== lastHoveredRow) {
-            lastHoveredRow = row;
-            if (row !== null) syncAddButtonLayout(row);
-          }
-        },
-        true,
-      );
       window.addEventListener(
         "scroll",
         (event) => {
@@ -1195,6 +1129,11 @@ function install(): void {
           subtree: true,
           attributeFilter: [
             "data-item-key",
+            "data-msg-ts",
+            "data-msg-channel-id",
+            "data-qa",
+            "data-qa-placeholder",
+            "data-qa-unprocessed",
             "data-ts",
             "data-channel-id",
             "href",

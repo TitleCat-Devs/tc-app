@@ -1,25 +1,19 @@
 import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon } from "lucide-react";
-import { use, useEffect } from "react";
 
-import { BrowserSurfaceSlot } from "../../browser/BrowserSurfaceSlot";
-import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { previewBridge } from "../../components/preview/previewBridge";
 import { Button } from "../../components/ui/button";
 import { RefreshIcon } from "../../components/ui/refresh-icon";
-import { Spinner } from "../../components/ui/spinner";
 import { isElectron } from "../../env";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { HomeToday } from "../home/HomeToday";
 import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
 import { PantherPage } from "../PantherPage";
 import {
-  activatePantherWebview,
   pantherWebviewGoBack,
   pantherWebviewGoForward,
   pantherWebviewReload,
-  pantherWebviewTabId,
-  usePantherWebviewStore,
 } from "../webview/pantherWebviewStore";
+import { CalendarWebview } from "./CalendarWebview";
 
 const CALENDAR_EXTERNAL_URL = "https://calendar.google.com";
 
@@ -81,7 +75,7 @@ export function CalendarPage() {
           {controls}
         </div>
       )}
-      <CalendarWebviewBody />
+      <CalendarWebview />
     </PantherPage>
   );
 }
@@ -96,32 +90,5 @@ function CalendarAgenda() {
         </div>
       </div>
     </PantherPage>
-  );
-}
-
-function CalendarWebviewBody() {
-  const panelHost = usePantherPanelHost();
-  const hiddenThread = use(HiddenThreadContext);
-  const visible = !hiddenThread && (panelHost === null || panelHost.active);
-  const domReady = usePantherWebviewStore((state) => Boolean(state.domReady.calendar));
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reopens a fresh calendar guest when the user returns after signing out
-  useEffect(() => {
-    if (visible) activatePantherWebview("calendar");
-  }, [visible]);
-
-  return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <BrowserSurfaceSlot
-        tabId={pantherWebviewTabId("calendar")}
-        visible={visible}
-        className="flex min-h-0 flex-1"
-      />
-      {!domReady ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/80">
-          <Spinner />
-        </div>
-      ) : null}
-    </div>
   );
 }

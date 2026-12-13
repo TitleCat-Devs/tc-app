@@ -20,6 +20,18 @@ type Source =
   | { kind: "image"; url: string }
   | { kind: "failed" };
 
+// An MCP app requires a live connection with the original user's authorization.
+export function TeamAppNotice({ server, tool }: { server: string; tool: string }) {
+  return (
+    <div className="min-w-0 px-1 text-sm text-muted-foreground">
+      <span className="font-medium wrap-anywhere text-foreground">
+        {server} · {tool}
+      </span>
+      <p>The interactive app is available to the author in the original thread.</p>
+    </div>
+  );
+}
+
 export function TeamVisual({
   attachmentId,
   reference,

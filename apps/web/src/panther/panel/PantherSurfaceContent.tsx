@@ -1,9 +1,21 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { lazy, Suspense } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { CalendarPage } from "../calendar/CalendarPage";
 import { CrmDraftPage } from "../crm/CrmDraftPage";
 import { CrmIssuePage } from "../crm/CrmIssuePage";
@@ -20,7 +32,11 @@ import { MailPage } from "../mail/MailPage";
 import { SlackPage } from "../slack/SlackPage";
 import { TeamFeedPage } from "../team/TeamFeedPage";
 import { attachWorkObjectsToComposer } from "./pantherComposerContextStore";
-import { PantherPanelHostContext, parseHrefParts, type PantherPanelHost } from "./pantherRouter";
+import {
+  PantherPanelHostContext,
+  parseHrefParts,
+  type PantherWorkspaceHost,
+} from "./pantherRouter";
 import { parsePantherHref, type PantherSurface } from "./pantherSurface";
 import { revealPantherThread } from "./usePromotePageToPanel";
 
@@ -66,15 +82,14 @@ function PantherTabPane({
   readonly surface: PantherSurface;
   readonly active: boolean;
   readonly threadRef: ScopedThreadRef;
-  readonly composerDraftTarget: ComposerThreadTarget;
+  readonly composerDraftTarget: ComposerThreadTarget | null;
 }) {
-  const host: PantherPanelHost = {
+  const host: PantherWorkspaceHost = {
+    environmentId: threadRef.environmentId,
     surfaceId: surface.id,
     section: surface.section,
     href: surface.href,
     active,
-    threadRef,
-    composerDraftTarget,
     navigateHref: (nextHref) => {
       const parsed = parsePantherHref(nextHref);
       if (parsed === null) return;
@@ -92,15 +107,21 @@ function PantherTabPane({
       if ((surface.title ?? undefined) === (title ?? undefined)) return;
       useRightPanelStore.getState().updatePantherSurface(threadRef, surface.id, { title });
     },
-    attachToThread: ({ objects, links }) => {
-      attachWorkObjectsToComposer({
-        target: composerDraftTarget,
-        threadRef,
-        objects,
-        links,
-      });
-      revealPantherThread(threadRef);
-    },
+    ...(composerDraftTarget === null
+      ? { threadRef: null, composerDraftTarget: null }
+      : {
+          threadRef,
+          composerDraftTarget,
+          attachToThread: ({ objects, links }) => {
+            attachWorkObjectsToComposer({
+              target: composerDraftTarget,
+              threadRef,
+              objects,
+              links,
+            });
+            revealPantherThread(threadRef);
+          },
+        }),
   };
 
   // Keep inactive Panther tabs mounted with `invisible` (never `display: none`) so embedded
@@ -131,35 +152,107 @@ function PantherTabPane({
   );
 }
 
-/**
- * Keeps all open Panther workspace tabs for a thread mounted inside T3's right panel so switching
- * between Slack, Mail, CRM, Calendar, Diff, and Browser tabs is instant.
- */
-export function PantherRightPanelHost({
-  surfaces,
-  activeSurfaceId,
-  visible,
-  threadRef,
-  composerDraftTarget,
-}: {
-  readonly surfaces: ReadonlyArray<PantherSurface>;
-  readonly activeSurfaceId: string | null;
-  readonly visible: boolean;
+interface PanelSlot {
   readonly threadRef: ScopedThreadRef;
-  readonly composerDraftTarget: ComposerThreadTarget;
-}) {
-  if (surfaces.length === 0) return null;
+  readonly composerDraftTarget: ComposerThreadTarget | null;
+  readonly visible: boolean;
+}
+
+function PantherTabPanes({ threadRef, composerDraftTarget, visible }: PanelSlot) {
+  const panel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, threadRef),
+  );
   return (
     <>
-      {surfaces.map((surface) => (
-        <PantherTabPane
-          key={surface.id}
-          surface={surface}
-          active={visible && activeSurfaceId === surface.id}
-          threadRef={threadRef}
-          composerDraftTarget={composerDraftTarget}
-        />
-      ))}
+      {panel.surfaces.map((surface) =>
+        surface.kind === "panther" ? (
+          <PantherTabPane
+            key={surface.id}
+            surface={surface}
+            active={visible && panel.isOpen && panel.activeSurfaceId === surface.id}
+            threadRef={threadRef}
+            composerDraftTarget={composerDraftTarget}
+          />
+        ) : null,
+      )}
     </>
+  );
+}
+
+function panelDestination(show: (slot: PanelSlot) => void) {
+  const container = document.createElement("div");
+  container.className = "contents";
+  // Chromium resets scroll offsets when a subtree leaves the document. Only measure
+  // elements a user has scrolled, and only while moving between panel hosts.
+  container.addEventListener(
+    "scroll",
+    ({ target }) => {
+      if (target instanceof HTMLElement && !target.hasAttribute("data-panther-scrolled")) {
+        target.setAttribute("data-panther-scrolled", "");
+      }
+    },
+    true,
+  );
+  let offsets: { element: HTMLElement; top: number; left: number }[] = [];
+  function attach(node: HTMLDivElement) {
+    node.append(container);
+    for (const { element, top, left } of offsets) {
+      element.scrollTo({ top, left, behavior: "instant" });
+    }
+    offsets = [];
+    return () => {
+      offsets = Array.from(
+        container.querySelectorAll<HTMLElement>("[data-panther-scrolled]"),
+        (element) => ({ element, top: element.scrollTop, left: element.scrollLeft }),
+      );
+      container.remove();
+    };
+  }
+  return { container, show, attach };
+}
+
+const PanelDestination = createContext<ReturnType<typeof panelDestination> | null>(null);
+
+// The chat subtree is keyed by draft. Keep a single React owner above it so changing the
+// layout preserves unsaved input and scroll. Electron's webviews live outside this portal.
+export function PantherWorkspaceProvider({ children }: { readonly children: ReactNode }) {
+  const [slot, show] = useState<PanelSlot | null>(null);
+  const [destination] = useState(() => panelDestination(show));
+  return (
+    <PanelDestination value={destination}>
+      {children}
+      {slot &&
+        createPortal(
+          <PantherTabPanes key={slot.threadRef.environmentId} {...slot} />,
+          destination.container,
+        )}
+    </PanelDestination>
+  );
+}
+
+export function PantherRightPanelHost({ threadRef, composerDraftTarget, visible }: PanelSlot) {
+  const destination = use(PanelDestination);
+  const hidden = use(HiddenThreadContext);
+  const portal = useOwnerWindow() === window ? destination : null;
+  const host = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- move the persistent page subtree only when the standalone or chat host changes
+  useLayoutEffect(() => {
+    if (portal && host.current) return portal.attach(host.current);
+  }, [portal]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the current host's real composer and visibility to the portaled pages before paint
+  useLayoutEffect(() => {
+    if (!portal) return;
+    portal.show({ threadRef, composerDraftTarget, visible: visible && !hidden });
+    return () => portal.show({ threadRef, composerDraftTarget, visible: false });
+  }, [composerDraftTarget, hidden, portal, threadRef, visible]);
+
+  return portal ? (
+    <div className="contents" ref={host} />
+  ) : (
+    <PantherTabPanes
+      threadRef={threadRef}
+      composerDraftTarget={composerDraftTarget}
+      visible={visible && !hidden}
+    />
   );
 }

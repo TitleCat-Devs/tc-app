@@ -8,6 +8,7 @@ import {
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
+import { workspaceBrowserRef } from "./panther/panel/workspaceBrowser";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const diff = (threadRef: typeof refA) =>
@@ -31,6 +32,12 @@ describe("closedViewStore", () => {
   it("keeps private tabs and file grants available in memory without saving them", async () => {
     const store = useClosedViewStore.getState();
     const publicId = store.remember(diff(refA));
+    const workspace = workspaceBrowserRef(refA.environmentId);
+    const workspaceId = store.remember({
+      kind: "browser",
+      threadRef: workspace,
+      snapshot: { ...snapshot, threadId: workspace.threadId, profileId: "default" },
+    });
     const privateId = store.remember({ kind: "browser", threadRef: refA, snapshot });
     const fileId = store.remember({
       kind: "browser",
@@ -49,6 +56,7 @@ describe("closedViewStore", () => {
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
       fileId,
       privateId,
+      workspaceId,
       publicId,
     ]);
     const { storage, name } = useClosedViewStore.persist.getOptions();

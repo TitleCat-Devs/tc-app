@@ -272,7 +272,83 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   expect(invite()).toBeNull();
 });
 
+it("keeps a single set of Slack controls available when the desktop guest fails and retries", async () => {
+  let blocked = true;
+  using _bridge = stubGlobal("desktopBridge", {
+    getSlackWebviewConfig: async () => {
+      if (blocked) throw new Error("Missing session");
+      return { partition: "fixture", webPreferences: "" };
+    },
+  });
+  using _reset = { [Symbol.dispose]: () => forgetPantherWebview("slack") };
+  const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("draft"));
+  await using screen = await render(
+    <div style={{ width: 320 }} className="flex h-dvh flex-col">
+      <PantherWebviewHost />
+      <PantherPanelHostContext
+        value={{
+          section: "slack",
+          href: "/slack",
+          surfaceId: "test",
+          active: true,
+          threadRef: thread,
+          composerDraftTarget: thread,
+          navigateHref: vi.fn(),
+          setTitle: vi.fn(),
+          attachToThread: vi.fn(),
+        }}
+      >
+        <SlackPage />
+      </PantherPanelHostContext>
+    </div>,
+    { router: "/slack" },
+  );
+  const error = screen.getByText("Slack couldn’t load in Panther");
+  const back = screen.getByRole("button", { name: "Back", exact: true });
+  const reload = screen.getByRole("button", { name: "Reload" });
+  const external = screen.getByRole("link", { name: "Open in browser" });
+  await expect.element(error).toBeVisible();
+  await expect.element(back).toBeDisabled();
+  await expect.element(external).toHaveAttribute("target", "_blank");
+  blocked = false;
+  await userEvent.click(reload);
+  await expect.element(error).not.toBeInTheDocument();
+  const selector = '[data-panther-webview-host="slack"] webview';
+  await vi.waitFor(() => expect(screen.container.querySelector(selector)).not.toBeNull());
+  const guest = Object.assign(screen.container.querySelector(selector)!, {
+    canGoBack: () => true,
+    goBack: vi.fn(),
+    reload: vi.fn(),
+  });
+  guest.dispatchEvent(new Event("dom-ready"));
+  await userEvent.click(back);
+  await userEvent.click(reload);
+  expect(guest.goBack).toHaveBeenCalledOnce();
+  expect(guest.reload).toHaveBeenCalledOnce();
+  const failed = (isMainFrame: boolean, errorCode: number) =>
+    guest.dispatchEvent(Object.assign(new Event("did-fail-load"), { isMainFrame, errorCode }));
+  failed(false, -105);
+  failed(true, -3);
+  expect(guest.isConnected).toBe(true);
+  failed(true, -105);
+  await expect.element(error).toBeVisible();
+  expect(guest.isConnected).toBe(false);
+  using _timers = fakeTimers();
+  await act(() => (reload.element() as HTMLButtonElement).click());
+  expect(screen.container.querySelector(selector)).not.toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  await expect.element(error).toBeVisible();
+  await expect.element(reload).toBeEnabled();
+  await expect.element(external).toBeVisible();
+});
+
 it("connects Slack in the panel, confirms only attached replies and cancels work on account change", async () => {
+  const consent = `https://slack.com/oauth/v2/authorize?${new URLSearchParams({
+    client_id: "fixture",
+    redirect_uri: "https://app.titlecat.com/session-archive/plugin/connections/slack/callback",
+    state: "one-time-state",
+    user_scope: "chat:write",
+  })}`;
   const local = createMemoryStorage();
   const auth = "panther:titlecat-auth";
   local.setItem(auth, JSON.stringify({ clientId: "fixture", accessToken: "fixture" }));
@@ -292,7 +368,7 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   using _fetch = stubGlobal("fetch", async (url: URL, init: RequestInit) => {
     if (url.pathname.endsWith("/connections/connect")) {
       expect(JSON.parse(String(init.body))).toEqual({ provider: "slack" });
-      return Response.json({ url: "https://example.test/authorize" });
+      return Response.json({ url: consent });
     }
     if (url.pathname.endsWith("/connections"))
       return Response.json({
@@ -349,16 +425,16 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   );
   const connect = screen.getByRole("button", { name: "Connect Slack" });
   await expect.element(connect).toBeVisible();
+  expect(screen.getByRole("button", { name: "Reload" }).query()).toBeNull();
+  expect(screen.getByRole("link", { name: "Open in browser" }).query()).toBeNull();
   expect(screen.getByRole("link", { name: "Open Slack" }).element().getAttribute("target")).toBe(
     "_blank",
   );
   await userEvent.click(connect);
-  await vi.waitFor(() =>
-    expect(popup.location.replace).toHaveBeenCalledWith("https://example.test/authorize"),
-  );
+  await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalledWith(consent));
   const getWebAppSignInStatus = async () => ({ google: false, slack: true });
   const connectSlack = vi.fn(getWebAppSignInStatus);
-  const openExternal = vi.fn();
+  const openExternal = vi.fn(async () => true);
   using _bridge = stubGlobal("desktopBridge", {
     getSlackWebviewConfig: vi.fn(),
     getWebAppSignInStatus,
@@ -377,7 +453,11 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   attachPantherWebviewElement("slack", guest as PantherWebviewElement);
   const showReply = () => {
     handleSlackWebviewIpcMessage("panther:slack-context", { teamId: team, channelId: "C1" });
-    handleSlackWebviewIpcMessage("panther:slack-visible", { keys: [`slack:C1:${reply.ts}`] });
+    handleSlackWebviewIpcMessage("panther:slack-visible", {
+      teamId: team,
+      channelId: "C1",
+      keys: [`slack:C1:${reply.ts}`],
+    });
   };
   showReply();
   const add = () =>
@@ -425,11 +505,9 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   team = "T2";
   showReply();
   await userEvent.click(screen.getByRole("button", { name: "Connect Slack", exact: true }));
-  await vi.waitFor(() =>
-    expect(connectSlack).toHaveBeenCalledWith("https://example.test/authorize"),
-  );
+  await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(consent));
   await expect.element(screen.getByText(/Open your connected Slack workspace/)).toBeVisible();
-  expect(openExternal).not.toHaveBeenCalled();
+  expect(connectSlack).not.toHaveBeenCalled();
   add();
   await vi.waitFor(() =>
     expect(toast).toHaveBeenCalledWith(

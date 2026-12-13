@@ -1,12 +1,26 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { workObjectRecord } from "../objects/workObject";
-import { MAIL_DRAFT_PROMPT, mailThreadObject, sharedMailObject } from "./agentPrompt";
-import { buildMimeMessage, deriveReply, encodeHeaderText, encodeRawMessage } from "./compose";
+import { mailThreadObject, sharedMailObject } from "./agentPrompt";
+import {
+  buildMimeMessage,
+  deriveReply,
+  draftSeed,
+  encodeHeaderText,
+  encodeRawMessage,
+} from "./compose";
 import { getAttachment } from "./gmailApi";
 import { gmailThreadRef } from "./mailModel";
-import { base64UrlToBytes, decodeEncodedWords, type ParsedMessage } from "./mime";
+import {
+  base64UrlToBytes,
+  decodeEncodedWords,
+  formatAddress,
+  parseAddressList,
+  parseMessage,
+  type ParsedMessage,
+} from "./mime";
 import { sharedMailbox, supportRecipients, type SupportReply } from "./sharedMail";
+import { recipientError } from "./recipients";
 import { supportDelivery, supportSave } from "./supportDraft";
 
 vi.mock(import("./gmailApi"), () => ({ getAttachment: vi.fn() }));
@@ -44,6 +58,16 @@ describe("Support drafts", () => {
       to: "customer@example.org",
       cc: "",
     });
+    expect(
+      supportRecipients(sender, {
+        ...reply,
+        message: {
+          ...message,
+          to: sender,
+          cc: "Help@example.com, CUSTOMER@example.org",
+        },
+      }).cc,
+    ).toBe("");
     for (const direction of ["inbound", "outbound"] as const) {
       expect(
         supportRecipients(sender, { ...reply, message: { ...message, direction } }),
@@ -179,6 +203,47 @@ function decodeBase64Body(mime: string, afterHeader: string) {
 }
 
 describe("buildMimeMessage", () => {
+  it("keeps CID photos with the HTML alternative, separate from ordinary attachments", () => {
+    const text = "Review <https://example.org>\n[photo.jpg]";
+    const html = '<a href="https://example.org">Review</a><br><img src="cid:image@draft">';
+    const photo = {
+      filename: "photo.jpg",
+      contentId: "image@draft",
+      mimeType: "image/jpeg",
+      bytes: Uint8Array.of(255, 216, 255, 217),
+    };
+    const body = {
+      to: [],
+      from: "alias@example.org",
+      subject: "Review",
+      text,
+      html,
+      attachments: [photo, { filename: "photo.jpg", mimeType: "image/jpeg", bytes: photo.bytes }],
+    };
+    const mime = buildMimeMessage(body, "draft");
+    expect(mime).toContain("From: alias@example.org\r\n");
+    expect(mime.match(/^Content-Type: [^;]+/gm)).toEqual([
+      "Content-Type: multipart/mixed",
+      "Content-Type: multipart/alternative",
+      "Content-Type: text/plain",
+      "Content-Type: multipart/related",
+      "Content-Type: text/html",
+      "Content-Type: image/jpeg",
+      "Content-Type: image/jpeg",
+    ]);
+    expect(decodeBase64Body(mime, "Content-Type: text/plain")).toBe(text.replace("\n", "\r\n"));
+    expect(decodeBase64Body(mime, "Content-Type: text/html")).toBe(html);
+    expect(mime).toContain(
+      'Content-Disposition: inline; filename="photo.jpg"\r\nContent-ID: <image@draft>',
+    );
+    expect(mime).toContain('Content-Disposition: attachment; filename="photo.jpg"');
+    const injected = "a@example.org\r\nBcc: other@example.org";
+    expect(() => buildMimeMessage({ ...body, from: injected }, "draft")).toThrow();
+    expect(() =>
+      buildMimeMessage({ ...body, attachments: [{ ...photo, contentId: injected }] }, "draft"),
+    ).toThrow();
+  });
+
   it("encodes UTF-8 headers, threading headers and attachments as multipart/mixed", () => {
     const mime = buildMimeMessage(
       {
@@ -226,6 +291,76 @@ describe("buildMimeMessage", () => {
 describe("deriveReply", () => {
   const me = ["sam@titlecat.com"];
 
+  it("keeps an address inside an encoded display name out of replies and reopened drafts", () => {
+    const person = {
+      name: "old.alias@example.org, Bérnard, Service clientèle",
+      email: "real@example.org",
+    };
+    const mime = buildMimeMessage({ to: [person], subject: "", text: "" }, "draft");
+    const value = /^To: (.*(?:\r\n .*)*)/m.exec(mime)![1]!;
+    const message = parseMessage({
+      id: "original",
+      threadId: "thread",
+      payload: {
+        headers: ["From", "To", "Cc", "Bcc", "Reply-To"].map((name) => ({ name, value })),
+      },
+    });
+    expect(deriveReply({ ...message, replyTo: [] }, "reply", me).to).toEqual([person]);
+    expect(deriveReply(message, "reply", me).to).toEqual([person]);
+    expect(deriveReply(message, "replyAll", me).cc).toEqual([]);
+    const draft = draftSeed(message);
+    expect(draft.from).toBe(person.email);
+    for (const addresses of [draft.to, draft.cc, draft.bcc]) {
+      expect(parseAddressList(addresses?.map(formatAddress).join(", "))).toEqual([person]);
+    }
+  });
+
+  it("only copies additional recipients beyond Reply-To and verified sending addresses", () => {
+    const group = { name: "Team", email: "group@example.org" };
+    const alias = { name: "", email: "ALIAS@titlecat.com" };
+    const addresses = [...me, "alias@titlecat.com"];
+    const original = message({
+      replyTo: [group],
+      to: [group, alias],
+      cc: [{ name: "", email: "sam+team@titlecat.com" }],
+      bcc: [{ name: "", email: "hidden@example.org" }],
+    });
+    expect(deriveReply(original, "replyAll", addresses)).toEqual(
+      deriveReply(original, "reply", addresses),
+    );
+    expect(deriveReply({ ...original, replyTo: [] }, "replyAll", addresses).cc).toEqual([group]);
+    expect(deriveReply({ ...original, from: alias }, "replyAll", addresses)).toMatchObject({
+      to: [group],
+      cc: [],
+    });
+  });
+
+  it("uses Gmail direction for a group's incoming copies and sent aliases before senders load", () => {
+    const alias = { name: "", email: "shared@titlecat.com" };
+    const customer = { name: "", email: "customer@example.org" };
+    const other = { name: "", email: "other@example.org" };
+    const copy = message({
+      from: alias,
+      replyTo: [customer],
+      to: [{ name: "", email: me[0]! }, other, alias],
+      cc: [],
+    });
+    const addresses = [...me, alias.email];
+    expect(deriveReply(copy, "reply", addresses)).toMatchObject({ to: [customer], cc: [] });
+    expect(deriveReply(copy, "replyAll", addresses)).toMatchObject({ to: [customer], cc: [other] });
+    const sent = { ...copy, labelIds: ["INBOX", "SENT"] };
+    expect(deriveReply(sent, "reply", me)).toMatchObject({ to: [other], cc: [] });
+    expect(deriveReply(sent, "replyAll", me)).toMatchObject({ to: [other], cc: [] });
+  });
+
+  it("does not drop an unfinished name or expose a blind copy via a duplicate address", () => {
+    const fields = { to: '"Doe, Jane" <jane@example.org>', cc: "", bcc: "pat@example.org" };
+    expect(recipientError(fields)).toBeNull();
+    expect(recipientError({ ...fields, cc: "PAT@example.org" })).toMatch(/already a recipient/);
+    expect(recipientError({ ...fields, cc: "Sam" }, { allowEmpty: true })).toContain("Sam");
+    expect(recipientError({ to: "", cc: "", bcc: "" }, { allowEmpty: true })).toBeNull();
+  });
+
   it("replies to the sender and chains Message-ID onto References", () => {
     const seed = deriveReply(message(), "reply", me, "UTC");
     expect(seed.to).toEqual([{ name: "Jordan Ellis", email: "jordan@pinecrest.com" }]);
@@ -249,9 +384,10 @@ describe("deriveReply", () => {
     expect(seed.cc.map((address) => address.email)).toEqual(["ops@pinecrest.com"]);
   });
 
-  it("replying to my own message goes back to its recipients", () => {
+  it("recognizes my own messages even on older copies with no labels", () => {
     const seed = deriveReply(
       message({
+        labelIds: [],
         from: { name: "Sam", email: "sam@titlecat.com" },
         replyTo: [{ name: "", email: "alternate@example.org" }],
         to: [{ name: "Jordan Ellis", email: "jordan@pinecrest.com" }],
@@ -329,7 +465,6 @@ describe("email context", () => {
     expect(object.thread).toHaveLength(1);
     expect(object.thread?.[0]?.body).toContain(body);
     expect(object.body).toBe(text);
-    expect(MAIL_DRAFT_PROMPT).toContain("Do not send anything.");
     await expect(
       mailThreadObject(
         { messages: [draft], myEmail: undefined, ref: null },

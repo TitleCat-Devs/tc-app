@@ -1,7 +1,13 @@
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { InboxIcon, SearchIcon } from "lucide-react";
-import { useEffect, useEffectEvent } from "react";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t3tools/contracts";
+import { Link, useBlocker, useLocation, useNavigate } from "@tanstack/react-router";
+import { BotIcon, PlugIcon, SettingsIcon } from "lucide-react";
+import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 
+import { isShellLessPage } from "../../components/sidebar/mainAppLocation";
 import { Button } from "../../components/ui/button";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
@@ -9,107 +15,186 @@ import { isElectron } from "../../env";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { useEnvironmentScopeDenied } from "../../state/session";
+import { expectsPrimaryEnvironment } from "../../state/shell";
 import { PantherWordmark } from "../PantherWordmark";
 import { overlayOwnsKeys } from "../pageShortcuts";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { AccountRows } from "./AccountRows";
-import { TitlecatIdentity, TitlecatSignIn } from "./TitlecatAccount";
+import { AgentRow, useAgentMachine, useAgentReadiness } from "./AgentSettings";
+import { ConnectionGroup, ConnectionRow } from "./ConnectionLayout";
+import { PantherAgentSetup } from "./PantherAgentSetup";
+import { TitlecatAccount } from "./TitlecatAccount";
+import { GatewayRow, useVerifiedGateway } from "./TitlecatMcpRow";
 import { useConnections } from "./connections";
-import { completeSetup } from "./setupState";
+import { completeSetup, setupNeeded, setupSupportRoute } from "./setupState";
 
-export function PantherSetup() {
+function RequiredSteps({
+  agentReady = false,
+  toolsReady = false,
+  limited = false,
+  children,
+}: {
+  readonly agentReady?: boolean;
+  readonly toolsReady?: boolean;
+  readonly limited?: boolean;
+  readonly children: ReactNode;
+}) {
   const navigate = useNavigate();
   const connections = useConnections();
-  const signedIn = useTitlecatSignedIn();
+  const verified = connections.status === "ready" && Boolean(connections.data.employee.trim());
+  const ready = verified && agentReady && toolsReady;
+  const canOpen = ready || (verified && limited);
   const fromSettings = useLocation({ select: (location) => location.hash === "accounts" });
+  const back = () => void navigate({ to: "/settings/accounts", replace: true });
+  useBlocker({
+    shouldBlockFn: ({ next }) =>
+      setupNeeded() &&
+      next.pathname !== "/setup" &&
+      !setupSupportRoute(next.pathname) &&
+      !isShellLessPage(next.pathname) &&
+      !(canOpen && next.pathname === "/home"),
+    enableBeforeUnload: false,
+  });
   const finish = () => {
-    completeSetup();
-    void navigate({ to: fromSettings ? "/settings/accounts" : "/home", replace: true });
+    if (!canOpen) return;
+    if (ready) completeSetup();
+    void navigate({ to: "/home", replace: true });
   };
-  const dismiss = useEffectEvent(finish);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leave setup on Escape only after dialogs and input fields have had a chance to handle it
-  useEffect(
-    () =>
-      registerCommands(
-        {},
-        {
-          observe(event, consumed) {
-            if (consumed || event.key !== "Escape" || event.repeat || event.isComposing) return;
-            if (overlayOwnsKeys(event) || isEditableFocused(event.target)) return;
-            event.preventDefault();
-            dismiss();
-          },
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape can return to Accounts without recording a completed setup.
+  useEffect(() => {
+    if (!fromSettings) return;
+    return registerCommands(
+      {},
+      {
+        observe(event, consumed) {
+          if (consumed || event.key !== "Escape" || event.repeat || event.isComposing) return;
+          if (overlayOwnsKeys(event) || isEditableFocused(event.target)) return;
+          event.preventDefault();
+          void navigate({ to: "/settings/accounts", replace: true });
         },
-      ),
-    [],
-  );
+      },
+    );
+  }, [fromSettings, navigate]);
 
-  const exit = (
-    <Button
-      variant={signedIn ? "default" : "ghost-muted"}
-      onClick={finish}
-      aria-keyshortcuts="Escape"
+  return (
+    <>
+      <header className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <PantherWordmark onBackdrop={false} />
+          {fromSettings ? (
+            <Button variant="ghost-muted" size="sm" onClick={back} aria-keyshortcuts="Escape">
+              Back to Accounts
+            </Button>
+          ) : (
+            <Button variant="ghost-muted" size="sm" render={<Link to="/settings/accounts" />}>
+              <SettingsIcon /> Settings
+            </Button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1
+            className="text-balance text-2xl font-semibold tracking-tight text-foreground"
+            aria-live="polite"
+          >
+            {ready ? "Your workspace is ready" : "Set up Panther"}
+          </h1>
+          {!fromSettings || setupNeeded() ? (
+            <Button disabled={!canOpen} variant={canOpen ? "default" : "outline"} onClick={finish}>
+              Open Panther
+            </Button>
+          ) : null}
+        </div>
+        {limited && !ready ? (
+          <p className="text-pretty text-sm text-muted-foreground">
+            This connection has limited agent access. You can open the workspace after signing in
+            and finish setup on a computer with access.
+          </p>
+        ) : null}
+      </header>
+      <ConnectionGroup
+        title="Required"
+        action={
+          <span className="text-xs text-muted-foreground">
+            {[verified, agentReady, toolsReady].filter(Boolean).length} of 3 complete
+          </span>
+        }
+      >
+        <TitlecatAccount setup />
+        {children}
+      </ConnectionGroup>
+    </>
+  );
+}
+
+function ConnectedSteps(machine: NonNullable<ReturnType<typeof useAgentMachine>["machine"]>) {
+  const signedIn = useTitlecatSignedIn();
+  const { environmentId } = machine;
+  const agents = useAgentReadiness(machine);
+  const gateway = useVerifiedGateway(environmentId, signedIn);
+  const runDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const manageDenied = useEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
+  const writeDenied = useEnvironmentScopeDenied(environmentId, AuthSettingsWriteScope);
+  const toolsRestricted =
+    gateway.plan?.kind === "locked" || (writeDenied && gateway.plan?.kind === "enable");
+  const limited = runDenied || manageDenied || (toolsRestricted && agents.ready.length > 0);
+  return (
+    <RequiredSteps
+      agentReady={agents.ready.length > 0}
+      toolsReady={gateway.connected}
+      limited={limited}
     >
-      {fromSettings ? "Back to Accounts" : signedIn ? "Open Panther" : "Skip for now"}
-    </Button>
+      {signedIn ? (
+        <GatewayRow
+          mode="setup"
+          environmentId={environmentId}
+          label={machine.label}
+          gateway={gateway}
+        />
+      ) : (
+        <ConnectionRow
+          icon={PlugIcon}
+          title="TitleCat tools for agents"
+          description="Sign in with TitleCat to verify agent access."
+        />
+      )}
+      <AgentRow mode="setup" {...machine} agents={agents} />
+    </RequiredSteps>
   );
+}
 
+export function PantherSetup() {
+  const { machine } = useAgentMachine();
+  const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, "Set up Panther")}
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
+      <PantherAgentSetup />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex w-full max-w-[44rem] flex-col gap-7 px-3 pt-7 pb-8 sm:px-6 sm:pt-12">
-            <header>
-              <PantherWordmark onBackdrop={false} />
-              <h1 className="mt-4 text-balance text-2xl font-semibold tracking-tight text-foreground">
-                {signedIn ? "Your workspace is ready" : "Welcome"}
-              </h1>
-              {signedIn ? (
-                <>
-                  <div className="mt-1.5 text-sm leading-4 text-muted-foreground">
-                    <TitlecatIdentity
-                      employee={connections.status === "ready" ? connections.data.employee : null}
-                    />
-                  </div>
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
-                    {exit}
-                    <div className="flex flex-wrap items-center">
-                      <Button
-                        variant="ghost"
-                        render={
-                          <Link
-                            to="/mail"
-                            search={{ mailbox: "crm" }}
-                            replace
-                            onClick={completeSetup}
-                          />
-                        }
-                      >
-                        <InboxIcon /> Read shared mail
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        render={<Link to="/crm/companies" replace onClick={completeSetup} />}
-                      >
-                        <SearchIcon /> Find customers
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p className="mt-1.5 mb-4 text-pretty text-sm text-muted-foreground">
-                    Your TitleCat account is all you need to read shared mail and find customers.
-                  </p>
-                  <TitlecatSignIn>{exit}</TitlecatSignIn>
-                </>
-              )}
-            </header>
+          <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-5 px-3 pt-5 pb-8 sm:px-6 sm:pt-8">
+            {machine ? (
+              <ConnectedSteps key={`${machine.environmentId}:${epoch}`} {...machine} />
+            ) : (
+              <RequiredSteps limited={!expectsPrimaryEnvironment()}>
+                <ConnectionRow
+                  icon={PlugIcon}
+                  title="TitleCat tools for agents"
+                  description="Connect a computer to verify agent access."
+                />
+                <ConnectionRow
+                  icon={BotIcon}
+                  title="AI agents"
+                  description="Connect a computer in Settings to set up an agent."
+                />
+              </RequiredSteps>
+            )}
             <AccountRows mode="setup" />
           </div>
         </div>

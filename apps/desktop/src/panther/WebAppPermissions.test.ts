@@ -24,6 +24,7 @@ type MenuEntry = { label?: string; click?: () => void };
 type Owner = { webContents: WebContents; isDestroyed: () => boolean };
 
 const {
+  askForMediaAccess,
   getFocusedWindow,
   getMediaAccessStatus,
   getSources,
@@ -31,6 +32,7 @@ const {
   showMenu,
   showMessageBox,
 } = vi.hoisted(() => ({
+  askForMediaAccess: vi.fn(async (_device: string) => true),
   getFocusedWindow: vi.fn((): Owner | null => null),
   getMediaAccessStatus: vi.fn((_device: string) => "denied"),
   getSources: vi.fn(async () => [
@@ -40,10 +42,9 @@ const {
   openExternal: vi.fn(async (_url: string) => undefined),
   showMenu: vi.fn((_items: MenuEntry[]) => {}),
   showMessageBox: vi.fn(
-    async (
-      _owner: unknown,
-      _options: MessageBoxOptions,
-    ): Promise<{ response: number; checkboxChecked?: boolean }> => ({ response: 1 }),
+    async (_owner: unknown, _options: MessageBoxOptions): Promise<{ response: number }> => ({
+      response: 1,
+    }),
   ),
 }));
 vi.mock("electron", () => ({
@@ -63,7 +64,7 @@ vi.mock("electron", () => ({
     }),
   },
   shell: { openExternal },
-  systemPreferences: { getMediaAccessStatus },
+  systemPreferences: { askForMediaAccess, getMediaAccessStatus },
 }));
 
 const slack = "https://app.slack.com";
@@ -74,6 +75,7 @@ const setup = Effect.fn(function* (
   kernel = "24.0.0",
   platform: NodeJS.Platform = "darwin",
 ) {
+  askForMediaAccess.mockReset();
   getFocusedWindow.mockReset();
   getSources.mockReset();
   showMenu.mockReset();
@@ -176,6 +178,37 @@ it.effect(
     }),
 );
 
+it.effect("asks macOS only on first use and stops after a refusal or a change of document", () =>
+  Effect.gen(function* () {
+    const { contents, request, view, check } = yield* setup();
+    getMediaAccessStatus.mockReturnValue("not-determined");
+    assert.isTrue(check(contents, "media", slack, { mediaType: "audio", isMainFrame: true }));
+    assert.isEmpty(askForMediaAccess.mock.calls);
+    const join = request("media", { mediaTypes: ["audio", "video"] });
+    askForMediaAccess.mockResolvedValueOnce(false);
+    assert.isFalse(yield* join);
+    assert.deepStrictEqual(askForMediaAccess.mock.calls, [["microphone"]]);
+    assert.isEmpty(showMessageBox.mock.calls);
+
+    getMediaAccessStatus.mockImplementation((device) =>
+      device === "microphone" ? "granted" : "not-determined",
+    );
+    assert.isTrue(yield* join);
+    getMediaAccessStatus.mockReturnValue("granted");
+    assert.isTrue(yield* join);
+    assert.deepStrictEqual(askForMediaAccess.mock.calls, [["microphone"], ["camera"]]);
+
+    getMediaAccessStatus.mockReturnValue("not-determined");
+    askForMediaAccess.mockImplementationOnce(async () => {
+      view.mainFrame = { origin: slack };
+      return true;
+    });
+    assert.isFalse(yield* join);
+    assert.lengthOf(askForMediaAccess.mock.calls, 3);
+    assert.isEmpty(showMessageBox.mock.calls);
+  }),
+);
+
 it.effect(
   "requires fresh consent, defaults to cancel and drops stale answers after navigation",
   () =>
@@ -206,6 +239,9 @@ it.effect(
       assert.isTrue(check(contents, "display-capture", slack, { isMainFrame: true }));
       assert.isFalse(check(signIn, "display-capture", slack, { isMainFrame: true }));
       assert.isFalse(yield* request("display-capture", {}, signIn));
+      assert.isFalse(check(signIn, "media", slack, { isMainFrame: true, mediaType: "audio" }));
+      assert.isFalse(yield* request("media", { mediaTypes: ["audio"] }, signIn));
+      assert.isFalse(yield* request("media", { mediaTypes: ["video"], isMainFrame: false }));
       assert.isFalse(yield* request("media", { mediaTypes: [], isMainFrame: false }));
       assert.isFalse(
         yield* request("display-capture", { securityOrigin: "https://unrelated.test" }),
@@ -255,6 +291,9 @@ it.effect(
       assert.isFalse(yield* request("media", { mediaTypes: [] }));
       registerScreenSharingView(popup, slack);
       assert.isTrue(check(popup, "display-capture", slack, { ...details, isMainFrame: true }));
+      getMediaAccessStatus.mockReturnValue("not-determined");
+      assert.isTrue(yield* request("media", { ...details, mediaTypes: ["audio"] }, popup));
+      assert.deepStrictEqual(askForMediaAccess.mock.calls, [["microphone"]]);
       showMessageBox.mockResolvedValue({ response: 0 });
       assert.isTrue(yield* request("media", details, popup));
       assert.isTrue(yield* request("media", { mediaTypes: [] }));
@@ -266,11 +305,17 @@ it.effect(
       assert.isFalse(yield* request("media", details, popup));
       child.opener = view.mainFrame;
       showMessageBox.mockImplementationOnce(async () => {
+        child.opener = { origin: "https://unrelated.test" };
+        return { response: 0 };
+      });
+      assert.isFalse(yield* request("media", details, popup));
+      child.opener = view.mainFrame;
+      showMessageBox.mockImplementationOnce(async () => {
         child.mainFrame = { origin: slack, url: "about:blank" };
         return { response: 0 };
       });
       assert.isFalse(yield* request("media", { mediaTypes: [] }));
-      assert.lengthOf(showMessageBox.mock.calls, 3);
+      assert.lengthOf(showMessageBox.mock.calls, 4);
     }),
 );
 
@@ -303,17 +348,26 @@ it.effect("requires both approval and an explicit Slack source on Windows", () =
 );
 
 it.effect(
-  "offers Screen Recording settings once on older macOS, then allows a retry after access changes",
+  "requests Screen Recording after approval on older macOS, then offers settings on retry",
   () =>
     Effect.gen(function* () {
       const { request, session, share } = yield* setup(slack, "23.6.0");
       assert.isFalse(session.setDisplayMediaRequestHandler.mock.lastCall![1]?.useSystemPicker);
-      showMessageBox.mockResolvedValue({ response: 0 });
-      assert.isFalse(yield* request("media", { mediaTypes: [] }));
-      assert.isFalse(yield* request("media", { mediaTypes: [] }));
-      assert.lengthOf(showMessageBox.mock.calls, 1);
-      assert.lengthOf(openExternal.mock.calls, 1);
+      assert.isNull(yield* share());
       assert.isEmpty(getSources.mock.calls);
+      showMessageBox.mockResolvedValue({ response: 0 });
+      getSources.mockRejectedValueOnce(new Error("Access denied"));
+      assert.isNull(yield* share());
+      assert.deepStrictEqual(getSources.mock.calls, [
+        [{ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }],
+      ]);
+      assert.isEmpty(showMenu.mock.calls);
+      assert.isEmpty(openExternal.mock.calls);
+      assert.isFalse(yield* request("media", { mediaTypes: [] }));
+      assert.isFalse(yield* request("media", { mediaTypes: [] }));
+      assert.lengthOf(showMessageBox.mock.calls, 3);
+      assert.lengthOf(openExternal.mock.calls, 1);
+      assert.lengthOf(getSources.mock.calls, 1);
       getMediaAccessStatus.mockReturnValue("granted");
       showMenu.mockImplementationOnce((items) =>
         items.find((item) => item.label?.includes("Draft"))?.click?.(),
@@ -324,29 +378,21 @@ it.effect(
     }),
 );
 
-it.effect(
-  "lets Slack switch to a list on newer macOS without reusing a selection or overriding a cancellation",
-  () =>
-    Effect.gen(function* () {
-      const { share, session } = yield* setup();
-      showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: true });
-      assert.isNull(yield* share());
-      showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true });
-      assert.isNull(yield* share());
-      assert.isTrue(session.setDisplayMediaRequestHandler.mock.lastCall![1]?.useSystemPicker);
-      assert.isEmpty(getSources.mock.calls);
-      assert.isEmpty(openExternal.mock.calls);
-      getMediaAccessStatus.mockReturnValue("granted");
-      showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true });
-      showMenu.mockImplementationOnce((items) =>
-        items.find((item) => item.label?.includes("Screen 1"))?.click?.(),
-      );
-      assert.deepStrictEqual(yield* share(), { video: { id: "screen:1:0", name: "Screen 1" } });
-      assert.isFalse(session.setDisplayMediaRequestHandler.mock.lastCall![1]?.useSystemPicker);
-      showMessageBox.mockResolvedValueOnce({ response: 0 });
-      assert.isNull(yield* share());
-      assert.lengthOf(showMenu.mock.calls, 2);
-    }),
+it.effect("keeps the Mac picker for each Slack share without requesting broad screen access", () =>
+  Effect.gen(function* () {
+    const { request, session } = yield* setup();
+    const share = request("media", { mediaTypes: [] });
+    showMessageBox.mockResolvedValueOnce({ response: 0 });
+    assert.isTrue(yield* share);
+    assert.isFalse(yield* share);
+    showMessageBox.mockResolvedValueOnce({ response: 0 });
+    assert.isTrue(yield* share);
+    assert.isTrue(session.setDisplayMediaRequestHandler.mock.lastCall![1]?.useSystemPicker);
+    assert.isTrue(showMessageBox.mock.calls.every(([, options]) => !options.checkboxLabel));
+    assert.isEmpty(getMediaAccessStatus.mock.calls);
+    assert.isEmpty(getSources.mock.calls);
+    assert.isEmpty(openExternal.mock.calls);
+  }),
 );
 
 it.effect(

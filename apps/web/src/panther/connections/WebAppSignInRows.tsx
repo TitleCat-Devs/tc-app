@@ -3,7 +3,7 @@ import {
   type BrowserImportSource,
   type DesktopWebApp as WebApp,
 } from "@t3tools/contracts";
-import { TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
+import { TITLECAT_SLACK_HOSTNAME, TITLECAT_SLACK_WORKSPACE_URL } from "@t3tools/shared/forkBrand";
 import { CalendarIcon, DownloadIcon, HashIcon, MonitorIcon, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -27,9 +27,13 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { readLocalApi } from "../../localApi";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import { forgetPantherWebview } from "../webview/pantherWebviewStore";
+import {
+  forgetPantherWebview,
+  pantherWebviewLoadUrl,
+  usePantherWebviewStore,
+} from "../webview/pantherWebviewStore";
 import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
-import type { DesktopLogins } from "./slackSignIn";
+import { openSignedInSlack, type DesktopLogins } from "./slackSignIn";
 
 type WebAppImportTarget = "both" | "google" | "slack";
 
@@ -47,6 +51,7 @@ const ROW_COPY: Readonly<
       readonly description: string;
       readonly icon: LucideIcon;
       readonly buttonLabel: string;
+      readonly browserUrl: string;
     }
   >
 > = {
@@ -55,12 +60,14 @@ const ROW_COPY: Readonly<
     description: "Sign in separately to open Calendar and join Meet calls in Panther.",
     icon: CalendarIcon,
     buttonLabel: "Sign in to Google",
+    browserUrl: "https://calendar.google.com/calendar/u/0/r",
   },
   slack: {
     title: "Slack app",
     description: `Open ${TITLECAT_SLACK_HOSTNAME} and join huddles inside Panther.`,
     icon: HashIcon,
     buttonLabel: "Sign in to Slack",
+    browserUrl: TITLECAT_SLACK_WORKSPACE_URL,
   },
 };
 
@@ -92,12 +99,14 @@ function toImportTarget(target: WizardTarget): WebAppImportTarget {
 function AppSignInRow({
   app,
   signedIn,
+  setup,
   busy,
   onSignIn,
   onSignOut,
 }: {
   readonly app: WebApp;
   readonly signedIn: boolean;
+  readonly setup: boolean;
   readonly busy: DesktopLogins["busy"];
   readonly onSignIn: () => void;
   readonly onSignOut: (() => void) | null;
@@ -109,33 +118,45 @@ function AppSignInRow({
       title={copy.title}
       description={signedIn ? null : copy.description}
       status={
-        signedIn ? <ConnectionStatus tone="ok">Signed in on this device</ConnectionStatus> : null
+        signedIn ? <ConnectionStatus tone="ok">Login found on this device</ConnectionStatus> : null
       }
       control={
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy !== null}
-            aria-label={signedIn ? `${copy.buttonLabel} again` : copy.buttonLabel}
-            onClick={onSignIn}
-          >
-            {busy?.app === app && busy.kind === "sign-in" ? <Spinner /> : null}
-            {signedIn ? "Sign in again" : copy.buttonLabel}
-          </Button>
-          {signedIn && onSignOut ? (
+        setup && signedIn ? null : (
+          <>
             <Button
               size="sm"
-              variant="ghost-destructive"
+              variant="outline"
               disabled={busy !== null}
-              aria-label={`Sign out of ${copy.title} on this device`}
-              onClick={onSignOut}
+              aria-label={signedIn ? `${copy.buttonLabel} again` : copy.buttonLabel}
+              onClick={onSignIn}
             >
-              {busy?.app === app && busy.kind === "sign-out" ? <Spinner /> : null}
-              Sign out
+              {busy?.app === app && busy.kind === "sign-in" ? <Spinner /> : null}
+              {signedIn ? "Sign in again" : copy.buttonLabel}
             </Button>
-          ) : null}
-        </>
+            {!signedIn ? (
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                aria-label={`Open ${copy.title} in browser`}
+                render={<a href={copy.browserUrl} target="_blank" rel="noreferrer" />}
+              >
+                Open in browser
+              </Button>
+            ) : null}
+            {onSignOut ? (
+              <Button
+                size="sm"
+                variant="ghost-destructive"
+                disabled={busy !== null}
+                aria-label={`Sign out of ${copy.title} on this device`}
+                onClick={onSignOut}
+              >
+                {busy?.app === app && busy.kind === "sign-out" ? <Spinner /> : null}
+                Sign out
+              </Button>
+            ) : null}
+          </>
+        )
       }
     />
   );
@@ -204,13 +225,26 @@ export function WebAppSignInRows({
 
   if (!supported) return null;
 
+  const applyLogins = (next: NonNullable<DesktopLogins["status"]>) => {
+    if (logins.epoch !== titlecatSessionEpoch()) return;
+    setStatus(next);
+    if (next.slack && status?.slack === false) openSignedInSlack();
+    if (
+      next.google &&
+      status?.google === false &&
+      usePantherWebviewStore.getState().activated.calendar
+    ) {
+      pantherWebviewLoadUrl("calendar", ROW_COPY.google.browserUrl);
+    }
+  };
+
   const signIn = (app: WebApp) => {
     if (busy !== null) return;
     setBusy({ app, kind: "sign-in" });
     void window.desktopBridge
       ?.signInWebApp?.(app)
       .then((next) => {
-        if (next) setStatus(next);
+        if (next) applyLogins(next);
       })
       .catch(() => {
         toastManager.add({
@@ -255,7 +289,7 @@ export function WebAppSignInRows({
         sourceProfileDirectory: input.sourceProfileDirectory,
         target,
       });
-      setStatus(response.status);
+      applyLogins(response.status);
       const targetName =
         IMPORT_TARGETS.find((candidate) => candidate.id === target)?.name ?? "Panther";
       return {
@@ -280,7 +314,6 @@ export function WebAppSignInRows({
   const setup = mode === "setup";
   const showImportRow =
     importSupported && status !== null && (!setup || !status.google || !status.slack);
-  if (setup && !showImportRow && !importSource) return null;
   const missingApp =
     status && status.google !== status.slack ? (status.google ? "slack" : "google") : null;
 
@@ -306,11 +339,14 @@ export function WebAppSignInRows({
           icon={DownloadIcon}
           title={setup ? "Desktop apps" : "Browser logins"}
           description={
-            setup
-              ? missingApp
-                ? `Use your browser login for ${ROW_COPY[missingApp].title} on this device.`
-                : "Use your browser logins for Calendar, Meet and Slack on this device."
-              : "Copy logins for Calendar, Meet and Slack from a browser. Workspace permissions stay the same."
+            <>
+              {setup
+                ? missingApp
+                  ? `Use your browser login for ${ROW_COPY[missingApp].title} on this device.`
+                  : "Use your browser logins for Calendar, Meet and Slack on this device."
+                : "Copy logins for Calendar, Meet and Slack from a browser. Workspace permissions stay the same."}{" "}
+              You may need to quit Chrome before importing.
+            </>
           }
           control={
             <Menu onOpenChange={(open) => open && loadSources()}>
@@ -337,7 +373,7 @@ export function WebAppSignInRows({
           }
         />
       ) : null}
-      {!setup && status
+      {status
         ? (showSlack ? (["google", "slack"] as const) : (["google"] as const)).map((app) => {
             const loginId = status.loginIds?.[app];
             return (
@@ -345,10 +381,11 @@ export function WebAppSignInRows({
                 key={app}
                 app={app}
                 signedIn={status[app]}
+                setup={setup}
                 busy={busy}
                 onSignIn={() => signIn(app)}
                 onSignOut={
-                  loginId && window.desktopBridge?.signOutWebApp
+                  !setup && loginId && window.desktopBridge?.signOutWebApp
                     ? () => void signOutWebApp(logins, app, loginId)
                     : null
                 }

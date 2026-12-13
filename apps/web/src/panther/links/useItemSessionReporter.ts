@@ -22,6 +22,7 @@ function reportShells() {
   const shells = appAtomRegistry.get(environmentThreadShells.quietThreadShellsAtom);
   const visible = new Map<string, SessionStatus>();
   const deleted = new Set<string>();
+  const settled = new Set<string>();
   for (const shell of shells) {
     if (!live.has(shell.environmentId)) continue;
     const ref = scopeThreadRef(shell.environmentId, shell.id);
@@ -29,13 +30,14 @@ function reportShells() {
     if (shell.deletedAt !== null) {
       deleted.add(key);
     } else {
+      if (shell.settledOverride === "settled") settled.add(key);
       visible.set(
         key,
         shell.archivedAt !== null ? "idle" : (sessionActivity(shell)?.state ?? "idle"),
       );
     }
   }
-  reportLiveSessions(visible, deleted);
+  reportLiveSessions(visible, deleted, settled);
 }
 
 export function useItemSessionReporter() {

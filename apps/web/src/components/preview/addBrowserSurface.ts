@@ -5,6 +5,7 @@ import {
 import type { PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
 
 import type { BrowserSettingsReadError, OpenPreviewMutation } from "~/browser/openFileInPreview";
+import { isBrowserForOwner } from "~/panther/panel/workspaceBrowser";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
 import { openPreviewSession } from "./openPreviewSession";
@@ -37,10 +38,12 @@ export async function addBrowserSurface<E>(input: {
       const panels = useRightPanelStore.getState();
       const { surfaces } = selectThreadRightPanelState(panels.byThreadKey, input.threadRef);
       const sourceIndex = surfaces.findIndex(
-        (surface) => surface.kind === "preview" && surface.resourceId === source.tabId,
+        (surface) =>
+          isBrowserForOwner(input.threadRef, surface) && surface.resourceId === source.tabId,
       );
       const duplicate = surfaces.find(
-        (surface) => surface.kind === "preview" && surface.resourceId === snapshot.tabId,
+        (surface) =>
+          isBrowserForOwner(input.threadRef, surface) && surface.resourceId === snapshot.tabId,
       );
       if (sourceIndex >= 0 && duplicate) {
         panels.moveSurface(input.threadRef, duplicate.id, sourceIndex + 1);

@@ -48,9 +48,11 @@ it("only opens a current visible badge and only unlinks an original thread owned
     employee,
     { ...original, mine: false, sharedSessionId: checkpointId },
     { ...original, private: true },
+    { ...original, mine: false },
   ];
   const authorized = {
     ...employee,
+    settled: true,
     items: [privateId, dm].map((id) => ({ id, kind: "slack-message", title: "Slack message" })),
   };
   const nextEmployee = {
@@ -65,23 +67,7 @@ it("only opens a current visible badge and only unlinks an original thread owned
   });
   using unlink = vi.spyOn(sessions, "unlinkItemsFromSession").mockImplementation(() => {});
   using _signedIn = vi.spyOn(auth, "isTitlecatSignedIn").mockReturnValue(true);
-  using _directory = vi.spyOn(slack, "readSlackDirectory").mockReturnValue({
-    verified: true,
-    identity: {
-      team_id: "T1",
-      user_id: "U1",
-      team: "Work",
-      user: "ana",
-      url: "https://work.slack.com",
-    },
-    conversationsById: new Map([
-      ["C1", { id: "C1", is_private: false }],
-      ["C2", { id: "C2", is_private: true }],
-    ]),
-    users: new Map(),
-    bots: new Map(),
-    conversations: [],
-  });
+  using verified = vi.spyOn(slack, "readVerifiedSlackTeam").mockReturnValue(null);
   const send = vi.fn();
   const getURL = vi.fn(() => "https://app.slack.com/client/T1/C1");
   const open = vi.fn();
@@ -98,20 +84,34 @@ it("only opens a current visible badge and only unlinks an original thread owned
     updateSlackNotifications("Channel | Work - Slack");
     expect(usePantherWebviewStore.getState().unreadSlackTeam).toBeNull();
     ipc("panther:slack-context", { teamId: "T2" });
+    ipc("panther:slack-visible", { teamId: "T2", channelId: "C1", keys: [itemId] });
+    expect(usePantherWebviewStore.getState().slackVisibleKeys).toEqual([]);
     ipc("panther:slack-visible", {
+      teamId: "T1",
+      channelId: "C1",
       keys: [itemId, nextId, privateId, dm, "slack:G1:1712345678.000100", "slack:D1"],
     });
     pushSlackPresence(undefined);
+    expect(send).not.toHaveBeenCalled();
+    verified.mockReturnValue("T1");
+    pushSlackPresence(undefined);
+    expect(send.mock.calls[0]?.[1]).toMatchObject({ teamId: "T1", channelId: "C1" });
     const items = send.mock.calls[0]![1].items as Record<string, Array<{ badgeId: string }>>;
     expect(Object.keys(items)).toEqual([itemId, nextId, privateId, dm]);
-    expect(items[dm]).toMatchObject([{ action: "public", title: "Team conversation" }]);
-    expect(items[privateId]).toMatchObject([{ action: "public", title: "Team conversation" }]);
+    expect(items[dm]).toMatchObject([{ action: "public", status: "done", statusLabel: "Done" }]);
+    expect(items[privateId]).toMatchObject([{ action: "public" }]);
     expect(items[itemId]).toMatchObject([
       { action: "thread" },
-      { action: "public", title: "Team conversation" },
+      { action: "public", statusLabel: "" },
       { action: "checkpoint" },
     ]);
-    expect(JSON.stringify(items)).not.toMatch(/environmentId|threadId|thread:|panther:|orders/i);
+    expect(JSON.stringify(items)).not.toMatch(
+      /environmentId|threadId|thread:|panther:|orders|title/i,
+    );
+    const previousRead = read.getMockImplementation()!;
+    read.mockImplementation((id) => previousRead(id).map((row) => ({ ...row })));
+    pushSlackPresence(undefined);
+    expect(send).toHaveBeenCalledTimes(1);
     const [mine, theirs, shared] = items[itemId]!;
     expect(items[nextId]![0]!.badgeId).toBe(theirs!.badgeId);
     expect(items[nextId]![1]!.badgeId).not.toBe(theirs!.badgeId);
@@ -133,12 +133,18 @@ it("only opens a current visible badge and only unlinks an original thread owned
     ]);
     ipc("panther:slack-unlink-session", { itemId, badgeId: mine!.badgeId });
     expect(unlink).toHaveBeenCalledWith({ environmentId: "local", threadId: "original" }, [itemId]);
+    verified.mockReturnValue(null);
+    visit(theirs!.badgeId);
+    pushSlackPresence(undefined);
+    expect(send.mock.calls.at(-1)?.[1].items).toEqual({});
+    verified.mockReturnValue("T1");
+    pushSlackPresence(undefined);
     read.mockReturnValue([original]);
     visit(theirs!.badgeId);
     getURL.mockReturnValue("https://app.slack.com/client/T2/C1");
     visit(mine!.badgeId);
     getURL.mockReturnValue("https://app.slack.com/client/T1/C1");
-    ipc("panther:slack-visible", { keys: [] });
+    ipc("panther:slack-visible", { teamId: "T1", channelId: "C1", keys: [] });
     visit(mine!.badgeId);
     expect(open).toHaveBeenCalledTimes(4);
   } finally {

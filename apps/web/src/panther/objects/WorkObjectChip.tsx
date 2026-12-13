@@ -198,12 +198,6 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
   };
   return (
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
-      {draft ? (
-        <p className="text-xs text-muted-foreground">
-          Teammates can see this attachment, your messages and agent activity in a public thread.
-          Choose Private before sending to keep the thread to yourself.
-        </p>
-      ) : null}
       {preview ? (
         <p className="text-xs tabular-nums text-muted-foreground">
           {preview.file

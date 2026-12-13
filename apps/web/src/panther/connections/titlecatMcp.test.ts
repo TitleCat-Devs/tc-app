@@ -13,6 +13,7 @@ import {
   TITLECAT_MCP_URL,
   type TitlecatGateway,
   agentToolsMessage,
+  hasLocalAgentBootstrap,
   isLocalAgentHost,
   titlecatMcpPlan,
   titlecatSignIn,
@@ -95,6 +96,8 @@ it("only trusts the Panther desktop primary matching both desktop-managed routes
     },
   });
   const primary = { entry: { target: new PrimaryConnectionTarget(local) } };
+  expect(hasLocalAgentBootstrap()).toBe(true);
+  expect(isLocalAgentHost(null)).toBe(false);
   expect(isLocalAgentHost(primary)).toBe(true);
   expect(isLocalAgentHost({ entry: { target: new RelayConnectionTarget(local) } })).toBe(false);
   expect(
@@ -105,6 +108,7 @@ it("only trusts the Panther desktop primary matching both desktop-managed routes
     }),
   ).toBe(false);
   location.protocol = "https:";
+  expect(hasLocalAgentBootstrap()).toBe(false);
   expect(isLocalAgentHost(primary)).toBe(false);
 });
 

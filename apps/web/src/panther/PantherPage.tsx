@@ -13,7 +13,7 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/Work
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { usePantherPanelHost } from "./panel/pantherRouter";
-import { pantherSectionLabel } from "./panel/pantherSurface";
+import { pantherSectionLabel, parsePantherHref } from "./panel/pantherSurface";
 import { useAgentAccessChoice } from "./connections/AgentAccessChoice";
 import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
@@ -205,7 +205,9 @@ export function TitlecatSignInButton({
 }: {
   readonly variant?: "default" | "outline";
 }) {
-  const returnTo = useLocation({ select: (location) => location.href });
+  const routeHref = useLocation({ select: (location) => location.href });
+  const panel = usePantherPanelHost();
+  const returnTo = (panel?.active ? parsePantherHref(panel.href)?.href : undefined) ?? routeHref;
   const { includeTools, choice } = useAgentAccessChoice();
   const [status, setStatus] = useState<"idle" | "starting" | "external" | "failed">("idle");
   return (
@@ -229,7 +231,7 @@ export function TitlecatSignInButton({
         <p className="text-muted-foreground text-xs">Finish signing in in your browser.</p>
       ) : status === "failed" ? (
         <p className="text-destructive-foreground text-xs">
-          Couldn’t reach TitleCat. Check your connection and try again.
+          Couldn’t start TitleCat sign-in. Check your browser and connection, then try again.
         </p>
       ) : null}
     </div>

@@ -4,6 +4,7 @@ import {
   CatIcon,
   HashIcon,
   HouseIcon,
+  Globe2Icon,
   MailIcon,
   FileSearchIcon,
   NotebookTextIcon,
@@ -11,6 +12,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import type { ReactNode } from "react";
+import type { RightPanelSurface } from "../../rightPanelStore";
 import { Button } from "../../components/ui/button";
 import { MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../../components/ui/menu";
 import {
@@ -23,6 +26,7 @@ import {
 const LAUNCHER_SECTIONS: ReadonlyArray<PantherLauncherSectionId> = [
   ...PANTHER_SECTIONS,
   "titlecat",
+  "persistent-browser",
 ];
 
 const SECTION_ICONS: Readonly<Record<PantherLauncherSectionId, LucideIcon>> = {
@@ -35,9 +39,13 @@ const SECTION_ICONS: Readonly<Record<PantherLauncherSectionId, LucideIcon>> = {
   sessions: UsersRoundIcon,
   records: FileSearchIcon,
   titlecat: CatIcon,
+  "persistent-browser": Globe2Icon,
 };
 
+export const PERSISTENT_BROWSER_LABEL = "Persistent browser";
+
 function launcherLabel(section: PantherLauncherSectionId): string {
+  if (section === "persistent-browser") return PERSISTENT_BROWSER_LABEL;
   return section === "titlecat" ? "TitleCat" : pantherSectionLabel(section);
 }
 
@@ -46,43 +54,71 @@ export function PantherSurfaceIcon({ section }: { readonly section: PantherSecti
   return <Icon className="size-3.5 shrink-0" />;
 }
 
+export function PantherThreadMenuGroup({
+  children,
+  grouped,
+}: {
+  readonly children: ReactNode;
+  readonly grouped: boolean;
+}) {
+  if (!grouped) return children;
+  return (
+    <>
+      <MenuGroup>
+        <MenuGroupLabel>Thread</MenuGroupLabel>
+        {children}
+      </MenuGroup>
+      <MenuSeparator />
+    </>
+  );
+}
+
 /** Workspace tabs appended to T3's right-panel `+` menu; kept inside `panther/` for English-only copy. */
 export function PantherAddSurfaceMenuItems({
   onAddPanther,
   onSelect,
+  surfaces,
+  browserAvailable,
 }: {
+  readonly surfaces: readonly RightPanelSurface[];
+  readonly browserAvailable: boolean;
   readonly onAddPanther: (section: PantherLauncherSectionId) => void;
   readonly onSelect?: () => void;
 }) {
+  const open = new Set(
+    surfaces.flatMap((surface) => (surface.kind === "panther" ? [surface.section] : [])),
+  );
   return (
-    <>
-      <MenuSeparator />
-      <MenuGroup>
-        <MenuGroupLabel>Workspace</MenuGroupLabel>
-        {LAUNCHER_SECTIONS.map((section) => {
-          const Icon = SECTION_ICONS[section];
-          return (
-            <MenuItem
-              key={section}
-              onClick={() => {
-                onSelect?.();
-                onAddPanther(section);
-              }}
-            >
-              <Icon />
-              {launcherLabel(section)}
-            </MenuItem>
-          );
-        })}
-      </MenuGroup>
-    </>
+    <MenuGroup>
+      <MenuGroupLabel>Workspace</MenuGroupLabel>
+      {LAUNCHER_SECTIONS.map((section) => {
+        if (section !== "titlecat" && section !== "persistent-browser" && open.has(section))
+          return null;
+        const Icon = SECTION_ICONS[section];
+        return (
+          <MenuItem
+            key={section}
+            disabled={section === "persistent-browser" && !browserAvailable}
+            onClick={() => {
+              onSelect?.();
+              onAddPanther(section);
+            }}
+          >
+            <Icon />
+            {launcherLabel(section)}
+          </MenuItem>
+        );
+      })}
+    </MenuGroup>
   );
 }
 
 /** Compact workspace launchers shown below T3's surface list when an empty right panel opens. */
 export function PantherEmptyStateSection({
   onAddPanther,
+  browserAvailable,
 }: {
+  readonly browserAvailable: boolean;
   readonly onAddPanther: (section: PantherLauncherSectionId) => void;
 }) {
   return (
@@ -92,7 +128,13 @@ export function PantherEmptyStateSection({
         {LAUNCHER_SECTIONS.map((section) => {
           const Icon = SECTION_ICONS[section];
           return (
-            <Button key={section} size="sm" variant="outline" onClick={() => onAddPanther(section)}>
+            <Button
+              key={section}
+              disabled={section === "persistent-browser" && !browserAvailable}
+              size="sm"
+              variant="outline"
+              onClick={() => onAddPanther(section)}
+            >
               <Icon className="size-3.5" />
               {launcherLabel(section)}
             </Button>

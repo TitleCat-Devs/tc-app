@@ -19,9 +19,11 @@ import { errorMessage } from "../errorMessage";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
-import { AgentReply, mailReplySource } from "./AgentReply";
+import { ComposerRecipients } from "./ComposerRecipients";
+import { MailHelpWrite } from "./MailHelpWrite";
 import { ComposerAttachment, ComposerField, ComposerIconButton } from "./MailComposerFields";
 import { SharedMailError } from "./MailStates";
+import { recipientError } from "./recipients";
 import { supportRecipients, type SupportReply } from "./sharedMail";
 import {
   checkSupportDelivery,
@@ -125,7 +127,6 @@ function SupportEditor({
       : EMPTY_SUPPORT_DRAFT;
   const [saved, setSaved] = useState(initial);
   const [fields, setFields] = useState(initialFields);
-  const [copies, setCopies] = useState(!!(fields.cc || fields.bcc));
   const [files, setFiles] = useState<readonly { id: string; file: File }[]>([]);
   const [retained, setRetained] = useState(initial?.attachments);
   const [mode, setMode] = useState<"edit" | "review" | "discard" | "close">("edit");
@@ -135,7 +136,6 @@ function SupportEditor({
   const [error, setError] = useState(failure);
   const fileInput = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
-  const insertedReply = useRef<(() => void) | null>(null);
   const released = useRef(false);
   const dirty =
     !sameDraft(fields, saved ?? initialFields) ||
@@ -170,7 +170,7 @@ function SupportEditor({
 
   const persist = async (review: boolean) => {
     if (busy || readOnly) return;
-    const problem = review ? reviewError(fields) : null;
+    const problem = review ? reviewError(fields) : recipientError(fields, { allowEmpty: true });
     if (problem) {
       setError(problem);
       return;
@@ -197,8 +197,6 @@ function SupportEditor({
         ));
       if (epoch !== titlecatSessionEpoch()) return;
       const draft = await saveSupportDraft(saved?.id ?? request.requestId, request);
-      insertedReply.current?.();
-      insertedReply.current = null;
       setRetry(null);
       setSaved(draft);
       setFields(draftFields(draft));
@@ -287,26 +285,6 @@ function SupportEditor({
     if (!problem) setFiles(next);
     setError(problem);
   };
-  const input = (field: "to" | "cc" | "bcc" | "subject", label: string) => (
-    <ComposerField
-      label={label}
-      inputMode={field === "subject" ? "text" : "email"}
-      autoComplete="off"
-      value={fields[field]}
-      disabled={locked}
-      maxLength={field === "subject" ? 998 : 5000}
-      onChange={(value) => {
-        setFields({ ...fields, [field]: value });
-        setError(null);
-      }}
-    >
-      {field === "to" && !copies && (
-        <Button size="compact" variant="ghost-muted" onClick={() => setCopies(true)}>
-          Cc / Bcc
-        </Button>
-      )}
-    </ComposerField>
-  );
   const title = pending
     ? "Check Support delivery"
     : mode === "review"
@@ -404,33 +382,44 @@ function SupportEditor({
           <>
             <DialogPanel>
               <div className="border-t">
-                {input("to", "To")}
-                {copies ? (
-                  <>
-                    {input("cc", "Cc")}
-                    {input("bcc", "Bcc")}
-                  </>
-                ) : null}
-                {input("subject", "Subject")}
+                <ComposerRecipients
+                  myEmail={sender}
+                  support={{ reply }}
+                  fields={fields}
+                  readOnly={locked}
+                  autoFocus={!reply?.helpWrite && !fields.to}
+                  onChange={(change) => {
+                    setFields((current) => ({ ...current, ...change }));
+                    setError(null);
+                  }}
+                />
+                <ComposerField
+                  label="Subject"
+                  autoComplete="off"
+                  value={fields.subject}
+                  disabled={locked}
+                  maxLength={998}
+                  onChange={(subject) => {
+                    setFields((current) => ({ ...current, subject }));
+                    setError(null);
+                  }}
+                />
               </div>
-              {reply &&
-                reply.latestId === reply.message.id &&
-                !saved &&
-                !locked &&
-                !fields.body && (
-                  <AgentReply
-                    source={mailReplySource("support", sender, reply.threadId, reply.message.id)}
-                    onInsert={(body, markSaved) => {
-                      insertedReply.current = markSaved;
-                      setFields((current) => (current.body ? current : { ...current, body }));
-                      setError(null);
-                    }}
-                  />
-                )}
+              <MailHelpWrite
+                support
+                fields={{ text: fields.body }}
+                request={reply}
+                readOnly={locked}
+                onChange={({ text }) => {
+                  setFields((current) => ({ ...current, body: text }));
+                  setError(null);
+                }}
+              />
               <div className="-mx-2.5 rounded-lg text-sm leading-6 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/40">
                 <Textarea
                   unstyled
                   aria-label="Message"
+                  spellCheck
                   value={fields.body}
                   maxLength={100000}
                   placeholder="Write a message…"

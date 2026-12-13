@@ -1,6 +1,9 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  GranolaAgentRead,
+  type GranolaRequest,
+  type GranolaResponse,
   OrchestrationMessageContext,
   ProjectId,
   ThreadId,
@@ -13,8 +16,15 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { createMemoryStorage } from "../../lib/storage";
+import { randomUUID } from "../../lib/utils";
+import * as environments from "../../state/environments";
 import { requestPublication } from "../capture/publicThreads";
 import { accountChanged } from "../connections/accountChanges";
+import * as titlecatMcp from "../connections/titlecatMcp";
+import { readAttachedMeeting } from "../granola/granolaAgent";
+import { granolaReference } from "../granola/granolaExcerpt";
+import * as admin from "../titlecat/titlecatAdmin";
 import {
   isPrivateItemSession,
   linkItemsToSession,
@@ -56,6 +66,7 @@ const session = vi.hoisted(() => {
 });
 vi.mock("../titlecat/titlecatSession", () => session);
 
+const decodeMeeting = Schema.decodeUnknownSync(GranolaAgentRead);
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
@@ -225,6 +236,126 @@ describe("Panther draft context", () => {
     const discardedText = discarded.attach();
     discarded.store.clearDraftThread(discarded.target);
     expect(readPantherDraftContextRecords(discarded.target, discardedText)).toBeNull();
+  });
+
+  it("reads only acknowledged meeting references and follows every page through the current login", async ({
+    onTestFinished,
+  }) => {
+    const { target, store } = setup();
+    using login = vi.spyOn(admin, "titlecatSessionId").mockReturnValue("current-login");
+    using _token = vi.spyOn(admin, "accessToken").mockResolvedValue("desktop-only");
+    using _primary = vi.spyOn(environments, "readPrimaryEnvironmentId").mockReturnValue(local);
+    using grant = vi.spyOn(titlecatMcp, "workspaceAgentGrant").mockResolvedValue(true);
+    const note = { id: "not_1234567890ABCD", title: "Review", meetingAt: "2026-11-02T09:30:00Z" };
+    const long = "Record 🐆 ".repeat(12000);
+    const bridge = vi.fn(async ({ operation }: GranolaRequest): Promise<GranolaResponse> => {
+      if (!("id" in operation) || operation.id !== note.id) throw new Error("Unrelated meeting");
+      if (operation.type === "note")
+        return {
+          type: "note",
+          note: {
+            ...note,
+            owner: "Alex",
+            createdAt: note.meetingAt,
+            summary: "Decision",
+            hasPersonalNotes: true,
+            attendees: [],
+            passages: [],
+            url: null,
+          },
+        };
+      if (operation.type !== "transcript") throw new Error("Unexpected read");
+      if (operation.cursor === "page2") return { type: "transcript", items: [], cursor: "page3" };
+      const final = operation.cursor === "page3";
+      return {
+        type: "transcript",
+        items: [{ speaker: "Alex", start: null, text: final ? "Final line Å" : long }],
+        cursor: final ? null : "page2",
+      };
+    });
+    const localStorage = createMemoryStorage();
+    vi.stubGlobal("window", { localStorage, desktopBridge: { granola: bridge } });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    for (const destination of [target, first]) {
+      store.clearComposerContent(destination);
+      attachWorkObjectsToComposer({
+        target: destination,
+        threadRef: typeof destination === "string" ? source : first,
+        objects: [granolaReference(note)],
+      });
+      const text = store.getComposerDraft(destination)!.prompt;
+      using send = preparePantherDraftSend(destination, text, local)!;
+      const request = decodeMeeting({
+        ...first,
+        type: "granolaRead",
+        requestId: randomUUID(),
+        record: send.records[0],
+        input: { noteId: note.id, part: "summary" },
+      });
+      const projected = projectComposerContextForProvider({ text, records: send.records });
+      expect(projected).toContain(note.id);
+      expect(projected).toContain("t3_granola_read");
+      expect(projected).not.toContain("Decision");
+      expect(await readAttachedMeeting(request)).toEqual({ error: "reattach" });
+      send.acknowledge(first);
+      expect(await readAttachedMeeting({ ...request, ...second })).toEqual({ error: "reattach" });
+      expect(
+        await readAttachedMeeting({
+          ...request,
+          input: { ...request.input, noteId: "not_1234567890DCBA" },
+        }),
+      ).toEqual({ error: "reattach" });
+      expect(await readAttachedMeeting(request)).toEqual({ text: "Decision", nextCursor: null });
+      if (typeof destination === "string") {
+        let cursor: string | null = null;
+        let speech = "";
+        let pages = 0;
+        do {
+          const result = await readAttachedMeeting({
+            ...request,
+            input: { noteId: note.id, part: "transcript", ...(cursor ? { cursor } : {}) },
+          });
+          if ("error" in result) throw new Error(result.error);
+          if (result.nextCursor) expect(result.nextCursor).not.toMatch(/^page/);
+          if (!pages && result.nextCursor) {
+            expect(
+              await readAttachedMeeting({
+                ...request,
+                input: { ...request.input, cursor: result.nextCursor },
+              }),
+            ).toEqual({ error: "expired" });
+          }
+          speech += result.text;
+          cursor = result.nextCursor;
+        } while (cursor && ++pages < 50);
+        expect(cursor).toBeNull();
+        expect(speech).toBe(`Alex: ${long}\nAlex: Final line Å\n`);
+        bridge.mockImplementationOnce(async () => {
+          accountChanged("granola");
+          return {
+            type: "transcript",
+            items: [{ speaker: "Alex", start: null, text: "Too late" }],
+            cursor: null,
+          };
+        });
+        expect(
+          await readAttachedMeeting({ ...request, input: { noteId: note.id, part: "transcript" } }),
+        ).toEqual({ error: "reconnect" });
+      } else {
+        localStorage.setItem("panther:agent-tools-disconnected", "true");
+        expect(await readAttachedMeeting(request)).toEqual({ error: "reattach" });
+        localStorage.removeItem("panther:agent-tools-disconnected");
+        grant.mockResolvedValueOnce(false);
+        expect(await readAttachedMeeting(request)).toEqual({ error: "reconnect" });
+        login.mockReturnValue("other-login");
+        expect(await readAttachedMeeting(request)).toEqual({ error: "reattach" });
+        login.mockReturnValue("current-login");
+        session.signOut();
+      }
+      expect(await readAttachedMeeting(request)).toEqual({ error: "reattach" });
+    }
   });
 
   it("keeps one copy per draft of an unchanged transcript while allowing excerpts and deliberate reattachment", () => {

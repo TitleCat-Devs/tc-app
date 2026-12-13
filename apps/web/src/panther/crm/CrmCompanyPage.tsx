@@ -433,10 +433,7 @@ function LinkedInvestigations({
           />
         </CrmList>
       ) : (
-        <CrmEmpty>
-          Threads linked to this company appear here. You can open your own threads and any
-          checkpoints your teammates share.
-        </CrmEmpty>
+        <CrmEmpty>No linked threads yet.</CrmEmpty>
       )}
       {!compact ? (
         <PantherLink

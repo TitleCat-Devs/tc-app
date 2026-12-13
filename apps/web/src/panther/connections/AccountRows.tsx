@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { HashIcon, MailIcon, MicIcon, PlugIcon } from "lucide-react";
+import { HashIcon, MailIcon, PlugIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -11,6 +11,7 @@ import type { ConnectionProvider, ConnectionStatus } from "../titlecat/workspace
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { AgentSettings } from "./AgentSettings";
 import { ConnectionGroup, ConnectionRow, ConnectionStatus as Status } from "./ConnectionLayout";
+import { DictationRow } from "./DictationRow";
 import { TitlecatAccount } from "./TitlecatAccount";
 import { WebAppSignInRows, signOutWebApp } from "./WebAppSignInRows";
 import { SlackSignIn, useDesktopLogins, type DesktopLogins } from "./slackSignIn";
@@ -159,7 +160,7 @@ function DesktopSlackRow({
   } else if (local === undefined) {
     message = <span role="status">Checking Slack on this device…</span>;
   } else if (ready) {
-    message = <Status tone="ok">{connected} · Signed in on this device</Status>;
+    message = <Status tone="ok">{connected} · Login found on this device</Status>;
   } else if (approved) {
     message = (
       <Status tone="warn">
@@ -169,7 +170,7 @@ function DesktopSlackRow({
   } else if (local || status.connected) {
     message = (
       <Status tone="warn">
-        {local ? "Signed in on this device. " : ""}
+        {local ? "Login found on this device. " : ""}
         {status.connected
           ? `Panther needs additional Slack permissions${status.email ? ` for ${status.email}` : ""}.`
           : "Approve access for Panther to read and send messages."}
@@ -236,7 +237,7 @@ function DesktopSlackRow({
                 Disconnect
               </Button>
             ) : null}
-            {mode === "settings" && local && loginId && window.desktopBridge?.signOutWebApp ? (
+            {mode === "settings" && loginId && window.desktopBridge?.signOutWebApp ? (
               <Button
                 size="sm"
                 variant="ghost-destructive"
@@ -299,49 +300,54 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
   const logins = useDesktopLogins();
   const signedIn = useTitlecatSignedIn();
   const services = signedIn ? (
-    <ServiceRows mode={mode} connections={connections} logins={logins} />
+    <ServiceRows
+      key={`services:${logins.epoch}`}
+      mode={mode}
+      connections={connections}
+      logins={logins}
+    />
   ) : null;
-  const agents = <AgentSettings mode={mode} signedIn={signedIn} />;
-  const device = (
-    <>
-      <ConnectionRow
-        icon={MicIcon}
-        title="Dictation"
-        description="Dictate with Apple Speech on supported Macs or download a local voice model."
-        control={
-          <Button
-            size="sm"
-            variant="outline"
-            render={<Link to="/settings/voice" hash="voice-transcription-destination" />}
-          >
-            Voice settings
-          </Button>
-        }
-      />
-      <GranolaAccountRow mode={mode} />
-      {mode === "settings" || signedIn ? (
-        <WebAppSignInRows
-          mode={mode}
-          logins={logins}
-          showSlack={!signedIn || connections.status === "error"}
-        />
-      ) : null}
-    </>
+  const webApps = (
+    <WebAppSignInRows
+      key={`device:${logins.epoch}`}
+      mode={mode}
+      logins={logins}
+      showSlack={mode === "settings" && (!signedIn || connections.status === "error")}
+    />
   );
-
   if (mode === "setup") {
     return (
-      <ConnectionGroup
-        title="Optional setup"
-        action={
-          <span className="text-xs text-muted-foreground">Change later in Settings → Accounts</span>
-        }
-      >
-        {agents}
-        {services}
-        <TitlecatProjectRow mode={mode} />
-        {device}
-      </ConnectionGroup>
+      <>
+        <ConnectionGroup
+          title="Work apps"
+          action={<span className="text-xs text-muted-foreground">Connect the ones you use</span>}
+        >
+          {webApps}
+          {services ?? (
+            <>
+              <ConnectionRow
+                icon={MailIcon}
+                title="Google"
+                description="Sign in with TitleCat to connect mail, contacts and calendar."
+              />
+              <ConnectionRow
+                icon={HashIcon}
+                title="Slack"
+                description={
+                  logins.status?.slack
+                    ? "Login found on this device. Sign in with TitleCat to check workspace access."
+                    : "Sign in with TitleCat to connect messages and huddles."
+                }
+              />
+            </>
+          )}
+          <GranolaAccountRow mode={mode} />
+        </ConnectionGroup>
+        <ConnectionGroup title="Optional">
+          <TitlecatProjectRow mode={mode} />
+          <DictationRow />
+        </ConnectionGroup>
+      </>
     );
   }
 
@@ -356,18 +362,17 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
           </Button>
         }
       >
-        <TitlecatAccount
-          signedIn={signedIn}
-          employee={connections.status === "ready" ? connections.data.employee : null}
-        />
+        <TitlecatAccount />
         {services}
       </ConnectionGroup>
       <ConnectionGroup id="agent-sessions" title="Agent sessions">
-        {agents}
+        <AgentSettings signedIn={signedIn} />
         <TitlecatProjectRow mode={mode} />
       </ConnectionGroup>
       <ConnectionGroup id="desktop-apps" title="On this device">
-        {device}
+        <DictationRow />
+        <GranolaAccountRow mode={mode} />
+        {webApps}
       </ConnectionGroup>
     </>
   );

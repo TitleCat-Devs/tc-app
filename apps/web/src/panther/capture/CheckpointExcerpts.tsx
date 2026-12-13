@@ -63,7 +63,7 @@ function SummaryRequest({ threadRef }: { readonly threadRef: ScopedThreadRef }) 
   const hasDraft = useThreadHasUnsentDraft(threadRef);
   const [status, setStatus] = useState<"added" | "unavailable" | null>(null);
   if (
-    !host ||
+    !host?.threadRef ||
     typeof host.composerDraftTarget === "string" ||
     threadKey(host.composerDraftTarget) !== threadKey(threadRef)
   )

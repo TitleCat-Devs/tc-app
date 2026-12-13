@@ -107,8 +107,8 @@ export function AddMailFile({
     message.id,
     attachment.attachmentId,
     attachment.filename,
-    panel?.threadRef.threadId,
-    panel?.threadRef.environmentId,
+    panel?.threadRef?.threadId,
+    panel?.threadRef?.environmentId,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop a Gmail file read when the reader, current thread or selected message changes
   useEffect(

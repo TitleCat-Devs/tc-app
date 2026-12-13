@@ -6,6 +6,7 @@ import {
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
   PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
+  PANTHER_SLACK_VISIBLE_CHANNEL,
 } from "./channels.ts";
 import { installSlackScreenShare } from "./slackScreenShare.ts";
 
@@ -64,17 +65,25 @@ it("binds Slack actions to their original rows and reports incoming huddles even
     frame(0);
   };
   window.history.replaceState(null, "", "/client/T1/C1");
+  const toolbar = `<div class="c-message_actions__container c-message__actions">
+    <div class="c-message_actions__group" data-qa="message-actions" role="group">
+      <button data-qa="react">React</button><button data-qa="more_message_actions">More</button>
+    </div>
+  </div>`;
   document.body.innerHTML = `
     <div data-qa="virtual-list-item" data-item-key="1712345678.000100">
       <div id="standard" data-qa="message_container">
         <a href="https://work.slack.com/archives/C9/p1712345678000900">Quoted link</a>
         <a class="c-timestamp" href="https://work.slack.com/archives/C1/p1712345678000100">Yesterday</a>
+        <div class="c-message_actions__container c-message_actions__group" data-qa="file_actions"></div>
+        ${toolbar}
       </div>
     </div>
     <div id="wrapper" data-qa="virtual-list-item" data-item-key="1712345680.000200">
       <div id="compact" data-qa="message_container">
         <div data-qa="message-text">
           <a class="c-timestamp" href="https://work.slack.com/archives/C9/p1712345678000900">Quote</a>
+          ${toolbar}
         </div>
       </div>
     </div>
@@ -87,17 +96,23 @@ it("binds Slack actions to their original rows and reports incoming huddles even
     </div>
     <div id="nested" data-qa="message_container">
       <a data-qa="message_timestamp" href="https://work.slack.com/archives/C2/p1712345681000300">Parent</a>
+      ${toolbar}
       <div id="reply" data-qa="message_container">
         <div class="c-message_kit__gutter__left"></div>
         <a class="c-timestamp" href="https://work.slack.com/archives/C2/p1712345682000400?thread_ts=1712345681.000300">Reply</a>
+        ${toolbar}
       </div>
     </div>
     <div id="ambiguous" data-qa="message_container">
       <a class="c-timestamp" href="https://work.slack.com/archives/C1/p1712345691000100"></a>
       <a class="c-timestamp" href="https://work.slack.com/archives/C2/p1712345692000100"></a>
+      ${toolbar}
     </div>
     <div data-qa="virtual-list-item" data-item-key="1712345680.000200">
-      <div id="conflicted" data-qa="message_container" data-ts="1712345699.000200"></div>
+      <div id="conflicted" data-qa="message_container" data-ts="1712345699.000200">${toolbar}</div>
+    </div>
+    <div id="dm" data-qa="message_container" data-msg-ts="1712345699.000700" data-msg-channel-id="D1">
+      ${toolbar}
     </div>
   `;
   // jsdom cannot dispatch native input.
@@ -128,9 +143,20 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   expect(document.querySelector("#unidentified button")).toBeNull();
   expect(buttons("ambiguous")).toHaveLength(0);
   expect(buttons("conflicted")).toHaveLength(0);
-  for (const id of ["standard", "compact", "nested", "reply"]) {
+  expect(buttons("compact")).toHaveLength(0);
+  const compact = document.getElementById("compact")!;
+  compact.insertAdjacentHTML("beforeend", toolbar);
+  await Promise.resolve();
+  redraw();
+  for (const id of ["standard", "compact", "nested", "reply", "dm"]) {
     const row = buttons(id);
     expect(row).toHaveLength(1);
+    const group = row[0]!.parentElement!;
+    expect(group.getAttribute("data-qa")).toBe("message-actions");
+    expect(group.firstElementChild).toBe(row[0]);
+    expect(group.textContent?.trim()).toBe("ReactMore");
+    row[0]!.focus();
+    expect(document.activeElement).toBe(row[0]);
     click(row[0]!, id === "compact");
     expect(row[0]!.getAttribute("aria-busy")).toBe("true");
     expect(row[0]!.hasAttribute("data-added")).toBe(false);
@@ -145,11 +171,14 @@ it("binds Slack actions to their original rows and reports incoming huddles even
       ts: "1712345682.000400",
       threadTs: "1712345681.000300",
     },
+    { type: PANTHER_SLACK_ASK_CHANNEL, channelId: "D1", ts: "1712345699.000700" },
   ]);
 
-  const publish = on.mock.calls.find(
+  const receive = on.mock.calls.find(
     ([channel]) => channel === PANTHER_SLACK_PRESENCE_CHANNEL,
   )?.[1];
+  const publish = (items: Record<string, unknown>) =>
+    receive({}, { teamId: "T1", channelId: "C1", items });
   const itemId = "slack:C1:1712345680.000200";
   const employee = {
     badgeId: "public-token",
@@ -157,29 +186,31 @@ it("binds Slack actions to their original rows and reports incoming huddles even
     name: "Ana",
     title: "Check orders",
     status: "idle",
-    statusLabel: "Idle",
+    statusLabel: "",
   };
   const firstId = "slack:C1:1712345678.000100";
   const mine = { ...employee, action: "thread", badgeId: "my-token" };
   const first = document.getElementById("standard")!;
   const firstPills = () =>
     first.querySelectorAll('[data-panther-slack-overlay="session-pill"][data-status]');
-  publish({}, { items: { [firstId]: [mine], [itemId]: [mine] } });
+  receive({}, { teamId: "T2", channelId: "C1", items: { [firstId]: [mine] } });
+  expect(firstPills()).toHaveLength(0);
+  publish({ [firstId]: [mine], [itemId]: [mine] });
   expect(firstPills()).toHaveLength(0);
   click(first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!);
-  click(document.querySelector<HTMLButtonElement>('[aria-label="Unlink Check orders"]')!);
+  click(document.querySelector<HTMLButtonElement>('[aria-label="Unlink your thread"]')!);
   expect(sendToHost).toHaveBeenCalledWith(PANTHER_SLACK_UNLINK_SESSION_CHANNEL, {
     type: PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
     itemId: firstId,
     badgeId: mine.badgeId,
   });
   const lookalike = { ...employee, badgeId: "other-token" };
-  publish({}, { items: { [firstId]: [employee, lookalike], [itemId]: [employee] } });
+  publish({ [firstId]: [employee, lookalike], [itemId]: [employee] });
   expect(firstPills()).toHaveLength(1);
   const working = { ...employee, status: "working", statusLabel: "Working" };
-  publish({}, { items: { [firstId]: [working], [itemId]: [employee] } });
+  publish({ [firstId]: [working], [itemId]: [employee] });
   expect(firstPills()[0]?.getAttribute("data-status")).toBe("working");
-  publish({}, { items: { [firstId]: [employee], [itemId]: [employee] } });
+  publish({ [firstId]: [employee], [itemId]: [employee] });
   expect(firstPills()).toHaveLength(0);
   click(first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!);
   expect(document.querySelector('[data-tone="danger"]')).toBeNull();
@@ -189,12 +220,13 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   )!;
   expect(pill.textContent).toContain("Ana");
   expect(pill.querySelector('[data-panther-slack-overlay="avatar"]')?.textContent).toBe("A");
-  expect(pill.title).toContain("Idle");
+  expect(pill.title).not.toContain("Idle");
+  expect(pill.textContent).not.toContain("Check orders");
   const opens = () =>
     sendToHost.mock.calls.filter(([channel]) => channel === PANTHER_SLACK_OPEN_SESSION_CHANNEL);
   pill.click();
   expect(opens()).toHaveLength(1);
-  publish({}, { items: { [firstId]: [employee], [itemId]: [{ ...employee }] } });
+  publish({ [firstId]: [employee], [itemId]: [{ ...employee }] });
   click(pill);
   expect(opens()).toEqual([
     [
@@ -211,7 +243,7 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   click(buttons("compact")[0]!);
   click(pill);
   expect(opens()).toHaveLength(2);
-  expect(asks()).toHaveLength(4);
+  expect(asks()).toHaveLength(5);
   await Promise.resolve();
   redraw();
   expect(firstPills()).toHaveLength(1);
@@ -224,6 +256,44 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   redraw();
   expect(buttons("nested")).toHaveLength(1);
   expect(buttons("reply")).toHaveLength(1);
+  const dm = document.getElementById("dm")!;
+  const moved = buttons("reply")[0]!;
+  dm.querySelector(".c-message__actions")!.replaceWith(moved.closest(".c-message__actions")!);
+  const previousAsks = asks().length;
+  click(moved);
+  expect(asks()).toHaveLength(previousAsks);
+  await Promise.resolve();
+  redraw();
+  click(buttons("dm")[0]!);
+  expect(asks().at(-1)).toMatchObject({ channelId: "D1", ts: "1712345699.000700" });
+  const dmId = "slack:D1:1712345699.000700";
+  publish({ [dmId]: [{ ...mine, status: "done", statusLabel: "Done" }] });
+  const dmPill = dm.querySelector<HTMLButtonElement>(
+    '[data-panther-slack-overlay="session-pill"]',
+  )!;
+  expect(dmPill.textContent).toContain("Done");
+  click(dm.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!);
+  const menu = document.querySelector('[data-panther-slack-overlay="popover"]')!;
+  expect(menu.querySelector('[data-status="done"]')?.textContent).toBe("Done");
+  expect(menu.textContent).not.toContain("Check orders");
+  dm.insertAdjacentHTML("afterbegin", '<div class="c-message_kit__tombstone"></div>');
+  click(dmPill);
+  expect(opens()).toHaveLength(2);
+  await Promise.resolve();
+  redraw();
+  expect(dm.querySelector("[data-panther-slack-overlay]")).toBeNull();
+  expect(menu.isConnected).toBe(false);
+  expect(
+    sendToHost.mock.calls.filter(([name]) => name === PANTHER_SLACK_VISIBLE_CHANNEL).at(-1)?.[1]
+      .keys,
+  ).not.toContain(dmId);
+  publish({ [dmId]: [employee] });
+  expect(dm.querySelector("[data-panther-slack-overlay]")).toBeNull();
+  dm.querySelector(".c-message_kit__tombstone")!.remove();
+  await Promise.resolve();
+  redraw();
+  expect(buttons("dm")).toHaveLength(1);
+  expect(dm.querySelector('[data-panther-slack-overlay="session-pill"]')).toBeNull();
 
   // A busy unrelated sidebar must not trigger a full scan of the conversation.
   await Promise.resolve();

@@ -1,3 +1,4 @@
+import type { DesktopWebLinkReadiness } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,6 +7,7 @@ import * as Option from "effect/Option";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
+import { takeReadyLinks } from "../panther/setupLinks.ts";
 
 export const isWebLink = (value: string) => {
   if (!URL.canParse(value)) return false;
@@ -19,7 +21,7 @@ export class DesktopWebLinks extends Context.Service<
   DesktopWebLinks,
   {
     readonly receive: (url: string) => Effect.Effect<void>;
-    readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
+    readonly setRendererReady: (ready: DesktopWebLinkReadiness) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/app/DesktopWebLinks") {}
 
@@ -27,6 +29,7 @@ const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const pending: Array<string> = [];
+  let pairingOnly = false;
   let listening: Electron.WebContents | null = null;
   let detachListening: (() => void) | null = null;
   let rendererHasListened = false;
@@ -45,7 +48,8 @@ const make = Effect.gen(function* () {
       stopListening();
       return;
     }
-    for (const url of pending.splice(0)) listening.send(WEB_LINK_OPEN_CHANNEL, url);
+    for (const url of takeReadyLinks(pending, pairingOnly))
+      listening.send(WEB_LINK_OPEN_CHANNEL, url);
     yield* desktopWindow.activate.pipe(Effect.ignore);
   });
 
@@ -81,6 +85,7 @@ const make = Effect.gen(function* () {
       yield* desktopWindow.activate.pipe(Effect.ignore);
     }),
     setRendererReady: Effect.fn("DesktopWebLinks.setRendererReady")(function (ready) {
+      pairingOnly = ready === "pairing";
       return ready ? startListening : Effect.sync(stopListening);
     }, Effect.andThen(flush)),
   });

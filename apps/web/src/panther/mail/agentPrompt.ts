@@ -10,9 +10,6 @@ import { base64UrlToBytes, decodeBytes, formatAddress, type ParsedMessage } from
 import { sharedThreadRef, type SharedMailbox } from "./sharedMail";
 import { fetchSharedBody, fetchSharedThread, type SharedMessage } from "./sharedMailApi";
 
-export const MAIL_DRAFT_PROMPT =
-  "Draft a concise reply to the attached conversation. Match the tone of earlier replies and address each open question. Return only the plain-text email body for my review, without headers or commentary. Do not send anything.";
-
 export class MailContextError extends Schema.TaggedError<
   MailContextError,
   { readonly brand: unique symbol }
@@ -173,9 +170,11 @@ export async function sharedMailObject(
   input: {
     readonly account: SharedMailbox;
     readonly threadId: string;
-    readonly selected: readonly SharedMessage[];
-    readonly single?: boolean;
-  },
+  } & (
+    | { readonly selected: readonly SharedMessage[]; readonly single?: boolean }
+    // A list row identifies the thread, not the latest message. Read the current visible history.
+    | { readonly selected: null; readonly single?: false }
+  ),
   signal: AbortSignal,
   onProgress: (loaded: number) => void,
 ) {
@@ -191,7 +190,7 @@ export async function sharedMailObject(
     const result = single
       ? { messages: selected, next_page: "" }
       : await fetchSharedThread(mailbox, threadId, signal, page, "text");
-    if (!page && result.messages.at(-1)?.id !== selected.at(-1)?.id) {
+    if (!page && selected && result.messages.at(-1)?.id !== selected.at(-1)?.id) {
       throw new MailContextError({
         message: "The conversation changed. Refresh mail and try again.",
       });
@@ -217,7 +216,7 @@ export async function sharedMailObject(
     onProgress(seen.size);
   } while (page);
   signal.throwIfAborted();
-  if (selected.some(({ id }) => !seen.has(id))) {
+  if (selected?.some(({ id }) => !seen.has(id))) {
     throw new MailContextError({
       message: "A message is no longer available. Refresh mail and try again.",
     });

@@ -14,6 +14,10 @@ export type Publication = {
   updatedAt?: number;
   activity?: SessionStatus;
   completed?: boolean;
+  settled?: boolean;
+  archive?: "backfill" | "ready" | "upload";
+  archiveStamp?: string;
+  incomplete?: boolean;
   repair?: boolean;
 };
 
@@ -25,7 +29,7 @@ const pendingPrefix = "panther:pending-share:";
 function emit() {
   for (const listener of listeners) listener();
 }
-function subscribe(listener: () => void) {
+export function onPublicationChange(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -36,7 +40,7 @@ onTitlecatSessionReset(() => {
 });
 
 export function usePublication(ref: ScopedThreadRef) {
-  return useSyncExternalStore(subscribe, () => threads.get(scopedThreadKey(ref)));
+  return useSyncExternalStore(onPublicationChange, () => threads.get(scopedThreadKey(ref)));
 }
 
 export function readPublications(): ReadonlyMap<string, Publication> {

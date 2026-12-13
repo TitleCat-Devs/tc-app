@@ -55,6 +55,7 @@ import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
+import { useTeamAnswerAttachments } from "../../panther/team-sessions/useTeamAnswerAttachments";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
@@ -920,10 +921,14 @@ function QuestionAnswerHistory({
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
-  const resources = attachments.map((attachment) => ({
-    _tag: "attachment" as const,
-    attachmentId: attachment.id,
-  }));
+  // Panther: shared answers read through the publication, never the guest environment.
+  const renderTeamAttachment = useTeamAnswerAttachments(attachments);
+  const resources = renderTeamAttachment
+    ? []
+    : attachments.map((attachment) => ({
+        _tag: "attachment" as const,
+        attachmentId: attachment.id,
+      }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
@@ -950,6 +955,7 @@ function QuestionAnswerHistory({
             ) : null}
             <div className="flex flex-wrap gap-2">
               {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
+                if (renderTeamAttachment) return renderTeamAttachment(attachment);
                 const url = urls[attachments.indexOf(attachment)];
                 return (
                   <a

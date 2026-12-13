@@ -91,7 +91,13 @@ function VisibilityControl({
     <Menu>
       <MenuTrigger
         aria-label={"Thread visibility, " + label}
-        render={<Button size="xs" variant="ghost-muted" className="[-webkit-app-region:no-drag]" />}
+        render={
+          <Button
+            size={header ? "xs" : "compact"}
+            variant="ghost-muted"
+            className="[-webkit-app-region:no-drag]"
+          />
+        }
       >
         <Icon /> {label} <ChevronDownIcon />
       </MenuTrigger>
@@ -122,18 +128,16 @@ function VisibilityControl({
         {!hidden && !draft && !pending && !sharing && publication?.id ? (
           <CopyTeamLink menu id={publication.id} />
         ) : null}
-        <MenuSeparator />
-        <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
-          {pending
-            ? "Waiting for TitleCat to confirm. Earlier messages may still be visible."
-            : failed
-              ? "Panther couldn’t share the latest messages. Earlier messages may still be visible."
-              : onlyHere
-                ? "This thread hasn’t been shared yet. Choose Public to share now or Private to keep it hidden when you send."
-                : draft
-                  ? "Once you send, your TitleCat team can read messages, tool calls, results and attached files."
-                  : "Public shares the whole thread with TitleCat, including tool calls, results and sent files. Private hides the thread and its linked checkpoints."}
-        </div>
+        {pending || failed ? (
+          <>
+            <MenuSeparator />
+            <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
+              {pending
+                ? "Waiting for TitleCat to confirm. Earlier messages may still be visible."
+                : "Panther couldn’t share the latest messages. Earlier messages may still be visible."}
+            </div>
+          </>
+        ) : null}
         {pending ? <MenuItem onClick={retryPrivateMarkers}>Retry hiding</MenuItem> : null}
         {failed ? (
           <MenuItem disabled={sharing} onClick={() => change("public")}>

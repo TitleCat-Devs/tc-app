@@ -46,8 +46,8 @@ export function PantherAccountMenu({ side = "top" }: { readonly side?: "top" | "
       () =>
         toastManager.add({
           type: "error",
-          title: "Couldn’t reach TitleCat",
-          description: "Check your connection and try again.",
+          title: "Couldn’t start TitleCat sign-in",
+          description: "Check your browser and connection, then try again.",
         }),
     );
   };

@@ -10,6 +10,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { workspaceBrowserRef } from "./workspaceBrowser";
 
 const refA = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
 const refB = scopeThreadRef(refA.environmentId, ThreadId.make("thread-B"));
@@ -32,6 +33,29 @@ async function reloadRightPanelStore({ migrate = false } = {}) {
 const panel = (ref: typeof refA) =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
 const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;
+
+it("keeps live workspace browsers separate from a thread browser with the same id", async () => {
+  const store = useRightPanelStore.getState();
+  const workspace = workspaceBrowserRef(refA.environmentId);
+  const tabs = (owner: typeof refA) => panel(owner).surfaces.map((surface) => surface.id);
+  store.openPanther(workspace, { section: "home", href: "/home" });
+  store.openBrowser(refA, "same");
+  store.openBrowser(workspace, "same");
+  store.openBrowser(workspace, "second");
+  const shared = ["panther:home", "panther:browser:same", "panther:browser:second"];
+  expect(tabs(workspace)).toEqual(shared);
+  expect(tabs(refA)).toEqual([...shared, "browser:same"]);
+  expect(tabs(refB)).toEqual(shared);
+  expect(tabs(workspaceBrowserRef(EnvironmentId.make("other")))).toEqual([]);
+  store.activateSurface(refA, "browser:same");
+  store.reconcileBrowserSurfaces(workspace, ["same"]);
+  expect(panel(refA).activeSurfaceId).toBe("browser:same");
+  expect(tabs(refB)).toEqual(["panther:home", "panther:browser:same"]);
+  store.reconcileBrowserSurfaces(refA, []);
+  expect(tabs(refA)).toEqual(tabs(refB));
+  await reloadRightPanelStore();
+  expect(tabs(refA)).toEqual(["panther:home"]);
+});
 
 it("shares one live workspace across drafts and threads without moving their tools", async () => {
   const store = useRightPanelStore.getState();
@@ -209,8 +233,14 @@ it("restores only the same TitleCat login’s workspace and closed tabs after a 
     expect(storage.getItem("t3code:right-panel-state:v2")).not.toContain("private");
     expect(storage.getItem("t3code:closed-views:v2")).not.toContain("private");
     other.store.openPanther(refA, { section: "crm", href: "/crm/people/other" });
+    const { workspaceBrowserRef } = await import("./workspaceBrowser");
+    const previous = workspaceBrowserRef(refA.environmentId);
+    other.store.openBrowser(previous, "private");
     const { signOutOfTitlecat } = await import("../titlecat/titlecatAdmin");
     signOutOfTitlecat();
+    expect(workspaceBrowserRef(refA.environmentId)).not.toEqual(previous);
+    other.store.reconcileBrowserSurfaces(previous, ["private"]);
+    other.store.openBrowser(previous, "late");
     expect(other.active().surfaces).toMatchObject([{ id: "diff" }]);
   } finally {
     vi.unstubAllGlobals();

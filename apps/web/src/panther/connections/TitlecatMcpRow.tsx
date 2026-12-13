@@ -12,7 +12,7 @@ import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlec
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { GATEWAY_NOTICE } from "./AgentAccessChoice";
 import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
-import { DisconnectAgentTools } from "./DisconnectAgentTools";
+import { useDisconnectAgentTools } from "./DisconnectAgentTools";
 import { useTitlecatGateway } from "./PantherAgentSetup";
 import { agentToolsMessage, titlecatGatewayStatus, workspaceAgentGrant } from "./titlecatMcp";
 
@@ -35,16 +35,10 @@ async function dialogStep<A>(action: () => Promise<A>) {
   }
 }
 
-function SessionRow({ mode, environmentId, label }: RowProps) {
-  const navigate = useNavigate();
-  const { workspace, plan, canEnable, query, signIn, progress, activate } =
-    useTitlecatGateway(environmentId);
-  const { begin, dialog } = useMcpSignInDialog({
-    server: "titlecat",
-    start: () => dialogStep(() => signIn.begin(plan!)),
-    complete: (callbackUrl) => dialogStep(() => signIn.complete(callbackUrl)),
-  });
-  const ready = plan?.kind === "ready";
+export function useVerifiedGateway(environmentId: EnvironmentId, enabled = true) {
+  const gateway = useTitlecatGateway(environmentId);
+  const { workspace, plan, query, progress } = gateway;
+  const ready = enabled && plan?.kind === "ready";
   const { data, dataUpdatedAt, error, isPending, refresh } = useEnvironmentQuery(
     ready ? query : null,
     m,
@@ -57,12 +51,72 @@ function SessionRow({ mode, environmentId, label }: RowProps) {
     return () => window.removeEventListener("focus", refresh);
   }, [ready, refresh]);
 
-  const server = data && !error && !isPending ? titlecatGatewayStatus(data) : null;
+  const { disconnecting, disconnect } = useDisconnectAgentTools(environmentId, refresh);
+  const server =
+    data && !error && !isPending && !disconnecting ? titlecatGatewayStatus(data) : null;
   const checkGrant = workspace && server === "signed-in" && !progress?.busy;
   const grant = useTitlecatQuery(
     `agent-tools:${environmentId}:${checkGrant}:${dataUpdatedAt}`,
     (signal) => (checkGrant ? workspaceAgentGrant(signal) : Promise.resolve(false)),
   );
+  const connected =
+    server === "signed-in" &&
+    !progress?.busy &&
+    (!workspace || (grant.status === "ready" && grant.data));
+  return {
+    ...gateway,
+    connected,
+    disconnecting,
+    disconnect,
+    server,
+    ready,
+    grant,
+    checkGrant,
+    data,
+    error,
+    isPending,
+    refresh,
+  };
+}
+
+function SessionRow(props: RowProps) {
+  const gateway = useVerifiedGateway(props.environmentId);
+  return <GatewayRow {...props} gateway={gateway} />;
+}
+
+export function GatewayRow({
+  mode,
+  environmentId,
+  label,
+  gateway,
+}: RowProps & {
+  readonly gateway: ReturnType<typeof useVerifiedGateway>;
+}) {
+  const navigate = useNavigate();
+  const {
+    workspace,
+    plan,
+    canEnable,
+    signIn,
+    progress,
+    activate,
+    connected,
+    disconnecting,
+    disconnect,
+    server,
+    ready,
+    grant,
+    checkGrant,
+    data,
+    error,
+    isPending,
+    refresh,
+  } = gateway;
+  const { begin, dialog } = useMcpSignInDialog({
+    server: "titlecat",
+    start: () => dialogStep(() => signIn.begin(plan!)),
+    complete: (callbackUrl) => dialogStep(() => signIn.complete(callbackUrl)),
+  });
   const description =
     !canEnable || server === "signed-in" || progress?.busy
       ? `On ${label}`
@@ -87,7 +141,10 @@ function SessionRow({ mode, environmentId, label }: RowProps) {
 
   let status: ReactNode = null;
   let control: ReactNode = mode === "settings" ? manage : null;
-  if (progress?.busy) {
+  if (disconnecting) {
+    status = <span role="status">Disconnecting TitleCat tools…</span>;
+    control = <Spinner />;
+  } else if (progress?.busy) {
     status = <span role="status">Connecting TitleCat tools…</span>;
     control = <Spinner />;
   } else if (!plan) {
@@ -115,12 +172,16 @@ function SessionRow({ mode, environmentId, label }: RowProps) {
         <ConnectionStatus tone="warn">{progress.error}</ConnectionStatus>
       ) : ready ? (
         <ConnectionStatus tone="warn">Agents are signed out of TitleCat.</ConnectionStatus>
-      ) : plan.patch.mcpGatewayEnabled ? (
+      ) : plan.kind === "enable" && plan.patch.mcpGatewayEnabled ? (
         GATEWAY_NOTICE
       ) : null;
       control = (
         <>
-          <Button size="sm" variant="outline" onClick={workspace ? activate : () => void begin()}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={workspace ? () => activate() : () => void begin()}
+          >
             {progress?.error ? "Try again" : ready ? "Sign in for agents" : "Enable tools"}
           </Button>
           {(mode === "settings" && ready) ||
@@ -133,18 +194,20 @@ function SessionRow({ mode, environmentId, label }: RowProps) {
   } else if (isPending || (!data && !error) || (checkGrant && grant.status === "loading")) {
     status = <span role="status">Checking agent access…</span>;
     control = <Spinner />;
-  } else if (server === "signed-in" && (!workspace || (grant.status === "ready" && grant.data))) {
+  } else if (connected) {
     status = (
       <ConnectionStatus tone="ok">
-        {workspace ? "Connected to your TitleCat account." : "Agents signed in separately."} Open
-        threads may need an agent restart.
+        {workspace ? "Connected to your TitleCat account." : "Agents signed in separately."}
+        {mode === "settings" ? " Open threads may need an agent restart." : null}
       </ConnectionStatus>
     );
-    if (workspace && mode === "settings") {
+    if (workspace) {
       control = (
         <>
-          {manage}
-          <DisconnectAgentTools environmentId={environmentId} onDisconnected={refresh} />
+          {mode === "settings" ? manage : null}
+          <Button size="sm" variant="outline" onClick={() => void disconnect()}>
+            Disconnect
+          </Button>
         </>
       );
     }

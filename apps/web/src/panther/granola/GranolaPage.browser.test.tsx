@@ -11,7 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { fakeTimers, render, stubGlobal } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ConfirmDialogHost } from "../../components/ConfirmDialogHost";
 import { createMemoryStorage } from "../../lib/storage";
 import { CalendarPage } from "../calendar/CalendarPage";
@@ -23,6 +23,7 @@ import { PantherPanelHostContext, type PantherPanelHost } from "../panel/panther
 import { readCache } from "../persistedCache";
 import { refreshSharedTitlecatQuery } from "../useTitlecatQuery";
 import { GranolaAccountRow } from "./GranolaAccountRow";
+import { AddMeetingButton } from "./GranolaActions";
 import { GranolaPage } from "./GranolaPage";
 
 const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
@@ -190,7 +191,7 @@ it("finds renamed meeting notes from the agenda without sending the invitation o
     .toHaveAttribute("href", "https://calendar.google.com");
 });
 
-it("adds only a protected meeting reference and reopens it through Panther", async () => {
+it("adds the same protected link from the list and reader and reopens the exact meeting", async () => {
   const local = createMemoryStorage();
   local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
   using _storage = stubGlobal("localStorage", local);
@@ -201,7 +202,15 @@ it("adds only a protected meeting reference and reopens it through Panther", asy
     reads.push(operation.type);
     if (operation.type === "status") return { type: "status", connected: true };
     if (operation.type === "notes")
-      return { type: "notes", notes: [meeting], cursor: null, incomplete: false };
+      return {
+        type: "notes",
+        notes: [
+          meeting,
+          { ...meeting, id: "not_1234567890DCBA", title: "Northwind renewal planning" },
+        ],
+        cursor: null,
+        incomplete: false,
+      };
     if (operation.type === "note") return pending.promise;
     throw new Error("Unrelated content was requested.");
   };
@@ -211,8 +220,11 @@ it("adds only a protected meeting reference and reopens it through Panther", asy
       <Library attach={attach} />
     </div>,
   );
-  await userEvent.click(screen.getByRole("button", { name: /Northwind renewal/ }));
-  const reference = screen.getByRole("button", { name: "Add meeting reference to thread" });
+  await userEvent.click(screen.getByRole("button", { name: "Add meeting to thread" }).first());
+  expect(reads).toEqual(["status", "notes"]);
+  expect(attach).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: /Northwind renewal/ }).first());
+  const reference = screen.getByRole("button", { name: "Add to thread", exact: true });
   await expect.element(reference).not.toBeInTheDocument();
   pending.resolve({
     type: "note",
@@ -227,7 +239,8 @@ it("adds only a protected meeting reference and reopens it through Panther", asy
   await expect.element(reference).toBeVisible();
   await userEvent.click(reference);
   expect(reads).toEqual(["status", "notes", "note"]);
-  expect(attach).toHaveBeenCalledOnce();
+  expect(attach).toHaveBeenCalledTimes(2);
+  expect(attach.mock.calls[0]![0]).toEqual(attach.mock.calls[1]![0]);
   const draft = attach.mock.calls[0]![0];
   expect(draft.links).toBeUndefined();
   expect(draft.objects).toHaveLength(1);
@@ -254,9 +267,21 @@ it("adds only a protected meeting reference and reopens it through Panther", asy
   );
   await userEvent.click(page.getByRole("button", { name: "Open", exact: true }));
   expect(screen.router?.state.location.href).toBe(href);
+
+  const add = vi.fn(async () => null);
+  await screen.rerender(<AddMeetingButton note={meeting} add={add} />);
+  await act(() => {
+    screen
+      .getByRole("button", { name: "Add to thread" })
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+  });
+  expect(add).toHaveBeenCalledWith(
+    expect.objectContaining({ newThread: true, objects: draft.objects }),
+  );
 });
 
-it("keeps private notes and unselected speech out of a draft, including after paging", async () => {
+it("keeps private notes and paged transcript content out of the meeting link", async () => {
   const local = createMemoryStorage();
   local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
   using _storage = stubGlobal("localStorage", local);
@@ -267,6 +292,18 @@ it("keeps private notes and unselected speech out of a draft, including after pa
       case "status":
         return { type: "status", connected: true };
       case "notes":
+        if (
+          operation.transcripts &&
+          operation.within === meeting.id &&
+          operation.search === "May"
+        ) {
+          return {
+            type: "notes",
+            notes: [{ ...meeting, passages: [{ text: "Approved for May.", start: started }] }],
+            cursor: null,
+            incomplete: false,
+          };
+        }
         if (operation.participant !== "northwind.test") return { type: "error", code: "invalid" };
         return operation.cursor === "second"
           ? { type: "notes", notes: [meeting], cursor: null, incomplete: false }
@@ -312,55 +349,30 @@ it("keeps private notes and unselected speech out of a draft, including after pa
   await userEvent.click(screen.getByRole("button", { name: "Private notes" }));
   await expect.element(screen.getByText("Handwritten aside")).toBeVisible();
   await expect
-    .element(screen.getByRole("button", { name: "Add meeting reference to thread" }))
+    .element(screen.getByRole("button", { name: "Add to thread", exact: true }))
     .not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Transcript" }));
   await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-  await expect.element(screen.getByRole("checkbox", { name: /by Sam/ })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Select passages" }));
-  await userEvent.click(screen.getByRole("checkbox", { name: /by Sam/ }));
-  const passage = screen.getByText("Approved for May. A private aside.").element();
-  const speech = passage.firstChild!;
-  document.getSelection()!.setBaseAndExtent(speech, 0, speech, "Approved for May".length);
-  passage.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-  await expect.element(screen.getByText("Selected “Approved for May”")).toBeVisible();
+  await expect.element(screen.getByText("Approved for May. A private aside.")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Select passages" }))
+    .not.toBeInTheDocument();
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search this transcript" }), "May");
+  await expect.element(screen.getByText("May", { exact: true })).toBeVisible();
   expect(attach).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Add excerpt to thread" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add to thread", exact: true }));
   expect(attach).toHaveBeenCalledOnce();
   const draft = attach.mock.calls[0]![0];
   expect(draft.links).toBeUndefined();
-  expect(draft.objects).toHaveLength(1);
-  expect(draft.objects[0]).toMatchObject({
-    kind: "granola-note",
-    title: "Granola excerpt",
-    link: meeting.url,
-    body: `Sam [${started}]\nApproved for May`,
-    at: started,
-  });
-  expect(draft.objects[0]?.id).toBeUndefined();
+  expect(draft.objects).toMatchObject([
+    { kind: "granola-note", id: `granola:${meeting.id}`, body: "" },
+  ]);
   expect(JSON.stringify(draft)).not.toMatch(
-    /Off the record|Handwritten aside|unrelated topic|private aside/,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Clear (1)" }));
-  const first = screen.getByText("Off the record. Back to May.").element();
-  const last = screen.getByText("Approved for May. A private aside.").element();
-  document
-    .getSelection()!
-    .setBaseAndExtent(
-      last.firstChild!,
-      "Approved".length,
-      first.firstChild!,
-      "Off the record. ".length,
-    );
-  first.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-  await userEvent.click(screen.getByRole("button", { name: "Add excerpt to thread" }));
-  expect(attach.mock.calls[1]![0].objects[0]?.body).toBe(
-    `Alex [2026-03-05T12:05:50Z]\nBack to May.\n\nAlex [2026-03-05T12:05:58Z]\nCan we go ahead?\n\nSam [${started}]\nApproved`,
+    /Off the record|Handwritten aside|unrelated topic|private aside|Approved for May/,
   );
 });
 
-it("adds one complete transcript from Summary, keeps the final page and reuses the visible transcript", async () => {
+it("offers an explicit full transcript fallback without the desktop agent bridge and keeps the final page", async () => {
   const local = createMemoryStorage();
   local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
   using _storage = stubGlobal("localStorage", local);

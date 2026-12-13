@@ -17,8 +17,7 @@ import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { meetingTime, meetingTranscript, readNote, readPersonalNotes } from "./granola";
 import { openGranola } from "./GranolaAccountRow";
-import { AddToThread, MeetingActions } from "./GranolaActions";
-import { granolaExcerpt } from "./granolaExcerpt";
+import { MeetingActions } from "./GranolaActions";
 import { GranolaQuery, GranolaStatus } from "./GranolaQuery";
 import { GranolaTranscript } from "./GranolaTranscript";
 
@@ -49,49 +48,15 @@ function NoteText({ text }: { readonly text: string }) {
   );
 }
 
-function selectedText(root: HTMLElement) {
-  const range = document.getSelection();
-  const within = range && root.contains(range.anchorNode) && root.contains(range.focusNode);
-  return within ? range.toString().trim() : "";
-}
-
 function Summary({ note }: { readonly note: GranolaNote }) {
-  const [selection, setSelection] = useState("");
-  if (!note.summary)
-    return (
-      <p className="py-5 text-muted-foreground text-sm">
-        No summary yet. Open Transcript to read the conversation.
-      </p>
-    );
-  return (
-    <>
-      <div className="sticky top-0 z-10 mb-1 flex min-h-12 flex-wrap items-center justify-between gap-1 bg-background py-2">
-        {selection ? (
-          <Button
-            size="sm"
-            variant="ghost-muted"
-            onClick={() => {
-              document.getSelection()?.removeAllRanges();
-              setSelection("");
-            }}
-          >
-            Clear selection
-          </Button>
-        ) : (
-          <p className="text-muted-foreground text-xs">Select text for an excerpt</p>
-        )}
-        <AddToThread
-          item={granolaExcerpt(note, { type: "summary", selection })}
-          noun={selection ? "excerpt" : "summary"}
-        />
-      </div>
-      <div
-        onPointerUp={(e) => setSelection(selectedText(e.currentTarget))}
-        onKeyUp={(e) => setSelection(selectedText(e.currentTarget))}
-      >
-        <NoteText text={note.summary} />
-      </div>
-    </>
+  return note.summary ? (
+    <div className="pt-4">
+      <NoteText text={note.summary} />
+    </div>
+  ) : (
+    <p className="py-5 text-muted-foreground text-sm">
+      No summary yet. Open Transcript to read the conversation.
+    </p>
   );
 }
 
@@ -201,7 +166,7 @@ function Meeting({ note, selection, show }: ReaderProps & { readonly note: Grano
       </div>
       {tab !== "personal" && host?.active !== false && (
         <MeetingActions
-          key={host ? scopedThreadKey(host.threadRef) : "new"}
+          key={host?.threadRef ? scopedThreadKey(host.threadRef) : "new"}
           note={note}
           source={source}
         />

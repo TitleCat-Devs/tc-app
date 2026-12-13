@@ -113,13 +113,19 @@ export interface MailAddress {
 /** Parses an address list header (`"Doe, Jane" <jane@x.com>, bob@y.com`) into addresses. */
 export function parseAddressList(value: string | undefined): MailAddress[] {
   if (!value) return [];
-  const addresses: MailAddress[] = [];
+  return splitAddressList(value)
+    .map(parseAddress)
+    .filter((address) => address !== null);
+}
+
+/** Preserve unfinished entries so a draft cannot silently lose a recipient. */
+export function splitAddressList(value: string) {
+  const addresses: string[] = [];
   let current = "";
   let quoted = false;
   let angle = false;
   const push = () => {
-    const parsed = parseAddress(current);
-    if (parsed) addresses.push(parsed);
+    addresses.push(current);
     current = "";
   };
   for (let index = 0; index < value.length; index++) {
@@ -142,8 +148,11 @@ export function parseAddressList(value: string | undefined): MailAddress[] {
   return addresses;
 }
 
-function parseAddress(raw: string): MailAddress | null {
-  const value = raw.trim().replace(/^[^:<"]*:\s*/, "");
+export function parseAddress(raw: string): MailAddress | null {
+  const value = raw
+    .replace(/\r?\n[ \t]+/g, " ")
+    .trim()
+    .replace(/^[^:<"]*:\s*/, "");
   if (!value) return null;
   const angle = /^(.*)<([^>]*)>\s*$/.exec(value);
   if (angle) {
@@ -294,7 +303,9 @@ export interface ParsedMessage {
 
 export function parseMessage(message: GmailMessage): ParsedMessage {
   const payload = message.payload;
-  const header = (name: string) => {
+  // Split raw headers first so a comma in an encoded name cannot introduce another recipient.
+  const addresses = (name: string) => parseAddressList(getHeader(payload, name));
+  const decodedHeader = (name: string) => {
     const value = getHeader(payload, name);
     return value === undefined ? undefined : decodeEncodedWords(value);
   };
@@ -306,13 +317,13 @@ export function parseMessage(message: GmailMessage): ParsedMessage {
     ...gmailIdentity(message),
     snippet: decodeHtmlEntities(message.snippet ?? ""),
     date,
-    from: parseAddressList(header("From"))[0] ?? null,
-    to: parseAddressList(header("To")),
-    cc: parseAddressList(header("Cc")),
-    bcc: parseAddressList(header("Bcc")),
-    replyTo: parseAddressList(header("Reply-To")),
-    subject: header("Subject") ?? "",
-    inReplyTo: header("In-Reply-To")?.trim(),
+    from: addresses("From")[0] ?? null,
+    to: addresses("To"),
+    cc: addresses("Cc"),
+    bcc: addresses("Bcc"),
+    replyTo: addresses("Reply-To"),
+    subject: decodedHeader("Subject") ?? "",
+    inReplyTo: decodedHeader("In-Reply-To")?.trim(),
     content: extractMessageContent(payload),
   };
 }

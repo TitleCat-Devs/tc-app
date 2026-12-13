@@ -1,55 +1,121 @@
-import type { GranolaNote } from "@t3tools/contracts";
-import { Link2Icon, PaperclipIcon, PlusIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import type { EnvironmentId, GranolaNote } from "@t3tools/contracts";
+import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { MessageSquarePlusIcon, PaperclipIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
+import { useQuietThreadProjection } from "../../state/entities";
+import { usePrimaryEnvironment } from "../../state/environments";
+import { useAutomaticAgentAccess } from "../connections/agentSetupIntent";
+import { useVerifiedGateway } from "../connections/TitlecatMcpRow";
+import { isLocalAgentHost } from "../connections/titlecatMcp";
 import { NEW_THREAD_HINT } from "../keybindingLabels";
-import type { WorkObject } from "../objects/workObject";
+import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { useTitlecatProject } from "../project/titlecatProject";
 import { captureGranolaConnection, granolaMessage, type meetingTranscript } from "./granola";
-import { granolaExcerpt, granolaReference } from "./granolaExcerpt";
+import { fullTranscript, granolaReference } from "./granolaExcerpt";
 
-export function AddToThread({
-  item,
-  noun,
+export function AddMeetingButton({
+  note,
+  add,
+  compact = false,
 }: {
-  readonly item: WorkObject;
-  readonly noun: "summary" | "excerpt" | "meeting reference";
+  readonly note: Pick<GranolaNote, "id" | "title" | "meetingAt">;
+  readonly add: ReturnType<typeof useAddItemsToThread>;
+  readonly compact?: boolean;
 }) {
-  const add = useAddItemsToThread();
   const [busy, setBusy] = useState(false);
-  const reference = noun === "meeting reference";
   return (
-    <Button
-      size={reference ? "default" : "sm"}
-      variant={reference ? "outline" : noun === "excerpt" ? "secondary" : "ghost-muted"}
-      disabled={busy || (!item.body && !item.url)}
-      aria-label={`Add ${noun} to thread`}
-      aria-busy={busy}
-      title={
-        reference
-          ? `Add only the meeting title, date and Panther link. ${NEW_THREAD_HINT}`
-          : NEW_THREAD_HINT
+    <SharedTooltipTrigger
+      label={`Add a meeting link to the draft. ${NEW_THREAD_HINT}`}
+      render={
+        <Button
+          size={compact ? "icon" : "default"}
+          variant={compact ? "ghost-muted" : "default"}
+          disabled={busy}
+          aria-label={compact ? "Add meeting to thread" : undefined}
+          aria-busy={busy}
+          onClick={(event) => {
+            setBusy(true);
+            void add({
+              objects: [granolaReference(note)],
+              isCurrent: captureGranolaConnection(),
+              newThread: event.shiftKey,
+            })
+              .catch(() => {
+                toastManager.add({ type: "error", title: "Couldn’t add this to your thread" });
+              })
+              .finally(() => setBusy(false));
+          }}
+        >
+          {busy ? <Spinner /> : <MessageSquarePlusIcon />}
+          {!compact && "Add to thread"}
+        </Button>
       }
-      onClick={(event) => {
-        setBusy(true);
-        void add({
-          objects: [item],
-          isCurrent: captureGranolaConnection(),
-          newThread: event.shiftKey,
-        })
-          .catch(() => {
-            toastManager.add({ type: "error", title: "Couldn’t add this to your thread" });
-          })
-          .finally(() => setBusy(false));
-      }}
-    >
-      {busy ? <Spinner /> : reference ? <Link2Icon /> : <PlusIcon />}
-      {reference ? "Link only" : `Add ${noun}`}
-    </Button>
+    />
   );
+}
+
+function useMeetingLookup() {
+  const primary = usePrimaryEnvironment();
+  const host = usePantherPanelHost();
+  const { ref } = useTitlecatProject();
+  const enabled = useAutomaticAgentAccess();
+  const thread = useQuietThreadProjection(host?.threadRef ?? null)?.projection.thread;
+  const destination =
+    host?.threadRef?.environmentId ?? ref?.environmentId ?? primary?.environmentId;
+  if (
+    !window.desktopBridge?.onGranolaAgentRead ||
+    !enabled ||
+    !primary?.serverConfig ||
+    primary.environmentId !== destination ||
+    !isLocalAgentHost(primary) ||
+    thread?.forkedFrom ||
+    thread?.lineage.parentThreadId ||
+    thread?.linkOrigin ||
+    thread?.delegatedFrom ||
+    thread?.workflowRun ||
+    thread?.handoff
+  )
+    return null;
+  const settings = resolveProjectSettings(
+    primary.serverConfig.settings,
+    thread?.projectId ?? ref?.projectId ?? null,
+  ).settings;
+  const effective = applyThreadToolOverrides(settings, thread?.toolOverrides);
+  return effective.mcpServers.titlecat?.enabled ? primary.environmentId : null;
+}
+
+function MeetingAccess({
+  environmentId,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly children: ReactNode;
+}) {
+  const gateway = useVerifiedGateway(environmentId);
+  if (gateway.workspace && gateway.connected)
+    return (
+      <p className="min-w-36 flex-1 text-pretty text-muted-foreground text-xs">
+        Your agent can read the summary and transcript when you send this link.
+      </p>
+    );
+  if (
+    gateway.ready &&
+    (gateway.isPending || (gateway.checkGrant && gateway.grant.status === "loading"))
+  ) {
+    return (
+      <span role="status" className="text-muted-foreground text-xs">
+        Checking agent access…
+      </span>
+    );
+  }
+  return children;
 }
 
 export type TranscriptSource = ReturnType<typeof meetingTranscript>;
@@ -62,6 +128,33 @@ export function MeetingActions({
   readonly source: TranscriptSource;
 }) {
   const add = useAddItemsToThread();
+  const environmentId = useMeetingLookup();
+  const fallback = <TranscriptFallback note={note} source={source} add={add} />;
+  return (
+    <footer className="shrink-0 border-t px-4 py-3 @xl/reader:px-7">
+      <div className="mx-auto flex min-h-9 max-w-[72ch] flex-wrap items-center gap-2 text-sm">
+        <AddMeetingButton note={note} add={add} />
+        {environmentId ? (
+          <MeetingAccess key={environmentId} environmentId={environmentId}>
+            {fallback}
+          </MeetingAccess>
+        ) : (
+          fallback
+        )}
+      </div>
+    </footer>
+  );
+}
+
+function TranscriptFallback({
+  note,
+  source,
+  add,
+}: {
+  readonly note: GranolaNote;
+  readonly source: TranscriptSource;
+  readonly add: ReturnType<typeof useAddItemsToThread>;
+}) {
   const request = useRef<AbortController | null>(null);
   const [count, setCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,7 +180,7 @@ export function MeetingActions({
           setError("There’s no transcript for this meeting.");
           return;
         }
-        const item = granolaExcerpt(note, { type: "transcript", selected: items, full: true });
+        const item = fullTranscript(note, items);
         await add({ objects: [item], isCurrent, newThread });
       })
       .catch((reason: unknown) => {
@@ -106,46 +199,41 @@ export function MeetingActions({
       });
   };
   return (
-    <footer className="shrink-0 border-t px-4 py-3 @xl/reader:px-7">
-      <div className="mx-auto flex min-h-9 max-w-[72ch] flex-wrap items-center gap-2 text-sm">
-        {count === null ? (
-          <>
-            <Button
-              className="flex-1 @md/reader:flex-none"
-              aria-label="Add full transcript to thread"
-              title={`Your agent gets the entire transcript, even if you selected a passage. ${NEW_THREAD_HINT}`}
-              onClick={(event) => attachFullTranscript(event.shiftKey)}
-            >
-              <PaperclipIcon className="hidden @sm/reader:block sm:block" />
-              <span>
-                Add full transcript<span className="hidden @md/reader:inline"> to thread</span>
-              </span>
-            </Button>
-            <AddToThread item={granolaReference(note)} noun="meeting reference" />
-            <p className="ml-auto hidden text-muted-foreground text-xs @2xl/reader:block">
-              {NEW_THREAD_HINT}
-            </p>
-          </>
-        ) : (
-          <>
-            <span
-              role="status"
-              className="inline-flex flex-1 items-center gap-2 text-muted-foreground text-sm tabular-nums"
-            >
-              <Spinner size="sm" />
-              {count ? count.toLocaleString() + " passages loaded" : "Loading transcript…"}
-            </span>
-            <Button size="sm" variant="ghost" onClick={cancel}>
-              Cancel
-            </Button>
-          </>
-        )}
-        {error && (
-          <p role="alert" className="basis-full text-destructive-foreground text-xs">
-            {error}
+    <>
+      {count === null ? (
+        <>
+          <Button
+            variant="outline"
+            aria-label="Add full transcript to thread"
+            title={`Attach the entire transcript to the draft. ${NEW_THREAD_HINT}`}
+            onClick={(event) => attachFullTranscript(event.shiftKey)}
+          >
+            <PaperclipIcon />
+            Add full transcript
+          </Button>
+          <p className="basis-full text-muted-foreground text-xs">
+            This agent can’t open meeting links. Attach the transcript to share the conversation.
           </p>
-        )}
-      </div>
-    </footer>
+        </>
+      ) : (
+        <>
+          <span
+            role="status"
+            className="inline-flex flex-1 items-center gap-2 text-muted-foreground text-sm tabular-nums"
+          >
+            <Spinner size="sm" />
+            {count ? count.toLocaleString() + " passages loaded" : "Loading transcript…"}
+          </span>
+          <Button size="sm" variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="basis-full text-destructive-foreground text-xs">
+          {error}
+        </p>
+      )}
+    </>
   );
 }

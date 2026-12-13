@@ -14,6 +14,7 @@ import {
 import { useDebouncedValue } from "../../state/queries";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
+import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { orderAgendaNotes, useAgendaMeeting, type AgendaMeeting } from "./agendaNotes";
 import {
@@ -24,6 +25,7 @@ import {
   useGranolaConnection,
   utcTime,
 } from "./granola";
+import { AddMeetingButton } from "./GranolaActions";
 import { ConnectGranolaButton, openGranola } from "./GranolaAccountRow";
 import {
   ActiveFilters,
@@ -73,11 +75,13 @@ function groupMeetings(notes: readonly GranolaNoteRow[]) {
 
 function MeetingRow({
   note,
+  add,
   selected,
   query,
   show,
 }: {
   readonly note: GranolaNoteRow;
+  readonly add: ReturnType<typeof useAddItemsToThread>;
   readonly selected: boolean;
   readonly query: NotesQuery;
   readonly show: (selection: MeetingSelection) => void;
@@ -86,22 +90,25 @@ function MeetingRow({
     show({ id: note.id, tab: query.transcripts ? "transcript" : "summary", at });
   return (
     <li>
-      <button
-        type="button"
-        aria-current={selected ? "true" : undefined}
-        onClick={() => open(utcTime(note.passages[0]?.start))}
-        className="-mx-2 grid min-h-12 w-[calc(100%+1rem)] cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-lg px-2 py-2.5 text-left text-muted-foreground text-xs -outline-offset-2 transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:bg-primary/10 @xl/list:grid-cols-[minmax(0,1fr)_9rem_4rem] @xl/list:items-center"
-      >
-        <span className="line-clamp-2 wrap-anywhere font-medium text-foreground text-sm">
-          <SearchMatch text={note.title} term={query.search ?? ""} />
-        </span>
-        <span className="col-span-2 row-start-2 truncate @xl/list:col-span-1 @xl/list:row-start-auto">
-          {note.owner}
-        </span>
-        <time className="text-right tabular-nums" dateTime={note.meetingAt}>
-          {meetingTime(note.meetingAt)}
-        </time>
-      </button>
+      <div className="-mx-2 flex items-center gap-1">
+        <button
+          type="button"
+          aria-current={selected ? "true" : undefined}
+          onClick={() => open(utcTime(note.passages[0]?.start))}
+          className="grid min-h-12 min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-lg px-2 py-2.5 text-left text-muted-foreground text-xs -outline-offset-2 transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:bg-primary/10 @xl/list:grid-cols-[minmax(0,1fr)_9rem_4rem] @xl/list:items-center"
+        >
+          <span className="line-clamp-2 wrap-anywhere font-medium text-foreground text-sm">
+            <SearchMatch text={note.title} term={query.search ?? ""} />
+          </span>
+          <span className="col-span-2 row-start-2 truncate @xl/list:col-span-1 @xl/list:row-start-auto">
+            {note.owner}
+          </span>
+          <time className="text-right tabular-nums" dateTime={note.meetingAt}>
+            {meetingTime(note.meetingAt)}
+          </time>
+        </button>
+        <AddMeetingButton note={note} add={add} compact />
+      </div>
       {note.passages.length > 0 && (
         <div className="pb-3">
           <PassageMatches passages={note.passages} term={query.search ?? ""} jump={open} />
@@ -124,6 +131,7 @@ function Results({
   readonly show: (selection: MeetingSelection) => void;
   readonly reset: () => void;
 }) {
+  const add = useAddItemsToThread();
   const filtered = Object.keys(query).length > 1;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 @xl/list:px-7">
@@ -175,6 +183,7 @@ function Results({
                               <MeetingRow
                                 key={note.id}
                                 note={note}
+                                add={add}
                                 selected={note.id === selectedId}
                                 query={query}
                                 show={show}

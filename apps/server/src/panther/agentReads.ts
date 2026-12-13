@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import type { McpGatewayUpstream } from "../mcp/McpGateway.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 
-export function agentReadHeaders(
+export function agentReadRun(
   scope: McpThreadInvocationScope,
   { name, transport }: McpGatewayUpstream,
   shell: OrchestrationV2ThreadShell,
@@ -32,7 +32,17 @@ export function agentReadHeaders(
     shell.workflowRun ||
     shell.handoff
   )
-    return Effect.succeed({});
+    return null;
+  return runId;
+}
+
+export function agentReadHeaders(
+  scope: McpThreadInvocationScope,
+  upstream: McpGatewayUpstream,
+  shell: OrchestrationV2ThreadShell,
+) {
+  const runId = agentReadRun(scope, upstream, shell);
+  if (!runId) return Effect.succeed({});
   return Effect.promise(async () => {
     const digest = await pantherTurnDigest(
       { environmentId: scope.environmentId, threadId: shell.id },

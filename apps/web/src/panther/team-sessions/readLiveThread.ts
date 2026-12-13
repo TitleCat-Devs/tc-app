@@ -3,6 +3,7 @@ import {
   applyCommandOutputFrame,
   EMPTY_COMMAND_OUTPUT,
 } from "@t3tools/client-runtime/state/command-output";
+import { prependThreadHistory } from "@t3tools/client-runtime/state/thread-stream";
 import {
   OrchestrationV2CommandOutputFrame,
   OrchestrationV2GetTurnItemResult,
@@ -12,11 +13,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { randomUUID } from "../../lib/utils";
 import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 
 import type { TurnItemSource } from "../../components/chat/timelineRowContext";
+import { randomUUID } from "../../lib/utils";
+import { readArchivePacket } from "../capture/threadArchiveApi";
 import { openTitlecatStream } from "../titlecat/titlecatAdmin";
 import type { ThreadReadNotice } from "./threadReadNotice";
 
@@ -32,35 +34,53 @@ const decodeFrame = Schema.decodeUnknownSync(
   Schema.fromJsonString(OrchestrationV2CommandOutputFrame),
 );
 
-export type TeamReader = ReturnType<typeof readLiveThread>;
+function lines(response: Response) {
+  return Stream.fromReadableStream({
+    evaluate: () => response.body!,
+    onError: () => failed("The connection to the original thread ended."),
+  }).pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.filter((line) => !!line.trim()),
+  );
+}
 
-export function readLiveThread(id: string, lifetime: AbortSignal, onWithdrawn: () => void) {
+export type TeamReader = ReturnType<typeof readTeamThread>;
+
+export function readTeamThread(
+  id: string,
+  lifetime: AbortSignal,
+  onInvalidated: () => void,
+  archiveVersion?: number,
+) {
   const transfers = Semaphore.makeUnsafe(4);
   const readId = randomUUID().replaceAll("-", "");
   async function request(
     op: Exclude<ThreadReadNotice["op"], "close">,
     target: string,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ) {
-    const response = await openTitlecatStream(
-      "/api/sessions/read-live",
-      AbortSignal.any([signal, lifetime]),
-      { id, readId, op, target },
-    );
+    const active = signal ? AbortSignal.any([signal, lifetime]) : lifetime;
+    const response =
+      archiveVersion === undefined
+        ? await openTitlecatStream("/api/sessions/read-live", active, { id, readId, op, target })
+        : await readArchivePacket(id, archiveVersion, op, target, active);
+    active.throwIfAborted();
     if (!response.ok || response.status === 204 || !response.body) {
       if (
-        !lifetime.aborted &&
-        (response.status === 403 ||
-          response.status === 404 ||
-          (response.status === 400 && op === "stream"))
+        response.status === 403 ||
+        response.status === 404 ||
+        (archiveVersion === undefined
+          ? response.status === 400 && op === "stream"
+          : response.status === 409)
       )
-        onWithdrawn();
+        onInvalidated();
       throw failed("The original thread is unavailable.");
     }
     return response;
   }
 
-  const lines = (op: "stream" | "command", target: string) =>
+  const commandLines = (target: string) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const controller = yield* Effect.acquireRelease(
@@ -68,17 +88,10 @@ export function readLiveThread(id: string, lifetime: AbortSignal, onWithdrawn: (
           (current) => Effect.sync(() => current.abort()),
         );
         const response = yield* Effect.tryPromise({
-          try: (signal) => request(op, target, AbortSignal.any([signal, controller.signal])),
+          try: (signal) => request("command", target, AbortSignal.any([signal, controller.signal])),
           catch: () => failed("The original thread is unavailable."),
         });
-        return Stream.fromReadableStream({
-          evaluate: () => response.body!,
-          onError: () => failed("The connection to the original thread ended."),
-        }).pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.filter((line) => !!line.trim()),
-        );
+        return lines(response);
       }),
     );
 
@@ -93,7 +106,7 @@ export function readLiveThread(id: string, lifetime: AbortSignal, onWithdrawn: (
   });
   const commands = Atom.family((itemId: string) =>
     Atom.make(
-      lines("command", itemId).pipe(
+      commandLines(itemId).pipe(
         Stream.map((line) => decodeFrame(line)),
         Stream.scan(() => EMPTY_COMMAND_OUTPUT, applyCommandOutputFrame),
         Stream.filter((view) => view !== EMPTY_COMMAND_OUTPUT),
@@ -107,6 +120,7 @@ export function readLiveThread(id: string, lifetime: AbortSignal, onWithdrawn: (
 
   return {
     readId,
+    archiveVersion,
     source,
     async attachment(target: string, signal: AbortSignal) {
       return Effect.runPromise(
@@ -119,21 +133,48 @@ export function readLiveThread(id: string, lifetime: AbortSignal, onWithdrawn: (
         { signal: AbortSignal.any([lifetime, signal]) },
       );
     },
-    follow(update: (view: LinkedThreadView) => void, previous: LinkedThreadView | null) {
+    async follow(update: (view: LinkedThreadView) => void, current: () => LinkedThreadView | null) {
+      const response = await request("stream", "");
+      const saved = archiveVersion === undefined ? null : decodeItem(await response.text());
+      if (saved && saved.kind !== "snapshot") throw failed("Missing thread snapshot.");
+      const previous = current();
       return Effect.runPromise(
         followLinkedThread({
-          items: lines("stream", "").pipe(Stream.map((line) => decodeItem(line))),
+          // followLinkedThread stops serving history when its item stream ends.
+          items: saved
+            ? Stream.make(saved).pipe(Stream.concat(Stream.never))
+            : lines(response).pipe(Stream.map((line) => decodeItem(line))),
           historyPage: (cursor) =>
             Effect.tryPromise({
-              try: async (signal) =>
-                decodePage(await (await request("history", cursor, signal)).json()),
+              try: async (signal) => {
+                const page = decodePage(await (await request("history", cursor, signal)).json());
+                // Stored pages omit the changing sequence so unchanged bytes can be reused.
+                return saved ? { ...page, snapshotSequence: saved.snapshotSequence } : page;
+              },
               catch: () => failed("Couldn’t load earlier turns."),
             }),
-          previous,
+          // Each reader has its own authorized cursor chain, even at the same sequence.
+          // Start with no replayed events so T3 restores through the previous oldest row.
+          previous: previous?.loadedHistory
+            ? { ...previous, thread: { ...previous.thread, sequence: 0 } }
+            : null,
         }).pipe(
           Stream.runForEach((view) =>
             Effect.sync(() => {
-              if (!lifetime.aborted && view.thread.projection) update(view);
+              const { projection, sequence, historyCursor } = view.thread;
+              if (lifetime.aborted || !projection) return;
+              const latest = current()?.thread;
+              if (latest?.projection && latest.projection.thread.id !== projection.thread.id)
+                return onInvalidated();
+              if (!latest || sequence >= latest.sequence) return update(view);
+              // A live answer can arrive just before the owner closes Panther. Only a
+              // freshly authorized read of that same thread may fill in its older turns.
+              if (!saved) return;
+              const { visibleTurnItems: items, messages, subagents } = projection;
+              update({
+                ...view,
+                thread: prependThreadHistory(latest, { items, messages, subagents }, historyCursor),
+              });
             }),
           ),
         ),

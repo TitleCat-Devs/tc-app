@@ -3,7 +3,7 @@ import type { ItemSession, SessionStatus } from "./itemSessionsApi";
 
 export interface SessionDisplay {
   readonly name: string;
-  readonly status: SessionStatus;
+  readonly status: SessionStatus | "done";
   readonly statusLabel: string;
   readonly title: string;
   readonly hidden: boolean;
@@ -32,7 +32,7 @@ export function visibleItemSessions(sessions: ReadonlyArray<ItemSession>) {
 }
 
 export function sessionDisplay(session: ItemSession): SessionDisplay {
-  const status = sessionStatus(session);
+  const activity = sessionStatus(session);
   const hidden = session.private && !session.mine;
   const publicThreadId =
     !session.private &&
@@ -47,6 +47,10 @@ export function sessionDisplay(session: ItemSession): SessionDisplay {
     sessionSource(session.sharedSessionId) === "panther"
       ? session.sharedSessionId
       : null;
+  const status =
+    activity === "idle" && session.settled && !session.transferred && !session.private
+      ? "done"
+      : activity;
   return {
     name: ownerName(session),
     status,
@@ -56,10 +60,12 @@ export function sessionDisplay(session: ItemSession): SessionDisplay {
         : status === "needs-you"
           ? session.mine
             ? "Needs you"
-            : "Waiting on them"
-          : session.transferred && checkpointId
-            ? "Handover accepted"
-            : "Idle",
+            : "Waiting on owner"
+          : status === "done"
+            ? "Done"
+            : session.transferred && checkpointId
+              ? "Handover accepted"
+              : "",
     title: hidden
       ? "Private session"
       : (publicThreadId && session.publicThreadTitle?.trim()) ||

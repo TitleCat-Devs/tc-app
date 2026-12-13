@@ -31,39 +31,23 @@ export function granolaReference(note: MeetingInfo) {
   });
 }
 
-type Excerpt =
-  | { type: "summary"; selection?: string }
-  | { type: "transcript"; full?: boolean; selected: ReadonlyArray<GranolaUtterance> };
-
-export function granolaExcerpt(note: GranolaNote, excerpt: Excerpt) {
-  const transcript = excerpt.type === "transcript";
-  const full = transcript && excerpt.full;
-  const start = transcript ? excerpt.selected[0]?.start : null;
-  const body = transcript
-    ? excerpt.selected
-        .map((item) => {
-          const time = item.start ? ` [${item.start}]` : "";
-          return `${speakerName(note, item)}${time}\n${item.text}`;
-        })
-        .join("\n\n")
-    : excerpt.selection || note.summary;
+export function fullTranscript(note: GranolaNote, items: ReadonlyArray<GranolaUtterance>) {
+  const body = items
+    .map((item) => {
+      const time = item.start ? ` [${item.start}]` : "";
+      return `${speakerName(note, item)}${time}\n${item.text}`;
+    })
+    .join("\n\n");
   return workObject({
     kind: "granola-note",
     ref: null,
-    title: full
-      ? "Full transcript"
-      : transcript || excerpt.selection
-        ? "Granola excerpt"
-        : "Granola summary",
+    title: "Full transcript",
     body,
     details: {
       complete: true,
-      source: transcript ? "Granola transcript" : "Granola summary",
-      at: start || note.meetingAt,
-      fields: [
-        ...meetingFields(note),
-        ...(full ? [{ label: "Passages", value: String(excerpt.selected.length) }] : []),
-      ],
+      source: "Granola transcript",
+      at: items[0]?.start || note.meetingAt,
+      fields: [...meetingFields(note), { label: "Passages", value: String(items.length) }],
       ...(note.url ? { link: note.url } : {}),
     },
   });

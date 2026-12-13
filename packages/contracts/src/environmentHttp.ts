@@ -21,6 +21,7 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { PantherMailWritingRequest, PantherMailWritingResult } from "./panther/mail.ts";
 
 import {
   AuthAccessTokenResult,
@@ -1262,6 +1263,16 @@ class EnvironmentWebhooksHttpApi extends HttpApiGroup.make("webhooks")
   .annotate(HttpApi.RedactedNames, { params: ["token"] }) {}
 
 export class EnvironmentHttpApi extends HttpApi.make("environment")
+  .add(
+    HttpApiGroup.make("pantherMail").add(
+      HttpApiEndpoint.post("write", "/api/panther/mail/write", {
+        headers: OptionalBearerHeaders,
+        payload: PantherMailWritingRequest,
+        success: PantherMailWritingResult,
+        error: EnvironmentScopedOperationErrors,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    ),
+  )
   .add(EnvironmentMetadataHttpApi)
   .add(EnvironmentAuthHttpApi)
   .add(EnvironmentMcpOAuthHttpApi)

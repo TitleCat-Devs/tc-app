@@ -1,6 +1,10 @@
 import * as NodeEvents from "node:events";
 import { assert, it } from "@effect/vitest";
 import { DesktopWebAppSignInStatusSchema } from "@t3tools/contracts";
+import {
+  isGoogleAuthorization,
+  slackAuthorization,
+} from "@t3tools/shared/panther/providerAuthorization";
 import type { BrowserWindowConstructorOptions, Session } from "electron";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -10,27 +14,92 @@ import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
+import { onePasswordMenuItems } from "./OnePassword.ts";
 import {
   cancelSlackConnect,
   connectSlack,
   getWebAppSignInStatus,
+  importWebAppCookies,
   signOutWebApp,
 } from "./WebAppAuth.ts";
-import { slackAuthorization } from "./WebAppAuthSlack.ts";
 
-const { createWindow, fromId, getAllWebContents } = vi.hoisted(() => ({
+const { createWindow, fromId, getAllWebContents, accessibility, openExternal } = vi.hoisted(() => ({
   createWindow: vi.fn<(options: BrowserWindowConstructorOptions) => unknown>(),
   fromId: vi.fn(),
   getAllWebContents: vi.fn<() => unknown[]>(),
+  accessibility: { features: [] as string[] },
+  openExternal: vi.fn(async (_url: string) => {}),
 }));
 vi.mock("electron", () => ({
+  app: {
+    getAccessibilitySupportFeatures: () => accessibility.features,
+    setAccessibilitySupportFeatures: (features: string[]) => {
+      accessibility.features = features;
+    },
+  },
+  shell: { openExternal },
   BrowserWindow: function (options: BrowserWindowConstructorOptions) {
     return createWindow(options);
   },
   webContents: { fromId, getAllWebContents },
 }));
+
+it("offers temporary native field access only in a focused HTTPS frame and hands off only its origin", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("process", Object.create(process, { getSystemVersion: { value: () => "26.0" } }));
+  const window = { isFocused: () => true, isDestroyed: () => false };
+  const frame = {
+    origin: "https://login.example.test",
+    url: "https://login.example.test/secret?state=private",
+    detached: false,
+    isDestroyed: () => false,
+  };
+  const contents = Object.assign(new NodeEvents.EventEmitter(), window, {
+    mainFrame: frame,
+    focusedFrame: frame,
+  });
+  const menu = () =>
+    onePasswordMenuItems(
+      window as Electron.BrowserWindow,
+      contents as unknown as Electron.WebContents,
+      { frame, isEditable: true, menuSourceType: "mouse" } as Electron.ContextMenuParams,
+    );
+  const click = (item: Electron.MenuItemConstructorOptions) =>
+    item.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+  try {
+    accessibility.features = ["html"];
+    const items = menu();
+    const enable = items.find((item) => item.label?.startsWith("Enable accessibility"))!;
+    const browser = items.find((item) => item.label?.includes("default browser"))!;
+    contents.mainFrame = { ...frame, origin: "https://other.example.test" };
+    assert.isEmpty(menu());
+    click(enable);
+    click(browser);
+    assert.deepStrictEqual(accessibility.features, ["html"]);
+    assert.isEmpty(openExternal.mock.calls);
+    contents.mainFrame = frame;
+    click(browser);
+    assert.deepStrictEqual(openExternal.mock.calls, [["https://login.example.test/"]]);
+    click(enable);
+    assert.deepStrictEqual(accessibility.features, ["html", "nativeAPIs", "webContents"]);
+    contents.emit("did-navigate");
+    assert.deepStrictEqual(accessibility.features, ["html"]);
+    click(enable);
+    vi.advanceTimersByTime(60_000);
+    assert.deepStrictEqual(accessibility.features, ["html"]);
+    click(enable);
+    accessibility.features = ["nativeAPIs", "webContents", "screenReader"];
+    contents.emit("destroyed");
+    assert.include(accessibility.features, "screenReader");
+  } finally {
+    contents.emit("destroyed");
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 function profile(name: "d" | "SID") {
   const session = {
@@ -44,6 +113,7 @@ function profile(name: "d" | "SID") {
     session,
     isDestroyed: () => false,
     getType: () => type,
+    getURL: vi.fn(() => "about:blank"),
     close: vi.fn(),
   });
   return { session, window: view("window"), webview: view("webview") };
@@ -100,6 +170,47 @@ function desktop() {
     clear: (input: unknown) => signOutWebApp.handler(input).pipe(provide),
   };
 }
+
+it.effect("rejects a stale saved login when the embedded app sends the user back to sign-in", () =>
+  Effect.gen(function* () {
+    const { apps, status, clear } = desktop();
+    apps.slack.webview.getURL.mockReturnValue("https://titlecat.slack.com/signin");
+    apps.google.webview.getURL.mockReturnValue("https://accounts.google.com/ServiceLogin");
+    const challenged = yield* status;
+    assert.isFalse(challenged.slack);
+    assert.isFalse(challenged.google);
+    apps.google.webview.getURL.mockReturnValue("https://calendar.google.com/calendar/u/0/r");
+    assert.isTrue((yield* status).google);
+    assert.isTrue(yield* clear({ app: "slack", loginId: challenged.loginIds.slack }));
+  }),
+);
+
+it.effect("only dismisses a parked login prompt for the app whose login the import replaced", () =>
+  Effect.gen(function* () {
+    const { apps, provide } = desktop();
+    apps.slack.webview.getURL.mockReturnValue("https://titlecat.slack.com/signin");
+    apps.google.webview.getURL.mockReturnValue("https://accounts.google.com/ServiceLogin");
+    const imported = yield* importWebAppCookies
+      .handler({ sourceId: "chrome", sourceProfileDirectory: "Default", target: "both" })
+      .pipe(
+        provide,
+        Effect.provideService(BrowserImport.BrowserImport, {
+          listSources: Effect.succeed([]),
+          importCookies: () => Effect.die("Unexpected generic profile import"),
+          importCookiesToTargets: () =>
+            Effect.sync(() => {
+              apps.google.session.cookies.get.mockResolvedValue([{ name: "SID", value: "fresh" }]);
+              return { imported: 2, skipped: 0, skippedDomains: [] };
+            }),
+        }),
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(Schema.Struct({ status: DesktopWebAppSignInStatusSchema })),
+        ),
+      );
+    assert.isTrue(imported.status.google);
+    assert.isFalse(imported.status.slack);
+  }),
+);
 
 it.effect.each(["google", "slack"] as const)(
   "forgets only the confirmed %s partition and closes its guest and call windows",
@@ -173,6 +284,31 @@ it("accepts only Slack OAuth v2 with a single registered TitleCat callback", () 
   }
 });
 
+it("keeps Google Workspace consent on the PKCE flow with one TitleCat email callback", () => {
+  const google = `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+    client_id: "fixture",
+    redirect_uri: "https://app.titlecat.com/titlecat-email/oauth/callback",
+    response_type: "code",
+    scope: "openid email",
+    state: "one-time-state",
+    nonce: "one-time-nonce",
+    code_challenge_method: "S256",
+    code_challenge: "a".repeat(43),
+  })}`;
+  assert.isTrue(isGoogleAuthorization(google));
+  for (const invalid of [
+    consent,
+    google.replace("accounts.google.com", "accounts.google.com.example.org"),
+    google.replace("titlecat-email", "another"),
+    google.replace("S256", "plain"),
+    google.replace("one-time-state", ""),
+    `${google}&redirect_uri=https://example.org`,
+    `${google}&state=second`,
+  ]) {
+    assert.isFalse(isGoogleAuthorization(invalid));
+  }
+});
+
 const slackFlow = Effect.fn(function* (link: string) {
   const { apps, profiles, provide } = desktop();
   const owner = Object.assign(new NodeEvents.EventEmitter(), { isDestroyed: () => false });
@@ -243,14 +379,22 @@ it.effect(
       assert.deepStrictEqual(loads, ["https://titlecat.slack.com/"]);
       contents.emit("did-navigate", {}, "https://app.slack.com/client/T1");
       contents.emit("did-navigate-in-page", {}, "https://app.slack.com/client/T1/C2", true);
+      for (const state of ["other", "one-time-state&state=other"]) {
+        contents.emit("will-redirect", {
+          isMainFrame: true,
+          url: `${callback}?state=${state}`,
+          preventDefault: block,
+        });
+      }
+      assert.strictEqual(block.mock.calls.length, 3);
       for (const url of [
-        callback,
-        "https://app.titlecat.com/titlecat-email/slack/oauth/callback",
+        `${callback}?state=one-time-state&code=fixture`,
+        "https://app.titlecat.com/titlecat-email/slack/oauth/callback?state=one-time-state&code=fixture",
       ]) {
         contents.emit("will-redirect", { isMainFrame: true, url, preventDefault: block });
         contents.emit("did-navigate", {}, url);
       }
-      assert.strictEqual(block.mock.calls.length, 1);
+      assert.strictEqual(block.mock.calls.length, 3);
       assert.deepStrictEqual(loads, ["https://titlecat.slack.com/", link]);
       assert.isUndefined(result.pollUnsafe());
       assert.strictEqual(apps.slack.session.cookies.get.mock.calls.length, 0);

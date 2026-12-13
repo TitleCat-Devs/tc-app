@@ -15,6 +15,7 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../preview/WebviewPreferences.ts";
 import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
+import { attachSlackHuddleWindow } from "./SlackHuddleWindow.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 import {
   isTrustedSlackMediaOrigin,
@@ -110,6 +111,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       contents.on("did-create-window", (popup) => {
         if (contents.mainFrame.origin === SLACK_APP_ORIGIN) {
           registerScreenSharingView(popup.webContents, SLACK_APP_ORIGIN);
+          attachSlackHuddleWindow(popup, contents);
         }
       });
       // PreviewManager.prepareWebview mutes newly attached webviews; undo it for Slack huddles.

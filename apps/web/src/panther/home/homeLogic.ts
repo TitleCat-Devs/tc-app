@@ -319,7 +319,7 @@ function formatPerson(person: { readonly email?: string; readonly displayName?: 
 }
 
 /** Events the user hasn't declined, all-day events first, then timed ones in start order. */
-function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<TodayEvent> {
+export function attendedEvents(events: ReadonlyArray<CalendarEvent>): ReadonlyArray<TodayEvent> {
   return events
     .filter(
       (event) =>

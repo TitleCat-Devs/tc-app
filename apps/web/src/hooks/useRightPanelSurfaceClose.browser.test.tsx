@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contract
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
+import { guardWorkspaceClose } from "../panther/panel/workspaceClose";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
@@ -21,7 +22,7 @@ vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
 vi.mock("../previewStateStore", () => ({
-  useThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
+  readThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
   setActivePreviewTab: () => {},
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
@@ -109,6 +110,52 @@ function setup(mode: "single" | "all") {
   }
   return { original, other, Harness, resolve };
 }
+
+it.each(["single", "all"] as const)(
+  "waits for the Mail editor before a %s tab close",
+  async (mode) => {
+    const { original, other } = setup(mode);
+    const tab = { href: "/mail", section: "mail" } as const;
+    for (const owner of [original, other]) useRightPanelStore.getState().openPanther(owner, tab);
+    const panel = (owner: ScopedThreadRef) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, owner);
+    const mail = panel(original).surfaces.find((surface) => surface.kind === "panther")!;
+    useRightPanelStore.getState().activateSurface(original, panel(original).surfaces[0]!.id);
+    fixture.confirm = async () => true;
+    const result = Promise.withResolvers<boolean>();
+    const guard = vi.fn().mockReturnValueOnce(result.promise).mockResolvedValue(true);
+    const stop = guardWorkspaceClose(original.environmentId, mail.id, guard);
+    function Harness() {
+      const close = useRightPanelSurfaceClose({
+        threadRef: original,
+        terminalLabelsById: new Map(),
+      });
+      return (
+        <button
+          onClick={() => (mode === "all" ? close.closeAllSurfaces() : close.closeSurface(mail))}
+        >
+          Close
+        </button>
+      );
+    }
+    try {
+      await using screen = await render(<Harness />);
+      const close = screen.getByRole("button");
+      await close.click();
+      expect(guard).toHaveBeenCalledOnce();
+      expect(panel(original).surfaces).toHaveLength(2);
+      await act(() => result.resolve(false));
+      expect(panel(original).activeSurfaceId).toBe(mail.id);
+      expect(panel(original).surfaces).toHaveLength(2);
+      expect(fixture.sessions.size).toBe(2);
+      await close.click();
+      expect(panel(original).surfaces).toHaveLength(mode === "all" ? 0 : 1);
+      expect(panel(other).surfaces).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  },
+);
 
 it.each([
   { mode: "single", failClose: false },

@@ -11,11 +11,9 @@ import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "../../pre
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { itemHref } from "../links/itemRef";
 import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
-import {
-  activeTitlecatPageUrl,
-  openTitlecatBrowserTab,
-  titlecatPageThreadRef,
-} from "../titlecat-site/openTitlecatBrowser";
+import { openTitlecatBrowserTab } from "../titlecat-site/openTitlecatBrowser";
+import { workspaceBrowserRef } from "../panel/workspaceBrowser";
+import * as access from "../../state/session";
 import { messageRecords } from "./messageRecords";
 import {
   composerRecordLinks,
@@ -63,10 +61,11 @@ afterEach(() => {
 });
 
 describe("TitleCat links", () => {
-  it("resumes a tab from the rail but promotes only the exact TitleCat page into a thread", () => {
+  it("resumes the exact workspace TitleCat page without claiming a thread browser", () => {
     const host = EnvironmentId.make("local");
     const thread = scopeThreadRef(host, ThreadId.make("review"));
-    const page = titlecatPageThreadRef(host);
+    const page = workspaceBrowserRef(host);
+    using _scope = vi.spyOn(access, "readEnvironmentScope").mockReturnValue(true);
     const panel = useRightPanelStore.getState();
     using _reset = {
       [Symbol.dispose]() {
@@ -87,31 +86,29 @@ describe("TitleCat links", () => {
         canGoForward: false,
         updatedAt: "2026-01-01T00:00:00.000Z",
       });
-      if (owner === thread) panel.openBrowser(owner, tabId);
+      panel.openBrowser(owner, tabId);
     };
     const active = () =>
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, thread)?.id;
-    const promote = (url: string) => {
-      load(page, "source", url);
-      openTitlecatBrowserTab(thread, { reuseExisting: true, url: activeTitlecatPageUrl(host) });
-    };
-    load(thread, "home", origin);
+    load(page, "home", origin);
+    load(page, "order", signedOrder);
     load(thread, "order", signedOrder);
+    expect(active()).toBe("browser:order");
     openTitlecatBrowserTab(thread, { reuseExisting: true });
-    expect(active()).toBe("browser:order");
-    promote(origin);
-    expect(active()).toBe("browser:home");
-    promote(signedOrder);
-    expect(active()).toBe("browser:order");
+    expect(active()).toBe("panther:browser:order");
+    openTitlecatBrowserTab(thread, { reuseExisting: true, url: origin });
+    expect(active()).toBe("panther:browser:home");
+    openTitlecatBrowserTab(thread, { reuseExisting: true, url: signedOrder });
+    expect(active()).toBe("panther:browser:order");
     expect(open).not.toHaveBeenCalled();
     const differentPage = `${signedOrder}#page=2`;
-    promote(differentPage);
+    openTitlecatBrowserTab(thread, { reuseExisting: true, url: differentPage });
     expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ threadRef: thread, url: differentPage }),
+      expect.objectContaining({ threadRef: page, url: differentPage }),
     );
-    promote(`${origin}/tc/42`);
+    openTitlecatBrowserTab(thread);
     expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ threadRef: thread, url: `${origin}/tc/42` }),
+      expect.objectContaining({ threadRef: page, url: origin + "/" }),
     );
   });
 

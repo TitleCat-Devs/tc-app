@@ -40,7 +40,7 @@ export function ItemAsk({
   const mySessions = useMySessions();
   const [busy, setBusy] = useState(false);
   const request = useRef<{ controller: AbortController; destination: string } | null>(null);
-  const threadKey = panelHost && scopedThreadKey(panelHost.threadRef);
+  const threadKey = panelHost?.threadRef ? scopedThreadKey(panelHost.threadRef) : null;
   const destination = JSON.stringify([threadKey, panelHost?.active, panelHost?.href]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel a pending source read when its page or destination changes.
@@ -95,7 +95,7 @@ export function ItemAsk({
         {busy ? <Spinner size="sm" tone="muted" /> : <MessageSquarePlusIcon />}
         Add {noun} to thread
       </Button>
-      {panelHost !== null && isLinkedToThread ? (
+      {panelHost?.threadRef && isLinkedToThread ? (
         <div className="flex items-center gap-1">
           <Badge variant="secondary" size="sm">
             Linked to thread

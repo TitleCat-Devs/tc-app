@@ -2,6 +2,33 @@
 import * as NodeChildProcess from "node:child_process";
 import * as Electron from "electron";
 
+const autofillFeatures = ["nativeAPIs", "webContents"];
+let stopAutofill: (() => void) | undefined;
+
+// Electron exposes accessibility app-wide. Only enable it at the user's request and
+// leave any settings another assistive tool changed during that time alone.
+function enableAutofill(contents: Electron.WebContents) {
+  const previous = Electron.app.getAccessibilitySupportFeatures();
+  if (autofillFeatures.every((feature) => previous.includes(feature))) return;
+  Electron.app.setAccessibilitySupportFeatures([...new Set([...previous, ...autofillFeatures])]);
+  const enabled = Electron.app.getAccessibilitySupportFeatures();
+  const stop = () => {
+    clearTimeout(timer);
+    contents.off("did-navigate", stop);
+    contents.off("destroyed", stop);
+    stopAutofill = undefined;
+    const active = Electron.app.getAccessibilitySupportFeatures();
+    if (active.length === enabled.length && enabled.every((feature) => active.includes(feature))) {
+      Electron.app.setAccessibilitySupportFeatures(previous);
+    }
+  };
+  // oxlint-disable-next-line effecttsgo/global-timers -- Native menu clicks run outside Effect and the deadline outlives the menu.
+  const timer = setTimeout(stop, 60_000);
+  contents.once("did-navigate", stop);
+  contents.once("destroyed", stop);
+  stopAutofill = stop;
+}
+
 function openOnePassword(window: Electron.BrowserWindow) {
   NodeChildProcess.execFile(
     "/usr/bin/open",
@@ -51,8 +78,23 @@ export function onePasswordMenuItems(
   const quickAccess = Number.parseInt(process.getSystemVersion(), 10) >= 27 ? "⌥⌘\\" : "⇧⌘Space";
   const destination = `Check ${site.host} before filling`;
   const shortcuts = `Universal Autofill ⌘\\   ·   Quick Access ${quickAccess}`;
-  return [
-    { type: "separator" },
+  const items: Electron.MenuItemConstructorOptions[] = [{ type: "separator" }];
+  const active = Electron.app.getAccessibilitySupportFeatures();
+  const stop = stopAutofill;
+  if (stop || !autofillFeatures.every((feature) => active.includes(feature))) {
+    items.push({
+      label: stop ? "End Autofill accessibility" : "Enable accessibility for Autofill",
+      sublabel: stop
+        ? "Restore Panther’s previous settings"
+        : "All Panther windows for one minute. Then press ⌘\\",
+      click: () => {
+        if (!current() || stopAutofill !== stop) return;
+        if (stop) stop();
+        else enableAutofill(contents);
+      },
+    });
+  }
+  items.push(
     {
       label: "Open 1Password",
       sublabel: destination,
@@ -62,7 +104,27 @@ export function onePasswordMenuItems(
       },
     },
     { label: shortcuts, enabled: false },
-  ];
+    {
+      label: `Open ${site.host} in default browser`,
+      sublabel: "Opens the site’s home page. Browser logins stay separate.",
+      click: () => {
+        if (!current()) return;
+        // Login URLs can carry authorization codes and one-time state. Only hand off the origin.
+        void Electron.shell.openExternal(site.origin + "/").catch(() => {
+          if (window.isDestroyed()) return;
+          void Electron.dialog
+            .showMessageBox(window, {
+              type: "warning",
+              message: "Couldn’t open your default browser",
+              detail: `Visit ${site.host} in your browser to sign in.`,
+              buttons: ["OK"],
+            })
+            .catch(() => undefined);
+        });
+      },
+    },
+  );
+  return items;
 }
 
 // Standalone sign-in and Meet windows don't inherit the browser guest's edit menu.

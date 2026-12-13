@@ -30,7 +30,7 @@ const invalidRequest = Schema.is(EnvironmentRequestInvalidError);
 
 // Neither deferWork nor the conversation-only view preserves all the tool boundaries
 // that distinguish a provisional reply from the final answer.
-const snapshot = createEnvironmentCommand(connectionAtomRuntime, {
+export const threadSnapshot = createEnvironmentCommand(connectionAtomRuntime, {
   label: "panther:team-transcript:snapshot",
   execute: (params: { threadId: ThreadId }) => {
     const endpoint = {
@@ -153,12 +153,8 @@ function collectOlderRows(
   }
 }
 
-export async function loadTeamTranscript(
-  ref: ScopedThreadRef,
-  signal: AbortSignal,
-): Promise<OrchestrationV2ThreadTranscript> {
-  const { threadId, environmentId } = ref;
-  const checkAccess = () => {
+export function transcriptAccess({ environmentId }: ScopedThreadRef, signal: AbortSignal) {
+  return () => {
     signal.throwIfAborted();
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationReadScope) ||
@@ -166,6 +162,14 @@ export async function loadTeamTranscript(
     )
       throw new Error("Missing transcript permission");
   };
+}
+
+export async function loadTeamTranscript(
+  ref: ScopedThreadRef,
+  signal: AbortSignal,
+): Promise<OrchestrationV2ThreadTranscript> {
+  const { threadId, environmentId } = ref;
+  const checkAccess = transcriptAccess(ref, signal);
   const options = { signal, reportFailure: false, reportDefect: false };
   const target = { environmentId, input: { threadId } };
   checkAccess();
@@ -183,7 +187,7 @@ export async function loadTeamTranscript(
   const error = squashAtomCommandFailure(result);
   if (!invalidRequest(error) || error.reason !== "thread_transcript_too_large") throw error;
 
-  const bounded = await runAtomCommand(appAtomRegistry, snapshot, target, options);
+  const bounded = await runAtomCommand(appAtomRegistry, threadSnapshot, target, options);
   checkAccess();
   if (bounded._tag !== "Success") throw squashAtomCommandFailure(bounded);
   const { thread, updatedAt, visibleTurnItems } = boundedSnapshotProjection(bounded.value);

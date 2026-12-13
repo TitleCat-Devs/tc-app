@@ -25,6 +25,7 @@ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
+import { browserOwner, workspaceBrowserRef } from "../../panther/panel/workspaceBrowser";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
@@ -80,10 +81,15 @@ function threadShowingBrowser(
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   );
-  return surface?.kind === "preview" ? threadRef : null;
+  if (surface?.kind !== "preview") return null;
+  return fileEnvironmentId === null ? browserOwner(threadRef, surface) : threadRef;
 }
 
-export function DesktopWebLinkCoordinator() {
+export function DesktopWebLinkCoordinator({
+  pairingOnly = false,
+}: {
+  readonly pairingOnly?: boolean;
+}) {
   const router = useRouter();
   const gt = useGT();
   const primaryEnvironment = usePrimaryEnvironment();
@@ -186,8 +192,15 @@ export function DesktopWebLinkCoordinator() {
     }
     const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
     const activeThreadRef = routeThreadRef(routeParams);
+    const workspaceId =
+      !isFile && router.state.matches.at(-1)?.pathname === "/browser"
+        ? router.state.location.state.pantherEnvironmentId
+        : undefined;
     const threadRef =
-      threadShowingBrowser(activeThreadRef, isFile ? primaryEnvironmentId : null) ??
+      threadShowingBrowser(
+        workspaceId ? workspaceBrowserRef(workspaceId) : activeThreadRef,
+        isFile ? primaryEnvironmentId : null,
+      ) ??
       (await startThread(
         url,
         // Files need this machine's environment; a webpage follows the thread on screen.
@@ -280,14 +293,14 @@ export function DesktopWebLinkCoordinator() {
     let subscribed = true;
     const unsubscribe = webLinks.onOpen(receiveLink);
     queueMicrotask(() => {
-      if (subscribed) void webLinks.setReady(true).catch(() => undefined);
+      if (subscribed) void webLinks.setReady(pairingOnly ? "pairing" : true).catch(() => undefined);
     });
     return () => {
       subscribed = false;
       void webLinks.setReady(false).catch(() => undefined);
       unsubscribe();
     };
-  }, [ready, webLinks]);
+  }, [ready, webLinks, pairingOnly]);
 
   return null;
 }

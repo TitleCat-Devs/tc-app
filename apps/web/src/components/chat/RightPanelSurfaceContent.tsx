@@ -25,6 +25,7 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { browserOwner, isWorkspaceBrowser } from "../../panther/panel/workspaceBrowser";
 import type { PantherSurface } from "../../panther/panel/pantherSurface";
 import { PantherRightPanelHost } from "../../panther/panel/PantherSurfaceContent";
 import {
@@ -117,8 +118,6 @@ export function RightPanelSurfaceContent(props: RightPanelContentProps) {
   const pantherHost =
     props.pantherSurfaces && props.pantherSurfaces.length > 0 ? (
       <PantherRightPanelHost
-        surfaces={props.pantherSurfaces}
-        activeSurfaceId={props.activeSurfaceId}
         visible={visible}
         threadRef={threadRef}
         composerDraftTarget={props.composerDraftTarget}
@@ -146,11 +145,15 @@ function StandardRightPanelSurfaceContent(
         <Suspense fallback={null}>
           <PreviewPanel
             mode="embedded"
-            threadRef={threadRef}
+            threadRef={browserOwner(threadRef, surface)}
             tabId={surface.resourceId}
-            configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
             visible={visible}
-            onSendAnnotation={props.onSendAnnotation}
+            {...(isWorkspaceBrowser(surface)
+              ? {}
+              : {
+                  configuredUrls: getConfiguredPreviewUrls(props.previewScripts),
+                  onSendAnnotation: props.onSendAnnotation,
+                })}
           />
         </Suspense>
       );

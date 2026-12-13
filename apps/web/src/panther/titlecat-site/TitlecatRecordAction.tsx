@@ -30,7 +30,8 @@ import { getTitlecatRecord } from "../records/recordsApi";
 import { TitlecatChromeButton } from "../records/TitlecatChromeButton";
 import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
-import { keepTitlecatTabOnRecordAttach, titlecatPageThreadRef } from "./openTitlecatBrowser";
+import { useActiveThreadRef } from "../panel/useActiveThreadRef";
+import { isBrowserForOwner, isWorkspaceOwner } from "../panel/workspaceBrowser";
 
 interface RecordPage {
   readonly url: string;
@@ -51,19 +52,14 @@ export function TitlecatRecordAction(page: RecordPage) {
 
 // A browser surface sits beside the Panther panel host. Its selected tab can differ from
 // the last tab the preview server opened, and Electron can navigate ahead of the server.
-function visibleTab({ threadRef, url }: RecordPage, standalone: boolean) {
+function visibleTab({ threadRef, url }: RecordPage, composer: ScopedThreadRef | null) {
   const preview = readThreadPreviewState(threadRef);
-  let tabId = preview.activeTabId;
-  if (standalone) {
-    if (!tabId || !preview.sessions[tabId]) tabId = Object.keys(preview.sessions)[0] ?? null;
-  } else {
-    const surface = selectActiveRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      threadRef,
-    );
-    if (surface?.kind !== "preview") return null;
-    tabId = surface.resourceId ?? tabId;
-  }
+  const surface = selectActiveRightPanelSurface(
+    useRightPanelStore.getState().byThreadKey,
+    composer ?? threadRef,
+  );
+  if (!isBrowserForOwner(threadRef, surface)) return null;
+  const tabId = surface.resourceId;
   const snapshot = tabId && preview.sessions[tabId];
   if (!snapshot || preview.suppressedTabIds.has(snapshot.tabId)) return null;
   const desktop =
@@ -85,7 +81,9 @@ function currentComposer(pathname: string, threadRef: ScopedThreadRef) {
 
 function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
   const { threadRef, record } = props;
-  const standalone = threadRef.threadId === titlecatPageThreadRef(threadRef.environmentId).threadId;
+  const chat = useActiveThreadRef();
+  const composer = isWorkspaceOwner(threadRef) ? chat : threadRef;
+  const standalone = composer === null;
   const router = useRouter();
   const addToThread = useAddItemsToThread();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
@@ -107,40 +105,36 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
 
   const inspect = () => {
     const href = recordHref(record);
-    if (standalone) {
-      void router.navigate({ href });
-    } else {
-      useRightPanelStore.getState().openPanther(threadRef, { section: "records", href });
-    }
+    useRightPanelStore.getState().openPanther(composer ?? threadRef, { section: "records", href });
   };
 
   const attach = async (newThread: boolean) => {
     if (pending.current) return;
     const location = router.latestLocation;
-    const tab = visibleTab(props, standalone);
-    const target = standalone ? null : currentComposer(location.pathname, threadRef);
-    if (!tab || (standalone ? !/^\/titlecat\/?$/.test(location.pathname) : !target)) return;
+    const tab = visibleTab(props, composer);
+    const target = standalone ? null : currentComposer(location.pathname, composer);
+    if (!tab || (standalone ? !/^\/(?:titlecat|browser)\/?$/.test(location.pathname) : !target))
+      return;
     const controller = new AbortController();
     const isCurrent = () =>
       !controller.signal.aborted &&
       router.latestLocation === location &&
-      visibleTab(props, standalone) === tab &&
-      (standalone || currentComposer(location.pathname, threadRef) === target);
+      visibleTab(props, composer) === tab &&
+      (standalone || currentComposer(location.pathname, composer) === target);
     pending.current = controller;
     setBusy(true);
     try {
       const file = await getTitlecatRecord(record, controller.signal);
       if (isCurrent()) {
         const items = { objects: [recordObject(file)], links: [recordItemRef(file)] };
-        if (!target || newThread) {
-          const stop = standalone ? keepTitlecatTabOnRecordAttach(router) : undefined;
-          await addToThread({ ...items, newThread: true }).finally(stop);
+        if (!composer || !target || newThread) {
+          await addToThread({ ...items, newThread: true });
         } else {
-          attachWorkObjectsToComposer({ ...items, target, threadRef });
+          attachWorkObjectsToComposer({ ...items, target, threadRef: composer });
           const panel = useRightPanelStore.getState();
           if (window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches)
-            panel.close(threadRef);
-          else panel.setMaximized(threadRef, false);
+            panel.close(composer);
+          else panel.setMaximized(composer, false);
         }
       }
     } catch (error) {
@@ -198,7 +192,7 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator }) {
       <TitlecatChromeButton
         compact
         record={record}
-        isCurrent={() => visibleTab(props, standalone) !== null}
+        isCurrent={() => visibleTab(props, composer) !== null}
       />
     </div>
   );

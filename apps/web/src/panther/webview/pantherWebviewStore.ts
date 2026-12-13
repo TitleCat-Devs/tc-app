@@ -7,11 +7,7 @@ import { readItemSessions, sessionRef, unlinkItemsFromSession } from "../links/i
 import { sessionDisplay, visibleItemSessions, type SessionDisplay } from "../links/presenceDisplay";
 import type { Person } from "../people/peopleDirectory";
 import { SLACK_MESSAGE_ID } from "../slack/slackLogic";
-import {
-  isCurrentSlackWorkspace,
-  readSlackDirectory,
-  slackAccountSignal,
-} from "../slack/slackStore";
+import { readVerifiedSlackTeam, slackAccountSignal } from "../slack/slackStore";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 
@@ -36,12 +32,11 @@ export type SlackSessionTarget =
 
 interface SlackPresenceBadge {
   readonly badgeId: string;
-  readonly action: SlackSessionTarget["kind"] | null;
+  readonly action: SlackSessionTarget["kind"];
   readonly name: string;
   readonly photo?: string;
-  readonly status: "working" | "needs-you" | "idle";
+  readonly status: SessionDisplay["status"];
   readonly statusLabel: string;
-  readonly title: string;
 }
 
 export interface SlackWebviewContext {
@@ -84,6 +79,7 @@ export function pantherWebviewTabId(id: PantherWebviewId): string {
 interface PantherWebviewStoreState {
   readonly activated: Partial<Record<PantherWebviewId, { readonly initialUrl?: string }>>;
   readonly domReady: Partial<Record<PantherWebviewId, boolean>>;
+  readonly slackLoadFailed: boolean;
   readonly slackContext: SlackWebviewContext;
   readonly unreadSlackTeam: string | null;
   readonly slackHuddle: SlackHuddle | null;
@@ -98,6 +94,7 @@ interface PantherWebviewStoreState {
 export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) => ({
   activated: {},
   domReady: {},
+  slackLoadFailed: false,
   slackContext: { teamId: null, channelId: null },
   unreadSlackTeam: null,
   slackHuddle: null,
@@ -145,8 +142,11 @@ export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) =
 
 const elements = new Map<PantherWebviewId, PantherWebviewElement>();
 const pendingUrls = new Map<PantherWebviewId, string>();
-let latestSlackPresence: Record<string, ReadonlyArray<SlackPresenceBadge>> = {};
-const badgeIds = new WeakMap<ItemSession, string>();
+let latestSlackPresence: {
+  readonly items: Record<string, ReadonlyArray<SlackPresenceBadge>>;
+  readonly idsByTarget: ReadonlyMap<string, string>;
+  readonly account: AbortSignal;
+} | null = null;
 
 interface RegisteredSlackHandler {
   readonly visible: boolean;
@@ -193,6 +193,10 @@ export function attachPantherWebviewElement(
   elements.set(id, element);
 }
 
+export function getCalendarWebview() {
+  return elements.get("calendar");
+}
+
 export function notifyPantherWebviewDomReady(id: PantherWebviewId): void {
   usePantherWebviewStore.getState().markDomReady(id, true);
   const webview = elements.get(id);
@@ -207,9 +211,14 @@ export function notifyPantherWebviewDomReady(id: PantherWebviewId): void {
 }
 
 export function resetSlackDocument() {
-  latestSlackPresence = {};
+  latestSlackPresence = null;
   usePantherWebviewStore.getState().setSlackContext({ teamId: null, channelId: null });
   usePantherWebviewStore.setState({ unreadSlackTeam: null, slackHuddle: null });
+}
+
+export function failSlackWebview() {
+  if (!usePantherWebviewStore.getState().activated.slack) return;
+  usePantherWebviewStore.setState({ slackLoadFailed: true });
 }
 
 onTitlecatSessionReset(() => forgetPantherWebview("slack"));
@@ -276,27 +285,24 @@ function presenceBadge(
   session: ItemSession,
   person: Person | undefined,
   idsByTarget: Map<string, string>,
-): SlackPresenceBadge {
+): SlackPresenceBadge | null {
   const display = sessionDisplay(session);
   const target = sessionTarget(display);
-  // Separate presence queries can return different objects for the same thread.
-  // Only the opaque badge ID crosses into Slack.
-  const key = target && JSON.stringify(target);
-  const badgeId = (key && idsByTarget.get(key)) ?? badgeIds.get(session) ?? randomUUID();
-  if (key) idsByTarget.set(key, badgeId);
-  badgeIds.set(session, badgeId);
+  if (!target) return null;
+  // Rechecking a link must not replace the focused button. Only an opaque ID crosses into Slack.
+  const key = JSON.stringify(target);
+  const previous = !latestSlackPresence?.account.aborted
+    ? latestSlackPresence?.idsByTarget.get(key)
+    : undefined;
+  const badgeId = idsByTarget.get(key) ?? previous ?? randomUUID();
+  idsByTarget.set(key, badgeId);
   return {
     badgeId,
-    action: target?.kind ?? null,
+    action: target.kind,
     name: person?.name ?? display.name,
     ...(person?.photo ? { photo: person.photo } : {}),
     status: display.status,
     statusLabel: display.statusLabel,
-    title: display.publicThreadId
-      ? "Team conversation"
-      : display.checkpointId
-        ? "Shared checkpoint"
-        : "Linked thread",
   };
 }
 
@@ -314,28 +320,27 @@ export function pushSlackPresence(people: ReadonlyMap<string, Person> | undefine
     return;
 
   const items: Record<string, ReadonlyArray<SlackPresenceBadge>> = {};
-  if (
-    showSlackSessions &&
-    isTitlecatSignedIn() &&
-    isCurrentSlackWorkspace(readSlackDirectory(), context.teamId)
-  ) {
-    const idsByTarget = new Map<string, string>();
+  const idsByTarget = new Map<string, string>();
+  if (showSlackSessions && isTitlecatSignedIn() && readVerifiedSlackTeam() === context.teamId) {
     for (const id of slackVisibleKeys) {
       const sessions = visibleItemSessions(readItemSessions(id)).filter((session) =>
         session.items.some((item) => item.kind === "slack-message" && item.id === id),
       );
       if (!sessions.length) continue;
-      items[id] = sessions.map((session) =>
-        presenceBadge(session, people?.get(session.owner.toLowerCase()), idsByTarget),
-      );
+      const badges = sessions
+        .map((session) =>
+          presenceBadge(session, people?.get(session.owner.toLowerCase()), idsByTarget),
+        )
+        .filter((badge) => badge !== null);
+      if (badges.length) items[id] = badges;
     }
   }
-  if (JSON.stringify(items) === JSON.stringify(latestSlackPresence)) return;
+  if (JSON.stringify(items) === JSON.stringify(latestSlackPresence?.items ?? {})) return;
   try {
-    webview.send(SLACK_PRESENCE_CHANNEL, { type: SLACK_PRESENCE_CHANNEL, items });
-    latestSlackPresence = items;
+    webview.send(SLACK_PRESENCE_CHANNEL, { type: SLACK_PRESENCE_CHANNEL, ...context, items });
+    latestSlackPresence = { items, idsByTarget, account: slackAccountSignal() };
   } catch {
-    latestSlackPresence = {};
+    latestSlackPresence = null;
   }
 }
 
@@ -357,7 +362,7 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
       context.teamId !== state.slackContext.teamId ||
       context.channelId !== state.slackContext.channelId
     ) {
-      latestSlackPresence = {};
+      latestSlackPresence = null;
       state.setSlackContext(context);
     }
     if (channel === SLACK_CONTEXT_CHANNEL) return;
@@ -387,7 +392,12 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
 
   switch (channel) {
     case SLACK_VISIBLE_CHANNEL: {
-      if (!Array.isArray(data.keys)) return;
+      if (
+        data.teamId !== context.teamId ||
+        data.channelId !== context.channelId ||
+        !Array.isArray(data.keys)
+      )
+        return;
       const keys = data.keys
         .slice(0, MAX_WATCHED_VISIBLE_MESSAGES)
         .filter((key): key is string => typeof key === "string" && SLACK_MESSAGE_ID.test(key));
@@ -416,19 +426,25 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
         typeof itemId !== "string" ||
         typeof badgeId !== "string" ||
         !state.slackVisibleKeys.includes(itemId) ||
-        !isCurrentSlackWorkspace(readSlackDirectory(), context.teamId) ||
-        !latestSlackPresence[itemId]?.some((badge) => badge.badgeId === badgeId)
+        readVerifiedSlackTeam() !== context.teamId ||
+        latestSlackPresence?.account.aborted ||
+        !latestSlackPresence?.items[itemId]?.some((badge) => badge.badgeId === badgeId)
       )
         return;
       // A revocation can arrive between painting a badge and clicking it.
-      const session = readItemSessions(itemId).find(
-        (row) => !row.private && badgeIds.get(row) === badgeId,
-      );
-      if (!session) return;
-      const target = sessionTarget(sessionDisplay(session));
-      if (!target) return;
-      if (channel === SLACK_OPEN_SESSION_CHANNEL) handlers.onOpenSession(target);
-      else if (target.kind === "thread") unlinkItemsFromSession(target.ref, [itemId]);
+      for (const row of readItemSessions(itemId)) {
+        if (
+          row.private ||
+          !row.items.some((item) => item.kind === "slack-message" && item.id === itemId)
+        )
+          continue;
+        const target = sessionTarget(sessionDisplay(row));
+        if (!target || latestSlackPresence.idsByTarget.get(JSON.stringify(target)) !== badgeId)
+          continue;
+        if (channel === SLACK_OPEN_SESSION_CHANNEL) handlers.onOpenSession(target);
+        else if (target.kind === "thread") unlinkItemsFromSession(target.ref, [itemId]);
+        return;
+      }
       return;
     }
   }
@@ -442,7 +458,7 @@ export function activatePantherWebview(id: PantherWebviewId, initialUrl?: string
 export function forgetPantherWebview(id: PantherWebviewId): void {
   elements.delete(id);
   pendingUrls.delete(id);
-  if (id === "slack") latestSlackPresence = {};
+  if (id === "slack") latestSlackPresence = null;
   usePantherWebviewStore.setState((state) => {
     const activated = { ...state.activated };
     const domReady = { ...state.domReady };
@@ -453,6 +469,7 @@ export function forgetPantherWebview(id: PantherWebviewId): void {
       domReady,
       ...(id === "slack"
         ? {
+            slackLoadFailed: false,
             slackContext: { teamId: null, channelId: null },
             slackVisibleKeys: [],
             unreadSlackTeam: null,
@@ -474,6 +491,10 @@ export function pantherWebviewGoForward(id: PantherWebviewId): void {
 }
 
 export function pantherWebviewReload(id: PantherWebviewId): void {
+  if (id === "slack" && usePantherWebviewStore.getState().slackLoadFailed) {
+    usePantherWebviewStore.setState({ slackLoadFailed: false });
+    return;
+  }
   elements.get(id)?.reload();
 }
 

@@ -14,11 +14,13 @@ export function registerScreenSharingView(
 }
 
 function registeredForScreenSharing(contents: Electron.WebContents, origin: string) {
+  if (contents.isDestroyed() || screenSharingViews.get(contents) !== origin) return false;
+  const frame = contents.mainFrame;
+  // A huddle pop-out inherits Slack's origin while its URL is still about:blank.
   return (
-    !contents.isDestroyed() &&
-    screenSharingViews.get(contents) === origin &&
-    !contents.mainFrame.detached &&
-    contents.mainFrame.origin === origin
+    !frame.detached &&
+    frame.origin === origin &&
+    (frame.url !== "about:blank" || (origin === SLACK_ORIGIN && contents.opener?.origin === origin))
   );
 }
 
@@ -38,13 +40,8 @@ export function isScreenSharingView(
   if (details.securityOrigin !== undefined && !matchesOrigin(details.securityOrigin, origin)) {
     return false;
   }
-  // A huddle pop-out can inherit Slack's origin while its URL is still about:blank.
   if (details.requestingUrl === "about:blank") {
-    return (
-      origin === SLACK_ORIGIN &&
-      contents.mainFrame.url === "about:blank" &&
-      contents.opener?.origin === origin
-    );
+    return contents.mainFrame.url === "about:blank";
   }
   return details.requestingUrl === undefined || matchesOrigin(details.requestingUrl, origin);
 }
@@ -108,8 +105,8 @@ export function installDisplayCapture(
 ) {
   let promptOpen = false;
   let explained = false;
+  let requestedScreenAccess = false;
   let approved: SharingContext | null = null;
-  let useSystemPicker = supportsPicker;
 
   async function explainScreenAccess({ owner }: SharingContext) {
     if (platform !== "darwin" || explained) return;
@@ -174,7 +171,9 @@ export function installDisplayCapture(
         callback(streams && context.current() ? streams : null);
       });
   };
-  session.setDisplayMediaRequestHandler(displayHandler, { useSystemPicker });
+  // Keep the picker fixed for the session. Switching back after a custom capture
+  // can crash ScreenCaptureKit (electron/electron#51571).
+  session.setDisplayMediaRequestHandler(displayHandler, { useSystemPicker: supportsPicker });
 
   async function confirm(contents: Electron.WebContents) {
     const context = sharingContext(contents);
@@ -192,39 +191,39 @@ export function installDisplayCapture(
       }
       return null;
     }
-    if (!useSystemPicker) {
-      const status = Electron.systemPreferences.getMediaAccessStatus("screen");
-      if (status === "denied" || status === "restricted") {
-        await explainScreenAccess(context);
-        return null;
-      }
-      if (status === "granted") explained = false;
+    const status =
+      platform === "darwin" && !supportsPicker
+        ? Electron.systemPreferences.getMediaAccessStatus("screen")
+        : undefined;
+    const needsScreenAccess = status !== undefined && status !== "granted";
+    if (needsScreenAccess && (status === "restricted" || requestedScreenAccess)) {
+      await explainScreenAccess(context);
+      return null;
     }
+    if (status === "granted") explained = false;
 
     // Electron also uses this permission for legacy capture requests that skip the picker.
-    const { response, checkboxChecked } = await Electron.dialog.showMessageBox(owner, {
+    const { response } = await Electron.dialog.showMessageBox(owner, {
       type: "question",
       message: `Allow ${app} to share your screen?`,
-      ...(useSystemPicker && context.origin === SLACK_ORIGIN
-        ? {
-            detail: `If the macOS picker doesn’t open, try ${FORK_APP_NAME}’s list of windows and screens.`,
-            checkboxLabel: `Use ${FORK_APP_NAME}’s list until restart`,
-          }
-        : {}),
       buttons: ["Allow Once", "Cancel"],
       defaultId: 1,
       cancelId: 1,
     });
     if (response !== 0 || !context.current()) return null;
-    if (useSystemPicker && checkboxChecked) {
-      if (Electron.systemPreferences.getMediaAccessStatus("screen") !== "granted") {
-        await explainScreenAccess(context);
+    if (needsScreenAccess) {
+      // On older macOS, Electron reports "denied" even before first use. getSources
+      // requests system access even with thumbnails disabled.
+      requestedScreenAccess = true;
+      await Electron.desktopCapturer
+        .getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } })
+        .catch(() => undefined);
+      if (
+        !context.current() ||
+        Electron.systemPreferences.getMediaAccessStatus("screen") !== "granted"
+      ) {
         return null;
       }
-      // Electron can crash switching back to the system picker after a custom capture
-      // (electron/electron#51571). Keep the user's choice for this session.
-      session.setDisplayMediaRequestHandler(displayHandler, { useSystemPicker: false });
-      useSystemPicker = false;
     }
     return context;
   }

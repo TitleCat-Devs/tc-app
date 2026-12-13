@@ -4,6 +4,7 @@ import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/docume
 
 import {
   cacheKeys,
+  clearCacheKey,
   readCache,
   subscribeCache,
   useCacheLoaded,
@@ -11,12 +12,14 @@ import {
 } from "../persistedCache";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import type { GmailLabel, GmailThread } from "./gmailApi";
+import { getHeader, type MailAddress, parseAddressList } from "./mime";
 import {
   applyLabelChange,
   belongsInView,
   isUnread,
   type LabelChange,
   type MailView,
+  summarizeThread,
   type ThreadPage,
   type ThreadSummary,
   type UnreadCount,
@@ -55,9 +58,11 @@ export const writeMailAccount = (email: string) => writeCache(ACCOUNT_KEY, email
 /** Null while signed out of TitleCat, so the last account's counts never outlive its session. */
 export function useMailFolders() {
   const signedIn = useTitlecatSignedIn();
-  const current = useSyncExternalStore(subscribeCache, () => readCache<MailFolders>(FOLDERS_KEY));
+  const current = useSyncExternalStore(subscribeCache, readMailFolders);
   return signedIn ? (current ?? null) : null;
 }
+
+export const readMailFolders = () => readCache<MailFolders>(FOLDERS_KEY);
 
 export function updateMailFolders(email: string, update: (current: MailFolders) => MailFolders) {
   if (readMailAccount() !== email) return;
@@ -90,6 +95,25 @@ export function writeThreadList(email: string, page: ThreadPage) {
 export const readThreadBody = (email: string, threadId: string) =>
   readCache<GmailThread>(bodyKey(email, threadId));
 
+/** Sample visible headers when a draft opens. Never surface blind copies or unsent addresses. */
+export function readRecentMailContacts(email: string | undefined) {
+  const contacts: MailAddress[] = [];
+  if (!email || readMailAccount() !== email) return contacts;
+  for (const key of cacheKeys(bodyPrefix(email))) {
+    const messages = readCache<GmailThread>(key)?.messages ?? [];
+    for (const message of messages.slice(-5).reverse()) {
+      if (message.labelIds?.some((id) => id === "DRAFT" || id === "SPAM" || id === "TRASH"))
+        continue;
+      for (const name of ["From", "Reply-To", "To", "Cc"]) {
+        const addresses = parseAddressList(getHeader(message.payload, name));
+        contacts.push(...addresses.slice(0, 200 - contacts.length));
+        if (contacts.length === 200) return contacts;
+      }
+    }
+  }
+  return contacts;
+}
+
 export function useThreadBody(email: string, threadId: string | undefined) {
   return useSyncExternalStore(subscribeCache, () =>
     threadId === undefined ? undefined : readThreadBody(email, threadId),
@@ -99,6 +123,53 @@ export function useThreadBody(email: string, threadId: string | undefined) {
 export function writeThreadBody(email: string, thread: GmailThread) {
   if (readMailAccount() !== email) return;
   writeCache(bodyKey(email, thread.id), thread);
+}
+
+/** A Gmail draft revision is a message ID. Other drafts and delivered messages can share its thread. */
+export function removeDraftFromCache(email: string, revision: string) {
+  if (!revision || readMailAccount() !== email) return;
+  const changed = new Map<string, ThreadSummary>();
+  for (const key of cacheKeys(bodyPrefix(email))) {
+    const body = readCache<GmailThread>(key);
+    if (
+      !body?.messages?.some(
+        (message) => message.id === revision && message.labelIds?.includes("DRAFT"),
+      )
+    )
+      continue;
+    const messages = body.messages.filter((message) => message.id !== revision);
+    if (!messages.length) {
+      clearCacheKey(key);
+      continue;
+    }
+    const next = { ...body, messages };
+    writeThreadBody(email, next);
+    changed.set(body.id, summarizeThread(next, email));
+  }
+  for (const key of cacheKeys(listPrefix(email))) {
+    const page = readCache<ThreadPage>(key);
+    if (!page?.threads.some((row) => row.draftMessageId === revision || changed.has(row.id)))
+      continue;
+    const threads = page.threads.flatMap((row) => {
+      const updated = changed.get(row.id);
+      if (updated?.historyId && updated.historyId === row.historyId) {
+        return belongsInView(page.view, updated.labelIds) ? [updated] : [];
+      }
+      if (row.draftMessageId !== revision) return [row];
+      const labelIds = row.labelIds.filter((id) => id !== "DRAFT");
+      if (!row.messageCount || !belongsInView(page.view, labelIds)) return [];
+      const { draftMessageId: _, ...rest } = row;
+      return [
+        {
+          ...rest,
+          labelIds,
+          participants: row.participants.replace(/(?:^|, )Draft$/, "") || "(no sender)",
+          lastMessageId: row.lastMessageId === revision ? "" : row.lastMessageId,
+        },
+      ];
+    });
+    writeThreadList(email, { ...page, threads });
+  }
 }
 
 // Label changes Gmail hasn't confirmed yet, reapplied over anything read from Gmail meanwhile.

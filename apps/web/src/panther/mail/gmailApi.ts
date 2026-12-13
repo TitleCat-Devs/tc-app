@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { mapLimit } from "../mapLimit";
-import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
+import { titlecatErrorCode, titlecatProviderStatus } from "../titlecat/titlecatAdmin";
 import { workspaceRequest } from "../titlecat/workspaceApi";
 import type { UnreadCount } from "./mailModel";
 
@@ -68,6 +68,7 @@ export type GmailLabel = typeof GmailLabel.Type;
 
 const GmailDraft = Schema.Struct({ id: Schema.String, message: Schema.optionalKey(GmailMessage) });
 export type GmailDraft = typeof GmailDraft.Type;
+export type SavedDraft = { readonly id: string; readonly message: GmailMessage };
 
 const ThreadPage = Schema.Struct({
   threads: Schema.optionalKey(
@@ -380,20 +381,65 @@ const DraftPage = Schema.Struct({
   nextPageToken: optionalString,
 });
 
-/** Draft IDs keyed by the ID of the message each draft currently holds. */
-export async function listDraftIdsByMessage(signal?: AbortSignal) {
-  const byMessage = new Map<string, string>();
+/** Match the exact revision the user opened, never a sibling draft in the same conversation. */
+export async function findDraftByMessage(revision: string, signal: AbortSignal) {
   let pageToken: string | undefined;
   do {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const page = await gmail("/drafts", DraftPage, {
       signal,
-      query: { maxResults: 500, ...(pageToken ? { pageToken } : {}) },
+      query: {
+        maxResults: 500,
+        fields: "drafts(id,message(id,threadId)),nextPageToken",
+        ...(pageToken ? { pageToken } : {}),
+      },
     });
     for (const draft of page.drafts ?? []) {
-      if (draft.message) byMessage.set(draft.message.id, draft.id);
+      if (draft.id && draft.message?.id === revision)
+        return { id: draft.id, message: draft.message };
     }
     pageToken = page.nextPageToken;
   } while (pageToken);
-  return byMessage;
+  return null;
+}
+
+export async function getDraft(
+  draftId: string,
+  format: "minimal" | "metadata" | "full",
+  signal: AbortSignal,
+): Promise<SavedDraft | null> {
+  const draft = await gmail(`/drafts/${id(draftId)}`, GmailDraft, {
+    signal,
+    query: { format },
+  }).catch((cause: unknown) => {
+    if (titlecatErrorCode(cause) === "provider_error" && titlecatProviderStatus(cause) === 404)
+      return null;
+    throw cause;
+  });
+  if (!draft) return null;
+  const { message } = draft;
+  if (
+    draft.id !== draftId ||
+    !message?.id ||
+    !message.threadId ||
+    (format === "full" && (!message.payload || !completePart(message.payload)))
+  )
+    throw new Error("Gmail couldn’t load the whole draft. Try again.");
+  return { id: draft.id, message };
+}
+
+const DiscardResult = Schema.Struct({
+  id: Schema.String,
+  discarded: Schema.Boolean,
+  missing: Schema.optionalKey(Schema.Boolean),
+});
+
+export async function discardDraft(draft: SavedDraft, signal: AbortSignal) {
+  const result = await gmail(`/drafts/${id(draft.id)}/discard`, DiscardResult, {
+    method: "POST",
+    body: { expectedRevision: draft.message.id, approved: true },
+    signal,
+  });
+  if (result.id !== draft.id || (!result.discarded && !result.missing))
+    throw new Error("Gmail couldn’t confirm the discard. Check Drafts.");
 }

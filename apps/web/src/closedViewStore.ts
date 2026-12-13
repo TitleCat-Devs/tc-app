@@ -12,6 +12,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { containsPreviewGrant } from "./panther/browser/previewGrants";
 import { decodePantherSurface } from "./panther/panel/pantherSurface";
+import { isRetiredWorkspaceOwner, isWorkspaceView } from "./panther/panel/workspaceBrowser";
 import { onWorkspaceReset, workspaceSessionTag } from "./panther/panel/workspacePanels";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
@@ -59,7 +60,8 @@ const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
 
 const isPersistentView = (entry: ClosedViewEntry) =>
   entry.kind !== "browser" ||
-  (entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID &&
+  (!isWorkspaceView(entry) &&
+    entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID &&
     (entry.snapshot.navStatus._tag === "Idle" ||
       !containsPreviewGrant(entry.snapshot.navStatus.url)));
 
@@ -152,8 +154,8 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       entries: [],
       remember: (view) => {
         const id = randomUUID();
-        const owner =
-          view.kind === "panel-tab" && view.surface.kind === "panther" ? workspaceSessionTag() : {};
+        if (isRetiredWorkspaceOwner(view.threadRef)) return id;
+        const owner = isWorkspaceView(view) ? workspaceSessionTag() : {};
         set((state) => ({
           entries: [
             { ...view, id, ...owner },
@@ -203,8 +205,6 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
 
 onWorkspaceReset((stale) => {
   const { entries } = useClosedViewStore.getState();
-  const remaining = entries.filter(
-    (entry) => entry.kind !== "panel-tab" || entry.surface.kind !== "panther" || !stale(entry),
-  );
+  const remaining = entries.filter((entry) => !isWorkspaceView(entry) || !stale(entry));
   if (remaining.length !== entries.length) useClosedViewStore.setState({ entries: remaining });
 });

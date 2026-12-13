@@ -78,6 +78,7 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
+import { isWorkspaceOwner } from "~/panther/panel/workspaceBrowser";
 import { TitlecatRecordAction } from "~/panther/titlecat-site/TitlecatRecordAction";
 import { isPreviewFileLabel, previewFileLabel } from "~/panther/browser/previewGrants";
 import { useOpenFileAddress } from "~/panther/browser/useOpenFileAddress";
@@ -664,13 +665,15 @@ export function PreviewView({
         type: status.type,
         title: status.title,
         description: status.description,
-        actionProps: {
-          children: gt`Attach to chat`,
-          disabled: attaching,
-          onClick: attachToChat,
-        },
+        ...(!isWorkspaceOwner(captureThreadRef) && {
+          actionProps: {
+            children: gt`Attach to chat`,
+            disabled: attaching,
+            onClick: attachToChat,
+          },
+        }),
         data: {
-          threadRef: captureThreadRef,
+          ...(!isWorkspaceOwner(captureThreadRef) && { threadRef: captureThreadRef }),
           additionalActions: [
             {
               id: "copy-path",
@@ -1033,12 +1036,18 @@ export function PreviewView({
         captureDisabled={!desktopOverlay || isUnreachable}
         recording={recordingRuntimeTabId !== null}
         onPictureInPicture={
-          tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
+          tabId && !isWorkspaceOwner(threadRef) && (isServerTab || previewBridge)
+            ? handlePictureInPicture
+            : undefined
         }
         pictureInPictureDisabled={
           isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
-        onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
+        onPickElement={
+          previewBridge && tabId && !isServerTab && !isWorkspaceOwner(threadRef)
+            ? handlePickElement
+            : undefined
+        }
         pickActive={pickActive}
         pickDisabled={!tabId || isUnreachable}
         pickDisabledReason={

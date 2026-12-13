@@ -95,10 +95,16 @@ describe("Granola desktop credentials", () => {
           yield* fs.readFile(path.join(directory, files[0]!)),
           new Uint8Array([1]),
         );
-        assert.deepStrictEqual(yield* request("bob", { type: "notes" }), {
-          type: "error",
-          code: "disconnected",
-        });
+        for (const operation of [
+          { type: "notes" },
+          { type: "personal", id },
+          { type: "transcript", id },
+        ] as const) {
+          assert.deepStrictEqual(yield* request("bob", operation), {
+            type: "error",
+            code: "disconnected",
+          });
+        }
         yield* request("bob", { type: "disconnect" });
         assert.deepStrictEqual(yield* request("alice", { type: "notes" }), {
           type: "notes",
@@ -117,6 +123,8 @@ describe("Granola desktop credentials", () => {
           `${base}notes?page_size=1 Bearer grn_working error`,
           `${identity} Bearer alice error`,
           `${base}notes?page_size=1 Bearer grn_bad error`,
+          `${identity} Bearer bob error`,
+          `${identity} Bearer bob error`,
           `${identity} Bearer bob error`,
           `${identity} Bearer bob error`,
           `${identity} Bearer alice error`,
@@ -191,7 +199,27 @@ describe("Granola read boundary", () => {
       summary_text: "Shareable summary",
       web_url: "https://notes.granola.ai.attacker.example/d/123",
       private_notes_markdown: "Private",
-      attachments: [{ url: "https://example.com/image?signature=secret" }],
+      attachments: [
+        {
+          id: "att_1234567890ABCD",
+          object: "attachment",
+          type: "screenshot",
+          url: "https://example.test/image?signature=secret",
+          url_expires_at: "2026-03-05T13:06:00Z",
+          width: 1280,
+          height: 720,
+          captured_at: created,
+          description: "Private screen",
+        },
+        {
+          id: "att_1234567890DCBA",
+          object: "attachment",
+          type: "photo",
+          url: "https://example.test/photo",
+          width: 1024,
+          height: 768,
+        },
+      ],
     };
     const send = async () => Response.json(note);
     const result = await fetchGranola("grn_test", { type: "note", id }, send);
@@ -210,6 +238,10 @@ describe("Granola read boundary", () => {
         hasPersonalNotes: true,
       },
     });
+    const withoutMedia = await fetchGranola("grn_test", { type: "note", id }, async () =>
+      Response.json({ ...note, attachments: [] }),
+    );
+    assert.deepStrictEqual(withoutMedia, result);
     const linked = await fetchGranola("grn_test", { type: "note", id }, async () =>
       Response.json({ ...note, web_url: "https://notes.granola.ai/d/meeting?signed=hidden#page" }),
     );

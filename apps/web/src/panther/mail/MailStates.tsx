@@ -9,9 +9,9 @@ import {
   EmptyTitle,
 } from "../../components/ui/empty";
 import { Skeleton } from "../../components/ui/skeleton";
-import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import { connectAccount } from "../connections/connections";
 import { errorMessage } from "../errorMessage";
+import { needsGmailConnection } from "./mailSync";
 
 export function MailListEmpty({
   title,
@@ -60,7 +60,7 @@ export function MailErrorState({
         <EmptyMedia variant="icon">
           <MailIcon />
         </EmptyMedia>
-        {isTitlecatNotConnected(error) ? (
+        {needsGmailConnection(error) ? (
           <>
             <EmptyTitle>Connect Google first</EmptyTitle>
             <EmptyDescription>

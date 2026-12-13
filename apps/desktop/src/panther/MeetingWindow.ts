@@ -278,6 +278,16 @@ export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebvi
     if (meetingSession === null) return;
     yield* prepareWebAppPasskeys(meetingSession);
     yield* prepareWebAppPermissions(meetingSession, isTrustedMeetMediaOrigin);
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    meetingSession.registerPreloadScript({
+      id: "panther-calendar-overlay",
+      type: "frame",
+      matches: ["https://calendar.google.com/calendar/*"],
+      filePath: environment.path.join(
+        environment.path.dirname(environment.preloadPath),
+        "calendar-overlay-preload.cjs",
+      ),
+    });
 
     const openMeet = (target: string) => {
       runFork(

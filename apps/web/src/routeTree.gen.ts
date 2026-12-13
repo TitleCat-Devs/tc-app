@@ -34,6 +34,7 @@ import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatHomeRouteImport } from './routes/_chat.home'
 import { Route as ChatGranolaRouteImport } from './routes/_chat.granola'
 import { Route as ChatCalendarRouteImport } from './routes/_chat.calendar'
+import { Route as ChatBrowserRouteImport } from './routes/_chat.browser'
 import { Route as ChatCrmIndexRouteImport } from './routes/_chat.crm.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
@@ -202,6 +203,11 @@ const ChatGranolaRoute = ChatGranolaRouteImport.update({
 const ChatCalendarRoute = ChatCalendarRouteImport.update({
   id: '/calendar',
   path: '/calendar',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatBrowserRoute = ChatBrowserRouteImport.update({
+  id: '/browser',
+  path: '/browser',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatCrmIndexRoute = ChatCrmIndexRouteImport.update({
@@ -449,6 +455,7 @@ export interface FileRoutesByFullPath {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/browser': typeof ChatBrowserRoute
   '/calendar': typeof ChatCalendarRoute
   '/granola': typeof ChatGranolaRoute
   '/home': typeof ChatHomeRoute
@@ -519,6 +526,7 @@ export interface FileRoutesByTo {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/browser': typeof ChatBrowserRoute
   '/calendar': typeof ChatCalendarRoute
   '/granola': typeof ChatGranolaRoute
   '/home': typeof ChatHomeRoute
@@ -592,6 +600,7 @@ export interface FileRoutesById {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/_chat/browser': typeof ChatBrowserRoute
   '/_chat/calendar': typeof ChatCalendarRoute
   '/_chat/granola': typeof ChatGranolaRoute
   '/_chat/home': typeof ChatHomeRoute
@@ -666,6 +675,7 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/browser'
     | '/calendar'
     | '/granola'
     | '/home'
@@ -736,6 +746,7 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/browser'
     | '/calendar'
     | '/granola'
     | '/home'
@@ -808,6 +819,7 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/_chat/browser'
     | '/_chat/calendar'
     | '/_chat/granola'
     | '/_chat/home'
@@ -1060,6 +1072,13 @@ declare module '@tanstack/react-router' {
       path: '/calendar'
       fullPath: '/calendar'
       preLoaderRoute: typeof ChatCalendarRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/browser': {
+      id: '/_chat/browser'
+      path: '/browser'
+      fullPath: '/browser'
+      preLoaderRoute: typeof ChatBrowserRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/crm/': {
@@ -1449,6 +1468,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 )
 
 interface ChatRouteChildren {
+  ChatBrowserRoute: typeof ChatBrowserRoute
   ChatCalendarRoute: typeof ChatCalendarRoute
   ChatGranolaRoute: typeof ChatGranolaRoute
   ChatHomeRoute: typeof ChatHomeRoute
@@ -1484,6 +1504,7 @@ interface ChatRouteChildren {
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
+  ChatBrowserRoute: ChatBrowserRoute,
   ChatCalendarRoute: ChatCalendarRoute,
   ChatGranolaRoute: ChatGranolaRoute,
   ChatHomeRoute: ChatHomeRoute,

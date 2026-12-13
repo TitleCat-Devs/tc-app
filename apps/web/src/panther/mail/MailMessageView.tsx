@@ -20,7 +20,7 @@ import { Group, GroupSeparator } from "../../components/ui/group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
-import { formatMailDate, type ReplyMode } from "./compose";
+import { formatMailDate, replyEnvelope, type ReplyMode } from "./compose";
 import { getAttachment } from "./gmailApi";
 import { AddMailFile, downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
 import { prepareMailHtml } from "./mailHtml";
@@ -183,6 +183,7 @@ export function MailMessageView({
   children,
   message,
   myEmail,
+  myEmails,
   expanded,
   showImages,
   onToggle,
@@ -192,6 +193,7 @@ export function MailMessageView({
   readonly children?: ReactNode;
   readonly message: ParsedMessage;
   readonly myEmail: string;
+  readonly myEmails: readonly string[];
   readonly expanded: boolean;
   /** The thread's one decision about remote images. */
   readonly showImages: boolean;
@@ -199,6 +201,7 @@ export function MailMessageView({
   readonly onReply: (mode: ReplyMode) => void;
   readonly onBlockedImages: (messageId: string, blocked: boolean) => void;
 }) {
+  const canReplyAll = expanded && replyEnvelope(message, "replyAll", myEmails).cc.length > 0;
   return (
     <article className="py-3 @lg/reader:py-4">
       <MessageHeader
@@ -226,7 +229,7 @@ export function MailMessageView({
             </SharedTooltipTrigger>
             <Menu>
               <SharedTooltipTrigger
-                label="Reply all or forward"
+                label={canReplyAll ? "Reply all or forward" : "Forward"}
                 render={
                   <MenuTrigger
                     render={
@@ -238,10 +241,12 @@ export function MailMessageView({
                 <EllipsisIcon />
               </SharedTooltipTrigger>
               <MenuPopup align="end">
-                <MenuItem onClick={() => onReply("replyAll")}>
-                  <ReplyAllIcon />
-                  Reply all
-                </MenuItem>
+                {canReplyAll && (
+                  <MenuItem onClick={() => onReply("replyAll")}>
+                    <ReplyAllIcon />
+                    Reply all
+                  </MenuItem>
+                )}
                 <MenuItem onClick={() => onReply("forward")}>
                   <ForwardIcon />
                   Forward

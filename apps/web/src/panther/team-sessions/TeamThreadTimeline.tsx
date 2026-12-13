@@ -213,7 +213,8 @@ export function TeamThreadTimeline({
   readonly onChanged: () => void;
 }) {
   const copy = <SavedThread data={data} onChanged={onChanged} />;
-  return data.session.source === "thread" && data.session.nativeRead ? (
+  return data.session.source === "thread" &&
+    (data.session.nativeRead || data.session.archiveVersion !== undefined) ? (
     <ConnectedTeamThread key={data.session.id} session={data.session} onChanged={onChanged}>
       {copy}
     </ConnectedTeamThread>

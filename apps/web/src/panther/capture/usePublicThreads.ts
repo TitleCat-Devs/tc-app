@@ -40,6 +40,7 @@ import {
 import { publishVisuals } from "./publishVisuals";
 import { projectPublicTranscript } from "./publicTranscript";
 import { HEARTBEAT_MS } from "./sessionCapture";
+import { startThreadArchives } from "./syncThreadArchives";
 
 function activityKey(shell: EnvironmentThreadShell) {
   const state = sessionActivity(shell)?.state;
@@ -50,9 +51,11 @@ function activityKey(shell: EnvironmentThreadShell) {
     shell.latestRun?.runId,
     shell.latestRun?.status,
     shell.latestRun?.completedAt,
-    shell.latestRun?.assistantMessageId,
     shell.title,
+    shell.settledOverride,
     state,
+    !state && shell.updatedAt,
+    !state && shell.visibleItemCount,
     !state && last?.id,
     !state && last?.updatedAt,
   ]);
@@ -130,6 +133,7 @@ function start() {
   const { signal } = controller;
   const epoch = titlecatSessionEpoch();
   const current = () => !signal.aborted && titlecatSessionEpoch() === epoch && isTitlecatSignedIn();
+  const updateArchives = startThreadArchives(signal, current);
   const processed = new Map<string, string>();
   const retries = new Map<string, Retry>();
   let running = false;
@@ -214,7 +218,12 @@ function start() {
             retries.delete(key);
             schedule();
           } else if (saved.version !== entry.version) {
-            setPublication({ ...entry, version: saved.version, activity: status });
+            setPublication({
+              ...entry,
+              version: saved.version,
+              activity: status,
+              ...(entry.archive ? { archive: "upload" } : {}),
+            });
             schedule();
           }
         }
@@ -327,6 +336,7 @@ function start() {
             entry.updatedAt >= Date.parse(shell.updatedAt) &&
             !sessionActivity(shell) &&
             entry.activity === "idle" &&
+            !!entry.settled === (shell.settledOverride === "settled") &&
             entry.completed === (shell.latestRun?.status === "completed")
           ) {
             processed.set(key, stamp);
@@ -360,10 +370,14 @@ function start() {
   const update = () => schedule();
   const stop = onRequestPublication(update);
   const stopThreads = subscribeAtomChanges(environmentThreadShells.quietThreadShellsAtom, update);
-  const stopEnvironments = subscribeAtomChanges(liveShellEnvironmentIdsAtom, update);
+  const stopEnvironments = subscribeAtomChanges(liveShellEnvironmentIdsAtom, () => {
+    update();
+    updateArchives();
+  });
   const wake = () => {
     retryIndex = 0;
     retries.clear();
+    updateArchives();
     schedule();
     void heartbeat();
   };

@@ -12,6 +12,7 @@ import { useMessages } from "gt-react";
 import { useContext } from "react";
 
 import { configuredHostedAppUrl } from "../hostedPairing";
+import { browserOwner } from "../panther/panel/workspaceBrowser";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
@@ -96,7 +97,7 @@ function readActiveCopyReferenceTarget(
     ) {
       return null;
     }
-    const previewState = readThreadPreviewState(panelRef);
+    const previewState = readThreadPreviewState(browserOwner(panelRef, activeSurface));
     const snapshot = previewState.sessions[activeSurface.resourceId] ?? null;
     const desktopOverlay = previewState.desktopByTabId[activeSurface.resourceId] ?? null;
     const navStatus = previewNavStatus(snapshot, desktopOverlay);
@@ -193,7 +194,9 @@ export function useActiveCopyReferenceTarget(
   const activeSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, panelRef),
   );
-  const previewState = useThreadPreviewState(activeSurface?.kind === "preview" ? panelRef : null);
+  const previewState = useThreadPreviewState(
+    activeSurface?.kind === "preview" && panelRef ? browserOwner(panelRef, activeSurface) : null,
+  );
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(
     activeSurface?.kind === "pull-request" ? panelRef : null,
   );

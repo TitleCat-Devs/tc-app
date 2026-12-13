@@ -27,6 +27,8 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
+import { isWorkspaceOwner, workspaceBrowserRef } from "../panther/panel/workspaceBrowser";
+import { workspaceLocation } from "../panther/panel/workspaceNavigation";
 import {
   planNextReopen,
   issuesSearchForRestore,
@@ -163,10 +165,14 @@ export function ReopenClosedViewShortcut() {
       .getState()
       .entries.filter((entry) => requested.has(entry.id))
       .map((entry) =>
-        entry.kind === "panel-tab" &&
-        entry.surface.kind === "panther" &&
-        threadRef?.environmentId === entry.threadRef.environmentId
-          ? { ...entry, threadRef }
+        entry.kind === "panel-tab" && entry.surface.kind === "panther"
+          ? {
+              ...entry,
+              threadRef:
+                threadRef?.environmentId === entry.threadRef.environmentId
+                  ? threadRef
+                  : workspaceBrowserRef(entry.threadRef.environmentId),
+            }
           : entry,
       );
     return planNextReopen(entries, (entry) => {
@@ -203,6 +209,7 @@ export function ReopenClosedViewShortcut() {
         environmentKnown: catalog.entries.has(ref.environmentId),
         catalogReady: catalog.isReady,
         ownerExists:
+          isWorkspaceOwner(ref) ||
           readThreadShell(ref) !== null ||
           drafts.getDraftThreadByRef(ref) !== null ||
           // The shell leaves older settled threads out. An owner it does not list counts until
@@ -241,6 +248,7 @@ export function ReopenClosedViewShortcut() {
         const ref = restore.threadRef;
         const key = scopedThreadKey(ref);
         if (
+          isWorkspaceOwner(ref) ||
           isGlobalPullRequests(ref) ||
           isGlobalIssues(ref) ||
           ownerFamilies.has(key) ||
@@ -285,6 +293,10 @@ export function ReopenClosedViewShortcut() {
     // Workflows need a navigation to restore. Leave the entry for the next press
     // if the user has already moved elsewhere.
     if (router.history.location !== request.location) return;
+    if (isWorkspaceOwner(ref)) {
+      if (threadRef?.environmentId !== ref.environmentId) await navigate(workspaceLocation(ref));
+      return;
+    }
 
     let destination;
     if (workflowRun) {

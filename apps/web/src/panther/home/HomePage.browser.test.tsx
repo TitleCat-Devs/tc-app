@@ -1,21 +1,40 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import "../theme.css";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { toastManager } from "../../components/ui/toast";
 import { createMemoryStorage } from "../../lib/storage";
+import { CalendarWebview } from "../calendar/CalendarWebview";
+import { accountChanged } from "../connections/accountChanges";
 import { isPrivateWorkItem, workObjectPayload } from "../objects/workObject";
+import {
+  attachWorkObjectsToComposer,
+  clearPantherDraftContexts,
+  readPantherDraftContextRecords,
+} from "../panel/pantherComposerContextStore";
 import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
 import { cacheKeys, readCache } from "../persistedCache";
+import {
+  attachPantherWebviewElement,
+  forgetPantherWebview,
+  notifyPantherWebviewDomReady,
+  type PantherWebviewElement,
+} from "../webview/pantherWebviewStore";
 import { HomePage } from "./HomePage";
 import type { SupportRow } from "./workApi";
 
 const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("home"));
 const auth = "panther:titlecat-auth";
-const openDraft = vi.hoisted(() => vi.fn(async () => null));
+const openDraft = vi.hoisted(() =>
+  vi
+    .fn<ReturnType<typeof import("../sessions/newThread").useOpenPantherDraft>>()
+    .mockResolvedValue(null),
+);
 vi.mock(import("../sessions/newThread"), async (load) => ({
   ...(await load()),
   useOpenPantherDraft: () => openDraft,
@@ -511,4 +530,156 @@ it("keeps paused cases actionable, showing the reason only for the current case 
   await act(() => vi.advanceTimersByTime(1_000));
   expect(screen.container.textContent).not.toContain("Kit paused");
   await expect.element(screen.getByText(support.subject)).toBeVisible();
+});
+
+it("attaches only a verified Calendar occurrence to the current or a fresh draft and drops stale reads", async () => {
+  using _session = signedInHome();
+  const id = "weekly_20270320T090000Z";
+  const eid = btoa(`${id} member@example.test`);
+  const event = {
+    id,
+    iCalUID: "weekly@google.com",
+    htmlLink: `https://www.google.com/calendar/event?eid=${eid}`,
+    summary: "Moved meeting",
+    start: { dateTime: "2027-03-21T11:00:00Z" },
+    description: "<b>Current invitation</b>",
+  };
+  const lookup = vi.fn(async (_url: URL, init: RequestInit) => {
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      service: "calendar",
+      path: `/calendar/v3/calendars/primary/events/${id}`,
+    });
+    return Response.json(event);
+  });
+  using _fetch = stubGlobal("fetch", lookup);
+  const guest = Object.assign(document.createElement("webview"), {
+    getURL: vi.fn(() => "https://calendar.google.com/calendar/u/0/r/week"),
+    send: vi.fn(),
+  });
+  attachPantherWebviewElement("calendar", guest as PantherWebviewElement);
+  notifyPantherWebviewDomReady("calendar");
+  const drafts = useComposerDraftStore.getState();
+  const draftId = DraftId.make("calendar-fresh");
+  using _reset = {
+    [Symbol.dispose]() {
+      forgetPantherWebview("calendar");
+      clearPantherDraftContexts(draftId);
+      clearPantherDraftContexts(thread);
+      useComposerDraftStore.setState(drafts, true);
+      openDraft.mockClear();
+    },
+  };
+  drafts.setPrompt(thread, "Keep my unsent work");
+  const attach = vi.fn<PantherPanelHost["attachToThread"]>((input) =>
+    attachWorkObjectsToComposer({ ...input, target: thread, threadRef: thread }),
+  );
+  const host: PantherPanelHost = {
+    surfaceId: "calendar",
+    section: "calendar",
+    href: "/calendar",
+    active: true,
+    threadRef: thread,
+    composerDraftTarget: thread,
+    attachToThread: attach,
+    setTitle: vi.fn(),
+    navigateHref: vi.fn(),
+  };
+  const view = (active: boolean, chat = true) => (
+    <PantherPanelHostContext
+      value={
+        chat ? { ...host, active } : { ...host, active, threadRef: null, composerDraftTarget: null }
+      }
+    >
+      <CalendarWebview />
+    </PantherPanelHostContext>
+  );
+  await using screen = await render(view(true));
+  using toast = vi.spyOn(toastManager, "add");
+  expect(guest.send).toHaveBeenCalledWith("panther:calendar-ready");
+  const ask = (token = eid, newThread = false) => {
+    guest.dispatchEvent(
+      Object.assign(new Event("ipc-message"), {
+        channel: "panther:calendar-ask",
+        args: [{ eid: token, newThread, summary: "Untrusted guest title" }],
+      }),
+    );
+  };
+  guest.getURL.mockReturnValueOnce("https://calendar.google.com.example.test/calendar/u/0/r");
+  ask();
+  ask(btoa("../private member@example.test"));
+  ask();
+  ask();
+  await vi.waitFor(() => expect(attach).toHaveBeenCalledOnce());
+  expect(lookup).toHaveBeenCalledOnce();
+  const payload = {
+    kind: "calendar-event",
+    title: event.summary,
+    link: event.htmlLink,
+    at: "2027-03-21T11:00:00.000Z",
+    body: "Current invitation",
+  };
+  expect(attach.mock.calls[0]![0]).toMatchObject({
+    objects: [payload],
+    links: [{ id: "calendar:weekly@google.com", url: event.htmlLink }],
+  });
+  const original = drafts.getComposerDraft(thread)!.prompt;
+  expect(original).toContain("Keep my unsent work");
+  expect(readPantherDraftContextRecords(thread, original)).toMatchObject([
+    { payload: { ...payload, archive: "[private]" } },
+  ]);
+  const next = scopeThreadRef(thread.environmentId, ThreadId.make("separate-invite"));
+  drafts.setProjectDraftThreadId(
+    scopeProjectRef(thread.environmentId, ProjectId.make("test")),
+    draftId,
+    {
+      threadId: next.threadId,
+    },
+  );
+  openDraft.mockClear().mockResolvedValueOnce({ threadRef: next, draftId });
+  ask(eid, true);
+  await vi.waitFor(() =>
+    expect(drafts.getComposerDraft(draftId)?.prompt).toContain("panther-item"),
+  );
+  expect(openDraft).toHaveBeenCalledWith({ newThread: true });
+  expect(
+    readPantherDraftContextRecords(draftId, drafts.getComposerDraft(draftId)!.prompt),
+  ).toMatchObject([{ payload: { ...payload, archive: "[private]" } }]);
+  expect(drafts.getComposerDraft(thread)?.prompt).toBe(original);
+
+  for (const [token, response] of [
+    [btoa(`${id} personal@example.test`), event],
+    [eid, { ...event, id: "weekly_20270327T090000Z" }],
+    [eid, { ...event, recurrence: ["RRULE:FREQ=WEEKLY"] }],
+  ] as const) {
+    toast.mockClear();
+    lookup.mockResolvedValueOnce(Response.json(response));
+    ask(token);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "warning" })),
+    );
+  }
+  await screen.rerender(view(true, false));
+  openDraft.mockClear();
+  ask();
+  await vi.waitFor(() => expect(openDraft).toHaveBeenCalledWith());
+  for (const change of ["composer", "account"]) {
+    await screen.rerender(view(true));
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<AbortSignal>();
+    lookup.mockImplementationOnce((_url, init) => {
+      started.resolve(init.signal!);
+      return pending.promise;
+    });
+    ask();
+    const signal = await started.promise;
+    if (change === "composer") await screen.rerender(view(true, false));
+    else await act(() => accountChanged("google"));
+    expect(signal.aborted).toBe(true);
+    await act(() => pending.resolve(Response.json(event)));
+  }
+  await screen.rerender(view(false));
+  lookup.mockClear();
+  ask();
+  expect(lookup).not.toHaveBeenCalled();
+  expect(attach).toHaveBeenCalledOnce();
 });

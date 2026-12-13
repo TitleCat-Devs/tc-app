@@ -1,8 +1,17 @@
 import * as Schema from "effect/Schema";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
-import type { GranolaRequest, GranolaResponse } from "./panther/granola.ts";
+import type {
+  GranolaAgentRead,
+  GranolaAgentResult,
+  GranolaRequest,
+  GranolaResponse,
+} from "./panther/granola.ts";
+import type { TitlecatCloneAccess, TitlecatCloneAction } from "./panther/titlecatClone.ts";
+import type { DesktopWebLinkReadiness } from "./panther/webLinks.ts";
 export * from "./panther/granola.ts";
+export * from "./panther/titlecatClone.ts";
+export * from "./panther/webLinks.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -1185,6 +1194,10 @@ export interface DesktopBridge {
     readonly id: string;
   }) => Promise<"opened" | "cancelled" | "unavailable">;
   granola?: (request: GranolaRequest) => Promise<GranolaResponse>;
+  onGranolaAgentRead?: (
+    read: (input: GranolaAgentRead) => Promise<GranolaAgentResult>,
+  ) => () => void;
+  checkTitlecatCloneAccess?: (action: TitlecatCloneAction) => Promise<TitlecatCloneAccess>;
   /** Panther: create or restore a device-local draft key. Only `wrapped` may be persisted. */
   pantherDraftKey?: (wrapped?: string) => Promise<{ key: string; wrapped: string }>;
   /**
@@ -1334,7 +1347,7 @@ export interface DesktopBridge {
     addToPath: () => Promise<DesktopCliCommandState>;
   };
   webLinks: {
-    setReady: (ready: boolean) => Promise<void>;
+    setReady: (ready: DesktopWebLinkReadiness) => Promise<void>;
     onOpen: (listener: (url: string) => void) => () => void;
   };
   appActivation: {

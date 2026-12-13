@@ -14,7 +14,7 @@ import {
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -30,12 +30,11 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { emailItemIds, presentRefs, sentryIssueRef } from "../links/itemRef";
 import { usePantherLocation } from "../panel/pantherRouter";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
-import { mailReplySource } from "./AgentReply";
 import { mailThreadObject } from "./agentPrompt";
-import type { ReplyMode } from "./compose";
+import { replyEnvelope, type ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailAgentActions } from "./MailAgentActions";
-import { MailComposer } from "./MailComposer";
+import { MailComposer, type MailComposerHandle } from "./MailComposer";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { gmailThreadRef } from "./mailModel";
 import { ReaderContent, ReaderToolbar, ToolbarButton } from "./MailReaderLayout";
@@ -62,7 +61,9 @@ export function MailReader({
   messages,
   labels,
   myEmail,
+  myEmails,
   composer,
+  editorRef,
   hiddenDraftIds,
   actions,
   position,
@@ -79,7 +80,9 @@ export function MailReader({
   readonly messages: readonly ParsedMessage[];
   readonly labels: ReadonlyMap<string, GmailLabel>;
   readonly myEmail: string;
+  readonly myEmails: readonly string[];
   readonly composer: ComposeRequest | null;
+  readonly editorRef: Ref<MailComposerHandle>;
   readonly hiddenDraftIds: ReadonlySet<string>;
   readonly actions: ThreadActions;
   readonly position?: {
@@ -90,14 +93,14 @@ export function MailReader({
   readonly onBack: () => void;
   readonly onPrevious?: () => void;
   readonly onNext?: () => void;
-  /** `text` goes above the quote of an unsent reply. */
-  readonly onReply: (mode: ReplyMode, message?: ParsedMessage, text?: string) => void;
+  readonly onReply: (mode: ReplyMode, message?: ParsedMessage, helpWrite?: boolean) => void;
   readonly onEditDraft: (message: ParsedMessage) => void;
-  readonly onCloseComposer: () => void;
+  readonly onCloseComposer: Parameters<typeof MailComposer>[0]["onClose"];
   readonly onComposerSaved: Parameters<typeof MailComposer>[0]["onSaved"];
   readonly onSent: () => void;
 }) {
   const { searchParams } = usePantherLocation();
+  const drafts = !searchParams.get("q") && searchParams.get("label") === "DRAFT";
   const inbox = !searchParams.get("q") && (searchParams.get("label") || "INBOX") === "INBOX";
   const visible = messages.filter(
     (message) => !(message.labelIds.includes("DRAFT") && hiddenDraftIds.has(message.id)),
@@ -149,10 +152,8 @@ export function MailReader({
   const shownLabels = userLabels.filter((label) => labelIds.has(label.id));
 
   const lastSent = sent.at(-1);
-  const replyTo =
-    lastSent?.from && lastSent.from.email.toLowerCase() !== myEmail.toLowerCase()
-      ? lastSent.from
-      : (lastSent?.to[0] ?? lastSent?.from ?? null);
+  const recipients = lastSent && replyEnvelope(lastSent, "replyAll", myEmails);
+  const replyTo = recipients?.to[0];
 
   const inlineComposer =
     composer?.placement === "inline" && composer.seed.threadId === thread.id ? composer : null;
@@ -202,8 +203,12 @@ export function MailReader({
         <ToolbarButton label={spam ? "Not spam" : "Report spam"} onClick={actions.toggleSpam}>
           <OctagonAlertIcon />
         </ToolbarButton>
-        {trashed ? null : (
-          <ToolbarButton label="Move to Trash" command="panther.mail.trash" onClick={actions.trash}>
+        {trashed || (drafts && (composer || visible.length - sent.length !== 1)) ? null : (
+          <ToolbarButton
+            label={drafts ? "Discard draft" : "Move to Trash"}
+            command="panther.mail.trash"
+            onClick={actions.trash}
+          >
             <Trash2Icon />
           </ToolbarButton>
         )}
@@ -270,12 +275,9 @@ export function MailReader({
                 key={lastSent.id}
                 links={links}
                 personal
-                reply={
+                helpWrite={
                   replyTo && !inlineComposer
-                    ? {
-                        source: mailReplySource("gmail", myEmail, thread.id, lastSent.id),
-                        open: () => onReply("reply", lastSent),
-                      }
+                    ? { open: () => onReply("reply", lastSent, true) }
                     : undefined
                 }
                 load={(signal) =>
@@ -321,6 +323,7 @@ export function MailReader({
                 key={message.id}
                 message={message}
                 myEmail={myEmail}
+                myEmails={myEmails}
                 expanded={expanded.has(message.id)}
                 showImages={showImages}
                 onToggle={() => toggle(message.id)}
@@ -347,6 +350,7 @@ export function MailReader({
           <MailComposer
             key={inlineComposer.key}
             request={inlineComposer}
+            editorRef={editorRef}
             onClose={onCloseComposer}
             onSaved={onComposerSaved}
             onSent={onSent}
@@ -359,10 +363,12 @@ export function MailReader({
                 Reply<span className="@max-lg/reader:sr-only"> to {displayName(replyTo)}</span>
               </span>
             </Button>
-            <Button size="compact" variant="ghost" onClick={() => onReply("replyAll")}>
-              <ReplyAllIcon className="size-4" />
-              Reply all
-            </Button>
+            {recipients?.cc.length ? (
+              <Button size="compact" variant="ghost" onClick={() => onReply("replyAll")}>
+                <ReplyAllIcon className="size-4" />
+                Reply all
+              </Button>
+            ) : null}
             <Button size="compact" variant="ghost" onClick={() => onReply("forward")}>
               <ForwardIcon className="size-4" />
               Forward

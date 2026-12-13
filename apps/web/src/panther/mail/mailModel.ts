@@ -57,10 +57,22 @@ export interface ThreadSummary {
   readonly labelIds: readonly string[];
   readonly hasAttachment: boolean;
   readonly lastMessageId: string;
+  /** A row can discard directly only when it represents one unambiguous Gmail draft. */
+  readonly draftMessageId?: string;
 }
 
 export function isUnread(labelIds: readonly string[]) {
   return labelIds.includes("UNREAD");
+}
+
+export function sameMailLocation(
+  current: URLSearchParams,
+  next: Readonly<Record<string, unknown>>,
+) {
+  const same = (key: string) => String(next[key] ?? "") === (current.get(key) ?? "");
+  return (
+    same("mailbox") && same("thread") && (!!current.get("thread") || (same("label") && same("q")))
+  );
 }
 
 function firstName(name: string) {
@@ -90,7 +102,8 @@ export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSum
     const label = mine ? "me" : from.name || from.email;
     senders.push({ key, label, short: mine ? "me" : firstName(label) });
   }
-  const hasDraft = messages.some((message) => message.labelIds?.includes("DRAFT"));
+  const drafts = messages.filter((message) => message.labelIds?.includes("DRAFT"));
+  const hasDraft = drafts.length > 0;
   const names = senders.length === 1 ? [senders[0]!.label] : senders.map((sender) => sender.short);
   const participants = [names.join(", "), hasDraft ? "Draft" : ""].filter(Boolean).join(", ");
   const labelIds = [...new Set(messages.flatMap((message) => message.labelIds ?? []))];
@@ -112,6 +125,7 @@ export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSum
       (message) => message.payload?.mimeType?.toLowerCase() === "multipart/mixed",
     ),
     lastMessageId: last?.id ?? "",
+    ...(drafts.length === 1 ? { draftMessageId: drafts[0]!.id } : {}),
   };
 }
 
@@ -138,14 +152,18 @@ export function mergeFirstPage(
   const oldest = fresh.threads.at(-1)?.date ?? Number.POSITIVE_INFINITY;
   // Without a token the later pages can't continue, so the fresh page's token takes over.
   const hadMorePages =
-    previous.nextPageToken !== undefined && previous.threads.length > fresh.threads.length;
+    fresh.nextPageToken !== undefined &&
+    previous.nextPageToken !== undefined &&
+    previous.threads.length > fresh.threads.length;
   const threads = hadMorePages
     ? [
         ...fresh.threads,
         ...previous.threads.filter((thread) => !freshIds.has(thread.id) && thread.date < oldest),
       ]
     : fresh.threads;
+  const nextPageToken = hadMorePages ? previous.nextPageToken : fresh.nextPageToken;
   const unchanged =
+    nextPageToken === previous.nextPageToken &&
     threads.length === previous.threads.length &&
     threads.every((thread, index) => thread === previous.threads[index]) &&
     new Date(fetchedAt).toDateString() === new Date(previous.fetchedAt).toDateString();
@@ -153,7 +171,7 @@ export function mergeFirstPage(
   return {
     view: fresh.view,
     threads,
-    nextPageToken: hadMorePages ? previous.nextPageToken : fresh.nextPageToken,
+    nextPageToken,
     fetchedAt,
   };
 }

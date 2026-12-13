@@ -6,6 +6,8 @@ import { toastManager } from "../../components/ui/toast";
 import { forgetPublication } from "../capture/publicThreads";
 import { sessionItemGroup } from "./sessionItems";
 import type { LiveEvent } from "../liveEvents";
+import { SLACK_MESSAGE_ID, slackMessageId } from "../slack/slackLogic";
+import { slackAccountSignal } from "../slack/slackStore";
 import { onCheckpointChange } from "../team-sessions/teamSessionsApi";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
@@ -30,8 +32,9 @@ import {
 // batches and refetched when the change feed names them; this device's own linked sessions are
 // kept here too, so the reporter and the session panel share one copy of what the server holds.
 
-const QUERY_DELAY_MS = 300;
 const PRESENCE_TTL = 180_000;
+const SLACK_ACCESS_MS = 15_000;
+const MAX_RECENT_SLACK = 240;
 const EMPTY: ReadonlyArray<ItemSession> = [];
 
 const listeners = new Set<() => void>();
@@ -57,9 +60,9 @@ function noteFailure(error: unknown) {
 
 const results = new Map<string, ReadonlyArray<ItemSession>>();
 const held = new Map<string, number>();
-const due = new Set<string>();
-let timer: ReturnType<typeof setTimeout> | null = null;
-let running: Promise<void> = Promise.resolve();
+const verifiedSlackUntil = new Map<string, number>();
+const deletedSlack = new Set<string>();
+let slackAccount: AbortSignal | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRefresh = 0;
 
@@ -74,6 +77,10 @@ function expireActivity(recheck = false) {
   const now = Date.now();
   let next = Infinity;
   const expired: string[] = [];
+  for (const [id, until] of verifiedSlackUntil) {
+    if (until <= now) invalidateSlack(id);
+    else next = Math.min(next, until);
+  }
   for (const [id, sessions] of results) {
     let stale = false;
     const updated = sessions.map((session) => {
@@ -84,7 +91,7 @@ function expireActivity(recheck = false) {
         return session;
       }
       stale = true;
-      return { ...session, status: "idle" };
+      return { ...session, status: "idle", settled: false };
     });
     if (stale) {
       results.set(id, updated);
@@ -101,15 +108,68 @@ function expireActivity(recheck = false) {
   }
 }
 
-function schedule() {
-  if (timer !== null || due.size === 0) return;
-  const epoch = titlecatSessionEpoch();
-  timer = setTimeout(() => {
-    timer = null;
-    running = running.then(() => {
-      if (isCurrent(epoch)) return runQueries(epoch);
-    });
-  }, QUERY_DELAY_MS);
+// A directory or mailbox permission check must not hold up the current Slack viewport.
+function queryBatch(delay: number) {
+  const due = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = Promise.resolve();
+  return {
+    due,
+    add(id: string) {
+      due.add(id);
+      if (timer !== null) return;
+      const epoch = titlecatSessionEpoch();
+      const account = SLACK_MESSAGE_ID.test(id) ? slackAccountSignal() : undefined;
+      timer = setTimeout(() => {
+        timer = null;
+        running = running.then(() => {
+          if (isCurrent(epoch) && !account?.aborted) return runQueries(epoch, due, account);
+        });
+      }, delay);
+    },
+    reset() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      running = Promise.resolve();
+      due.clear();
+    },
+  };
+}
+
+const queries = queryBatch(300);
+const slackQueries = queryBatch(32);
+const batchFor = (id: string) => (SLACK_MESSAGE_ID.test(id) ? slackQueries : queries);
+
+function watchSlackAccount() {
+  const account = slackAccountSignal();
+  if (account === slackAccount) return;
+  slackAccount = account;
+  account.addEventListener(
+    "abort",
+    () => {
+      slackQueries.reset();
+      deletedSlack.clear();
+      verifiedSlackUntil.clear();
+      for (const id of results.keys()) {
+        if (SLACK_MESSAGE_ID.test(id)) results.delete(id);
+      }
+      notify();
+    },
+    { once: true },
+  );
+}
+
+function invalidateSlack(id: string) {
+  verifiedSlackUntil.delete(id);
+  if (!held.has(id)) results.delete(id);
+}
+
+function rememberSlack(id: string, until: number) {
+  verifiedSlackUntil.delete(id);
+  if (!results.get(id)?.length || until <= Date.now()) return;
+  verifiedSlackUntil.set(id, until);
+  if (verifiedSlackUntil.size > MAX_RECENT_SLACK)
+    invalidateSlack(verifiedSlackUntil.keys().next().value!);
 }
 
 function ownKey(session: ItemSession) {
@@ -119,7 +179,22 @@ function ownKey(session: ItemSession) {
     : null;
 }
 
-async function runQueries(epoch: number) {
+function withLocalActivity(session: ItemSession, key: string | null) {
+  if (!key) return session;
+  const status = liveStatuses.get(key);
+  if (!status) return session;
+  const settled = settledThreads.has(key);
+  if (status === session.status && settled === !!session.settled) return session;
+  return {
+    ...session,
+    status,
+    settled,
+    updatedAt:
+      status !== "idle" && session.status === "idle" ? new Date().toISOString() : session.updatedAt,
+  };
+}
+
+async function runQueries(epoch: number, due: Set<string>, account: AbortSignal | undefined) {
   const ids = [...due].filter((id) => held.has(id));
   due.clear();
   if (ids.length === 0 || unavailable || !isTitlecatSignedIn()) return;
@@ -129,29 +204,34 @@ async function runQueries(epoch: number) {
       .filter((id) => held.has(id) && !due.has(id));
     if (!chunk.length) continue;
     try {
-      const sessions = await queryItemSessions(chunk);
-      if (!isCurrent(epoch) || unavailable) return;
+      const until = Date.now() + SLACK_ACCESS_MS;
+      const sessions = await queryItemSessions(chunk, account);
+      if (!isCurrent(epoch) || account?.aborted || unavailable) return;
       const byId = new Map<string, ItemSession[]>(chunk.map((id) => [id, []]));
       for (const session of sessions) {
         const key = ownKey(session);
         const local = key ? mine.get(key) : undefined;
-        if (session.private || local?.private) continue;
+        if (session.private || local?.private || (key && deletedThreads.has(key))) continue;
         const pending = key && writes.has(key);
+        const row = withLocalActivity(session, key);
         for (const { id } of session.items) {
           if (pending && !local?.items.some((item) => item.id === id)) continue;
-          byId.get(id)?.push(session);
+          byId.get(id)?.push(row);
         }
       }
       for (const [id, linked] of byId) {
         // A newer notice during this read can be a revocation. The queued read owns the result.
-        if (!held.has(id) || due.has(id)) continue;
+        if (!held.has(id) || due.has(id) || deletedSlack.has(id)) continue;
         results.set(id, linked.length === 0 ? EMPTY : linked);
+        if (account) rememberSlack(id, until);
       }
     } catch (error) {
-      if (!isCurrent(epoch)) return;
+      if (!isCurrent(epoch) || account?.aborted) return;
       // Do not retain a checkpoint when we cannot verify the viewer's access.
-      if (titlecatErrorStatus(error) === 403) results.clear();
-      else for (const id of ids.slice(start)) results.delete(id);
+      if (titlecatErrorStatus(error) === 403) {
+        results.clear();
+        verifiedSlackUntil.clear();
+      } else for (const id of ids.slice(start)) results.delete(id);
       lastRefresh = 0;
       noteFailure(error);
       break;
@@ -163,13 +243,14 @@ async function runQueries(epoch: number) {
 
 function refetch(ids: Iterable<string>) {
   for (const id of ids) {
-    if (held.has(id)) due.add(id);
+    if (verifiedSlackUntil.has(id)) invalidateSlack(id);
+    if (held.has(id) && !deletedSlack.has(id)) batchFor(id).add(id);
   }
-  schedule();
 }
 
 function refreshVisible() {
   lastRefresh = Date.now();
+  for (const id of verifiedSlackUntil.keys()) invalidateSlack(id);
   refetch(held.keys());
 }
 
@@ -187,23 +268,27 @@ onCheckpointChange((checkpointId) => {
 export function holdItem(id: string) {
   if (!held.size) lastRefresh = Date.now();
   held.set(id, (held.get(id) ?? 0) + 1);
-  if (held.get(id) === 1) {
-    due.add(id);
-    schedule();
+  const batch = batchFor(id);
+  if (held.get(id) === 1 && !deletedSlack.has(id)) {
+    if (batch === slackQueries) {
+      watchSlackAccount();
+      if ((verifiedSlackUntil.get(id) ?? 0) <= Date.now()) results.delete(id);
+    }
+    batch.add(id);
   }
   return () => {
     const count = (held.get(id) ?? 1) - 1;
     if (count > 0) held.set(id, count);
     else {
       held.delete(id);
-      due.delete(id);
-      results.delete(id);
+      batch.due.delete(id);
+      if ((verifiedSlackUntil.get(id) ?? 0) <= Date.now()) results.delete(id);
     }
   };
 }
 
 export function readItemSessions(id: string | null): ReadonlyArray<ItemSession> {
-  return id === null || unavailable ? EMPTY : (results.get(id) ?? EMPTY);
+  return id === null || unavailable || !held.has(id) ? EMPTY : (results.get(id) ?? EMPTY);
 }
 
 export type ItemSessionIds = string | readonly string[] | null;
@@ -252,6 +337,7 @@ let mine: ReadonlyMap<string, MySession> = new Map();
 // An explicit unlink wins over a late lookup or the agent reading that same item again.
 const unlinked = new Map<string, Set<string>>();
 let liveStatuses: ReadonlyMap<string, SessionStatus> = new Map();
+let settledThreads: ReadonlySet<string> = new Set();
 let deletedThreads: ReadonlySet<string> = new Set();
 let loadingMine: Promise<void> | null = null;
 let refreshAfterLoad = false;
@@ -370,16 +456,21 @@ function restorePrivateMarkers() {
   }
 }
 
-// A query can finish before /mine, so a private marker can arrive without a prior
-// local item list. Remove even those cached rows we hadn't seen on this device.
-function hidePrivateRows() {
+// A query can finish before /mine or the local shell. Reconcile cached links on arrival.
+function reconcileLocalRows() {
+  let changed = false;
   for (const [id, rows] of results) {
-    const visible = rows.filter((row) => {
+    const visible: ItemSession[] = [];
+    for (const row of rows) {
       const key = ownKey(row);
-      return !key || !mine.get(key)?.private;
-    });
-    if (visible.length !== rows.length) results.set(id, visible.length ? visible : EMPTY);
+      if (key && (mine.get(key)?.private || deletedThreads.has(key))) continue;
+      visible.push(withLocalActivity(row, key));
+    }
+    if (visible.length === rows.length && visible.every((row, i) => row === rows[i])) continue;
+    results.set(id, visible.length ? visible : EMPTY);
+    changed = true;
   }
+  return changed;
 }
 
 function sameSession(previous: MySession | undefined, session: MySession | undefined) {
@@ -414,7 +505,7 @@ function setLocal(ref: ScopedThreadRef, session: MySession | undefined) {
   mine = next;
   if (session?.private) {
     forgetPublication(ref);
-    hidePrivateRows();
+    reconcileLocalRows();
   }
   let activated = false;
   for (const { id } of previous?.items ?? []) {
@@ -483,9 +574,9 @@ export function loadMySessions(): Promise<void> {
           if (session.private) next.set(key, session);
         }
         mine = next;
-        hidePrivateRows();
+        reconcileLocalRows();
         notify();
-        reportLiveSessions(liveStatuses, deletedThreads);
+        reportLiveSessions(liveStatuses, deletedThreads, settledThreads);
       },
       (error: unknown) => {
         if (isCurrent(epoch)) noteFailure(error);
@@ -786,19 +877,28 @@ export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyAr
 export function reportLiveSessions(
   visible: ReadonlyMap<string, SessionStatus>,
   deleted: ReadonlySet<string> = new Set(),
+  settled: ReadonlySet<string> = new Set(),
 ) {
+  const previous = settledThreads;
+  const previousDeleted = deletedThreads;
+  const previousVisible = liveStatuses;
   liveStatuses = visible;
   deletedThreads = deleted;
+  settledThreads = settled;
   if (!isTitlecatSignedIn()) return;
   for (const key of deleted) forgetSession(key);
+  let reconcile = [...deleted].some((key) => !previousDeleted.has(key));
   for (const [key, session] of mine) {
     const status = visible.get(key);
-    if (status === undefined || session.private || session.status === status) continue;
+    if (status === undefined || session.private) continue;
+    if (!previousVisible.has(key) || previous.has(key) !== settled.has(key)) reconcile = true;
+    if (session.status === status) continue;
     const write = writes.get(key) ?? begin(sessionRef(session), "edit");
     if (write.action !== "edit") continue;
     showPending(write);
     send(write);
   }
+  if (reconcile && reconcileLocalRows()) notify();
 }
 
 export function forgetSession(key: string) {
@@ -855,6 +955,18 @@ export function routePresenceEvent(event: LiveEvent) {
     refreshPresence();
     return;
   }
+  if (event.notice.source === "slack" && event.notice.type === "message_deleted") {
+    const id = slackMessageId(event.notice.channel, event.notice.ts);
+    if (!id || deletedSlack.has(id)) return;
+    watchSlackAccount();
+    deletedSlack.add(id);
+    if (deletedSlack.size > MAX_RECENT_SLACK)
+      deletedSlack.delete(deletedSlack.values().next().value!);
+    slackQueries.due.delete(id);
+    verifiedSlackUntil.delete(id);
+    if (results.delete(id)) notify();
+    return;
+  }
   if (event.notice.source !== "presence") return;
   if (event.notice.items.length === 0) {
     refreshVisible();
@@ -875,24 +987,25 @@ export function refreshPresence() {
 }
 
 onTitlecatSessionReset(() => {
-  if (timer !== null) clearTimeout(timer);
+  queries.reset();
+  slackQueries.reset();
+  verifiedSlackUntil.clear();
+  deletedSlack.clear();
   if (mineTimer !== null) clearTimeout(mineTimer);
   if (expiryTimer !== null) clearTimeout(expiryTimer);
-  timer = null;
   expiryTimer = null;
   mineTimer = null;
   lastRefresh = 0;
   mineLoadedAt = 0;
   loadingMine = null;
   refreshAfterLoad = false;
-  running = Promise.resolve();
   unavailable = false;
   results.clear();
   for (const key of writes.keys()) stopWrite(key);
   for (const key of pendingPrivate.keys()) clearPrivateRetry(key);
-  due.clear();
   touchedDuringLoad.clear();
   liveStatuses = new Map();
+  settledThreads = new Set();
   deletedThreads = new Set();
   mine = new Map();
   unlinked.clear();

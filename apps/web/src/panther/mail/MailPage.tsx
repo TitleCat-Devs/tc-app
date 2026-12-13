@@ -1,4 +1,3 @@
-import { useRouter } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
@@ -16,20 +15,28 @@ import {
 } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { PageSidebarToggleButton, PantherPage, TitlecatQueryView } from "../PantherPage";
-import { isTitlecatNotConnected, isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
+import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
-import { mailReplySource } from "./AgentReply";
 import { mailThreadObject } from "./agentPrompt";
-import { deriveReply, draftSeed, type ReplyMode } from "./compose";
-import { modifyThread, type ThreadProgress, trashThread, untrashThread } from "./gmailApi";
-import { MailComposer } from "./MailComposer";
-import type { ComposeAttachment, ComposeRequest } from "./personalDraft";
+import { deriveReply, type ReplyMode } from "./compose";
+import {
+  discardDraft,
+  findDraftByMessage,
+  modifyThread,
+  type ThreadProgress,
+  trashThread,
+  untrashThread,
+} from "./gmailApi";
+import { MailComposer, confirmDraftDiscard, type MailComposerHandle } from "./MailComposer";
+import { getGmailSenders } from "./mailWritingApi";
+import { draftRequest, remoteAttachments, type ComposeRequest } from "./personalDraft";
 import {
   gmailThreadRef,
   invertChange,
   isUnread,
   type LabelChange,
   type MailView,
+  type ThreadSummary,
   SYSTEM_FOLDERS,
 } from "./mailModel";
 import { MailListSkeleton, useMailListFocus } from "./MailList";
@@ -37,24 +44,26 @@ import { MailReader, type ThreadActions } from "./MailReader";
 import { PersonalMailSearch } from "./MailSearch";
 import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
 import { MailErrorState, MailPaneSkeleton } from "./MailStates";
-import { useMailAccount } from "./mailStore";
+import { removeDraftFromCache, useMailAccount } from "./mailStore";
 import {
   currentMailbox,
   loadThreadBody,
   mailboxSignal,
   mailboxConnectionVersion,
+  needsGmailConnection,
+  refreshDrafts,
   subscribeMailboxConnection,
 } from "./mailSync";
 import { MailThreadList } from "./MailThreadList";
 import { MailToolbar } from "./MailToolbar";
 import { displayName, type ParsedMessage, parseMessage } from "./mime";
-import { fetchSharedAccounts } from "./sharedMailApi";
 import { SharedMailPage } from "./SharedMailPage";
+import { useMailAccounts } from "./useMailAccounts";
 import { useMailbox } from "./useMailbox";
 
 export function MailPage() {
   const { searchParams } = usePantherLocation();
-  const accounts = useTitlecatQuery("shared-mail-accounts", fetchSharedAccounts);
+  const accounts = useMailAccounts();
   return searchParams.get("mailbox") ? (
     <SharedMailPage accounts={accounts} />
   ) : (
@@ -69,7 +78,7 @@ function PersonalMail({ accounts }: { readonly accounts: MailAccountsQuery }) {
     currentMailbox().then(
       ({ email }) => ({ email, error: null }),
       (error: unknown) => {
-        if (isTitlecatNotConnected(error)) return { email: null, error };
+        if (needsGmailConnection(error)) return { email: null, error };
         throw error;
       },
     ),
@@ -108,54 +117,41 @@ function PersonalMail({ accounts }: { readonly accounts: MailAccountsQuery }) {
   );
 }
 
-function remoteAttachments(message: ParsedMessage): ComposeAttachment[] {
-  return message.content.attachments
-    .filter((attachment) => !attachment.inline)
-    .map((attachment) => ({
-      key: `${message.id}:${attachment.partId}`,
-      filename: attachment.filename,
-      mimeType: attachment.mimeType,
-      size: attachment.size,
-      source: {
-        messageId: message.id,
-        ...(attachment.attachmentId ? { attachmentId: attachment.attachmentId } : {}),
-        ...(attachment.data ? { data: attachment.data } : {}),
-      },
-    }));
-}
-
-function draftRequest(
-  draft: ParsedMessage,
-  messages: readonly ParsedMessage[],
-  email: string,
-): ComposeRequest {
-  const threaded = messages.some((message) => !message.labelIds.includes("DRAFT"));
-  const seed = draftSeed(draft);
-  // A reopened draft can include arbitrary text. Only recognize an exact quote of its parent.
-  const parent =
-    draft.inReplyTo &&
-    messages.find(
-      (message) => message.messageId === draft.inReplyTo && !message.labelIds.includes("DRAFT"),
+async function discardListedDraft(thread: ThreadSummary, myEmail: string) {
+  const signal = mailboxSignal();
+  if (!thread.draftMessageId) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: "Open the conversation and choose the draft to discard.",
+      }),
     );
-  const quote = parent && deriveReply(parent, "reply", [email]).text;
-  const normalized = quote ? seed.text.replace(/\r\n/g, "\n") : seed.text;
-  const replyQuote =
-    quote && (normalized.endsWith(quote) || normalized.trim() === quote.trim()) ? quote : undefined;
-  return {
-    key: `draft:${draft.id}`,
-    title: threaded ? "Draft reply" : "Draft",
-    placement: threaded ? "inline" : "standalone",
-    seed: replyQuote ? { ...seed, text: normalized } : seed,
-    ...(replyQuote ? { replyQuote } : {}),
-    attachments: remoteAttachments(draft),
-    draftMessageId: draft.id,
-    ...(draft.content.pendingBodies.length ||
-    draft.content.attachments.some((file) => file.contentId)
-      ? {
-          openInGmail: `https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${encodeURIComponent(draft.threadId)}`,
-        }
-      : {}),
-  };
+    return;
+  }
+  const confirmed = await confirmDraftDiscard();
+  if (!confirmed || signal.aborted) return;
+  try {
+    const draft = await findDraftByMessage(thread.draftMessageId, signal);
+    signal.throwIfAborted();
+    if (!draft || draft.message.threadId !== thread.id)
+      throw new Error(
+        "This draft changed in Gmail. Check the latest version before discarding it.",
+      );
+    await discardDraft(draft, signal);
+    if (signal.aborted) return;
+    removeDraftFromCache(myEmail, thread.draftMessageId);
+    toastManager.add(stackedThreadToast({ type: "success", title: "Draft discarded" }));
+  } catch (cause) {
+    if (signal.aborted) return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: "Couldn’t discard this draft",
+        description: errorMessage(cause),
+      }),
+    );
+  }
+  void refreshDrafts();
 }
 
 function MailClient({
@@ -174,14 +170,19 @@ function MailClient({
   const navigate = usePantherNavigate();
   const panelHost = usePantherPanelHost();
   const addToThread = useAddItemsToThread();
-  const router = useRouter();
   const view: MailView = search.q
     ? { kind: "search", q: search.q }
     : { kind: "label", labelId: search.label ?? "INBOX" };
   const threadId = search.thread;
   const listRef = useMailListFocus(threadId, JSON.stringify(view));
-  const mailbox = useMailbox({ view, threadId, myEmail });
   const [compose, setCompose] = useState<ComposeRequest | null>(null);
+  const mailbox = useMailbox({ view, threadId, myEmail, editing: compose !== null });
+  const aliases = useTitlecatQuery(`gmail-senders:${myEmail}`, async (signal) => {
+    const senders = await getGmailSenders(myEmail, signal);
+    return senders.filter((sender) => !sender.isPrimary).map((sender) => sender.sendAsEmail);
+  });
+  const myEmails = aliases.status === "ready" ? [myEmail, ...aliases.data] : [myEmail];
+  const editor = useRef<MailComposerHandle>(null);
   const [hiddenDraftIds, setHiddenDraftIds] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissedDraftThread, setDismissedDraftThread] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -198,17 +199,20 @@ function MailClient({
         labels.get(view.labelId)?.name ??
         "Mail");
 
-  const lastDraft = messages.findLast((message) => message.labelIds.includes("DRAFT"));
+  const drafts = messages.filter((message) => message.labelIds.includes("DRAFT"));
+  const onlyDraft = drafts.length === 1 ? drafts[0] : undefined;
   const autoDraft =
     compose === null &&
     view.kind === "label" &&
     view.labelId === "DRAFT" &&
     detail !== undefined &&
-    lastDraft !== undefined &&
+    onlyDraft !== undefined &&
     dismissedDraftThread !== detail.id &&
-    !hiddenDraftIds.has(lastDraft.id)
-      ? draftRequest(lastDraft, messages, myEmail)
+    !hiddenDraftIds.has(onlyDraft.id)
+      ? draftRequest(onlyDraft, messages, myEmail)
       : null;
+  // Keep the original editor mounted when a background read reports a replacement message ID.
+  if (autoDraft) setCompose(autoDraft);
   const activeCompose = compose ?? autoDraft;
 
   const setSearch = (next: {
@@ -228,28 +232,46 @@ function MailClient({
       return next;
     });
 
-  const closeComposer = () => {
-    if (activeCompose?.draftMessageId && detail) setDismissedDraftThread(detail.id);
+  const clearComposer = () => {
+    if (detail) setDismissedDraftThread(detail.id);
     setCompose(null);
+    setHiddenDraftIds(new Set());
+  };
+
+  const closeComposer = (reason?: "navigate") => {
+    clearComposer();
+    if (reason === "navigate") return;
+    if (activeCompose?.placement === "standalone" && activeCompose.draftMessageId) {
+      setSearch({ label: search.label, q: search.q });
+    } else if (detail) mailbox.reloadDetail();
+  };
+
+  const afterClose = (next: () => void) => {
+    if (!editor.current) return next();
+    void editor.current.close(() => {
+      clearComposer();
+      next();
+    });
   };
 
   const labelsOf = (id: string) =>
     threads.find((thread) => thread.id === id)?.labelIds ??
     (detail?.id === id ? [...new Set(messages.flatMap((message) => message.labelIds))] : []);
 
-  const openThread = (id: string | undefined) => {
-    if (activeCompose) setCompose(null);
-    setDismissedDraftThread(null);
-    setSearch({ label: search.label, q: search.q, thread: id });
-    if (id === undefined) return;
-    if (isUnread(labelsOf(id))) {
-      mailbox.changeLabels({
-        threadId: id,
-        change: { add: [], remove: ["UNREAD"] },
-        run: () => modifyThread(id, { removeLabelIds: ["UNREAD"] }),
-      });
-    }
-  };
+  const openThread = (id: string | undefined) =>
+    afterClose(() => {
+      setDismissedDraftThread(threadId ?? null);
+      setHiddenDraftIds(new Set());
+      setSearch({ label: search.label, q: search.q, thread: id });
+      if (id === undefined) return;
+      if (isUnread(labelsOf(id))) {
+        mailbox.changeLabels({
+          threadId: id,
+          change: { add: [], remove: ["UNREAD"] },
+          run: () => modifyThread(id, { removeLabelIds: ["UNREAD"] }),
+        });
+      }
+    });
 
   const modify = (id: string, change: LabelChange) => () =>
     modifyThread(id, { addLabelIds: change.add, removeLabelIds: change.remove });
@@ -330,6 +352,14 @@ function MailClient({
         });
       },
       trash: () => {
+        if (view.kind === "label" && view.labelId === "DRAFT") {
+          if (editor.current) editor.current.discard();
+          else {
+            const row = threads.find((thread) => thread.id === id);
+            if (row) void discardListedDraft(row, myEmail);
+          }
+          return;
+        }
         act(id, { add: ["TRASH"], remove: [] }, () => trashThread(id), {
           title: "Conversation moved to Trash",
           run: () => untrashThread(id),
@@ -351,47 +381,50 @@ function MailClient({
         });
       },
       toggleRead: () => {
-        const unread = has("UNREAD");
-        toggle("UNREAD");
-        if (!unread && id === threadId) setSearch({ label: search.label, q: search.q });
+        if (has("UNREAD") || id !== threadId) return toggle("UNREAD");
+        afterClose(() => {
+          toggle("UNREAD");
+          setSearch({ label: search.label, q: search.q });
+        });
       },
       toggleStar: () => toggle("STARRED"),
       toggleLabel: toggle,
     };
   };
 
-  const reply = (mode: ReplyMode, message?: ParsedMessage, text?: string) => {
+  const reply = (mode: ReplyMode, message?: ParsedMessage, helpWrite?: boolean) => {
     const target =
       message ?? messages.findLast((candidate) => !candidate.labelIds.includes("DRAFT"));
     if (!target) return;
-    const derived = deriveReply(target, mode, [myEmail]);
-    const seed = text ? { ...derived, text: `${text}${derived.text}` } : derived;
+    const seed = deriveReply(target, mode, myEmails);
     const recipient = seed.to[0];
     const name = recipient ? displayName(recipient) : "";
-    setCompose({
-      key: randomUUID(),
-      title:
-        mode === "forward" ? "Forward" : mode === "replyAll" ? "Reply all" : `Reply to ${name}`,
-      placement: "inline",
-      ...(mode !== "forward" &&
-      target.id === messages.findLast((entry) => !entry.labelIds.includes("DRAFT"))?.id
-        ? { replySource: mailReplySource("gmail", myEmail, target.threadId, target.id) }
-        : {}),
-      seed,
-      ...(mode === "forward"
-        ? { attachments: remoteAttachments(target) }
-        : { attachments: [], replyQuote: derived.text }),
-    });
+    afterClose(() =>
+      setCompose({
+        myEmail,
+        key: randomUUID(),
+        title: mode === "forward" ? "Forward" : seed.cc.length ? "Reply all" : `Reply to ${name}`,
+        placement: "inline",
+        ...(helpWrite ? { helpWrite } : {}),
+        seed,
+        ...(mode === "forward"
+          ? { attachments: remoteAttachments(target) }
+          : { attachments: [], replyQuote: seed.text }),
+      }),
+    );
   };
 
   const newMessage = () =>
-    setCompose({
-      key: randomUUID(),
-      title: "New message",
-      placement: "standalone",
-      seed: { to: [], cc: [], subject: "", text: "" },
-      attachments: [],
-    });
+    afterClose(() =>
+      setCompose({
+        myEmail,
+        key: randomUUID(),
+        title: "New message",
+        placement: "standalone",
+        seed: { to: [], cc: [], subject: "", text: "" },
+        attachments: [],
+      }),
+    );
 
   const addMailRowToThread = async (
     summary: { readonly id: string },
@@ -428,32 +461,20 @@ function MailClient({
   };
 
   const refresh = async () => {
+    editor.current?.refresh();
     setRefreshing(true);
     await mailbox.refresh();
     setRefreshing(false);
   };
 
   const onComposerSaved = (draft: { readonly message?: { readonly id: string } }) => {
-    if (activeCompose && compose === null) setCompose(activeCompose);
     hideDrafts(activeCompose?.draftMessageId, draft.message?.id);
   };
 
   const onSent = () => {
-    hideDrafts(activeCompose?.draftMessageId);
-    if (detail) setDismissedDraftThread(detail.id);
-    setCompose(null);
-    void mailbox.refresh();
+    closeComposer();
+    mailbox.reloadList();
   };
-
-  const closeComposerOnNavigate = useEffectEvent(() => setCompose(null));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folder/route changes close the standalone composer (it autosaves)
-  useEffect(
-    () =>
-      router.subscribe("onBeforeNavigate", (event) => {
-        if (event.hrefChanged) closeComposerOnNavigate();
-      }),
-    [router],
-  );
 
   const onCommand = useEffectEvent((command: KeybindingCommand) => {
     if (panelHost?.active === false) return false;
@@ -468,7 +489,10 @@ function MailClient({
             ...(labelsOf(threadId!).includes("INBOX")
               ? { "panther.mail.archive": current.archive }
               : {}),
-            "panther.mail.trash": current.trash,
+            "panther.mail.trash": () => {
+              if (editor.current) editor.current.discard();
+              else current.trash();
+            },
             "panther.mail.star": current.toggleStar,
             "panther.mail.toggleRead": current.toggleRead,
           }
@@ -513,12 +537,9 @@ function MailClient({
   return (
     <PantherPage
       title="Mail"
-      sidebar={<MailSectionNav accounts={accounts} />}
+      sidebar={<MailSectionNav accounts={accounts} beforeOpen={afterClose} />}
       sidebarLabel="Mail folders"
       sidebarScrollKey="mail"
-      actions={
-        <span className="hidden truncate text-muted-foreground text-xs sm:inline">{myEmail}</span>
-      }
     >
       <MailToolbar
         title={view.kind === "search" ? "Search results" : folderName}
@@ -536,7 +557,7 @@ function MailClient({
             myEmail={myEmail}
             page={mailbox.list.status === "ready" ? mailbox.list.data : undefined}
             loading={mailbox.list.status === "loading"}
-            onSearch={(q) => setSearch(q ? { q } : { label: search.label })}
+            onSearch={(q) => afterClose(() => setSearch(q ? { q } : { label: search.label }))}
             onOpen={openThread}
           />
         }
@@ -549,7 +570,7 @@ function MailClient({
               size="icon-sm"
               variant="ghost"
               aria-label="Back to list"
-              onClick={closeComposer}
+              onClick={() => editor.current?.close()}
             >
               <ArrowLeftIcon />
             </Button>
@@ -560,6 +581,7 @@ function MailClient({
               <MailComposer
                 key={standalone.key}
                 request={standalone}
+                editorRef={editor}
                 onClose={closeComposer}
                 onSaved={onComposerSaved}
                 onSent={onSent}
@@ -580,7 +602,9 @@ function MailClient({
               messages={messages}
               labels={labels}
               myEmail={myEmail}
+              myEmails={myEmails}
               composer={activeCompose}
+              editorRef={editor}
               hiddenDraftIds={
                 activeCompose?.draftMessageId
                   ? new Set([...hiddenDraftIds, activeCompose.draftMessageId])
@@ -600,10 +624,12 @@ function MailClient({
               {...(previousThread ? { onPrevious: () => openThread(previousThread.id) } : {})}
               {...(nextThread ? { onNext: () => openThread(nextThread.id) } : {})}
               onReply={reply}
-              onEditDraft={(draft) => {
-                setDismissedDraftThread(null);
-                setCompose(draftRequest(draft, messages, myEmail));
-              }}
+              onEditDraft={(draft) =>
+                afterClose(() => {
+                  setDismissedDraftThread(null);
+                  setCompose(draftRequest(draft, messages, myEmail));
+                })
+              }
               onCloseComposer={closeComposer}
               onComposerSaved={onComposerSaved}
               onSent={onSent}

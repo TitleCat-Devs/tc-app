@@ -16,7 +16,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "../../AppRoot";
 import "../../components/ChatView";
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
 import {
@@ -534,7 +534,7 @@ it("streams the original T3 thread and opens only attachments that belong to thi
   expect(screen.container.querySelector("iframe")).toBeNull();
 });
 
-it("offers the native continuation after interruption and an editable draft after automatic recovery", async () => {
+it("leaves restarted threads untouched until the user resumes an interrupted run", async () => {
   const source = threadWithHistory("restart-case", 2);
   const interrupted = { ...source.runs[0]!, status: "interrupted" as const };
   const recovered = { ...source.runs[1]!, restartContinuationOfRunId: interrupted.id };
@@ -544,23 +544,25 @@ it("offers the native continuation after interruption and an editable draft afte
   using _environment = installFakeEnvironment([thread, { ...other, runs: [paused] }], {
     acceptCommands: true,
   });
-  await using _app = await openChat("/" + ENVIRONMENT_ID + "/" + thread.id);
-  await userEvent.click(page.getByRole("button", { name: "Draft follow-up" }));
+  const messages = () =>
+    dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  const notice = page.getByRole("button", { name: "Dismiss recovery notice" });
+  const resume = page.getByRole("button", { name: "Resume thread" });
+  await using app = await openChat(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 1 for ${thread.id}.`)).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toBe("");
+  expect(notice.query()).toBeNull();
+  await expect.element(resume).not.toBeInTheDocument();
+  expect(messages()).toHaveLength(0);
+
+  await app.navigation.navigate({ href: `/${ENVIRONMENT_ID}/${other.id}` });
+  await expect.element(resume).toBeVisible();
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, other.id))).toBe("");
+  expect(notice.query()).toBeNull();
+  expect(messages()).toHaveLength(0);
+  await userEvent.click(resume);
   await vi.waitFor(() =>
-    expect(page.getByTestId("composer-editor").element().textContent).toMatch(
-      /Check\s+what\s+already\s+completed/,
-    ),
-  );
-  expect(
-    dispatchedCommands().filter(
-      (c) => "manualContinuationOfRunId" in c || c.type === "message.dispatch",
-    ),
-  ).toHaveLength(0);
-  await _app.navigation.navigate({ href: "/" + ENVIRONMENT_ID + "/" + other.id });
-  await userEvent.click(page.getByRole("button", { name: "Continue", exact: true }));
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ manualContinuationOfRunId: paused.id }),
-    ),
+    expect(messages()).toEqual([expect.objectContaining({ manualContinuationOfRunId: paused.id })]),
   );
 });

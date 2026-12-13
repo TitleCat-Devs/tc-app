@@ -204,7 +204,7 @@ export function SessionDetail({
                             }
                           />
                           {session.source === "thread" ? (
-                            <span>Shared with TitleCat</span>
+                            <span>Public</span>
                           ) : session.source === "archive" ? (
                             <span>{sourceName(session)} archive</span>
                           ) : null}
@@ -215,16 +215,9 @@ export function SessionDetail({
                         </div>
                       </div>
                     </div>
-                    {!transcript ? (
+                    {!transcript && session.owner !== session.author ? (
                       <p className="text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-                        {session.owner !== session.author && (
-                          <>
-                            Shared by <SessionPerson email={session.author} />.{" "}
-                          </>
-                        )}
-                        {session.detached || session.owner !== session.author
-                          ? "Only checkpoint notes are shared. Updates are manual."
-                          : "The team sees checkpoint notes and live status. The conversation is separate."}
+                        Shared by <SessionPerson email={session.author} />
                       </p>
                     ) : null}
                     {session.source === "thread" && session.omitted > 0 ? (

@@ -4,11 +4,16 @@ import type { ThreadRightPanelState, useRightPanelStore } from "../../rightPanel
 import { isThreadRoutePathname } from "../../threadRoutes";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+import {
+  isWorkspaceBrowser,
+  isWorkspaceSurface,
+  type WorkspaceBrowserSurface,
+} from "./workspaceBrowser";
 import { defaultPantherSurfaceTarget, pantherSurface, type PantherSurface } from "./pantherSurface";
 
 type Panels = Record<string, ThreadRightPanelState>;
 type WorkspacePanel = ThreadRightPanelState & {
-  surfaces: PantherSurface[];
+  surfaces: (PantherSurface | WorkspaceBrowserSurface)[];
   preferThread?: true;
   pantherSessionId?: string;
 };
@@ -107,6 +112,19 @@ function retainedId(surfaces: ThreadRightPanelState["surfaces"], id: string | nu
   return id && surfaces.some((surface) => surface.id === id) ? id : (surfaces[0]?.id ?? null);
 }
 
+// A workspace browser keeps its page through thread switches. Its runtime id cannot
+// restore that page after a restart, and we never serialize a replacement URL.
+export function persistWorkspacePanel(key: string, panel: ThreadRightPanelState) {
+  if (!isWorkspacePanelKey(key) || !panel.surfaces.some(isWorkspaceBrowser)) return panel;
+  const surfaces = panel.surfaces.filter((surface) => !isWorkspaceBrowser(surface));
+  return {
+    ...panel,
+    surfaces,
+    activeSurfaceId: retainedId(surfaces, panel.activeSurfaceId),
+    isOpen: surfaces.length > 0 && panel.isOpen,
+  };
+}
+
 /** Split a normal T3 tab mutation back into its workspace and thread owners. */
 export function writeWorkspacePanel(
   panels: Panels,
@@ -116,16 +134,19 @@ export function writeWorkspacePanel(
 ): ThreadRightPanelState {
   const key = workspaceKey(threadKey);
   const workspace = panels[key] as WorkspacePanel | undefined;
-  if (!workspace && !next.surfaces.some((surface) => surface.kind === "panther")) return next;
+  if (!workspace && !next.surfaces.some(isWorkspaceSurface)) return next;
 
   const local = panels[threadKey];
-  const tabs = next.surfaces.filter((surface) => surface.kind === "panther");
-  const tools = next.surfaces.filter((surface) => surface.kind !== "panther");
+  const tabs = next.surfaces.filter(isWorkspaceSurface);
+  const tools = next.surfaces.filter((surface) => !isWorkspaceSurface(surface));
   const wasWorkspace = current.activeSurfaceId?.startsWith("panther:") === true;
   const isWorkspace = next.activeSurfaceId?.startsWith("panther:") === true;
   const selectionChanged =
     current.activeSurfaceId !== next.activeSurfaceId || current.isOpen !== next.isOpen;
-  const preferThread = selectionChanged ? !isWorkspace : workspace?.preferThread;
+  // A workspace preview can close in the background while a thread tool has focus.
+  const lostSelection =
+    wasWorkspace && isWorkspace && !tabs.some((tab) => tab.id === current.activeSurfaceId);
+  const preferThread = selectionChanged && !lostSelection ? !isWorkspace : workspace?.preferThread;
   const workspaceMaximized = isWorkspace && wasWorkspace ? next.maximized : workspace?.maximized;
   const localMaximized = !isWorkspace && !wasWorkspace ? next.maximized : local?.maximized;
   const shared: WorkspacePanel = {

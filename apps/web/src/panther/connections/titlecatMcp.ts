@@ -20,35 +20,42 @@ const ADMIN = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
 export const TITLECAT_MCP_URL = `${ADMIN}/mcp`;
 type Settings = Pick<ServerSettings, "mcpGatewayEnabled" | "mcpServers">;
 
+function isPantherDesktop() {
+  return (
+    Boolean(window.desktopBridge) &&
+    window.location.host === "app" &&
+    (window.location.protocol === `${FORK_URL_SCHEME}:` ||
+      window.location.protocol === `${FORK_DEV_URL_SCHEME}:`)
+  );
+}
+
+function localBootstrap() {
+  try {
+    const primary = readPrimaryEnvironmentTarget();
+    return primary?.source === "desktop-managed" ? primary.target : null;
+  } catch {
+    return null;
+  }
+}
+
+// Only an intent can be recorded before the primary arrives. Activation still verifies both routes.
+export function hasLocalAgentBootstrap() {
+  return isPantherDesktop() && localBootstrap() !== null;
+}
+
 // Reading the desktop bootstrap requires synchronous IPC. A changed route gets a new immutable target.
 const localTargets = new WeakSet<ConnectionTarget>();
 export function isLocalAgentHost(
   environment: { readonly entry: { readonly target: ConnectionTarget } } | null,
 ) {
   const target = environment?.entry.target;
-  if (
-    target?._tag !== "PrimaryConnectionTarget" ||
-    !window.desktopBridge ||
-    window.location.host !== "app" ||
-    (window.location.protocol !== `${FORK_URL_SCHEME}:` &&
-      window.location.protocol !== `${FORK_DEV_URL_SCHEME}:`)
-  ) {
-    return false;
-  }
+  if (target?._tag !== "PrimaryConnectionTarget" || !isPantherDesktop()) return false;
   if (localTargets.has(target)) return true;
-  try {
-    const primary = readPrimaryEnvironmentTarget();
-    if (
-      primary?.source !== "desktop-managed" ||
-      primary.target.httpBaseUrl !== target.httpBaseUrl ||
-      primary.target.wsBaseUrl !== target.wsBaseUrl
-    )
-      return false;
-    localTargets.add(target);
-    return true;
-  } catch {
+  const local = localBootstrap();
+  if (!local || local.httpBaseUrl !== target.httpBaseUrl || local.wsBaseUrl !== target.wsBaseUrl)
     return false;
-  }
+  localTargets.add(target);
+  return true;
 }
 
 export function titlecatMcpPlan(

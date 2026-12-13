@@ -17,7 +17,7 @@ export const PANTHER_SECTIONS = [
 export type PantherSectionId = (typeof PANTHER_SECTIONS)[number];
 
 /** Workspace launchers in the right-panel `+` menu; `"titlecat"` opens a native T3 Browser tab. */
-export type PantherLauncherSectionId = PantherSectionId | "titlecat";
+export type PantherLauncherSectionId = PantherSectionId | "titlecat" | "persistent-browser";
 
 export interface PantherSurfaceTarget {
   readonly section: PantherSectionId;

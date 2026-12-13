@@ -1,4 +1,5 @@
 import { bytesToBase64 } from "./mime";
+import { recipientError } from "./recipients";
 import type { SupportReply } from "./sharedMail";
 import type {
   SupportAttempt,
@@ -31,8 +32,8 @@ export function sameDraft(fields: SupportFields, saved: SupportFields) {
 }
 
 export function reviewError(fields: SupportFields) {
-  if (![fields.to, fields.cc, fields.bcc].some((text) => text.trim()))
-    return "Add at least one recipient.";
+  const problem = recipientError(fields);
+  if (problem) return problem;
   if (!fields.subject.trim()) return "Add a subject.";
   if (!fields.body.trim()) return "Write a message before sending.";
   return null;

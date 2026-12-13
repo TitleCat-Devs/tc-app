@@ -3,6 +3,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
+import { isBrowserForOwner } from "./panther/panel/workspaceBrowser";
 import {
   rightPanelHostRef,
   type RightPanelSurface,
@@ -41,7 +42,7 @@ export function planNextReopen(
       entry.kind === "panel-tab"
         ? owner.panel.isOpen && owner.panel.surfaces.some((s) => s.id === entry.surface.id)
         : owner.panel.surfaces.some(
-            (s) => s.kind === "preview" && s.resourceId === entry.snapshot.tabId,
+            (s) => isBrowserForOwner(entry.threadRef, s) && s.resourceId === entry.snapshot.tabId,
           );
     if (alreadyOpen) {
       drop.push(entry);

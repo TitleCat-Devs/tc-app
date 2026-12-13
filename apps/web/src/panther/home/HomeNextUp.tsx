@@ -37,7 +37,7 @@ function formatOrganizer(organizer: NonNullable<TodayEvent["organizer"]>) {
   return organizer.displayName ?? organizer.email ?? "";
 }
 
-function buildMeetingPrep(event: TodayEvent, start: Date) {
+export function meetingAttachment(event: TodayEvent, start: Date) {
   const when = event.allDay
     ? `${longDateFormat.format(start)} (all day)`
     : `${longDateFormat.format(start)}, ${timeFormat.format(start)}${event.end ? `–${timeFormat.format(event.end)}` : ""}`;
@@ -76,7 +76,7 @@ function buildMeetingPrep(event: TodayEvent, start: Date) {
       fields,
     },
   });
-  return { object, ref };
+  return { objects: [object], links: presentRefs([ref]) };
 }
 
 export function MeetingList({
@@ -188,10 +188,9 @@ export function MeetingList({
             <AddToThreadButton
               label="Add invitation to thread"
               title={`invitation for ${event.title}`}
-              onClick={(newThread) => {
-                const { object, ref } = buildMeetingPrep(event, start);
-                void addToThread({ objects: [object], links: presentRefs([ref]), newThread });
-              }}
+              onClick={(newThread) =>
+                void addToThread({ ...meetingAttachment(event, start), newThread })
+              }
             />
           </li>
         );

@@ -12,7 +12,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
-import { finishAgentSetupIntent, useAgentSetupIntent } from "./agentSetupIntent";
+import {
+  finishAgentSetupIntent,
+  readAutomaticAgentAccess,
+  setAgentToolsDisconnected,
+  useAgentSetupIntent,
+} from "./agentSetupIntent";
 import {
   agentToolsMessage,
   isLocalAgentHost,
@@ -88,13 +93,19 @@ export function useTitlecatGateway(environmentId: EnvironmentId) {
   const setup = useAtomValue(setupAtom);
   const progress =
     workspace && setup?.environmentId === environmentId && setup.epoch === epoch ? setup : null;
-  const activate = () => {
+  const activate = (automatic = false) => {
     const active = registry.get(setupAtom);
     if (!workspace || !plan || !canEnable || (active?.busy && active.epoch === epoch)) return;
+    if (
+      automatic &&
+      (!readAutomaticAgentAccess() || config?.settings.mcpServers.titlecat?.enabled === false)
+    )
+      return;
     const run = { environmentId, epoch, busy: true, error: null };
     registry.set(setupAtom, run);
     const settle = (error: string | null) => {
       if (registry.get(setupAtom) !== run || titlecatSessionEpoch() !== epoch) return;
+      if (!automatic && error === null) setAgentToolsDisconnected(false);
       registry.set(setupAtom, { ...run, busy: false, error });
     };
     void signIn.begin(plan).then(
@@ -130,7 +141,7 @@ function ActivateOnce({
     if (!workspace || !plan || !session?.authenticated || attempted.current === intent) return;
     attempted.current = intent;
     finishAgentSetupIntent(intent);
-    activate();
+    activate(true);
   }, [workspace, plan, session, intent, activate]);
   return null;
 }

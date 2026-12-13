@@ -1,5 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProjectId, WS_METHODS } from "@t3tools/contracts";
+import {
+  type PreviewOpenInput,
+  type PreviewSessionSnapshot,
+  ProjectId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,8 +16,11 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { resetPreviewStateForTests } from "~/previewStateStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -26,14 +34,18 @@ import {
   useCloseAppModal,
 } from "../../components/sidebar/mainAppLocation";
 import { Button } from "../../components/ui/button";
+import { onNavigationBlocked } from "../../lib/navigationBlockers";
 import { createMemoryStorage } from "../../lib/storage";
 import { installChatRouteCommands } from "../../shortcuts/chatRouteCommands";
-import { readProjects } from "../../state/entities";
+import { chooseAudioDestination } from "../../speech/voiceConsent";
+import { workspaceBrowserRef } from "../panel/workspaceBrowser";
 import { readTitlecatProject } from "../project/titlecatProject";
 import { usePantherWebviewStore } from "../webview/pantherWebviewStore";
 import { AccountsSettings } from "./AccountsSettings";
 import { PantherSetup } from "./PantherSetup";
 import { AccountRows } from "./AccountRows";
+import { useDesktopLogins } from "./slackSignIn";
+import { TITLECAT_MCP_URL } from "./titlecatMcp";
 import { completeSetup, setupNeeded } from "./setupState";
 
 vi.mock(
@@ -65,12 +77,11 @@ it("returns Home after revisiting setup and uses the default folder after cleari
     Effect.succeed({ projectId: scratch }),
   );
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/setup"] }));
+  completeSetup();
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/home"] }));
   using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  expect(setupNeeded()).toBe(true);
-  await userEvent.click(page.getByRole("button", { name: "Skip for now" }));
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
   expect(setupNeeded()).toBe(false);
   await router.navigate({ to: "/settings/accounts" });
@@ -102,38 +113,62 @@ it("returns Home after revisiting setup and uses the default folder after cleari
   using _restricted = installFakeEnvironment([], { providers: [] });
   await router.navigate({ to: "/setup" });
   await expect.element(page.getByText(/Choose a project to start agent threads/)).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
+  await expect.element(page.getByRole("button", { name: "Open Panther" })).toBeDisabled();
 });
 
-it("opens a local draft without company sign-in or an existing checkout", async () => {
+it("keeps required setup pending across Escape, settings and a return from Voice", async () => {
   await page.viewport(1440, 900);
   using _storage = stubGlobal("localStorage", createMemoryStorage());
   using _environment = installFakeEnvironment([], { scratchWorkspaceRoot: "/workspace/render" });
-  using _scratchRpc = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
-    Effect.succeed({ projectId: PROJECT_ID }),
-  );
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   const router = getRouter(createMemoryHistory({ initialEntries: ["/setup"] }));
   using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByRole("button", { name: "Review agents" })).toBeVisible();
-  expect(page.getByText("TitleCat tools for agents").query()).toBeNull();
+  const open = page.getByRole("button", { name: "Open Panther" });
+  await expect.element(open).toBeDisabled();
+  expect(page.getByRole("button", { name: "Skip for now" }).query()).toBeNull();
+  for (const app of ["TitleCat tools for agents", "Google", "Slack", "Granola"]) {
+    await expect.element(page.getByText(app, { exact: true })).toBeVisible();
+  }
   await userEvent.keyboard("{Escape}");
-  await userEvent.click(page.getByRole("button", { name: "Start a thread" }));
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-draft-project-trigger]")?.textContent).toBe("General"),
+  expect(router.state.location.pathname).toBe("/setup");
+  expect(setupNeeded()).toBe(true);
+  const blocked = Promise.withResolvers<void>();
+  using _blocked = {
+    [Symbol.dispose]: onNavigationBlocked(router.history, () => blocked.resolve()),
+  };
+  void router.navigate({ to: "/home" });
+  await blocked.promise;
+  expect(router.state.location.pathname).toBe("/setup");
+  expect(setupNeeded()).toBe(true);
+  {
+    const prepare = vi.fn();
+    using _bridge = stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => true,
+      getPreferredSystemLanguages: () => ["en-US"],
+      appleSpeech: { supportedLocales: async () => ["en-US"], prepare },
+    });
+    chooseAudioDestination({ kind: "device" });
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(page.getByText("Apple Speech · en-US")).toBeVisible();
+    expect(prepare).not.toHaveBeenCalled();
+  }
+  await userEvent.click(page.getByRole("link", { name: "Voice settings" }));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/settings/voice"));
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await userEvent.click(page.getByRole("combobox", { name: "Transcribe with" }));
+  await userEvent.click(page.getByRole("option", { name: "Off", exact: true }));
+  await userEvent.click(
+    page
+      .getByRole("dialog", { name: "Settings" })
+      .getByRole("button", { name: "Close", exact: true }),
   );
-  expect(setupNeeded()).toBe(false);
-  expect(readTitlecatProject().ref).toBeNull();
-  expect(readProjects().filter((project) => !project.isScratch)).toEqual([]);
-  await expect
-    .element(page.getByRole("heading", { name: "What should we work on?" }))
-    .toBeVisible();
-  await expect.element(page.getByText("Ask a question or describe a task")).toBeVisible();
-  expect(page.getByRole("button", { name: "Toggle terminal drawer" }).query()).toBeNull();
-  expect(document.body.innerText).not.toContain("No project");
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/setup"));
+  await expect.element(page.getByText("Off", { exact: true })).toBeVisible();
+  await expect.element(open).toBeDisabled();
+  expect(setupNeeded()).toBe(true);
 });
 
 function newThreadButton() {
@@ -155,16 +190,84 @@ it("starts from Home in General, reveals the composer from a maximized panel and
     Effect.succeed({ projectId: scratch }),
   );
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/setup"] }));
+  completeSetup();
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/home"] }));
   using _commands = { [Symbol.dispose]: installChatRouteCommands(router) };
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  await userEvent.click(page.getByRole("button", { name: "Skip for now" }));
   const create = newThreadButton();
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
+  const rail = (label: string) =>
+    document.querySelector<HTMLButtonElement>(`[data-panther-rail] button[aria-label="${label}"]`)!;
+  const tab = (section: string) =>
+    document.querySelector<HTMLButtonElement>(
+      `[data-panther-tab="${section}"] button[aria-pressed]`,
+    )!;
+  const checkTabs = () => {
+    expect(document.querySelectorAll("[data-right-panel-tabbar]")).toHaveLength(1);
+    expect(
+      Array.from(document.querySelectorAll("[data-panther-tab]"), (node) =>
+        node.getAttribute("data-panther-tab"),
+      ),
+    ).toEqual(["home", "crm", "slack"]);
+  };
+  await userEvent.click(page.getByRole("button", { name: "Filter Needs you" }));
+  const filter = page.getByRole("searchbox", { name: "Filter this page" });
+  await userEvent.fill(filter, "county");
+  // Give the empty fixture the scroll range of a long queue.
+  const queue = document.querySelector<HTMLElement>(
+    '[data-panther-panel-tab="panther:home"] .overflow-y-auto',
+  )!;
+  (queue.firstElementChild as HTMLElement).style.minHeight = "1800px";
+  queue.scrollTop = 173;
+  expect(queue.scrollTop).toBe(173);
+  await userEvent.click(rail("CRM"));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/crm"));
+  await userEvent.click(rail("Slack"));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/slack"));
+  checkTabs();
+  const plus = page.getByRole("button", { name: "Add panel surface" });
+  await userEvent.click(plus);
+  await expect.element(page.getByRole("menuitem", { name: "Persistent browser" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Slack" }).query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  const modifier = navigator.platform.includes("Mac") ? "Meta" : "Control";
+  await userEvent.keyboard(`{${modifier}>}{Shift>}{ArrowLeft}{/Shift}{/${modifier}}`);
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/crm"));
+  await userEvent.keyboard(`{${modifier}>}{Shift>}{ArrowRight}{/Shift}{/${modifier}}`);
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/slack"));
   await userEvent.click(create);
   const project = () => document.querySelector("[data-draft-project-trigger]")?.textContent;
   await vi.waitFor(() => expect(project()).toBe("General"));
+  checkTabs();
+  expect(queue.scrollTop).toBe(173);
+  const draft = router.state.location.href;
+  expect(tab("slack")).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(plus);
+  await expect.element(page.getByRole("menuitem", { name: /^Browser/ })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Persistent browser" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(page.getByRole("button", { name: "Close thread", exact: true }));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/slack"));
+  await userEvent.click(tab("home"));
+  await expect.element(filter).toHaveValue("county");
+  expect(queue.isConnected).toBe(true);
+  expect(queue.scrollTop).toBe(173);
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
+  expect(page.getByTestId("composer-editor").query()).toBeNull();
+  checkTabs();
+  await userEvent.click(page.getByRole("button", { name: "Close Slack", exact: true }));
+  await userEvent.click(plus);
+  await expect.element(page.getByRole("menuitem", { name: "Slack" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard(`{${modifier}>}{Shift>}t{/Shift}{/${modifier}}`);
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/slack"));
+  checkTabs();
+  await userEvent.click(tab("home"));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
+  await router.navigate({ href: draft });
+  await vi.waitFor(() => expect(project()).toBe("General"));
+  await expect.element(filter).toHaveValue("county");
   await userEvent.click(page.getByRole("button", { name: "Maximize panel" }));
   await expect.element(page.getByRole("button", { name: "Restore panel size" })).toBeVisible();
   await userEvent.click(create);
@@ -175,6 +278,91 @@ it("starts from Home in General, reveals the composer from a maximized panel and
   await userEvent.click(create);
   await userEvent.click(page.getByRole("option", { name: /render/ }));
   await vi.waitFor(() => expect(project()).toMatch(/render/));
+});
+
+it("keeps persistent browsers across projects and closes the TitleCat split without reopening the composer", async () => {
+  await page.viewport(1440, 900);
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  const project = ProjectId.make("browser-general");
+  const thread = threadWithHistory("second-browser-project", 1);
+  using _environment = installFakeEnvironment([thread], {
+    extraProjects: [{ id: project, title: "scratch" }],
+    scratchWorkspaceRoot: "/workspace/scratch",
+    serverBrowser: true,
+  });
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
+    Effect.succeed({ projectId: project }),
+  );
+  const opened: PreviewSessionSnapshot[] = [];
+  using _open = answerRpc(WS_METHODS.previewOpen, ({ threadId, url }: PreviewOpenInput) => {
+    const snapshot: PreviewSessionSnapshot = {
+      threadId,
+      tabId: `test-${opened.length}`,
+      navStatus: url ? { _tag: "Success", url, title: "TitleCat files" } : { _tag: "Idle" },
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    opened.push(snapshot);
+    return Effect.succeed(snapshot);
+  });
+  const initial = useRightPanelStore.getState();
+  using _reset = {
+    [Symbol.dispose]() {
+      resetPreviewStateForTests();
+      useRightPanelStore.setState(initial);
+    },
+  };
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  completeSetup();
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/home"] }));
+  using _commands = { [Symbol.dispose]: installChatRouteCommands(router) };
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const add = async (label: RegExp) => {
+    await userEvent.click(page.getByRole("button", { name: "Add panel surface" }));
+    await userEvent.click(page.getByRole("menuitem", { name: label }));
+  };
+  const tabs = () =>
+    Array.from(
+      document.querySelectorAll("[data-right-panel-tabbar] button[aria-pressed]"),
+      (node) => node.textContent,
+    );
+  await add(/^Persistent browser/);
+  await vi.waitFor(() => expect(tabs()).toEqual(["Home", "Persistent browser"]));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/browser"));
+  await userEvent.click(newThreadButton());
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toMatch(/^\/draft\//));
+  const draft = router.state.location.href;
+  const draftId = DraftId.make(draft.slice("/draft/".length));
+  const original = useComposerDraftStore.getState().getDraftSession(draftId)!;
+  expect(original.projectId).toBe(project);
+  await add(/^Browser/);
+  await vi.waitFor(() => expect(tabs()).toEqual(["Home", "Persistent browser", "Browser"]));
+  await add(/^TitleCat$/);
+  const shared = ["Home", "Persistent browser", "TitleCat files"];
+  await vi.waitFor(() => expect(tabs()).toEqual([...shared, "Browser"]));
+  await userEvent.click(page.getByRole("button", { name: "Close thread", exact: true }));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/browser"));
+  expect(tabs()).toEqual(shared);
+  await userEvent.click(
+    document.querySelector<HTMLButtonElement>('[data-panther-tab="home"] button[aria-pressed]')!,
+  );
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
+  expect(page.getByTestId("composer-editor").query()).toBeNull();
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await expect.element(page.getByText("second-browser-project: question 0")).toBeVisible();
+  expect(tabs()).toEqual(shared);
+  await userEvent.click(page.getByRole("button", { name: "TitleCat files", exact: true }));
+  await router.navigate({ href: draft });
+  await vi.waitFor(() => expect(tabs()).toEqual([...shared, "Browser"]));
+  const owner = workspaceBrowserRef(ENVIRONMENT_ID);
+  expect(opened.map((entry) => entry.threadId)).toEqual([
+    owner.threadId,
+    original.threadId,
+    owner.threadId,
+  ]);
 });
 
 it("starts a new thread in the active checkout when no default folder is available", async () => {
@@ -200,7 +388,7 @@ it("starts a new thread in the active checkout when no default folder is availab
   });
 });
 
-it("offers separate agent access after workspace sign-in without opening agent setup or granting access", async () => {
+it("verifies the workspace, a usable agent and a separate gateway login before opening Panther", async () => {
   const key = "panther:titlecat-auth";
   const local = createMemoryStorage();
   using _storage = stubGlobal("localStorage", local);
@@ -228,14 +416,65 @@ it("offers separate agent access after workspace sign-in without opening agent s
   await expect.element(page.getByText(/Sign in separately to let agents/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Enable tools" })).toBeEnabled();
   expect(review.element().getAttribute("aria-expanded")).toBe("false");
-  using _withoutAgent = installFakeEnvironment([], { providers: [] });
+  const open = page.getByRole("button", { name: "Open Panther" });
+  await expect.element(open).toBeDisabled();
+  const settings = {
+    mcpGatewayEnabled: true,
+    mcpServers: {
+      titlecat: { enabled: true, transport: { type: "http", url: TITLECAT_MCP_URL, headers: [] } },
+    },
+  };
+  using _servers = answerRpc(WS_METHODS.mcpGatewayServers, () =>
+    Effect.succeed({
+      enabled: true,
+      servers: [{ name: "titlecat", summary: TITLECAT_MCP_URL, signIn: "signed-in" }],
+    }),
+  );
+  using _withoutAgent = installFakeEnvironment([], { providers: [], settings });
   using _replacedFetch = stubGlobal("fetch", accounts);
   await expect.element(page.getByRole("button", { name: "Set up an agent" })).toBeVisible();
-  expect(page.getByText("TitleCat tools for agents").query()).toBeNull();
-  await expect.element(page.getByRole("button", { name: "Open Panther" })).toBeEnabled();
+  await expect.element(page.getByText("Agents signed in separately.")).toBeVisible();
+  await expect.element(open).toBeDisabled();
+  expect(page.getByText("Your workspace is ready").query()).toBeNull();
+  const projectSettings = (enabled: boolean) => ({
+    ...settings,
+    projectSettingsOverrides: {
+      [PROJECT_ID]: { providerInstances: { codex: { enabled: false }, projectAgent: { enabled } } },
+    },
+  });
+  using _withAgent = installFakeEnvironment([], { settings: projectSettings(false) });
+  using _restoreFetch = stubGlobal("fetch", accounts);
+  await expect.element(open).toBeEnabled();
+  await userEvent.click(page.getByRole("button", { name: "Choose a project" }));
+  await userEvent.click(page.getByRole("menuitem", { name: /render/ }));
+  await expect.element(open).toBeDisabled();
+  const setup = page.getByRole("link", { name: "Set up an agent" });
+  await expect.element(setup).toBeVisible();
+  expect(setup.element().getAttribute("href")).toContain("checkout=");
+  expect(page.getByText("Your workspace is ready").query()).toBeNull();
+  using _projectOnly = installFakeEnvironment([], {
+    providers: [
+      CODEX_PROVIDER,
+      { ...CODEX_PROVIDER, instanceId: "projectAgent", displayName: "Project agent" },
+    ],
+    settings: {
+      ...projectSettings(true),
+      providerInstances: { projectAgent: { driver: "codex", enabled: false } },
+    },
+  });
+  using _projectFetch = stubGlobal("fetch", accounts);
+  await expect.element(page.getByText("Ready · Project agent", { exact: true })).toBeVisible();
+  await expect.element(open).toBeEnabled();
+  await expect.element(page.getByText("Your workspace is ready")).toBeVisible();
+  expect(setupNeeded()).toBe(true);
+  await userEvent.click(open);
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
+  expect(setupNeeded()).toBe(false);
+  await router.navigate({ to: "/setup" });
   local.removeItem(key);
   window.dispatchEvent(new StorageEvent("storage", { key }));
   await expect.element(page.getByRole("button", { name: "Sign in with TitleCat" })).toBeVisible();
+  await expect.element(open).toBeDisabled();
   expect(update).not.toHaveBeenCalled();
   expect(signIn).not.toHaveBeenCalled();
 });
@@ -280,7 +519,7 @@ it("reuses existing grants, waits for browser consent and refreshes once on retu
     const endpoint = new URL(url).pathname;
     calls.push(endpoint);
     if (endpoint.endsWith("/connections/connect")) {
-      return Response.json({ url: "https://example.test/authorize" });
+      return Response.json({ url: slackConsentLink("first") });
     }
     return Response.json({
       employee: "employee@example.test",
@@ -296,7 +535,7 @@ it("reuses existing grants, waits for browser consent and refreshes once on retu
   await userEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
   await expect.element(screen.getByRole("button", { name: "Check again" })).toBeVisible();
   expect(popup.opener).toBeNull();
-  expect(popup.location.replace).toHaveBeenCalledWith("https://example.test/authorize");
+  expect(popup.location.replace).toHaveBeenCalledWith(slackConsentLink("first"));
   granted = true;
   calls.length = 0;
   document.dispatchEvent(new Event("visibilitychange"));
@@ -304,11 +543,20 @@ it("reuses existing grants, waits for browser consent and refreshes once on retu
   await expect.element(screen.getByText("Connected as team@example.test")).toBeVisible();
   expect(calls).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Connect Slack" }).query()).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Open Panther" }));
-  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/home"));
+  await expect.element(screen.getByRole("button", { name: "Open Panther" })).toBeDisabled();
+  expect(setupNeeded()).toBe(true);
 });
 
-function slackFixture() {
+function slackConsentLink(state: string) {
+  return `https://slack.com/oauth/v2/authorize?${new URLSearchParams({
+    client_id: "fixture",
+    redirect_uri: "https://app.titlecat.com/session-archive/plugin/connections/slack/callback",
+    state,
+    user_scope: "chat:write",
+  })}`;
+}
+
+function connectionFixture(provider: "google" | "slack" = "slack") {
   const local = createMemoryStorage();
   const key = "panther:titlecat-auth";
   const storage = stubGlobal("localStorage", local);
@@ -322,14 +570,27 @@ function slackFixture() {
   const checks = vi.fn(() =>
     Response.json({
       employee: "employee@example.test",
-      google: { connected: false },
-      slack: connection,
+      google: provider === "google" ? connection : { connected: false },
+      slack: provider === "slack" ? connection : { connected: true },
     }),
   );
   const fetch = stubGlobal("fetch", async (url: URL, init: RequestInit) => {
     if (url.pathname.endsWith("/connections/connect")) {
-      expect(JSON.parse(String(init.body))).toEqual({ provider: "slack" });
-      const link = `https://example.test/authorize/${links.length}`;
+      expect(JSON.parse(String(init.body))).toEqual({ provider });
+      const state = `attempt-${links.length}`;
+      const link =
+        provider === "slack"
+          ? slackConsentLink(state)
+          : `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+              client_id: "fixture",
+              redirect_uri: "https://app.titlecat.com/titlecat-email/oauth/callback",
+              response_type: "code",
+              scope: "openid email",
+              state,
+              nonce: "one-time-nonce",
+              code_challenge_method: "S256",
+              code_challenge: "a".repeat(43),
+            })}`;
       links.push(link);
       return Response.json({ url: link });
     }
@@ -350,7 +611,7 @@ function slackFixture() {
 }
 
 it("checks Slack approval separately from local sign-in and retries missing permissions in the same profile", async () => {
-  using fixture = slackFixture();
+  using fixture = connectionFixture();
   const status = { google: true, slack: false };
   const connectSlack = vi.fn(async () => {
     status.slack = true;
@@ -366,7 +627,7 @@ it("checks Slack approval separately from local sign-in and retries missing perm
     openExternal,
   });
   await using screen = await render(<AccountRows mode="setup" />);
-  const connect = screen.getByRole("button", { name: "Connect Slack", exact: true });
+  const connect = screen.getByRole("button", { name: "Approve Slack access in Panther" });
   await userEvent.click(connect);
   await expect.element(screen.getByText(/Approve access for Panther/)).toBeVisible();
   expect(fixture.checks).toHaveBeenCalledTimes(2);
@@ -378,10 +639,10 @@ it("checks Slack approval separately from local sign-in and retries missing perm
   fixture.connection.unavailable = true;
   await userEvent.click(connect);
   await expect.element(screen.getByText(/Couldn't check Slack access/)).toBeVisible();
-  expect(screen.getByText("Connected · Signed in on this device").query()).toBeNull();
+  expect(screen.getByText("Connected · Login found on this device").query()).toBeNull();
   fixture.connection.unavailable = false;
   await userEvent.click(screen.getByRole("button", { name: "Check again" }));
-  await expect.element(screen.getByText("Connected · Signed in on this device")).toBeVisible();
+  await expect.element(screen.getByText("Connected · Login found on this device")).toBeVisible();
   await expect.element(connect).not.toBeInTheDocument();
   await screen.rerender(<AccountRows mode="settings" />);
   await expect.element(screen.getByRole("button", { name: "Disconnect Slack" })).toBeVisible();
@@ -393,7 +654,7 @@ it("checks Slack approval separately from local sign-in and retries missing perm
 });
 
 it("cancels pending Slack approval and discards its result after an employee change", async () => {
-  using fixture = slackFixture();
+  using fixture = connectionFixture();
   const pending = Promise.withResolvers<{ google: boolean; slack: boolean }>();
   const cancelSlackConnect = vi.fn(async () => pending.resolve({ google: true, slack: true }));
   const connectSlack = vi.fn(() => pending.promise);
@@ -405,47 +666,62 @@ it("cancels pending Slack approval and discards its result after an employee cha
     cancelSlackConnect,
   });
   await using screen = await render(<AccountRows mode="setup" />);
-  const connect = screen.getByRole("button", { name: "Connect Slack", exact: true });
+  const connect = screen.getByRole("button", { name: "Approve Slack access in Panther" });
   await userEvent.click(connect);
   await vi.waitFor(() => expect(connectSlack).toHaveBeenCalledOnce());
   fixture.employee("second");
   await expect.element(connect).toBeEnabled();
   expect(cancelSlackConnect).toHaveBeenCalledOnce();
   expect(fixture.checks).toHaveBeenCalledTimes(2);
-  expect(screen.getByText(/Signed in on this device/).query()).toBeNull();
+  expect(screen.getByText("Connected · Login found on this device").query()).toBeNull();
+  expect(screen.getByText(/Approve access for Panther/).query()).toBeNull();
 });
 
-it("offers browser consent explicitly when embedded Slack approval fails", async () => {
-  using fixture = slackFixture();
+it("defaults to browser consent, rechecks after cancellation and keeps Slack login separate on reconnect", async () => {
+  using fixture = connectionFixture();
   const openExternal = vi.fn(async () => true);
-  const signInWebApp = vi.fn(async () => ({ google: true, slack: true }));
+  const status = { google: true, slack: false };
+  const signInWebApp = vi.fn(async () => {
+    status.slack = true;
+    return { ...status };
+  });
   const connectSlack = vi.fn().mockRejectedValue(new Error("interrupted"));
   using _bridge = stubGlobal("desktopBridge", {
     getLocalEnvironmentEnabled: () => false,
-    getWebAppSignInStatus: async () => ({ google: true, slack: false }),
+    getWebAppSignInStatus: async () => ({ ...status }),
     signInWebApp,
     connectSlack,
     openExternal,
   });
-  await using screen = await render(<AccountRows mode="setup" />);
-  await userEvent.click(screen.getByRole("button", { name: "Connect Slack", exact: true }));
-  const browser = screen.getByRole("button", { name: "Approve Slack access in browser" });
-  await expect.element(browser).toBeEnabled();
-  expect(fixture.checks).toHaveBeenCalledTimes(2);
-  expect(openExternal).not.toHaveBeenCalled();
+  await using screen = await render(<AccountRows mode="settings" />);
+  const browser = screen.getByRole("button", { name: "Connect Slack", exact: true });
   await userEvent.click(browser);
-  await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(fixture.links[1]));
+  await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(fixture.links[0]));
+  expect(connectSlack).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(fixture.checks).toHaveBeenCalledTimes(2));
+  await expect.element(browser).toBeEnabled();
+  expect(signInWebApp).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Approve Slack access in Panther" }));
+  await vi.waitFor(() => expect(connectSlack).toHaveBeenCalledWith(fixture.links[1]));
+  expect(openExternal).toHaveBeenCalledOnce();
+  await userEvent.click(browser);
+  await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(fixture.links[2]));
   fixture.connection.connected = true;
   window.dispatchEvent(new Event("focus"));
+  await expect.element(screen.getByText(/Sign in on this device to open Slack/)).toBeVisible();
+  expect(signInWebApp).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Sign in to Slack" }));
-  await expect.element(screen.getByText("Connected · Signed in on this device")).toBeVisible();
+  await expect.element(screen.getByText("Connected · Login found on this device")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Reconnect Slack" }));
+  await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(fixture.links[3]));
   expect(signInWebApp).toHaveBeenCalledWith("slack");
   expect(connectSlack).toHaveBeenCalledOnce();
-  expect(fixture.links).toHaveLength(2);
+  expect(fixture.links).toHaveLength(4);
 });
 
 it("uses the browser on older desktops, then finishes local sign-in without reauthorizing or importing", async () => {
-  using fixture = slackFixture();
+  using fixture = connectionFixture();
   const openExternal = vi.fn(async () => true);
   const status = { google: true, slack: false };
   const signInWebApp = vi.fn(async () => ({ ...status, slack: true }));
@@ -461,6 +737,7 @@ it("uses the browser on older desktops, then finishes local sign-in without reau
   });
   await using screen = await render(<AccountRows mode="setup" />);
   await expect.element(screen.getByText(/browser login for Slack/)).toBeVisible();
+  await expect.element(screen.getByText(/quit Chrome before importing/)).toBeVisible();
   expect(screen.getByRole("button", { name: /Sign in to Google/ }).query()).toBeNull();
   expect(signInWebApp).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
@@ -471,13 +748,71 @@ it("uses the browser on older desktops, then finishes local sign-in without reau
   await expect.element(screen.getByRole("button", { name: "Sign in to Slack" })).toBeVisible();
   await screen.rerender(<AccountRows mode="settings" />);
   await userEvent.click(screen.getByRole("button", { name: "Sign in to Slack" }));
-  await expect.element(screen.getByText("Connected · Signed in on this device")).toBeVisible();
+  await expect.element(screen.getByText("Connected · Login found on this device")).toBeVisible();
   expect(fixture.links).toHaveLength(1);
   expect(signInWebApp.mock.calls).toEqual([["slack"]]);
   await screen.rerender(<AccountRows mode="setup" />);
   expect(screen.getByRole("button", { name: "Import from browser" }).query()).toBeNull();
   expect(listBrowserImportSources).not.toHaveBeenCalled();
   expect(importWebAppCookies).not.toHaveBeenCalled();
+});
+
+it("keeps Calendar sign-in separate after Google approval and imports only the missing login", async () => {
+  using fixture = connectionFixture("google");
+  const status = { google: false, slack: true };
+  const getWebAppSignInStatus = vi.fn(async () => ({ ...status }));
+  const openExternal = vi.fn(async () => true);
+  const signInWebApp = vi.fn();
+  const listBrowserImportSources = vi.fn(async () => [
+    { id: "chrome", name: "Chrome", profiles: [{ directory: "Profile 1", name: "Work" }] },
+  ]);
+  const importWebAppCookies = vi.fn(async () => {
+    status.google = true;
+    return { result: { imported: 1, skipped: 0, skippedDomains: [] }, status: { ...status } };
+  });
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => false,
+    getWebAppSignInStatus,
+    signInWebApp,
+    openExternal,
+    importWebAppCookies,
+    preview: { listBrowserImportSources },
+  });
+  function OtherView() {
+    const logins = useDesktopLogins();
+    return <output>{logins.status?.google ? "Calendar available" : "Calendar unavailable"}</output>;
+  }
+  await using screen = await render(
+    <>
+      <AccountRows mode="setup" />
+      <OtherView />
+    </>,
+  );
+  await expect.element(screen.getByText("Calendar unavailable")).toBeVisible();
+  expect(getWebAppSignInStatus).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+  await expect.element(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  expect(openExternal).toHaveBeenCalledWith(fixture.links[0]);
+  fixture.connection.connected = true;
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(screen.getByText("Connected", { exact: true })).toBeVisible();
+  const signIn = screen.getByRole("button", { name: "Sign in to Google" });
+  await expect.element(signIn).toBeVisible();
+  expect(listBrowserImportSources).not.toHaveBeenCalled();
+  const start = screen.getByRole("button", { name: "Import from browser" });
+  await userEvent.click(start);
+  await userEvent.click(page.getByRole("menuitem", { name: "Chrome" }));
+  expect(importWebAppCookies).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Import", exact: true }));
+  await userEvent.click(page.getByRole("button", { name: "Done" }));
+  expect(importWebAppCookies.mock.calls).toEqual([
+    [{ sourceId: "chrome", sourceProfileDirectory: "Profile 1", target: "google" }],
+  ]);
+  await expect.element(start).not.toBeInTheDocument();
+  await expect.element(signIn).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Calendar available")).toBeVisible();
+  expect(signInWebApp).not.toHaveBeenCalled();
+  expect(openExternal).toHaveBeenCalledOnce();
 });
 
 it("releases the previous employee’s Slack view without signing out the next employee", async () => {
@@ -487,10 +822,10 @@ it("releases the previous employee’s Slack view without signing out the next e
   using _storage = stubGlobal("localStorage", local);
   using _environment = installFakeEnvironment([], { scratchWorkspaceRoot: "/workspace/scratch" });
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/setup"] }));
+  completeSetup();
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/home"] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  await userEvent.click(page.getByRole("button", { name: "Skip for now" }));
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
   const apps = usePantherWebviewStore.getState();
   using _restore = { [Symbol.dispose]: () => usePantherWebviewStore.setState(apps, true) };

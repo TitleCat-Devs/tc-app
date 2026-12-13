@@ -94,6 +94,9 @@ export function useHomeRecentIssues() {
   );
 }
 
+export const CALENDAR_EVENT_FIELDS =
+  "id,iCalUID,status,summary,description,location,htmlLink,hangoutLink,organizer(email,displayName),start(dateTime,date),end(dateTime,date),attendees(email,displayName,self,resource,responseStatus),conferenceData(entryPoints(entryPointType,uri))";
+
 // Today and tomorrow, so Next up can show tomorrow's first meeting once today's are over.
 function fetchCalendarEvents(signal: AbortSignal) {
   const now = new Date();
@@ -109,8 +112,7 @@ function fetchCalendarEvents(signal: AbortSignal) {
         singleEvents: true,
         orderBy: "startTime",
         maxResults: 50,
-        fields:
-          "items(id,iCalUID,status,summary,description,location,htmlLink,hangoutLink,organizer(email,displayName),start(dateTime,date),end(dateTime,date),attendees(email,displayName,self,resource,responseStatus),conferenceData(entryPoints(entryPointType,uri)))",
+        fields: `items(${CALENDAR_EVENT_FIELDS})`,
       },
       signal,
     }).then((response) => response.items ?? []),

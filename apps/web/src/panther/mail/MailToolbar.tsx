@@ -13,6 +13,7 @@ export function MailToolbar({
   count,
   hasMore,
   drafts,
+  filters,
   search,
   refreshing,
   onRefresh,
@@ -24,6 +25,7 @@ export function MailToolbar({
   readonly count: number;
   readonly hasMore: boolean;
   readonly drafts?: boolean;
+  readonly filters?: ReactNode;
   readonly search?: ReactNode;
   readonly refreshing?: boolean;
   readonly onRefresh: () => void;
@@ -53,6 +55,11 @@ export function MailToolbar({
               : null}
           </p>
         </div>
+        {filters && (
+          <div className="order-last w-full @md/mailbar:order-none @md/mailbar:w-auto">
+            {filters}
+          </div>
+        )}
         {search ? (
           <div className="order-last w-full min-w-0 @2xl/mailbar:order-none @2xl/mailbar:w-[36%] @2xl/mailbar:max-w-lg @4xl/mailbar:w-[42%]">
             {search}

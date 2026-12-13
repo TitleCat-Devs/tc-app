@@ -181,7 +181,7 @@ describe("TitleCat session", () => {
   );
 
   async function desktopLogin() {
-    const openExternal = vi.fn<(url: string) => void>();
+    const openExternal = vi.fn(async (_url: string) => true);
     Object.assign(window, {
       location: { origin: "panther://app" },
       desktopBridge: { openExternal },
@@ -205,8 +205,32 @@ describe("TitleCat session", () => {
       const state = new URL(openExternal.mock.lastCall![0]).searchParams.get("state")!;
       return auth.completeTitlecatSignIn(new URLSearchParams({ state, code, agentTools: "true" }));
     };
-    return { auth, approvals, callback, revoked };
+    return { auth, approvals, callback, revoked, openExternal };
   }
+
+  it("retires a failed desktop browser launch without clearing a newer login", async () => {
+    const { auth, approvals, callback, openExternal } = await desktopLogin();
+    openExternal.mockResolvedValueOnce(false);
+    await expect(auth.startTitlecatSignIn("/setup", true)).rejects.toThrow("open your browser");
+    expect(sessionStorage.getItem("panther:titlecat-auth-pending")).toBeNull();
+    expect(local.getItem("panther:titlecat-auth-pending")).toBeNull();
+    expect(local.getItem("panther:titlecat-agent-consent")).toBeNull();
+    await expect(callback("failed")).rejects.toThrow("Start again");
+
+    const launched = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<boolean>();
+    openExternal.mockImplementationOnce(() => {
+      launched.resolve();
+      return first.promise;
+    });
+    const earlier = auth.startTitlecatSignIn("/mail", true);
+    await launched.promise;
+    await auth.startTitlecatSignIn("/setup", true);
+    first.resolve(false);
+    await expect(earlier).rejects.toThrow("open your browser");
+    await expect(callback("newer")).resolves.toBe("/setup");
+    expect(approvals).toEqual(["access-newer"]);
+  });
 
   it("keeps agent approval local to one desktop login and revokes it on account switch", async () => {
     const { auth, approvals, callback, revoked } = await desktopLogin();

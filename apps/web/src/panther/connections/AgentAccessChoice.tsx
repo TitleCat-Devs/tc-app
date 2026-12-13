@@ -1,47 +1,35 @@
-import { useState } from "react";
-
-import { Checkbox } from "../../components/ui/checkbox";
 import { usePrimaryEnvironment } from "../../state/environments";
-import { withdrawPendingAgentConsent } from "../titlecat/titlecatAdmin";
-import { isLocalAgentHost } from "./PantherAgentSetup";
-import { titlecatMcpPlan } from "./titlecatMcp";
+import { useAutomaticAgentAccess } from "./agentSetupIntent";
+import { hasLocalAgentBootstrap, isLocalAgentHost, titlecatMcpPlan } from "./titlecatMcp";
 
 export const GATEWAY_NOTICE =
   "This enables the MCP gateway for all HTTP tools. Other tools may ask you to sign in again.";
 
 export function useAgentAccessChoice() {
   const primary = usePrimaryEnvironment();
-  const [include, setInclude] = useState(true);
+  const automatic = useAutomaticAgentAccess();
   const config = primary?.serverConfig;
-  const plan =
-    config && isLocalAgentHost(primary)
-      ? titlecatMcpPlan(config.settings, config.managedPolicy)
-      : null;
-  const available = plan?.kind === "enable" || plan?.kind === "ready";
+  const local = primary ? isLocalAgentHost(primary) : hasLocalAgentBootstrap();
+  const plan = config && local ? titlecatMcpPlan(config.settings, config.managedPolicy) : null;
+  const available = local && (!plan || plan.kind === "enable" || plan.kind === "ready");
+  const includeTools =
+    available && automatic && config?.settings.mcpServers.titlecat?.enabled !== false;
   return {
-    includeTools: available && include,
+    includeTools,
     available,
-    choice: available ? (
-      <label className="inline-flex max-w-xl cursor-pointer items-start gap-2 text-left text-pretty text-xs leading-normal text-muted-foreground">
-        <Checkbox
-          variant="contrast"
-          checked={include}
-          onCheckedChange={(checked) => {
-            if (!checked) withdrawPendingAgentConsent();
-            setInclude(checked);
-          }}
-        />
-        <span>
-          <span className="mb-0.5 block text-sm leading-4 font-medium text-foreground">
-            Let agents on this computer use TitleCat
+    choice: includeTools ? (
+      <p className="max-w-xl text-pretty text-xs leading-normal text-muted-foreground">
+        Signing in also lets agents on this computer ask Kit and use your TitleCat records and
+        connected accounts.
+        {!plan ? (
+          <span className="block">
+            When this computer connects, Panther will enable the MCP gateway if allowed. Other HTTP
+            tools may ask you to sign in again.
           </span>
-          With access, agents can ask Kit, use company records and act through your connected
-          accounts.
-          {plan.kind === "enable" && plan.patch.mcpGatewayEnabled ? (
-            <span className="block">{GATEWAY_NOTICE}</span>
-          ) : null}
-        </span>
-      </label>
+        ) : plan.kind === "enable" && plan.patch.mcpGatewayEnabled ? (
+          <span className="block">{GATEWAY_NOTICE}</span>
+        ) : null}
+      </p>
     ) : null,
   };
 }

@@ -15,6 +15,7 @@ import {
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { PantherPage, RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { useWorkspacePanelRef } from "../panel/workspaceNavigation";
 import { openTitlecatBrowserTab } from "../titlecat-site/openTitlecatBrowser";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -185,10 +186,11 @@ function RecordContent({
   readonly onRelated: (record: RecordLocator) => void;
 }) {
   const host = usePantherPanelHost();
-  const environmentId = host?.threadRef.environmentId ?? null;
+  const panel = useWorkspacePanelRef();
+  const environmentId = panel?.environmentId ?? null;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canPreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
-  const canAttach = !host || canOperate;
+  const canAttach = !host?.threadRef || canOperate;
   const source = recordSourceUrl(record);
   const ref = recordItemRef(record);
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
@@ -225,8 +227,8 @@ function RecordContent({
               <Button
                 size="xs"
                 variant="ghost-muted"
-                {...(host && canPreview
-                  ? { onClick: () => openTitlecatBrowserTab(host.threadRef, { url: source }) }
+                {...(panel && canPreview
+                  ? { onClick: () => openTitlecatBrowserTab(panel, { url: source }) }
                   : { render: <a href={source} target="_blank" rel="noreferrer" /> })}
               >
                 Open in TitleCat <ExternalLinkIcon />

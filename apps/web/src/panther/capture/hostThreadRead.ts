@@ -80,7 +80,7 @@ function openHost(notice: ThreadReadNotice) {
     epoch: titlecatSessionEpoch(),
     key: randomUUID().replaceAll("-", ""),
     lifetime: new AbortController(),
-    scope: liveThreadScope(ref.threadId),
+    scope: liveThreadScope(ref),
   };
   if (!allowed(host)) return;
   hosts.set(readId, host);
@@ -156,9 +156,11 @@ async function serve(host: Host, read: ThreadReadNotice, lifetime: AbortControll
                 Stream.groupedWithin(128, "300 millis"),
                 Stream.mapEffect((batch) =>
                   Effect.promise(async () => {
-                    const lines = batch.map(
-                      (packet) => encodeTeamPacket(encodeItem(scope.packet(packet))) + "\n",
-                    );
+                    const lines = [];
+                    for (const packet of batch)
+                      lines.push(
+                        encodeTeamPacket(encodeItem(await scope.packet(packet, signal))) + "\n",
+                      );
                     await write(new Blob(lines), "more", 0);
                   }),
                 ),
@@ -221,10 +223,9 @@ async function serve(host: Host, read: ThreadReadNotice, lifetime: AbortControll
       options,
     );
     if (result._tag === "Success" && scope.hasCursor(target)) {
-      return write(
-        new Blob([encodeTeamPacket(encodeHistory(scope.history(result.value)))]),
-        "done",
-      );
+      const page = await scope.history(result.value, signal);
+      if (scope.hasCursor(target))
+        return write(new Blob([encodeTeamPacket(encodeHistory(page))]), "done");
     }
   } else if (op === "item" && itemId) {
     const result = await executeAtomQuery(
@@ -238,8 +239,8 @@ async function serve(host: Host, read: ThreadReadNotice, lifetime: AbortControll
     if (result._tag === "Success" && scope.item(target, false) === itemId) {
       const item = result.value.item;
       if (item && item.id !== itemId) throw new Error("Wrong item");
-      if (item) scope.remember(item);
-      return write(new Blob([encodeTeamPacket(encodeDetail(result.value))]), "done");
+      const detail = { item: item && scope.remember(item) };
+      return write(new Blob([encodeTeamPacket(encodeDetail(detail))]), "done");
     }
   } else if (op === "attachment") {
     const resource = scope.asset(target);

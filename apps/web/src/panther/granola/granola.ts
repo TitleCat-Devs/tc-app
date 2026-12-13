@@ -166,9 +166,12 @@ export function meetingTranscript(id: string) {
         bytes += encoder.encode(item.text).byteLength;
         if (bytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
           pages.clear();
-          throw new Error("This transcript exceeds the file limit. Choose an excerpt instead.", {
-            cause: "oversize",
-          });
+          throw new Error(
+            "This transcript exceeds the file limit. Copy the passages you need into your draft.",
+            {
+              cause: "oversize",
+            },
+          );
         }
         items.push(item);
       }

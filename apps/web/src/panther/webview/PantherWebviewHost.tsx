@@ -19,9 +19,10 @@ import { cn } from "../../lib/utils";
 import { useItemSessions } from "../links/itemSessionsStore";
 import { usePeople } from "../people/peopleDirectory";
 import { SLACK_WEB_HOME_URL } from "../slack/slackRoute";
-import { isCurrentSlackWorkspace, useSlackState } from "../slack/slackStore";
+import { readVerifiedSlackTeam, useSlackState } from "../slack/slackStore";
 import {
   attachPantherWebviewElement,
+  failSlackWebview,
   handleSlackWebviewIpcMessage,
   notifyPantherWebviewDomReady,
   PANTHER_WEBVIEW_IDS,
@@ -59,38 +60,33 @@ const calendarWebviewConfigAtom = Atom.make(() => {
   Atom.withLabel("panther:calendar-webview-config"),
 );
 
-let cachedSlackConfig: DesktopPreviewWebviewConfig | null = null;
-let pendingSlackConfig: Promise<DesktopPreviewWebviewConfig | null> | null = null;
-
-function loadSlackWebviewConfig(): Promise<DesktopPreviewWebviewConfig | null> {
-  if (cachedSlackConfig !== null) return Promise.resolve(cachedSlackConfig);
-  const getter = window.desktopBridge?.getSlackWebviewConfig;
-  if (getter === undefined) return Promise.resolve(null);
-  pendingSlackConfig ??= getter()
-    .then((config) => {
-      cachedSlackConfig = config;
-      return config;
-    })
-    .catch(() => null)
-    .finally(() => {
-      pendingSlackConfig = null;
-    });
-  return pendingSlackConfig;
-}
-
-function useSlackWebviewConfig(): DesktopPreviewWebviewConfig | null {
-  const [config, setConfig] = useState<DesktopPreviewWebviewConfig | null>(cachedSlackConfig);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches Electron's Slack webview session config once per desktop run
+function useSlackWebviewConfig() {
+  const [config, setConfig] = useState<DesktopPreviewWebviewConfig | null>(null);
+  const ready = usePantherWebviewStore((state) => state.domReady.slack);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch the Electron partition for this guest and ignore late results after a retry
   useEffect(() => {
-    if (!isElectron || config !== null) return;
     let cancelled = false;
-    void loadSlackWebviewConfig().then((loaded) => {
-      if (!cancelled && loaded !== null) setConfig(loaded);
-    });
+    const load = async () => {
+      try {
+        const loaded = await window.desktopBridge?.getSlackWebviewConfig?.();
+        if (cancelled) return;
+        if (loaded) setConfig(loaded);
+        else failSlackWebview();
+      } catch {
+        if (!cancelled) failSlackWebview();
+      }
+    };
+    void load();
     return () => {
       cancelled = true;
     };
-  }, [config]);
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a blocked guest may never deliver dom-ready or did-fail-load
+  useEffect(() => {
+    if (ready) return;
+    const timer = window.setTimeout(failSlackWebview, 30_000);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
   return config;
 }
 
@@ -134,6 +130,16 @@ function HostedPantherWebviewFrame({
     const webview = webviewRef.current;
     if (!webview || config === null) return;
     const onDomReady = () => notifyPantherWebviewDomReady(id);
+    const onLoadFailure = (event: Event) => {
+      // Slack redirects can cancel an earlier navigation with ERR_ABORTED.
+      if (
+        "isMainFrame" in event &&
+        event.isMainFrame &&
+        "errorCode" in event &&
+        event.errorCode !== -3
+      )
+        failSlackWebview();
+    };
     const onTitle = (event: Event) =>
       updateSlackNotifications("title" in event ? event.title : null);
     const onIpcMessage = (rawEvent: Event) => {
@@ -143,7 +149,8 @@ function HostedPantherWebviewFrame({
     webview.addEventListener("dom-ready", onDomReady);
     if (attachSlackIpc) {
       webview.addEventListener("did-navigate", resetSlackDocument);
-      webview.addEventListener("render-process-gone", resetSlackDocument);
+      webview.addEventListener("did-fail-load", onLoadFailure);
+      webview.addEventListener("render-process-gone", failSlackWebview);
       webview.addEventListener("destroyed", resetSlackDocument);
       webview.addEventListener("page-title-updated", onTitle);
       webview.addEventListener("ipc-message", onIpcMessage);
@@ -152,7 +159,8 @@ function HostedPantherWebviewFrame({
       webview.removeEventListener("dom-ready", onDomReady);
       if (attachSlackIpc) {
         webview.removeEventListener("did-navigate", resetSlackDocument);
-        webview.removeEventListener("render-process-gone", resetSlackDocument);
+        webview.removeEventListener("did-fail-load", onLoadFailure);
+        webview.removeEventListener("render-process-gone", failSlackWebview);
         webview.removeEventListener("destroyed", resetSlackDocument);
         webview.removeEventListener("page-title-updated", onTitle);
         webview.removeEventListener("ipc-message", onIpcMessage);
@@ -201,9 +209,7 @@ function SlackPresenceRelay() {
   const enabled = usePantherWebviewStore(
     (state) => state.showSlackSessions && state.domReady.slack,
   );
-  const directory = useSlackState((state) =>
-    state.directory.status === "ready" ? state.directory.directory : null,
-  );
+  const verifiedTeam = useSlackState(readVerifiedSlackTeam);
   const people = usePeople();
   const frame = useRef<number | null>(null);
   const flush = useStableCallback(() => {
@@ -216,15 +222,16 @@ function SlackPresenceRelay() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear retired badges and refresh the persistent guest after navigation or directory updates
   useEffect(() => {
-    if (enabled && visibleKeys.length && teamId && directory) scheduleFlush();
-    else pushSlackPresence(people);
+    pushSlackPresence(
+      enabled && visibleKeys.length && teamId === verifiedTeam ? people : undefined,
+    );
     return () => {
       if (frame.current !== null) window.cancelAnimationFrame(frame.current);
       frame.current = null;
     };
-  }, [enabled, visibleKeys, teamId, directory, people, scheduleFlush]);
+  }, [enabled, visibleKeys, teamId, verifiedTeam, people]);
 
-  if (!enabled || !isCurrentSlackWorkspace(directory, teamId)) return null;
+  if (!enabled || !teamId || verifiedTeam !== teamId) return null;
   return visibleKeys.map((id) => (
     <SlackPresenceWatcher key={id} id={id} onChange={scheduleFlush} />
   ));
@@ -280,6 +287,7 @@ function HostedCalendarWebview() {
  */
 export function PantherWebviewHost() {
   const activated = usePantherWebviewStore((state) => state.activated);
+  const slackLoadFailed = usePantherWebviewStore((state) => state.slackLoadFailed);
   if (!isElectron) return null;
 
   return (
@@ -291,7 +299,9 @@ export function PantherWebviewHost() {
           case "calendar":
             return <HostedCalendarWebview key={id} />;
           case "slack":
-            return <HostedSlackWebview key={id} initialUrl={entry.initialUrl} />;
+            return slackLoadFailed ? null : (
+              <HostedSlackWebview key={id} initialUrl={entry.initialUrl} />
+            );
         }
       })}
     </div>

@@ -1,6 +1,19 @@
+import { FORK_SETUP_PATH, TITLECAT_CALLBACK_PATH } from "@t3tools/shared/forkBrand";
+
 const SETUP_KEY = "panther:setup-complete";
 
-// Setup belongs to this device. A signed-out user may have deliberately chosen local work.
+export function setupSupportRoute(pathname: string) {
+  return pathname === TITLECAT_CALLBACK_PATH || /^\/settings(?:\/|$)/.test(pathname);
+}
+
+export function setupDefersDesktopLinks(pathname: string) {
+  return (
+    (pathname.replace(/\/$/, "") === FORK_SETUP_PATH || setupSupportRoute(pathname)) &&
+    setupNeeded()
+  );
+}
+
+// This records finishing the checklist on this device. It never grants access to an account.
 export function setupNeeded() {
   try {
     return localStorage.getItem(SETUP_KEY) === null;

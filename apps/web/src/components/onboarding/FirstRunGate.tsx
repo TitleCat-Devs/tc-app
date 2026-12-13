@@ -11,7 +11,7 @@ import {
   useClientSettingsHydrationStatus,
 } from "../../hooks/useSettings";
 import { completeOnboarding } from "../../onboarding/firstRun";
-import { setupNeeded } from "../../panther/connections/setupState";
+import { setupNeeded, setupSupportRoute } from "../../panther/connections/setupState";
 import {
   isFirstRunWorkspaceProvenanceAuthoritative,
   isFreshFirstRunWorkspace,
@@ -80,7 +80,7 @@ export function FirstRunGate({
   const hydrationStatus = useClientSettingsHydrationStatus();
   const hydrated = hydrationStatus === "ready";
   const onboardingCompletedAt = useClientSettings((settings) => settings.onboardingCompletedAt);
-  // Panther: the gate remounts on leaving setup. A skip also completes first run.
+  // Panther: the gate remounts when setup opens Settings or finishes.
   const [pantherSetupPending] = useState(setupNeeded);
   const completed = !pantherSetupPending || onboardingCompletedAt !== null;
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -170,6 +170,8 @@ export function FirstRunGate({
     }
   }, [decision, navigate, wizardOwnsRoute]);
 
+  // Panther: a fresh machine may still be waiting for its shell when sign-in returns or Settings opens.
+  if (pantherSetupPending && setupSupportRoute(pathname)) return children;
   if (settingsReadFailed) {
     return <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />;
   }

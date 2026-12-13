@@ -30,6 +30,7 @@ import {
   refreshMailView,
   watchMailView,
 } from "./mailSync";
+import { useMailActive } from "./useMailAccounts";
 
 type MailLoadState<A> =
   | { readonly status: "loading" }
@@ -61,24 +62,42 @@ export function useMailbox({
   view,
   threadId,
   myEmail,
+  editing,
 }: {
   readonly view: MailView;
   readonly threadId: string | undefined;
   readonly myEmail: string;
+  readonly editing: boolean;
 }) {
   const viewKey = JSON.stringify(view);
+  const active = useMailActive();
   const page = useThreadList(myEmail, view);
   const body = useThreadBody(myEmail, threadId);
   const folders = useMailFolders();
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<{ key: string; error: unknown } | null>(null);
   const [detailError, setDetailError] = useState<{ key: string; error: unknown } | null>(null);
+  const [verifiedDetail, setVerifiedDetail] = useState<string | null>(null);
 
   const summary = threadId ? page?.threads.find((thread) => thread.id === threadId) : undefined;
-  // A cached thread is current while its historyId matches the list's; otherwise read it again.
-  const detailKey = `${threadId ?? ""}:${summary?.historyId ?? ""}:${body ? "cached" : "missing"}`;
+  const detailKey = JSON.stringify([
+    threadId,
+    summary?.historyId,
+    summary?.draftMessageId,
+    editing,
+  ]);
+  if (verifiedDetail !== null && verifiedDetail !== detailKey) setVerifiedDetail(null);
+  // The list and body can both contain the same retired Gmail revision. Verify cached drafts
+  // on open, but never replace an active editor during a background mailbox refresh.
+  const hasDraft =
+    summary?.labelIds.includes("DRAFT") ||
+    body?.messages?.some((message) => message.labelIds?.includes("DRAFT"));
+  const waitingForDraft = !editing && hasDraft && verifiedDetail !== detailKey;
   const listState = loadState(page, listError, viewKey);
-  const detailState = threadId === undefined ? null : loadState(body, detailError, detailKey);
+  const detailState =
+    threadId === undefined
+      ? null
+      : loadState(waitingForDraft ? undefined : body, detailError, detailKey);
 
   const refreshList = (key: string, force: boolean) =>
     refreshMailView(view, force).then(
@@ -87,28 +106,39 @@ export function useMailbox({
     );
 
   const loadDetail = (key: string, id: string, signal?: AbortSignal) =>
-    loadThreadBody(myEmail, id, signal).catch((error: unknown) => {
-      if (!signal?.aborted) setDetailError({ key, error });
-    });
+    loadThreadBody(myEmail, id, signal).then(
+      (thread) => {
+        if (
+          !signal?.aborted &&
+          (hasDraft || thread.messages?.some((message) => message.labelIds?.includes("DRAFT")))
+        )
+          setVerifiedDetail(key);
+      },
+      (error: unknown) => {
+        if (!signal?.aborted) setDetailError({ key, error });
+      },
+    );
 
   const startList = useEffectEvent((key: string) => {
     void refreshList(key, false);
     return watchMailView(view);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revalidates the cached Gmail list and keeps the background sync refreshing it
-  useEffect(() => startList(viewKey), [viewKey]);
+  useEffect(() => (active ? startList(viewKey) : undefined), [active, viewKey]);
 
   const startDetail = useEffectEvent((key: string, signal: AbortSignal) => {
-    if (threadId === undefined) return;
-    if (body && (summary === undefined || summary.historyId === body.historyId)) return;
+    if (threadId === undefined || editing) return;
+    if (body && !hasDraft && (summary === undefined || summary.historyId === body.historyId))
+      return;
     void loadDetail(key, threadId, signal);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the open Gmail thread when it isn't cached or has changed
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     startDetail(detailKey, controller.signal);
     return () => controller.abort();
-  }, [detailKey]);
+  }, [active, detailKey]);
 
   const loadMore = async () => {
     if (loadingMore || page?.nextPageToken === undefined) return;
@@ -158,12 +188,13 @@ export function useMailbox({
       () => {
         if (signal.aborted) return false;
         settle();
+        invalidateMailSync(action.threadId);
         return true;
       },
       () => {
         if (signal.aborted) return false;
         settle();
-        invalidateMailSync();
+        invalidateMailSync(action.threadId);
         patchCachedThread(myEmail, action.threadId, invertChange(change));
         adjustCounts(unreadCountDelta(after, before));
         const latest = readThreadList(myEmail, view);
@@ -200,8 +231,8 @@ export function useMailbox({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks the open Gmail thread read once its messages are on screen
   useEffect(() => {
-    if (readKey !== null) markRead();
-  }, [readKey]);
+    if (active && readKey !== null) markRead();
+  }, [active, readKey]);
 
   return {
     list: listState,

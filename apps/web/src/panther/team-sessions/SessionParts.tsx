@@ -1,5 +1,11 @@
-import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, CircleCheckIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowLeftIcon,
+  BookmarkIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -34,20 +40,16 @@ export function ThreadActivity({
   readonly status: string;
   readonly compact?: boolean;
 }) {
-  if (status === "Completed" && compact) {
+  if (!status) return null;
+  if (status === "Done") {
     return (
-      <SharedTooltipTrigger
-        label="Completed"
-        render={
-          <span className="shrink-0 text-muted-foreground">
-            <CircleCheckIcon aria-hidden className="size-4" />
-            <span className="sr-only">Completed</span>
-          </span>
-        }
-      />
+      <span className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground">
+        <CircleCheckIcon aria-hidden className="size-3.5" />
+        Done
+      </span>
     );
   }
-  const live = status === "Running" || status === "Working";
+  const live = status === "Working";
   const waiting = status === "Needs you" || status === "Waiting on owner" || status === "Indexing";
   if (!live && !waiting && status !== "Failed") return <span className="shrink-0">{status}</span>;
   return (
@@ -62,9 +64,7 @@ export function ThreadActivity({
       )}
     >
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-      {live ? (
-        "Live"
-      ) : compact && status === "Waiting on owner" ? (
+      {compact && status === "Waiting on owner" ? (
         <>
           Waiting<span className="sr-only"> on owner</span>
         </>
@@ -82,13 +82,13 @@ function activityLabel(session: TeamSession) {
   if (session.status === "working") return "Working";
   if (session.status === "needs-you") return session.mine ? "Needs you" : "Waiting on owner";
   if (session.source === "thread") {
-    if (session.completed) return "Completed";
+    if (session.settled) return "Done";
     if (session.stale) return "Disconnected";
     if (session.outcome === "interrupted") return "Interrupted";
     if (session.outcome === "cancelled") return "Cancelled";
     if (session.outcome === "failed") return "Failed";
   }
-  return "Idle";
+  return "";
 }
 
 export function SessionStatus({
@@ -157,6 +157,73 @@ export function SessionTime({ value }: { readonly value: string | null }) {
         </time>
       }
     />
+  );
+}
+
+export function SessionRow({
+  children,
+  updatedAt,
+  trailing,
+}: {
+  readonly children: ReactNode;
+  readonly updatedAt: string;
+  readonly trailing: ReactNode;
+}) {
+  return (
+    <li className="@container/entry flex min-w-0 items-center hover:bg-accent has-aria-[current=page]:bg-accent">
+      {children}
+      <div className="flex w-28 shrink-0 flex-col items-end text-xs text-muted-foreground sm:w-32">
+        <span className="flex h-5 items-center pe-2">
+          <SessionTime value={updatedAt} />
+        </span>
+        <span className="flex h-6 items-center">{trailing}</span>
+      </div>
+    </li>
+  );
+}
+
+export const SESSION_LINK =
+  "min-w-0 flex-1 rounded-md py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+
+export function SessionRowContent({
+  avatar,
+  title,
+  following,
+  status,
+  children,
+}: {
+  readonly avatar: ReactNode;
+  readonly title: string;
+  readonly following?: boolean;
+  readonly status?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <div className="hidden shrink-0 @sm/entry:block">{avatar}</div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <SharedTooltipTrigger
+            label={title}
+            render={
+              <span dir="auto" className="truncate text-sm font-medium">
+                {title}
+              </span>
+            }
+          />
+          {following ? (
+            <BookmarkIcon
+              aria-label="Following"
+              className="size-3.5 shrink-0 fill-current text-info-foreground"
+            />
+          ) : null}
+        </div>
+        <div className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
+          {status}
+        </div>
+      </div>
+    </div>
   );
 }
 

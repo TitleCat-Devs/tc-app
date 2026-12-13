@@ -59,6 +59,32 @@ const makeWindow = () => {
 };
 
 describe("DesktopWebLinks", () => {
+  it.effect(
+    "keeps launch links through setup and a renderer reload while pairing still works",
+    () => {
+      const { sent, layer, reload } = makeWindow();
+      return Effect.gen(function* () {
+        const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+        const team = "panther://app/team/" + "b".repeat(32);
+        const pairing =
+          "t3code://pair?pairingUrl=" +
+          encodeURIComponent("https://vps.example.com/pair#token=ABC123");
+        const page = "https://example.com/after-setup";
+        yield* webLinks.receive(team);
+        yield* webLinks.setRendererReady("pairing");
+        yield* webLinks.receive(page);
+        yield* webLinks.receive(pairing);
+        assert.deepStrictEqual(sent, [pairing]);
+        reload();
+        yield* webLinks.setRendererReady("pairing");
+        assert.deepStrictEqual(sent, [pairing]);
+        yield* webLinks.setRendererReady(true);
+        yield* webLinks.setRendererReady(true);
+        assert.deepStrictEqual(sent, [pairing, team, page]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("holds links until the renderer listens, then delivers them in order", () => {
     const { sent, revealed, layer } = makeWindow();
     return Effect.gen(function* () {

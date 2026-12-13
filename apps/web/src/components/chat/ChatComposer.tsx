@@ -151,7 +151,6 @@ import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
-import { RestartAction } from "../../panther/RestartAction";
 import { ComposerRecordLinks } from "../../panther/records/ComposerRecordLinks";
 import { selectVisibilityCommand } from "../../panther/team-sessions/visibilityCommands";
 import {
@@ -4543,30 +4542,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !showComposerTopDrawer &&
           !isComposerApprovalState &&
           !showCollapsedMobilePromptRow ? (
-            <>
-              {!isEditingQueuedMessage &&
-              !isSendDisabled &&
-              !isSendBusy &&
-              !composerSendHeld &&
-              !messageHasPreparingImages &&
-              !composerDraftHasUserContent(composerDraft) &&
-              !noProviderAvailable &&
-              environmentUnavailable === null &&
-              phase !== "running" ? (
-                <RestartAction
-                  key={composerDraftTargetKey}
-                  run={activeThreadRuns.at(-1)}
-                  resume={showResumeAction ? onResume : undefined}
-                  editPrompt={editPromptFromTraitsStable}
-                />
-              ) : null}
-              <ComposerRecordLinks
-                key={composerDraftTargetKey}
-                prompt={prompt}
-                threadRef={routeThreadRef}
-                editPrompt={editPromptFromTraitsStable}
-              />
-            </>
+            <ComposerRecordLinks
+              key={composerDraftTargetKey}
+              prompt={prompt}
+              threadRef={routeThreadRef}
+              editPrompt={editPromptFromTraitsStable}
+            />
           ) : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>

@@ -7,15 +7,13 @@ import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { readEnvironment } from "../../state/environments";
-import {
-  activeTitlecatPageUrl,
-  openTitlecatBrowserTab,
-} from "../titlecat-site/openTitlecatBrowser";
-import { PANTHER_SECTIONS, parsePantherHref } from "./pantherSurface";
+import { isStandaloneWorkspace } from "./workspaceNavigation";
+import { PANTHER_SECTIONS } from "./pantherSurface";
 
 const NON_THREAD_PREFIXES = new Set([
   ...PANTHER_SECTIONS,
   "titlecat",
+  "browser",
   "settings",
   "usage",
   "setup",
@@ -70,7 +68,7 @@ export function revealPantherThread(ref: ScopedThreadRef) {
 export function usePromotePageToPanel() {
   const router = useRouter();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- promote standalone pages only after the router commits a thread navigation
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the selected chat only after the router commits a thread navigation
   useEffect(() => {
     return router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
       if (!fromLocation || fromLocation.pathname === toLocation.pathname) return;
@@ -78,17 +76,7 @@ export function usePromotePageToPanel() {
       const toThreadRef = resolveThreadRefFromPathname(toLocation.pathname);
       if (toThreadRef === null) return;
 
-      if (fromLocation.pathname === "/titlecat" || fromLocation.pathname.startsWith("/titlecat/")) {
-        openTitlecatBrowserTab(toThreadRef, {
-          reuseExisting: true,
-          url: activeTitlecatPageUrl(toThreadRef.environmentId),
-        });
-        return;
-      }
-
-      const pantherSource = parsePantherHref(fromLocation.href);
-      if (pantherSource !== null) {
-        useRightPanelStore.getState().openPanther(toThreadRef, pantherSource);
+      if (isStandaloneWorkspace(fromLocation.pathname)) {
         revealPantherThread(toThreadRef);
         return;
       }

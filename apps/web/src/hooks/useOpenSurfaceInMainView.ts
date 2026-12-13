@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
 import { type LinkedThreadSurface, linkedThreadRouteParams } from "../linkedThreadSurface";
+import { workspaceLocation } from "../panther/panel/workspaceNavigation";
 import type { PantherSurface } from "../panther/panel/pantherSurface";
 import { type ThreadSurface, useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -17,7 +18,7 @@ export function useOpenSurfaceInMainView(panelRef: ScopedThreadRef | null) {
     if (panelRef === null) return;
     if (surface.kind === "panther") {
       // The standalone page returns to this same workspace tab, including its position.
-      void navigate({ href: surface.href });
+      void navigate(workspaceLocation(panelRef, surface));
       return;
     }
     useRightPanelStore.getState().closeSurface(panelRef, surface.id);

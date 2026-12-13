@@ -21,7 +21,7 @@ const STORE = "entries";
 // drops every entry an older build wrote, so readers never see a shape they don't expect.
 const CACHE_VERSION = 3;
 const entries = new Map<string, Entry>();
-const discardedWhileLoading = new Set<string>();
+const discardedWhileLoading = new Set<(key: string) => boolean>();
 const listeners = new Set<() => void>();
 let loaded = false;
 
@@ -75,7 +75,7 @@ export const cacheReady: Promise<void> = database
     for (const [key, entry] of stored) {
       if (
         entry.sessionId !== sessionId ||
-        [...discardedWhileLoading].some((prefix) => key.startsWith(prefix))
+        [...discardedWhileLoading].some((matches) => matches(key))
       )
         expired.push(key);
     }
@@ -145,8 +145,16 @@ function clearCache() {
 
 /** Drops the entries whose keys start with `prefix`, leaving other sections' data. */
 export function clearCacheKeys(prefix: string) {
-  if (!loaded) discardedWhileLoading.add(prefix);
-  const keys = [...entries.keys()].filter((key) => key.startsWith(prefix));
+  discard((key) => key.startsWith(prefix));
+}
+
+export function clearCacheKey(key: string) {
+  discard((candidate) => candidate === key);
+}
+
+function discard(matches: (key: string) => boolean) {
+  if (!loaded) discardedWhileLoading.add(matches);
+  const keys = [...entries.keys()].filter(matches);
   if (keys.length === 0) return;
   for (const key of keys) entries.delete(key);
   notify();

@@ -1,3 +1,4 @@
+import { createBrowserHistory } from "@tanstack/react-router";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
@@ -12,6 +13,7 @@ import { writeMailAccount } from "../mail/mailStore";
 import { clearPersonalMailbox } from "../mail/mailSync";
 import { base64UrlToBytes } from "../mail/mime";
 import type { WorkObject } from "../objects/workObject";
+import { ContactEmail } from "./ContactEmail";
 import { CrmCompanyPage } from "./CrmCompanyPage";
 import { CrmDraftPage } from "./CrmDraftPage";
 import { draftAttachmentUrl } from "./crmApi";
@@ -287,6 +289,47 @@ it("deletes only the confirmed personal view", async () => {
 
 const company = { id: "c268cc8d-4c8a-4a14-9df5-6d3958439b58", name: "Northern Escrow" };
 
+it("guards CRM mail against reload before autosave and after a failed save", async () => {
+  const sender = "guard@example.test";
+  using client = setup((call) => {
+    if (call.path.endsWith("/profile")) return { emailAddress: sender, historyId: "1" };
+    if (call.path.endsWith("/drafts") && call.method === "POST")
+      return { id: "draft", message: { id: "saved", threadId: "thread" } };
+    return null;
+  });
+  client.signIn(sender);
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const view = frame.contentWindow!;
+  const history = createBrowserHistory({ window: view });
+  const canReload = () => view.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  try {
+    await using screen = await render(<ContactEmail email="pat@example.test" />);
+    screen.router!.update({ history });
+    await activate(screen.getByRole("button", { name: "Email pat@example.test" }));
+    const body = page.getByRole("textbox", { name: "Message" });
+    const to = page.getByRole("combobox", { name: "To", exact: true });
+    const close = page.getByRole("button", { name: "Close", exact: true });
+    await expect.element(body).toBeVisible();
+    expect(canReload()).toBe(true);
+    await userEvent.fill(body, "My pending reply");
+    expect(canReload()).toBe(false);
+    await userEvent.fill(to, "Unfinished recipient");
+    await activate(close);
+    await expect.element(page.getByText("Check Unfinished recipient.")).toBeVisible();
+    expect(canReload()).toBe(false);
+    await expect.element(body).toHaveValue("My pending reply");
+    await userEvent.fill(to, "");
+    await activate(close);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(client.writes).toHaveLength(1);
+    expect(canReload()).toBe(true);
+  } finally {
+    history.destroy();
+    frame.remove();
+    clearPersonalMailbox();
+  }
+});
+
 it("starts a fresh Gmail draft for the selected CRM address only after verifying the sender", async () => {
   const person = {
     id: "07dee7ef-8932-4880-b997-ff9a0631cd4d",
@@ -325,14 +368,15 @@ it("starts a fresh Gmail draft for the selected CRM address only after verifying
   await activate(screen.getByRole("button", { name: `Copy ${person.email}` }));
   expect(write).toHaveBeenCalledWith(person.email);
   await activate(screen.getByRole("button", { name: `Email ${person.email}` }));
-  const to = page.getByRole("textbox", { name: "To", exact: true });
+  const recipient = (email: string) =>
+    page.getByRole("button", { name: `Remove ${email} from To` });
   const body = page.getByRole("textbox", { name: "Message" });
   await expect.element(page.getByRole("button", { name: "Connect Google" })).toBeVisible();
-  expect(to.query()).toBeNull();
+  expect(recipient(person.email).query()).toBeNull();
   connected = true;
   await activate(page.getByRole("button", { name: "Retry" }));
-  await expect.element(page.getByText(`From ${sender}`)).toBeVisible();
-  await expect.element(to).toHaveValue(person.email);
+  await expect.element(page.getByText(`Gmail account ${sender}`)).toBeVisible();
+  await expect.element(recipient(person.email)).toBeVisible();
   expect(screen.router!.state.location.href).toBe(route);
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
@@ -347,7 +391,7 @@ it("starts a fresh Gmail draft for the selected CRM address only after verifying
   );
   const alternate = screen.getByRole("button", { name: "Email orders@example.test" });
   await userEvent.click(alternate);
-  await expect.element(to).toHaveValue("orders@example.test");
+  await expect.element(recipient("orders@example.test")).toBeVisible();
   await userEvent.fill(body, "Please confirm the address.");
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();

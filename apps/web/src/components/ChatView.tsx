@@ -220,14 +220,14 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import {
-  defaultPantherSurfaceTarget,
   PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY,
   pantherRightPanelDefaultWidth,
   type PantherLauncherSectionId,
   type PantherSurface,
 } from "../panther/panel/pantherSurface";
 import { hasPantherDraftContext } from "../panther/panel/pantherComposerContextStore";
-import { openTitlecatBrowserTab } from "../panther/titlecat-site/openTitlecatBrowser";
+import { openWorkspaceTab } from "../panther/panel/openWorkspaceTab";
+import { isWorkspaceBrowser, isWorkspaceSurface } from "../panther/panel/workspaceBrowser";
 import { PantherCloseThreadButton } from "../panther/panel/PantherCloseThreadButton";
 import { scratchComposerHint } from "../panther/project/scratchLabel";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
@@ -1392,7 +1392,7 @@ export default function ChatView(props: ChatViewProps) {
     ) ?? null;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
-    renderedRightPanelSurface,
+    isWorkspaceBrowser(renderedRightPanelSurface) ? null : renderedRightPanelSurface,
   );
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
@@ -3876,17 +3876,9 @@ export default function ChatView(props: ChatViewProps) {
       composerRef.current?.addDroppedFolders(folders),
   );
   const addPantherSurfaceStable = useStableCallback((section: PantherLauncherSectionId) => {
-    if (!activeThreadRef) return;
-    if (section === "titlecat") {
-      openTitlecatBrowserTab(activeThreadRef);
-      return;
-    }
-    useRightPanelStore
-      .getState()
-      .openPanther(activeThreadRef, defaultPantherSurfaceTarget(section), {
-        preserveExistingHref: true,
-      });
+    if (activeThreadRef) openWorkspaceTab(activeThreadRef, section);
   });
+  const workspaceOpen = renderedRightPanelSurfaces.some(isWorkspaceSurface);
   const pantherRightPanelSurfaces = renderedRightPanelSurfaces.filter(
     (surface): surface is PantherSurface => surface.kind === "panther",
   );
@@ -3993,7 +3985,12 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = (
     <ThreadPanelHeaderControl
       {...panelToggleControlProps}
-      trailing={<PantherCloseThreadButton onClick={toggleRightPanelMaximizedStable} />}
+      trailing={
+        <PantherCloseThreadButton
+          threadRef={routeThreadRef}
+          onClick={toggleRightPanelMaximizedStable}
+        />
+      }
     />
   );
   const panelLayoutControls = (
@@ -4754,11 +4751,11 @@ export default function ChatView(props: ChatViewProps) {
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
           widthStorageKey={
-            pantherRightPanelSurfaces.length > 0
+            workspaceOpen
               ? PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY
               : `t3code:preview-panel-width:${activeThreadKey}`
           }
-          {...(pantherRightPanelSurfaces.length > 0
+          {...(workspaceOpen
             ? { defaultWidth: pantherRightPanelDefaultWidth(workspaceLayoutElement) }
             : {})}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}

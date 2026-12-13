@@ -52,9 +52,6 @@ const isMacDeviceAvailableForCheck = (device: MediaDevice): boolean => {
 };
 
 const requestMacMediaDevice = (device: MediaDevice): Promise<boolean> => {
-  const status = Electron.systemPreferences.getMediaAccessStatus(device);
-  if (status === "granted") return Promise.resolve(true);
-  if (status !== "not-determined") return Promise.resolve(false);
   const existing = inflightMediaAccess.get(device);
   if (existing !== undefined) return existing;
   const pending = Electron.systemPreferences
@@ -72,10 +69,22 @@ const requestMacMediaDevice = (device: MediaDevice): Promise<boolean> => {
 const ensureSystemMediaAccess = async (
   platform: NodeJS.Platform,
   devices: ReadonlyArray<MediaDevice>,
-): Promise<ReadonlyArray<MediaDevice>> => {
-  if (platform !== "darwin") return [];
-  const results = await Promise.all(devices.map((device) => requestMacMediaDevice(device)));
-  return devices.filter((_device, index) => !results[index]);
+  current: () => boolean,
+) => {
+  const blocked: MediaDevice[] = [];
+  if (platform !== "darwin") return { allowed: true, blocked };
+  const pending: MediaDevice[] = [];
+  for (const device of devices) {
+    const status = Electron.systemPreferences.getMediaAccessStatus(device);
+    if (status === "not-determined") pending.push(device);
+    else if (status !== "granted") blocked.push(device);
+  }
+  if (blocked.length) return { allowed: false, blocked };
+  // A fresh refusal ends this request. Save the settings explanation for a retry.
+  for (const device of pending) {
+    if (!current() || !(await requestMacMediaDevice(device))) return { allowed: false, blocked };
+  }
+  return { allowed: true, blocked };
 };
 
 const hostWindowFor = (
@@ -120,6 +129,11 @@ export const prepareWebAppPermissions = Effect.fn("panther.prepareWebAppPermissi
   let recoveryDialogOpen = false;
   const explainedDevices = new Set<MediaDevice>();
   const requestDisplayCapture = installDisplayCapture(session, platform, supportsPicker);
+  const canUseMedia = (
+    contents: Electron.WebContents | null,
+    url: URL,
+    details: Electron.PermissionCheckHandlerHandlerDetails,
+  ) => !isTrustedSlackMediaOrigin(url) || isScreenSharingView(contents, url.origin, details);
 
   session.setPermissionRequestHandler((webContents, permission, callback, details) => {
     // External protocol links (e.g. slack://) stay blocked; web links use setWindowOpenHandler.
@@ -150,13 +164,19 @@ export const prepareWebAppPermissions = Effect.fn("panther.prepareWebAppPermissi
 
     if (permission === "media") {
       const devices = mediaDevicesFromRequest(mediaTypes);
-      if (!trusted || devices.length === 0) {
+      if (!trusted || devices.length === 0 || !canUseMedia(webContents, url, details)) {
         callback(false);
         return;
       }
-      void ensureSystemMediaAccess(platform, devices).then(
-        (blocked) => {
-          if (webContents.isDestroyed()) {
+      const frame = webContents.mainFrame;
+      const current = () =>
+        !webContents.isDestroyed() &&
+        !frame.detached &&
+        webContents.mainFrame === frame &&
+        canUseMedia(webContents, url, details);
+      void ensureSystemMediaAccess(platform, devices, current).then(
+        ({ allowed, blocked }) => {
+          if (!current()) {
             callback(false);
             return;
           }
@@ -184,7 +204,7 @@ export const prepareWebAppPermissions = Effect.fn("panther.prepareWebAppPermissi
                 recoveryDialogOpen = false;
               });
           }
-          callback(blocked.length === 0);
+          callback(allowed);
         },
         () => callback(false),
       );
@@ -205,7 +225,7 @@ export const prepareWebAppPermissions = Effect.fn("panther.prepareWebAppPermissi
       return trusted && isScreenSharingView(webContents, url.origin, details);
     }
     if (permission === "media") {
-      if (!trusted) return false;
+      if (!trusted || !canUseMedia(webContents, url, details)) return false;
       if (platform !== "darwin") return true;
       const mediaType = details?.mediaType;
       if (mediaType === "audio") return isMacDeviceAvailableForCheck("microphone");

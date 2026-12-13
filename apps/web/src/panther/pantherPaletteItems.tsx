@@ -11,12 +11,12 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
 import { workspaceSearchMenu, useWorkspaceDestinations } from "./paletteSearch";
 import { parsePantherHref } from "./panel/pantherSurface";
-import { useActiveThreadRef } from "./panel/useActiveThreadRef";
+import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { useOpenPantherDraft, workspaceOwnsNewThread } from "./sessions/newThread";
 import type { SlackConversation } from "./slack/slackApi";
 import { conversationTitle, userDisplayName } from "./slack/slackLogic";
 import { useSlackState, type SlackDirectory } from "./slack/slackStore";
-import { openTitlecatBrowserTab } from "./titlecat-site/openTitlecatBrowser";
+import { openWorkspaceTab } from "./panel/openWorkspaceTab";
 
 function slackConversationIcon(conversation: SlackConversation) {
   if (conversation.is_im || conversation.is_mpim) {
@@ -73,7 +73,7 @@ export function useWorkspacePaletteItems(
   const navigateTo = useNavigate();
   const router = useRouter();
   const openDraft = useOpenPantherDraft();
-  const activeThreadRef = useActiveThreadRef();
+  const panelRef = useWorkspacePanelRef();
   const directory = useSlackState((state) => state.directory);
   const pages: CommandPaletteActionItem[] = WORKSPACE_PAGES.map(
     ({ to, label, Icon, terms }): CommandPaletteActionItem => ({
@@ -83,18 +83,9 @@ export function useWorkspacePaletteItems(
       title: `Open ${label}`,
       icon: <Icon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        if (activeThreadRef !== null) {
-          if (to === "/titlecat") {
-            openTitlecatBrowserTab(activeThreadRef, { reuseExisting: true });
-            return;
-          }
-          const target = parsePantherHref(to);
-          if (target !== null) {
-            useRightPanelStore
-              .getState()
-              .openPanther(activeThreadRef, target, { preserveExistingHref: true });
-            return;
-          }
+        if (panelRef !== null) {
+          const section = to === "/titlecat" ? "titlecat" : parsePantherHref(to)?.section;
+          if (section) return openWorkspaceTab(panelRef, section, true);
         }
         await navigate(to);
       },
@@ -117,10 +108,10 @@ export function useWorkspacePaletteItems(
   const items = [workspaceSearchMenu("titlecat"), ...pages, ...destinations];
   if (directory.status !== "ready") return items;
   const conversations = slackConversationItems(directory.directory, async (channel) => {
-    if (activeThreadRef !== null) {
+    if (panelRef !== null) {
       useRightPanelStore
         .getState()
-        .openPanther(activeThreadRef, { section: "slack", href: `/slack?c=${channel}` });
+        .openPanther(panelRef, { section: "slack", href: `/slack?c=${channel}` });
       return;
     }
     await navigateTo({ to: "/slack", search: { c: channel } });

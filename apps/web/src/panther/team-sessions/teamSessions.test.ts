@@ -1,7 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId, OrchestrationV2GetTurnItemResult, ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { AtomRegistry } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMemoryStorage } from "../../lib/storage";
+import { makeStreamingTimelineFixture } from "../../test-fixtures";
+import { readTeamThread } from "./readLiveThread";
 import {
   canAcceptHandover,
   estimateFreshTokens,
@@ -37,6 +42,7 @@ import {
   type TeamSession,
 } from "./teamSessionsApi";
 
+const encodeDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 const owner = "lee@example.test";
 const teammate = "sam@example.test";
 const native: TeamSession = {
@@ -138,6 +144,53 @@ afterEach(() => {
 });
 
 describe("Team sessions", () => {
+  it("reads archived tool details and final command output only for the published revision", async () => {
+    const { threadId, visibleTurnItems } = makeStreamingTimelineFixture();
+    const tool = visibleTurnItems[4]!.item;
+    const command = visibleTurnItems[1]!.item;
+    const lifetime = new AbortController();
+    const invalidated = vi.fn();
+    const reader = readTeamThread(thread.id, lifetime.signal, invalidated, 12);
+    vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+      const { id, version, op, target } = JSON.parse(String(init.body));
+      if (
+        !new URL(input).pathname.endsWith("/thread-archive/read") ||
+        id !== thread.id ||
+        Number(version) !== 12 ||
+        new Headers(init.headers).get("Authorization") !== "Bearer test"
+      )
+        return new Response(null, { status: 403 });
+      if (op === "item" && target === tool.id) return Response.json(encodeDetail({ item: tool }));
+      if (op === "command" && target === command.id)
+        return new Response(
+          JSON.stringify({
+            kind: "replace",
+            text: "Result: 100%",
+            running: false,
+            truncated: false,
+          }) + "\n",
+        );
+      return new Response(null, { status: 409 });
+    });
+    const registry = AtomRegistry.make();
+    try {
+      const detail = reader.source.detail({ threadId, itemId: tool.id, revision: "12" });
+      const output = reader.source.commandOutput!({ threadId, itemId: command.id });
+      expect(await executeAtomQuery(registry, detail)).toMatchObject({
+        value: { item: { id: tool.id, output: "Contents" } },
+      });
+      expect(await executeAtomQuery(registry, output)).toMatchObject({
+        value: { output: { text: "Result: 100%" }, running: false },
+      });
+      expect(invalidated).not.toHaveBeenCalled();
+      await expect(reader.attachment("stale", lifetime.signal)).rejects.toThrow();
+      expect(invalidated).toHaveBeenCalledTimes(1);
+    } finally {
+      lifetime.abort();
+      registry.dispose();
+    }
+  });
+
   it("keeps loaded history only when the author has appended without removing or editing text", () => {
     const previous = {
       viewer: teammate,

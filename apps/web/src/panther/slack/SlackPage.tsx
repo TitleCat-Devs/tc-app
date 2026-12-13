@@ -46,7 +46,7 @@ import {
   clearSlackWorkspace,
   ensureSlackDirectory,
   needsSlackConnection,
-  readSlackDirectory,
+  readVerifiedSlackTeam,
   requestSlackReconnect,
   slackAccountSignal,
   useSlackState,
@@ -61,6 +61,7 @@ export function SlackPage() {
   const { searchParams } = usePantherLocation();
   const search = parseSlackSearch(Object.fromEntries(searchParams.entries()));
   const directory = useSlackState((state) => state.directory);
+  const verifiedTeam = useSlackState(readVerifiedSlackTeam);
   const activeContext = usePantherWebviewStore((state) => state.slackContext);
 
   const signedIn = useTitlecatSignedIn();
@@ -82,9 +83,9 @@ export function SlackPage() {
 
   const directoryTeamId =
     directory.status === "ready" ? directory.directory.identity.team_id : null;
-  const teamId = activeContext.teamId ?? directoryTeamId;
+  const teamId = activeContext.teamId ?? verifiedTeam ?? directoryTeamId;
   const wrongWorkspace =
-    activeContext.teamId && directoryTeamId && activeContext.teamId !== directoryTeamId;
+    activeContext.teamId && verifiedTeam && activeContext.teamId !== verifiedTeam;
   const needsLogin = canLoad && !wrongWorkspace && logins.status?.slack === false;
   const notice = !signedIn
     ? "Sign in with TitleCat to add Slack conversations to your drafts."
@@ -108,42 +109,50 @@ export function SlackPage() {
   );
   const canEmbed = isElectron && window.desktopBridge?.getSlackWebviewConfig !== undefined;
 
+  const host = usePantherPanelHost();
+  const ready = usePantherWebviewStore((state) => state.domReady.slack);
+  const failed = usePantherWebviewStore((state) => state.slackLoadFailed);
+  const controls = canEmbed ? (
+    <>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Back"
+        title="Back"
+        disabled={!ready}
+        onClick={() => pantherWebviewGoBack("slack")}
+      >
+        <ArrowLeftIcon />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Reload"
+        title="Reload"
+        disabled={!ready && !failed}
+        onClick={() => pantherWebviewReload("slack")}
+      >
+        <RefreshIcon size="md" />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Open in browser"
+        title="Open in browser"
+        render={<a href={externalUrl} target="_blank" rel="noreferrer" />}
+      >
+        <ExternalLinkIcon />
+      </Button>
+    </>
+  ) : null;
+
   return (
-    <PantherPage
-      title="Slack"
-      actions={
-        <>
-          {canEmbed ? (
-            <>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Back"
-                onClick={() => pantherWebviewGoBack("slack")}
-              >
-                <ArrowLeftIcon />
-              </Button>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Reload"
-                onClick={() => pantherWebviewReload("slack")}
-              >
-                <RefreshIcon size="md" />
-              </Button>
-            </>
-          ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Open in browser"
-            render={<a href={externalUrl} target="_blank" rel="noreferrer" />}
-          >
-            <ExternalLinkIcon />
-          </Button>
-        </>
-      }
-    >
+    <PantherPage title="Slack" actions={controls}>
+      {host && controls ? (
+        <div className="flex shrink-0 items-center justify-end gap-1 border-b px-2 py-1">
+          {controls}
+        </div>
+      ) : null}
       {notice ? (
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
           <span className="min-w-40 flex-1 text-muted-foreground">{notice}</span>
@@ -165,9 +174,17 @@ export function SlackPage() {
           )}
         </div>
       ) : null}
-      {canEmbed ? (
+      {canEmbed && failed ? (
+        <Empty className="flex-1">
+          <EmptyHeader>
+            <EmptyTitle role="alert">Slack couldn’t load in Panther</EmptyTitle>
+            <EmptyDescription>Reload Slack or open it in your browser.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : canEmbed ? (
         <SlackWebviewSurface
           notice={notice}
+          showSessions={canLoad && !notice && (!logins.supported || logins.status?.slack === true)}
           teamId={teamId}
           targetChannelId={targetChannelId}
           targetMessageTs={targetMessageTs}
@@ -192,11 +209,13 @@ export function SlackPage() {
 
 function SlackWebviewSurface({
   notice,
+  showSessions,
   teamId,
   targetChannelId,
   targetMessageTs,
 }: {
   readonly notice: string | null;
+  readonly showSessions: boolean;
   readonly teamId: string | null;
   readonly targetChannelId: string | undefined;
   readonly targetMessageTs: string | null;
@@ -242,7 +261,7 @@ function SlackWebviewSurface({
       if (!workspace) return;
       const isCurrent = () => {
         const currentTeam = usePantherWebviewStore.getState().slackContext.teamId;
-        const connectedTeam = readSlackDirectory()?.identity.team_id;
+        const connectedTeam = readVerifiedSlackTeam();
         return (
           !account.aborted &&
           epoch === titlecatSessionEpoch() &&
@@ -310,14 +329,14 @@ function SlackWebviewSurface({
     () =>
       registerSlackActionHandlers(
         {
-          showSessions: !notice,
+          showSessions,
           onAsk: (channelId, ts, threadTs, newThread) =>
             void handleAsk(channelId, ts, threadTs, newThread),
           onOpenSession: (target) => handleOpenSession(target),
         },
         visible,
       ),
-    [visible, notice],
+    [visible, showSessions],
   );
 
   return (

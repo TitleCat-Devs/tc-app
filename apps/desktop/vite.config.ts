@@ -9,7 +9,11 @@ import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-ex
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
-const domTests = ["src/preview/PickPreload.test.ts", "src/panther/slack-overlay-preload.test.ts"];
+const domTests = [
+  "src/preview/PickPreload.test.ts",
+  "src/panther/slack-overlay-preload.test.ts",
+  "src/panther/calendar-overlay-preload.test.ts",
+];
 
 // Install only bundle externals; the server bundle already carries its dependency tree.
 const isMainProcessExternal = (id: string) =>
@@ -193,6 +197,14 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/panther/granola-sw-preload.ts"],
+    },
+    {
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/panther/calendar-overlay-preload.ts"],
     },
     {
       format: "cjs",

@@ -30,7 +30,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useCachedCrmViews } from "./crm/crmData";
 import { hasGranolaBridge, useGranolaGeneration } from "./granola/granola";
 import { parsePantherHref } from "./panel/pantherSurface";
-import { useActiveThreadRef } from "./panel/useActiveThreadRef";
+import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 import {
@@ -60,7 +60,7 @@ const ICONS: Record<WorkspaceSearchResult["scope"], LucideIcon> = {
 
 function useOpenDestination() {
   const navigate = useNavigate();
-  const threadRef = useActiveThreadRef();
+  const threadRef = useWorkspacePanelRef();
   return async (href: string) => {
     const target = parsePantherHref(href);
     if (threadRef && target) {

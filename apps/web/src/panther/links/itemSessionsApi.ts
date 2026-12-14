@@ -24,6 +24,7 @@ const ItemSessionSchema = Schema.Struct({
   transferred: Schema.optionalKey(Schema.Boolean),
   mine: Schema.Boolean,
   private: Schema.Boolean,
+  privateVersion: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   status: Schema.String,
   settled: Schema.optionalKey(Schema.Boolean),
   updatedAt: Schema.String,
@@ -54,13 +55,20 @@ const decodeDelta = Schema.decodeUnknownSync(
   Schema.Struct({
     ok: Schema.Literal(true),
     delta: Schema.Literal(true),
+    privateChange: Schema.optionalKey(
+      Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
+    ),
+    privateVersion: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
     private: Schema.Boolean,
     items: Schema.Array(ItemRefSchema),
   }),
 );
 
 export async function putItemSession(
-  report: Pick<SessionReport, "environmentId" | "threadId" | "private" | "status">,
+  report: Pick<SessionReport, "environmentId" | "threadId" | "private" | "status"> & {
+    privateChange?: string;
+    privateRetry?: boolean;
+  },
   addItems: ReadonlyArray<ItemRef>,
   removeIds: ReadonlyArray<string>,
   signal: AbortSignal,
@@ -74,6 +82,9 @@ export async function putItemSession(
       environmentId: report.environmentId,
       threadId: report.threadId,
       private: report.private,
+      ...(report.private && report.privateChange
+        ? { privateChange: report.privateChange, privateRetry: report.privateRetry === true }
+        : {}),
       title: report.private ? "Private thread" : "Linked thread",
       status: report.private ? "idle" : report.status,
       addItems: report.private

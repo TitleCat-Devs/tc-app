@@ -7,12 +7,12 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Switch } from "../../components/ui/switch";
 import { useEnvironmentScope } from "../../state/session";
 import { usePublication } from "../capture/publicThreads";
-import { retryPrivateWithdrawal, usePrivateMarker } from "../links/itemSessionsStore";
+import { retryPrivateWithdrawal, useVisibilityIntent } from "../capture/threadVisibility";
 import { usePrivateDraft } from "../panel/pantherComposerContextStore";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { CopyTeamLink } from "./CopyTeamLink";
 import { useSessionEpoch } from "./useSessionQuery";
-import { setThreadVisibility, useSharingThread } from "./visibilityCommands";
+import { setThreadVisibility } from "./visibilityCommands";
 
 export function ThreadVisibility({
   threadRef,
@@ -46,15 +46,18 @@ function VisibilityControl({
   readonly draft: boolean;
   readonly header: boolean;
 }) {
-  const marker = usePrivateMarker(threadRef);
+  const intent = useVisibilityIntent(threadRef);
   const publication = usePublication(threadRef);
   const privateDraft = usePrivateDraft(draft ? threadRef : null);
-  const hidden = draft ? privateDraft : marker !== null;
-  const sharing = useSharingThread(threadRef);
+  const hidden = draft ? privateDraft : intent === "private" || intent === "retry-private";
+  const sharing = intent === "sharing" || intent === "retry-public";
   const isPublic = sharing || (!hidden && (draft || !!publication));
-  const label = isPublic ? "Public" : "Private";
+  const label = isPublic ? "Public" : hidden ? "Private" : "Only here";
   const failed =
-    !draft && !sharing && (hidden ? marker === "retry" : publication?.status === "retry");
+    !draft &&
+    (intent === "retry-private" ||
+      intent === "retry-public" ||
+      (!intent && publication?.status === "retry"));
   const retryLabel = hidden
     ? "TitleCat couldn’t confirm privacy. Earlier messages may still be visible. Retry now."
     : "The latest messages haven’t synced to TitleCat. Retry now.";

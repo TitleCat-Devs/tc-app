@@ -28,8 +28,8 @@ import { readEnvironmentScope } from "../../state/session";
 import {
   isPrivateItemSession,
   isPrivateWithdrawalPending,
-  subscribeItemSessions,
-} from "../links/itemSessionsStore";
+  onVisibilityChange,
+} from "./threadVisibility";
 import type { ThreadReadNotice } from "../team-sessions/threadReadNotice";
 import { openTitlecatStream } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
@@ -86,7 +86,7 @@ function openHost(notice: ThreadReadNotice) {
   hosts.set(readId, host);
   const close = () => host.lifetime.abort();
   const off = onTitlecatSessionReset(close);
-  const watch = subscribeItemSessions(() => {
+  const watch = onVisibilityChange(() => {
     if (isPrivateItemSession(ref) || isPrivateWithdrawalPending(ref)) close();
   });
   host.lifetime.signal.addEventListener(

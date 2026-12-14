@@ -1,7 +1,6 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { create } from "zustand";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -9,9 +8,8 @@ import type { useComposerSend } from "../../components/chat/useComposerSend";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { readEnvironmentScope } from "../../state/session";
 import { shareTeamThread } from "../capture/usePublicThreads";
-import { makeItemSessionPrivate } from "../links/itemSessionsStore";
+import { makeItemSessionPrivate, requestTeamShare } from "../capture/threadVisibility";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
-import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 
 const commands = [
   {
@@ -109,18 +107,6 @@ function warn(title: string) {
   toastManager.add(stackedThreadToast({ type: "warning", title }));
 }
 
-// The header, team list and slash command must all see and supersede the same pending share.
-const usePendingShares = create(() => new Map<string, AbortController>());
-
-export function useSharingThread(ref: ScopedThreadRef) {
-  return usePendingShares((shares) => shares.has(scopedThreadKey(ref)));
-}
-
-onTitlecatSessionReset(() => {
-  for (const controller of usePendingShares.getState().values()) controller.abort();
-  usePendingShares.setState(new Map(), true);
-});
-
 export async function setThreadVisibility(
   ref: ScopedThreadRef,
   draft: boolean,
@@ -136,26 +122,6 @@ export async function setThreadVisibility(
     store.setDraftThreadContext(id, { pantherPrivate: visibility === "private" });
     return;
   }
-  const key = scopedThreadKey(ref);
-  const pending = new Map(usePendingShares.getState());
-  pending.get(key)?.abort();
-  if (visibility === "private") {
-    if (pending.delete(key)) usePendingShares.setState(pending, true);
-    makeItemSessionPrivate(ref);
-    return;
-  }
-  const controller = new AbortController();
-  usePendingShares.setState(pending.set(key, controller), true);
-  try {
-    const message = await shareTeamThread(ref, controller.signal);
-    if (!controller.signal.aborted && message) warn(message);
-  } catch {
-    if (!controller.signal.aborted) warn("Couldn’t share this thread. Reconnect and try again.");
-  } finally {
-    if (!controller.signal.aborted) {
-      const current = new Map(usePendingShares.getState());
-      current.delete(key);
-      usePendingShares.setState(current, true);
-    }
-  }
+  if (visibility === "private") return makeItemSessionPrivate(ref);
+  return requestTeamShare(ref, shareTeamThread);
 }

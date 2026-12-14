@@ -11,17 +11,15 @@ import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { sessionActivity } from "../home/homeLogic";
 import type { SessionStatus } from "../links/itemSessionsApi";
+import { loadMySessions, readMySessions, sessionRef } from "../links/itemSessionsStore";
 import {
-  awaitPrivateWithdrawal,
   confirmedTeamShare,
   confirmThreadPrivate,
   isPrivateItemSession,
   isPrivateWithdrawalPending,
-  loadMySessions,
   makeItemSessionPrivate,
-  readMySessions,
-  sessionRef,
-} from "../links/itemSessionsStore";
+  resumeTeamShares,
+} from "./threadVisibility";
 import { isTitlecatSignedIn, titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
@@ -91,10 +89,36 @@ function view(
   return snapshot;
 }
 
-export async function shareTeamThread(ref: ScopedThreadRef, signal: AbortSignal) {
+type Transcript = Awaited<ReturnType<typeof loadTeamTranscript>>;
+type Snapshot = NonNullable<ReturnType<typeof view>>;
+
+function deliver(
+  { entry, reads, missing }: Awaited<ReturnType<typeof publish>>,
+  snapshot: Snapshot,
+  transcript: Transcript,
+  signal: AbortSignal,
+  previous?: Publication,
+) {
+  const { ref, id } = entry;
+  publishVisuals(ref, id, snapshot.resources, missing, signal);
+  linkPublishedThread(
+    ref,
+    id,
+    transcript,
+    snapshot,
+    reads,
+    previous?.repair ? undefined : previous?.updatedAt,
+    signal,
+  );
+}
+
+export async function shareTeamThread(
+  ref: ScopedThreadRef,
+  signal: AbortSignal,
+  approve: (version: string | null) => boolean,
+) {
   const epoch = titlecatSessionEpoch();
   const current = () => !signal.aborted && epoch === titlecatSessionEpoch() && isTitlecatSignedIn();
-  await awaitPrivateWithdrawal(ref, signal);
   const shell = readShell(ref);
   if (!current() || !shell || shell.deletedAt)
     return "Open the original conversation on its computer and try again.";
@@ -108,8 +132,10 @@ export async function shareTeamThread(ref: ScopedThreadRef, signal: AbortSignal)
   if (!latest || latest.deletedAt) throw new Error("Thread unavailable");
   const snapshot = view(latest, transcript);
   if (!snapshot) return "Send a message before sharing this conversation.";
+  if (!approve(version.privateVersion))
+    return "Privacy changed. Review this conversation before sharing again.";
   const updatedAt = DateTime.formatIso(transcript.updatedAt);
-  const { entry, reads, missing } = await publish(
+  const saved = await publish(
     latest,
     snapshot,
     updatedAt,
@@ -118,11 +144,10 @@ export async function shareTeamThread(ref: ScopedThreadRef, signal: AbortSignal)
     version.privateVersion ?? undefined,
   );
   if (!current()) return;
-  await confirmedTeamShare(ref, signal);
+  confirmedTeamShare(ref, signal);
   if (!current() || isPrivateItemSession(ref)) return;
-  setPublication(entry);
-  publishVisuals(ref, entry.id, snapshot.resources, missing, signal);
-  linkPublishedThread(ref, entry.id, transcript, snapshot, reads, undefined, signal);
+  setPublication(saved.entry);
+  deliver(saved, snapshot, transcript, signal);
 }
 
 const RETRY_MS = [2_000, 5_000, 15_000, 60_000, 300_000] as const;
@@ -260,11 +285,8 @@ function start() {
       const snapshot = view(shell, transcript);
       if (!snapshot) return retry(entry, stamp);
       const updatedAt = DateTime.formatIso(transcript.updatedAt);
-      const {
-        entry: saved,
-        reads,
-        missing,
-      } = await publish(shell, snapshot, updatedAt, signal, entry.version);
+      const result = await publish(shell, snapshot, updatedAt, signal, entry.version);
+      const saved = result.entry;
       if (!active()) return;
       if (snapshot.incomplete) retry({ ...saved, repair: true }, stamp);
       else {
@@ -272,16 +294,7 @@ function start() {
         retries.delete(key);
         setPublication(saved);
       }
-      publishVisuals(ref, saved.id, snapshot.resources, missing, signal);
-      linkPublishedThread(
-        ref,
-        saved.id,
-        transcript,
-        snapshot,
-        reads,
-        entry.repair ? undefined : entry.updatedAt,
-        signal,
-      );
+      deliver(result, snapshot, transcript, signal, entry);
     } catch (error) {
       if (!active()) return;
       const code = titlecatErrorCode(error);
@@ -305,6 +318,7 @@ function start() {
     running = true;
     queued = false;
     try {
+      resumeTeamShares(shareTeamThread, (ref) => !!readShell(ref));
       if (!indexed && Date.now() >= retryIndex) await restore();
       // One export at a time. Give new turns priority over historical repairs on upgrade.
       const pending = [...readPublications()].sort(

@@ -374,6 +374,8 @@ describe("Panther item session synchronization", () => {
       {
         ...ref,
         private: true,
+        privateChange: expect.stringMatching(/^[0-9a-f]{32}$/),
+        privateRetry: false,
         title: "Private thread",
         status: "idle",
         addItems: [],
@@ -497,6 +499,8 @@ describe("Panther item session synchronization", () => {
     expect(writes[1]).toEqual({
       ...ref,
       private: true,
+      privateChange: expect.stringMatching(/^[0-9a-f]{32}$/),
+      privateRetry: false,
       title: "Private thread",
       status: "idle",
       addItems: [],
@@ -621,6 +625,72 @@ describe("Panther item session synchronization", () => {
     expect(resumed.readMySessions().size).toBe(0);
     expect(pending).toHaveLength(1);
   });
+
+  it("does not undo a confirmed share when an earlier private owner listing arrives late", async () => {
+    const store = await start();
+    const read = Promise.withResolvers<Response>();
+    api((path) => (path === "mine" ? read.promise : receipt([], true)));
+    store.makeItemSessionPrivate(ref);
+    await vi.advanceTimersByTimeAsync(0);
+    const loading = store.loadMySessions();
+    store.confirmedTeamShare(ref);
+    read.resolve(Response.json({ sessions: [{ ...session([]), private: true }] }));
+    await loading;
+    expect(store.isPrivateItemSession(ref)).toBe(false);
+    expect(store.readMySessions().has(key)).toBe(false);
+  });
+
+  it.each([true, false])(
+    "resumes a reversal after restart only for its own withdrawal (same decision %s)",
+    async (same) => {
+      const store = await start();
+      const visibility = await import("../capture/threadVisibility");
+      const gate = Promise.withResolvers<Response>();
+      const writes = api(() => gate.promise);
+      store.makeItemSessionPrivate(ref);
+      const unused = vi.fn();
+      await visibility.requestTeamShare(ref, unused);
+      await vi.advanceTimersByTimeAsync(0);
+      const change = (writes[0] as { privateChange: string }).privateChange;
+      const resumed = await start();
+      const fresh = await import("../capture/threadVisibility");
+      const version = "a".repeat(64);
+      const retries = api(() =>
+        Response.json({
+          ok: true,
+          delta: true,
+          private: true,
+          items: [],
+          privateChange: same ? change : "b".repeat(32),
+          privateVersion: version,
+        }),
+      );
+      const published = vi.fn();
+      fresh.resumeTeamShares(
+        async (target, signal, approve) => {
+          if (approve(version)) {
+            published(target);
+            fresh.confirmedTeamShare(target, signal);
+          }
+          return undefined;
+        },
+        () => true,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(retries).toEqual([
+        expect.objectContaining({ privateChange: change, privateRetry: true }),
+      ]);
+      expect(published).toHaveBeenCalledTimes(same ? 1 : 0);
+      expect(unused).not.toHaveBeenCalled();
+      expect(resumed.isPrivateItemSession(ref)).toBe(!same);
+      expect(resumed.isPrivateWithdrawalPending(ref)).toBe(false);
+      expect(
+        Object.keys(localStorage).some((name) => name.startsWith("panther:pending-private:")),
+      ).toBe(false);
+      gate.resolve(receipt([], true));
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  );
 
   it("expires a silent teammate and only rechecks the affected visible item", async () => {
     const store = await start();

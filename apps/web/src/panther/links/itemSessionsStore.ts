@@ -3,18 +3,20 @@ import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contract
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../../components/ui/toast";
-import { forgetPublication } from "../capture/publicThreads";
+import {
+  isPrivateItemSession,
+  confirmThreadPrivate,
+  onVisibilityChange,
+  privateThreads,
+  retryPrivateMarkers,
+} from "../capture/threadVisibility";
 import { sessionItemGroup } from "./sessionItems";
 import type { LiveEvent } from "../liveEvents";
 import { SLACK_MESSAGE_ID, slackMessageId } from "../slack/slackLogic";
 import { slackAccountSignal } from "../slack/slackStore";
 import { onCheckpointChange } from "../team-sessions/teamSessionsApi";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import {
-  isTitlecatSignedIn,
-  titlecatErrorStatus,
-  titlecatSessionId,
-} from "../titlecat/titlecatAdmin";
+import { isTitlecatSignedIn, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { activityItem, type ItemRef } from "./itemRef";
 import {
   deleteItemSession,
@@ -42,7 +44,6 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
-export { subscribe as subscribeItemSessions };
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -348,9 +349,13 @@ export const sessionRef = (session: {
   readonly threadId: string;
 }) => scopeThreadRef(EnvironmentId.make(session.environmentId), ThreadId.make(session.threadId));
 
-export function isPrivateItemSession(ref: ScopedThreadRef) {
-  return mine.get(scopedThreadKey(ref))?.private === true;
-}
+export {
+  makeItemSessionPrivate,
+  isPrivateItemSession,
+  isPrivateWithdrawalPending,
+  retryPrivateMarkers,
+  confirmedTeamShare,
+} from "../capture/threadVisibility";
 
 export function readMySessions() {
   return mine;
@@ -376,7 +381,7 @@ const RETRY_MS = [1_000, 4_000, 15_000] as const;
 interface Write {
   readonly epoch: number;
   readonly ref: ScopedThreadRef;
-  action: "edit" | "private" | "delete";
+  action: "edit" | "delete";
   readonly changes: Map<string, { readonly item: ItemRef | null; readonly automatic: boolean }>;
   base: MySession | undefined;
   request: AbortController | null;
@@ -394,77 +399,23 @@ function stopWrite(key: string) {
   write.request?.abort();
 }
 
-/** Only the pending withdrawal identifiers survive a restart, scoped to this login. */
-const PRIVATE_PREFIX = "panther:pending-private:";
-const pendingPrivate = new Map<
-  string,
-  { ref: ScopedThreadRef; storageKey: string; failed?: boolean }
->();
-
-export function usePrivateMarker(ref: ScopedThreadRef) {
+// The owner list projects privacy for legacy archive withdrawals and linked item badges.
+const visibilityChanges = new Set<string>();
+onVisibilityChange((ref) => {
   const key = scopedThreadKey(ref);
-  return useSyncExternalStore(subscribe, () => {
-    if (!mine.get(key)?.private) return null;
-    return pendingPrivate.get(key)?.failed ? "retry" : "private";
-  });
-}
-
-export function isPrivateWithdrawalPending(ref: ScopedThreadRef) {
-  return pendingPrivate.has(scopedThreadKey(ref));
-}
-
-function rememberPrivate(ref: ScopedThreadRef) {
-  const login = titlecatSessionId();
-  if (!login) return;
-  const storageKey = PRIVATE_PREFIX + JSON.stringify([login, ref.environmentId, ref.threadId]);
-  pendingPrivate.set(scopedThreadKey(ref), { ref, storageKey });
-  try {
-    localStorage.setItem(storageKey, "1");
-  } catch {
-    // When storage is blocked, reconnects in this window still retry the withdrawal.
-  }
-}
-
-function clearPrivateRetry(key: string) {
-  const entry = pendingPrivate.get(key);
-  if (!entry) return;
-  pendingPrivate.delete(key);
-  try {
-    localStorage.removeItem(entry.storageKey);
-  } catch {
-    // A duplicate withdrawal is harmless.
-  }
-}
-
-function restorePrivate(storageKey: string) {
-  if (!storageKey.startsWith(PRIVATE_PREFIX)) return;
-  try {
-    const ids: unknown = JSON.parse(storageKey.slice(PRIVATE_PREFIX.length));
-    if (
-      !Array.isArray(ids) ||
-      !ids[0] ||
-      ids[0] !== titlecatSessionId() ||
-      typeof ids[1] !== "string" ||
-      typeof ids[2] !== "string"
-    )
-      return;
-    const ref = sessionRef({ environmentId: ids[1], threadId: ids[2] });
-    const key = scopedThreadKey(ref);
-    if (pendingPrivate.has(key)) return;
+  if (loadingMine) visibilityChanges.add(key);
+  if (isPrivateItemSession(ref)) {
     stopWrite(key);
-    pendingPrivate.set(key, { ref, storageKey });
     setLocal(ref, privateMarker(ref));
-  } catch {
-    // Ignore malformed local storage from an older client.
+  } else if (mine.get(key)?.private) {
+    setLocal(ref, undefined);
   }
-}
+});
 
-function restorePrivateMarkers() {
-  try {
-    for (const key of Object.keys(localStorage)) restorePrivate(key);
-  } catch {
-    // Storage is optional.
-  }
+function restoreMarkers() {
+  const next = new Map<string, MySession>();
+  for (const { ref } of privateThreads()) next.set(scopedThreadKey(ref), privateMarker(ref));
+  return next;
 }
 
 // A query can finish before /mine or the local shell. Reconcile cached links on arrival.
@@ -515,7 +466,6 @@ function setLocal(ref: ScopedThreadRef, session: MySession | undefined) {
   else next.delete(key);
   mine = next;
   if (session?.private) {
-    forgetPublication(ref);
     reconcileLocalRows();
   }
   let activated = false;
@@ -549,6 +499,7 @@ export function loadMySessions(): Promise<void> {
   if (unavailable || !isTitlecatSignedIn()) return Promise.resolve();
   if (loadingMine) return loadingMine;
   const epoch = titlecatSessionEpoch();
+  visibilityChanges.clear();
   touchedDuringLoad = new Set(writes.keys());
   loadingMine = fetchMySessions()
     .then(
@@ -561,9 +512,7 @@ export function loadMySessions(): Promise<void> {
           const ref = sessionRef({ environmentId, threadId });
           const key = scopedThreadKey(ref);
           if (session.private) {
-            stopWrite(key);
-            clearPrivateRetry(key);
-            next.set(key, privateMarker(ref));
+            if (!visibilityChanges.has(key)) confirmThreadPrivate(ref, session.privateVersion);
           } else if (session.items.length) {
             next.set(key, {
               environmentId,
@@ -576,7 +525,6 @@ export function loadMySessions(): Promise<void> {
           }
         }
         for (const key of touchedDuringLoad) {
-          if (next.get(key)?.private) continue;
           const local = mine.get(key);
           if (local) next.set(key, local);
           else next.delete(key);
@@ -657,11 +605,6 @@ function failed(write: Write) {
     writes.delete(key);
     return;
   }
-  const pending = pendingPrivate.get(key);
-  if (write.action === "private" && pending && !pending.failed) {
-    pending.failed = true;
-    notify();
-  }
   const delay = RETRY_MS[write.retries++];
   if (delay !== undefined) {
     write.timer = setTimeout(() => {
@@ -677,12 +620,8 @@ function failed(write: Write) {
   }
   toastManager.add({
     type: "error",
-    title:
-      write.action === "private" ? "Couldn’t confirm thread privacy" : "Couldn’t save linked items",
-    description:
-      write.action === "private"
-        ? "Panther will retry when you reconnect. Previously shared threads and checkpoints may still be visible."
-        : "Refresh the workspace and try again.",
+    title: "Couldn’t save linked items",
+    description: "Refresh the workspace and try again.",
   });
 }
 
@@ -712,7 +651,7 @@ function send(write: Write) {
         return;
       }
       const result = await putItemSession(
-        { ...write.ref, status, private: action === "private" },
+        { ...write.ref, status, private: false },
         batch.flatMap(([, { item }]) => (item ? [item] : [])),
         batch.flatMap(([id, { item }]) => (item ? [] : [id])),
         signal,
@@ -723,8 +662,7 @@ function send(write: Write) {
       write.retries = 0;
       if (result.private) {
         writes.delete(key);
-        clearPrivateRetry(key);
-        setLocal(write.ref, privateMarker(write.ref));
+        confirmThreadPrivate(write.ref);
       } else if (write.action === "delete") {
         send(write);
       } else {
@@ -802,65 +740,6 @@ export function linkItemsToSession(
     activity.set(link.id, link);
   }
   if (activity.size) edit(ref, activity, undefined, defaults.automatic);
-}
-
-export function confirmThreadPrivate(ref: ScopedThreadRef) {
-  const key = scopedThreadKey(ref);
-  if (!isTitlecatSignedIn() || pendingPrivate.has(key)) return;
-  stopWrite(key);
-  setLocal(ref, privateMarker(ref));
-}
-
-export async function awaitPrivateWithdrawal(ref: ScopedThreadRef, signal: AbortSignal) {
-  if (!isPrivateWithdrawalPending(ref)) return;
-  retryPrivateWithdrawal(ref);
-  const aborted = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-  aborted.throwIfAborted();
-  const waiting = Promise.withResolvers<void>();
-  const cancel = () => waiting.reject(aborted.reason);
-  const stop = subscribe(() => {
-    if (!isPrivateWithdrawalPending(ref)) waiting.resolve();
-  });
-  aborted.addEventListener("abort", cancel);
-  try {
-    await waiting.promise;
-  } finally {
-    aborted.removeEventListener("abort", cancel);
-    stop();
-  }
-}
-
-export async function confirmedTeamShare(ref: ScopedThreadRef, signal?: AbortSignal) {
-  // A stale /mine read must settle before clearing the previous private marker.
-  const epoch = titlecatSessionEpoch();
-  if (loadingMine) await loadingMine;
-  if (signal?.aborted || !isCurrent(epoch) || isPrivateWithdrawalPending(ref)) return;
-  if (isPrivateItemSession(ref)) setLocal(ref, undefined);
-}
-
-export function makeItemSessionPrivate(ref: ScopedThreadRef) {
-  if (isPrivateWithdrawalPending(ref) || !isTitlecatSignedIn()) return;
-  rememberPrivate(ref);
-  const write = begin(ref, "private");
-  setLocal(ref, privateMarker(ref));
-  send(write);
-}
-
-export function retryPrivateWithdrawal(ref: ScopedThreadRef) {
-  if (!isTitlecatSignedIn() || !isPrivateWithdrawalPending(ref)) return;
-  const write = writes.get(scopedThreadKey(ref)) ?? begin(ref, "private");
-  if (write.timer !== null) {
-    clearTimeout(write.timer);
-    write.timer = null;
-  }
-  send(write);
-}
-
-export function retryPrivateMarkers() {
-  if (!isTitlecatSignedIn()) return;
-  for (const [key, { ref }] of pendingPrivate) {
-    if (!writes.has(key)) send(begin(ref, "private"));
-  }
 }
 
 export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyArray<string>) {
@@ -1029,20 +908,14 @@ onTitlecatSessionReset(() => {
   unavailable = false;
   results.clear();
   for (const key of writes.keys()) stopWrite(key);
-  for (const key of pendingPrivate.keys()) clearPrivateRetry(key);
+  visibilityChanges.clear();
   touchedDuringLoad.clear();
   liveStatuses = new Map();
   settledThreads = new Set();
   deletedThreads = new Set();
-  mine = new Map();
+  mine = restoreMarkers();
   unlinked.clear();
-  restorePrivateMarkers();
   notify();
 });
 
-if (typeof window !== "undefined") {
-  restorePrivateMarkers();
-  window.addEventListener("storage", (event) => {
-    if (event.key && event.newValue === "1") restorePrivate(event.key);
-  });
-}
+mine = restoreMarkers();

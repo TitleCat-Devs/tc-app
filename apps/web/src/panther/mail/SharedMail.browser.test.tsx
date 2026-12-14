@@ -577,6 +577,71 @@ it("requires every message across pages before sending and checks a lost send on
   });
 });
 
+it("guards Support file edits and pending or unconfirmed saves on workspace close", async () => {
+  const { request, draft } = setup();
+  const environmentId = EnvironmentId.make("local");
+  const surfaceId = "panther:mail";
+  const href = "/mail?mailbox=support&label=DRAFT&supportDraft=" + draft.id;
+  const file = { id: "doc", name: "note.txt", size: 15 };
+  const saving = Promise.withResolvers<unknown>();
+  request
+    .mockResolvedValueOnce({ ...draft, attachments: [file], files: [file.name] })
+    .mockReturnValueOnce(saving.promise)
+    .mockResolvedValueOnce({ ...draft, revision: "5" });
+  const removed = vi.fn();
+  const blocked = vi.fn();
+  const onClose = vi.fn();
+  const close = (next?: string) =>
+    act(() =>
+      beforeWorkspaceClose(
+        environmentId,
+        [{ id: "panther:home" }, { id: surfaceId }],
+        removed,
+        blocked,
+        next,
+      ),
+    );
+  await using _screen = await render(
+    <PantherPanelHostContext
+      value={{
+        environmentId,
+        surfaceId,
+        section: "mail",
+        href,
+        active: true,
+        threadRef: null,
+        composerDraftTarget: null,
+        navigateHref: vi.fn(),
+        setTitle: vi.fn(),
+      }}
+    >
+      <SupportComposer
+        sender="support@example.org"
+        draftId={draft.id}
+        reply={null}
+        onClose={onClose}
+      />
+    </PantherPanelHostContext>,
+  );
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await clickButton(button("Remove note.txt"));
+  await close("/mail?mailbox=support&label=DRAFT");
+  expect(blocked).toHaveBeenCalledWith(surfaceId);
+  await clickButton(button("Keep editing"));
+  await close();
+  await clickButton(button("Save and close"));
+  await close();
+  await act(() => saving.reject(new TypeError("Connection lost")));
+  await close();
+  expect(blocked).toHaveBeenCalledTimes(4);
+  expect(removed).not.toHaveBeenCalled();
+  await clickButton(button("Retry save"));
+  expect(onClose).toHaveBeenCalledWith("saved");
+  await close();
+  expect(removed).toHaveBeenCalledOnce();
+  expect(request.mock.calls[2]).toEqual(request.mock.calls[1]);
+});
+
 it("retries a lost draft save with the same revision, attachment selection and request ID", async () => {
   await page.viewport(390, 844);
   const { request, draft } = setup();

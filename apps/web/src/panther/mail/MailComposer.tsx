@@ -22,7 +22,7 @@ import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { errorMessage } from "../errorMessage";
 import { parseHrefParts, usePantherPanelHost } from "../panel/pantherRouter";
 import { parsePantherHref } from "../panel/pantherSurface";
-import { guardWorkspaceClose } from "../panel/workspaceClose";
+import { useWorkspaceCloseGuard } from "../panel/workspaceClose";
 import { isStandaloneWorkspace } from "../panel/workspaceNavigation";
 import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { ComposerRecipients } from "./ComposerRecipients";
@@ -119,7 +119,6 @@ export function MailComposer({
   const router = useRouter();
   const active = host?.active !== false;
   const environment = host?.environmentId ?? host?.threadRef?.environmentId;
-  const surfaceId = host?.surfaceId;
   const latest = useRef(fields);
   const mounted = useRef(true);
   const sendButton = useRef<HTMLButtonElement>(null);
@@ -428,11 +427,7 @@ export function MailComposer({
     return close(() => onClose("navigate"));
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tab close and bulk close must wait for the same draft save as the editor's Close action
-  useLayoutEffect(() => {
-    if (environment && surfaceId)
-      return guardWorkspaceClose(environment, surfaceId, checkWorkspaceExit);
-  }, [environment, surfaceId, checkWorkspaceExit]);
+  useWorkspaceCloseGuard(host, checkWorkspaceExit);
 
   const blockNavigation = useStableCallback(async (next: HistoryLocation) => {
     if (released.current) return false;

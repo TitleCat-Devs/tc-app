@@ -1,3 +1,6 @@
+import { useLayoutEffect } from "react";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import type { PantherWorkspaceHost } from "./pantherRouter";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -17,6 +20,16 @@ export function guardWorkspaceClose(environment: EnvironmentId, id: string, chec
     if (!guards.size) tabs.delete(id);
     if (!tabs.size) checks.delete(environment);
   };
+}
+
+export function useWorkspaceCloseGuard(host: PantherWorkspaceHost | null, check: Check) {
+  const environment = host?.environmentId ?? host?.threadRef?.environmentId;
+  const id = host?.surfaceId;
+  const current = useStableCallback(check);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tab replacement and bulk close must consult the mounted editor before removing its surface
+  useLayoutEffect(() => {
+    if (environment && id) return guardWorkspaceClose(environment, id, current);
+  }, [environment, id, current]);
 }
 
 export function beforeWorkspaceClose(

@@ -1,6 +1,6 @@
 import { useBlocker } from "@tanstack/react-router";
 import { PaperclipIcon, Trash2Icon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -16,6 +16,8 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Textarea } from "../../components/ui/textarea";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
+import { usePantherPanelHost } from "../panel/pantherRouter";
+import { useWorkspaceCloseGuard } from "../panel/workspaceClose";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -145,18 +147,34 @@ function SupportEditor({
   // Older servers omit attachment IDs and would drop the body of a bodyText edit.
   const legacy = !!saved && !saved.attachments;
   const readOnly = !!pending || saved?.editable === false || legacy;
-  const warnOnExit = dirty || busy;
+  const host = usePantherPanelHost();
+  const [epoch] = useState(titlecatSessionEpoch);
+  const current = () => !released.current && epoch === titlecatSessionEpoch();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a late delivery or save must never dismiss another editor
+  useLayoutEffect(() => {
+    released.current = false;
+    return () => {
+      released.current = true;
+    };
+  }, []);
+  const warnOnExit = dirty || locked;
+  const canLeave = () => {
+    if (!current() || !warnOnExit) return true;
+    if (!busy) setMode("close");
+    return false;
+  };
+  useWorkspaceCloseGuard(
+    host,
+    (destination) => (destination !== undefined && destination === host?.href) || canLeave(),
+  );
 
   // Browser Back can bypass the dialog's own close request.
   useBlocker({
-    shouldBlockFn: () => {
-      if (released.current || !warnOnExit) return false;
-      if (!busy) setMode("close");
-      return true;
-    },
-    enableBeforeUnload: () => !released.current && warnOnExit,
+    shouldBlockFn: () => !canLeave(),
+    enableBeforeUnload: () => current() && warnOnExit,
   });
   const onClose: ComposerProps["onClose"] = (result) => {
+    if (!current()) return;
     released.current = true;
     closeEditor(result);
   };
@@ -169,7 +187,7 @@ function SupportEditor({
   };
 
   const persist = async (review: boolean) => {
-    if (busy || readOnly) return;
+    if (!current() || busy || readOnly) return;
     const problem = review ? reviewError(fields) : recipientError(fields, { allowEmpty: true });
     if (problem) {
       setError(problem);
@@ -182,7 +200,6 @@ function SupportEditor({
       return;
     }
     setBusy(true);
-    const epoch = titlecatSessionEpoch();
     let request = retry;
     try {
       request =
@@ -195,8 +212,9 @@ function SupportEditor({
           randomUUID(),
           retained,
         ));
-      if (epoch !== titlecatSessionEpoch()) return;
+      if (!current()) return;
       const draft = await saveSupportDraft(saved?.id ?? request.requestId, request);
+      if (!current()) return;
       setRetry(null);
       setSaved(draft);
       setFields(draftFields(draft));
@@ -207,6 +225,7 @@ function SupportEditor({
       else if (!review) onClose("saved");
       else setMode("review");
     } catch (cause) {
+      if (!current()) return;
       const status = titlecatErrorStatus(cause);
       if (request && (status === null || status === 408 || status >= 500)) {
         // If a PUT reached the server, replay exactly that request so uploads can't be duplicated.
@@ -226,11 +245,12 @@ function SupportEditor({
   };
 
   const discard = async () => {
-    if (busy || !saved || readOnly || retry) return;
+    if (!current() || busy || !saved || readOnly || retry) return;
     setBusy(true);
     await discardSupportDraft(saved.id, Number(saved.revision)).then(
       () => onClose("discarded"),
       (cause: unknown) => {
+        if (!current()) return;
         setError(errorMessage(cause));
         setMode("edit");
         setBusy(false);
@@ -239,7 +259,7 @@ function SupportEditor({
   };
 
   const deliver = async (check: boolean, reviewedIds: readonly string[] | null) => {
-    if (!saved || submitting.current || busy) return;
+    if (!current() || !saved || submitting.current || busy) return;
     if (!check && (mode !== "review" || readOnly || dirty || retry)) return;
     const attempt = check ? pending : { attemptId: randomUUID(), version: Number(saved.revision) };
     if (!attempt) return;
@@ -254,6 +274,7 @@ function SupportEditor({
       (receipt) => supportDelivery(receipt, attempt),
       () => supportDelivery(null, attempt),
     );
+    if (!current()) return;
     if (result.state === "sent") {
       onClose("sent");
       return;

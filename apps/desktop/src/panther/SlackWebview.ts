@@ -1,6 +1,10 @@
 import * as NodeURL from "node:url";
 import { DesktopPreviewWebviewConfigSchema } from "@t3tools/contracts";
-import { teamThreadAppPath, TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
+import {
+  teamThreadAppPath,
+  TITLECAT_ADMIN_HOSTNAME,
+  TITLECAT_SLACK_HOSTNAME,
+} from "@t3tools/shared/forkBrand";
 import * as Electron from "electron";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,6 +18,7 @@ import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../preview/WebviewPreferences.ts";
 import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
+import { openWorkspaceLink, workspaceUrl } from "./WorkspaceLinks.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
 import { attachSlackHuddleWindow } from "./SlackHuddleWindow.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
@@ -73,6 +78,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
   });
 
   const shell = yield* ElectronShell.ElectronShell;
+  const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
   const runFork = Effect.runForkWith(
     yield* Effect.context<
       | DesktopEnvironment.DesktopEnvironment
@@ -157,21 +163,25 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       contents.once("dom-ready", enableHuddleAudio);
     }
 
-    const openTeamThread = (url: string) => {
+    const openLink = (raw: string) => {
       const host = contents.hostWebContents;
       if (!host || host.isDestroyed() || contents.mainFrame.origin !== SLACK_APP_ORIGIN)
         return false;
-      const link = URL.parse(url);
-      const target =
-        link?.origin === "https://slack-redir.net" && link.pathname === "/link"
-          ? link.searchParams.get("url")
-          : url;
-      if (!target?.startsWith("https://") || !teamThreadAppPath(target)) return false;
-      host.send(WEB_LINK_OPEN_CHANNEL, target);
-      return true;
+      const link = workspaceUrl(raw);
+      if (!link || (shouldKeepInSlackWebview(link) && link.href === URL.parse(raw)?.href))
+        return false;
+      if (isMeetUrl(link.href)) {
+        openMeet(link.href);
+        return true;
+      }
+      if (teamThreadAppPath(link.href)) {
+        host.send(WEB_LINK_OPEN_CHANNEL, link.href);
+        return true;
+      }
+      return openWorkspaceLink(host, link.href, platform);
     };
     contents.on("will-navigate", (navEvent, targetUrl) => {
-      if (openTeamThread(targetUrl)) return navEvent.preventDefault();
+      if (openLink(targetUrl)) return navEvent.preventDefault();
       if (isMeetUrl(targetUrl)) {
         navEvent.preventDefault();
         openMeet(targetUrl);
@@ -184,7 +194,14 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
     });
 
     contents.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
-      if (openTeamThread(targetUrl)) return { action: "deny" };
+      if (
+        (disposition !== "new-window" ||
+          ["slack-redir.net", TITLECAT_ADMIN_HOSTNAME].includes(
+            URL.parse(targetUrl)?.hostname ?? "",
+          )) &&
+        openLink(targetUrl)
+      )
+        return { action: "deny" };
       if (isMeetUrl(targetUrl)) {
         openMeet(targetUrl);
         return { action: "deny" };

@@ -4,7 +4,7 @@ import { createContext, use, type ReactNode } from "react";
 import { isElectron } from "../../env";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useHomeUnseen } from "../home/homeData";
-import { useMailUnseen } from "../mail/mailStore";
+import { useMailUnread } from "../mail/mailStore";
 import { RecordInspectorHost } from "../records/RecordInspectorHost";
 import { SlackHuddleNotifications } from "../slack/SlackHuddleNotifications";
 import { useSlackState } from "../slack/slackStore";
@@ -19,7 +19,7 @@ export function useWorkspaceBadges() {
   return use(Badges);
 }
 
-/** The rail, drawer and tab strip share a single observer and acknowledgement. */
+/** The rail, drawer and tab strip share the same unread state. */
 export function WorkspaceBadges({ children }: { readonly children: ReactNode }) {
   const thread = useActiveThreadRef();
   const href = useLocation({ select: (location) => location.href });
@@ -31,14 +31,14 @@ export function WorkspaceBadges({ children }: { readonly children: ReactNode }) 
   const needs =
     pathname === "/home" && (!view || view === "needs") && !searchParams.get("q")?.trim();
   const home = useHomeUnseen(needs);
-  const mail = useMailUnseen(pathname === "/mail" || pathname.startsWith("/mail/"));
+  const mail = useMailUnread();
   const slackTeam = usePantherWebviewStore((state) => state.unreadSlackTeam);
   const slack = useSlackState((state) => !!slackTeam && slackTeam === state.verifiedTeam);
   return (
     <Badges
       value={{
         ...(home ? { home: "New requests" } : {}),
-        ...(mail ? { mail: "New mail" } : {}),
+        ...(mail ? { mail: "Unread mail" } : {}),
         ...(slack ? { slack: "Unread Slack notifications" } : {}),
       }}
     >

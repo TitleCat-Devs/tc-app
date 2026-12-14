@@ -6,6 +6,7 @@ import {
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
   PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
+  PANTHER_SLACK_UNREAD_CHANNEL,
   PANTHER_SLACK_VISIBLE_CHANNEL,
 } from "./channels.ts";
 import { installSlackScreenShare } from "./slackScreenShare.ts";
@@ -312,6 +313,29 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   redraw();
 
   // Park the guest: no more animation frames, only Slack's own DOM updates.
+  const sidebar = document.createElement("section");
+  sidebar.className = "p-channel_sidebar";
+  const channel = document.createElement("div");
+  channel.textContent = "Private channel name";
+  sidebar.append(channel);
+  document.body.append(sidebar);
+  await Promise.resolve();
+  const updates = () =>
+    sendToHost.mock.calls
+      .filter(([name]) => name === PANTHER_SLACK_UNREAD_CHANNEL)
+      .map(([, value]) => value);
+  const before = updates().length;
+  channel.className = "p-channel_sidebar__channel--unread";
+  await Promise.resolve();
+  channel.className = "p-channel_sidebar__channel--has-badge";
+  await Promise.resolve();
+  channel.className = "";
+  await Promise.resolve();
+  expect(updates().slice(before)).toEqual([
+    { teamId: "T1", unread: true },
+    { teamId: "T1", unread: false },
+  ]);
+  expect(frames).toHaveLength(0);
   const huddles = () =>
     sendToHost.mock.calls
       .filter(([channel]) => channel === PANTHER_SLACK_HUDDLE_CHANNEL)

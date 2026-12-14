@@ -1,7 +1,11 @@
 import type { DesktopBridge, WorkBrowserCommitment, WorkBrowserState } from "@t3tools/contracts";
 import { FORK_DEV_URL_SCHEME, FORK_URL_SCHEME } from "@t3tools/shared/forkBrand";
 import type { IpcRenderer } from "electron";
-import { PANTHER_WORK_BROWSER, PANTHER_WORK_BROWSER_STATE } from "../channels.ts";
+import {
+  PANTHER_OPEN_WEB_LINK,
+  PANTHER_WORK_BROWSER,
+  PANTHER_WORK_BROWSER_STATE,
+} from "../channels.ts";
 
 export function workBrowserBridge(
   platform: string,
@@ -16,10 +20,40 @@ export function workBrowserBridge(
     )
   )
     return {};
+  // A click in a guest does not activate the host renderer. Only the exact native
+  // handoff may open once without another gesture, even if the panel first has to mount.
+  let pending: { url: string; until: number } | null = null;
   return {
     workBrowser: {
+      onLink: (open) => {
+        const receive = (_event: unknown, url: unknown) => {
+          if (typeof url !== "string") return;
+          const handoff = { url, until: performance.now() + 4000 };
+          pending = handoff;
+          AbortSignal.timeout(4000).addEventListener(
+            "abort",
+            () => {
+              if (pending === handoff) pending = null;
+            },
+            { once: true },
+          );
+          open(url);
+        };
+        ipc.on(PANTHER_OPEN_WEB_LINK, receive);
+        return () => {
+          pending = null;
+          ipc.off(PANTHER_OPEN_WEB_LINK, receive);
+        };
+      },
       send: async (key, action) => {
+        const handoff =
+          ((action.type === "visit" && action.newTab) || action.type === "titlecat") &&
+          pending !== null &&
+          pending.until > performance.now() &&
+          action.url === pending.url;
+        if (handoff) pending = null;
         if (
+          !handoff &&
           !["attach", "detach", "place", "dismiss"].includes(action.type) &&
           !navigator.userActivation.isActive
         )

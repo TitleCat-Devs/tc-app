@@ -63,6 +63,7 @@ export interface SlackActionHandlers {
 
 // Mirrors PANTHER_SLACK_* channels in apps/desktop/src/panther/channels.ts.
 const SLACK_CONTEXT_CHANNEL = "panther:slack-context";
+const SLACK_UNREAD_CHANNEL = "panther:slack-unread";
 const SLACK_HUDDLE_CHANNEL = "panther:slack-huddle";
 const SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
 const SLACK_ASK_CHANNEL = "panther:slack-ask";
@@ -211,6 +212,7 @@ export function notifyPantherWebviewDomReady(id: PantherWebviewId): void {
 }
 
 export function resetSlackDocument() {
+  publishSlackUnread(null);
   latestSlackPresence = null;
   usePantherWebviewStore.getState().setSlackContext({ teamId: null, channelId: null });
   usePantherWebviewStore.setState({ unreadSlackTeam: null, slackHuddle: null });
@@ -244,12 +246,24 @@ export function dismissSlackHuddle(invite: SlackHuddle) {
   );
 }
 
-// The persistent Slack tab already updates its title for new notifications. Keep only the
-// workspace marker. Channel names and private titles never enter the workspace tab state.
+// Slack can show unread channels even when its window title is plain. Retain only
+// the workspace IDs for the two signals and never copy private titles into tab state.
+let titleUnreadTeam: string | null = null;
+let sidebarUnreadTeam: string | null = null;
+
+function publishSlackUnread(team: string | null) {
+  if (titleUnreadTeam !== team) titleUnreadTeam = null;
+  if (sidebarUnreadTeam !== team) sidebarUnreadTeam = null;
+  const unreadSlackTeam = titleUnreadTeam ?? sidebarUnreadTeam;
+  usePantherWebviewStore.setState((state) =>
+    state.unreadSlackTeam === unreadSlackTeam ? state : { unreadSlackTeam },
+  );
+}
+
 export function updateSlackNotifications(title: unknown) {
   const view = elements.get("slack");
   const team = view && isTitlecatSignedIn() ? slackClientContext(view)?.teamId : null;
-  const unreadSlackTeam =
+  titleUnreadTeam =
     team &&
     typeof title === "string" &&
     /^(?:[•●*]|\((?:[•●*]|[1-9]\d*\+?(?: (?:new |unread )?(?:item|message|notification)s?)?)\))\s/i.test(
@@ -257,9 +271,7 @@ export function updateSlackNotifications(title: unknown) {
     )
       ? team
       : null;
-  usePantherWebviewStore.setState((state) =>
-    state.unreadSlackTeam === unreadSlackTeam ? state : { unreadSlackTeam },
-  );
+  publishSlackUnread(team ?? null);
 }
 
 // The guest's IPC is untrusted. Take workspace identity from Electron's main-frame URL.
@@ -361,7 +373,11 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
   }
   // A parked guest can ring before its first overlay paint. Confirm the workspace at
   // the same time so the later context message doesn't look like an account switch.
-  if (channel === SLACK_CONTEXT_CHANNEL || channel === SLACK_HUDDLE_CHANNEL) {
+  if (
+    channel === SLACK_CONTEXT_CHANNEL ||
+    channel === SLACK_HUDDLE_CHANNEL ||
+    channel === SLACK_UNREAD_CHANNEL
+  ) {
     if (
       context.teamId !== state.slackContext.teamId ||
       context.channelId !== state.slackContext.channelId
@@ -369,7 +385,21 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
       latestSlackPresence = null;
       state.setSlackContext(context);
     }
-    if (channel === SLACK_CONTEXT_CHANNEL) return;
+    if (channel === SLACK_UNREAD_CHANNEL) {
+      if (
+        data.teamId === context.teamId &&
+        typeof data.unread === "boolean" &&
+        isTitlecatSignedIn()
+      ) {
+        sidebarUnreadTeam = data.unread ? context.teamId : null;
+        publishSlackUnread(context.teamId);
+      }
+      return;
+    }
+    if (channel === SLACK_CONTEXT_CHANNEL) {
+      publishSlackUnread(context.teamId);
+      return;
+    }
     if (data.ringing === false && state.slackHuddle && data.teamId === state.slackHuddle.teamId) {
       dismissSlackHuddle(state.slackHuddle);
     } else if (
@@ -462,7 +492,10 @@ export function activatePantherWebview(id: PantherWebviewId, initialUrl?: string
 export function forgetPantherWebview(id: PantherWebviewId): void {
   elements.delete(id);
   pendingUrls.delete(id);
-  if (id === "slack") latestSlackPresence = null;
+  if (id === "slack") {
+    latestSlackPresence = null;
+    publishSlackUnread(null);
+  }
   usePantherWebviewStore.setState((state) => {
     const activated = { ...state.activated };
     const domReady = { ...state.domReady };

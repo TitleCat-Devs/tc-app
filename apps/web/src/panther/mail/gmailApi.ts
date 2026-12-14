@@ -181,7 +181,7 @@ function completeData(data: string, size: number | undefined) {
 
 function completePart(part: GmailMessagePart): boolean {
   const type = part.mimeType?.toLowerCase() ?? "text/plain";
-  if (type.startsWith("multipart/")) return !!part.parts?.length && part.parts.every(completePart);
+  if (type.startsWith("multipart/") && !part.parts?.length) return false;
   if (part.parts?.length) return part.parts.every(completePart);
   if (type !== "text/plain" && type !== "text/html") return true;
   const body = part.body;
@@ -212,9 +212,7 @@ async function fullThread(threadId: string, signal: AbortSignal) {
       query: { format: "full" },
     });
     signal.throwIfAborted();
-    const messages = threadMessages(thread, threadId);
-    if (messages.some(({ payload }) => !payload || !completePart(payload)))
-      throw incompleteThread();
+    threadMessages(thread, threadId);
     return thread;
   } catch (error) {
     // Very large conversations with inline images can exceed the response budget.
@@ -223,21 +221,28 @@ async function fullThread(threadId: string, signal: AbortSignal) {
   }
 }
 
+function hasCompleteBodies(thread: GmailThread) {
+  return thread.messages?.every(({ payload }) => !!payload && completePart(payload));
+}
+
 export async function getThread(
   threadId: string,
   signal: AbortSignal,
   previous?: GmailThread,
   onProgress?: ThreadProgress,
+  speculative?: () => boolean,
 ): Promise<GmailThread> {
   const cached = previous?.id === threadId ? previous : undefined;
+  const initial = cached ?? (await fullThread(threadId, signal));
   if (!cached) {
-    const full = await fullThread(threadId, signal);
-    if (full) return full;
+    if (initial && hasCompleteBodies(initial)) return initial;
+    // Leave oversized threads and per-message repairs to an actual reader.
+    if (speculative?.()) throw incompleteThread();
   }
 
   // A reply may have arrived since the list loaded. Verify membership and revisions in Gmail.
-  const known = new Map(cached?.messages?.map((message) => [message.id, message]));
-  let version = cached?.historyId;
+  const known = new Map(initial?.messages?.map((message) => [message.id, message]));
+  let version = initial?.historyId;
   for (let pass = 0; ; pass++) {
     signal.throwIfAborted();
     const index = await gmail(`/threads/${id(threadId)}`, GmailThread, {
@@ -278,10 +283,10 @@ export async function getThread(
     }
 
     // Recheck after a multi-request read and catch up once if Gmail changed underneath it.
-    if (pass === 2) throw incompleteThread();
+    if (pass === 2 || speculative?.()) throw incompleteThread();
     if (pass === 0 && cached && missing.length > MESSAGE_READS) {
       const full = await fullThread(threadId, signal);
-      if (full) return full;
+      if (full && hasCompleteBodies(full)) return full;
     }
     let loaded = rows.length - missing.length;
     onProgress?.(loaded, rows.length);
@@ -310,8 +315,14 @@ export async function getThread(
 export function modifyThread(
   threadId: string,
   change: { readonly addLabelIds?: readonly string[]; readonly removeLabelIds?: readonly string[] },
+  signal: AbortSignal,
 ) {
-  return gmail(`/threads/${id(threadId)}/modify`, GmailThread, { method: "POST", body: change });
+  return gmail(`/threads/${id(threadId)}/modify`, GmailThread, {
+    method: "POST",
+    body: change,
+    query: { fields: "id" },
+    signal,
+  });
 }
 
 export function trashThread(threadId: string) {

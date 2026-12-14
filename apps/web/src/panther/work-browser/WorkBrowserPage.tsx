@@ -200,7 +200,9 @@ function Browser({
       {
         capture: true,
         context: () => ({ previewFocus: true, rightPanelOpen: true }),
-        when: ({ target }) => target instanceof Node && !!root.current?.contains(target),
+        when: ({ target, key }) =>
+          (target instanceof Node && !!root.current?.contains(target)) ||
+          (target === document.body && key.toLowerCase() === "r"),
       },
     );
   }, [panel?.active]);

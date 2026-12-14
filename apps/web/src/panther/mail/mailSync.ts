@@ -10,6 +10,7 @@ import {
   type GmailThread,
   listLabels,
   listThreads,
+  modifyThread,
   type ThreadProgress,
 } from "./gmailApi";
 import {
@@ -17,7 +18,6 @@ import {
   type MailView,
   mergeFirstPage,
   summarizeThread,
-  SYSTEM_FOLDERS,
   type ThreadSummary,
   threadListQuery,
   userLabelsForList,
@@ -26,7 +26,6 @@ import {
   bodyWithPending,
   clearPendingChanges,
   readMailAccount,
-  readMailFolders,
   readThreadBody,
   readThreadList,
   updateMailFolders,
@@ -38,9 +37,9 @@ import {
 
 const INBOX: MailView = { kind: "label", labelId: "INBOX" };
 const DRAFTS: MailView = { kind: "label", labelId: "DRAFT" };
-const PREFETCHED_THREADS = 3;
+const PREFETCHED_THREADS = 8;
 const KEPT_SUMMARIES = 2_000;
-const PRELOADED_LABELS = 4;
+const readAheadStarts: number[] = [];
 
 // Gmail bumps the mailbox's historyId on every change, so a list or the folder counts read at the
 // current historyId are still current and a refresh can skip them for one cheap profile call.
@@ -53,7 +52,8 @@ const bodyReads = new Map<string, ReturnType<typeof startBodyRead>>();
 const watched = new Set<MailView>();
 let version = 0;
 let draftVersion = 0;
-let preloading = false;
+let labelWrites = Promise.resolve();
+let foldersReadAt: number | undefined;
 let profileRequest: Promise<{ readonly email: string; readonly historyId: string }> | null = null;
 let mailbox = new AbortController();
 let connectionVersion = 0;
@@ -70,7 +70,9 @@ function forgetMailbox() {
   profileRequest = null;
   inFlight.clear();
   metadataReads.clear();
-  preloading = false;
+  readAheadStarts.length = 0;
+  foldersReadAt = undefined;
+  labelWrites = Promise.resolve();
   bodyReads.clear();
   watched.clear();
   clearPendingChanges();
@@ -144,7 +146,7 @@ function readSummary(
   signal: AbortSignal,
 ) {
   const known = summaries.get(thread.id);
-  if (known !== undefined && known.historyId === thread.historyId) return known;
+  if (thread.historyId && known?.historyId === thread.historyId) return known;
   const key = JSON.stringify([thread.id, thread.historyId, version]);
   const pending = metadataReads.get(key);
   if (pending) return pending;
@@ -167,12 +169,7 @@ function readSummary(
   return read;
 }
 
-function showingFolders() {
-  for (const view of watched) if (view.kind === "label") return true;
-  return false;
-}
-
-async function loadPage(email: string, view: MailView, pageToken?: string, preload = false) {
+async function loadPage(email: string, view: MailView, pageToken?: string) {
   const signal = mailboxSignal();
   const started = version;
   const page = await listThreads(
@@ -181,9 +178,8 @@ async function loadPage(email: string, view: MailView, pageToken?: string, prelo
   );
   signal.throwIfAborted();
   if (started !== version) return;
-  const threads = await mapLimit(page.threads ?? [], preload ? 2 : 6, async (thread) => {
+  const threads = await mapLimit(page.threads ?? [], 4, async (thread) => {
     signal.throwIfAborted();
-    if (preload && !showingFolders()) throw new DOMException("Mail hidden", "AbortError");
     return readSummary(email, thread, signal);
   });
   signal.throwIfAborted();
@@ -194,7 +190,7 @@ async function loadPage(email: string, view: MailView, pageToken?: string, prelo
   };
 }
 
-async function refreshList(email: string, view: MailView, preload: boolean): Promise<void> {
+async function refreshList(email: string, view: MailView): Promise<void> {
   // After a restart the cached list's summaries are the newest known.
   for (const thread of readThreadList(email, view)?.threads ?? []) {
     // Older rows lack reply identities or the specific revision needed to discard a draft.
@@ -203,13 +199,13 @@ async function refreshList(email: string, view: MailView, preload: boolean): Pro
     summaries.set(thread.id, thread);
   }
   const started = version;
-  const fresh = await loadPage(email, view, undefined, preload);
+  const fresh = await loadPage(email, view);
   if (!fresh || started !== version) {
     if (
       !readThreadList(email, view) &&
       [...watched].some((open) => JSON.stringify(open) === JSON.stringify(view))
     ) {
-      await refreshList(email, view, false);
+      await refreshList(email, view);
     }
     return;
   }
@@ -231,12 +227,13 @@ async function syncFolders(email: string) {
     ...userLabelsForList(all).map((label) => label.id),
   ];
   const counts = await mapLimit(counted, 2, (labelId) => {
-    if (!watched.size) throw new DOMException("Mail hidden", "AbortError");
+    if (!watched.size || started !== version) throw new DOMException("Mail changed", "AbortError");
     return countUnreadThreads(labelId, signal);
   });
   signal.throwIfAborted();
   if (started !== version) return;
   const unread = new Map(counted.map((labelId, index) => [labelId, counts[index]!]));
+  foldersReadAt = Date.now();
   updateMailFolders(email, (current) => ({ ...current, unread }));
 }
 
@@ -277,30 +274,11 @@ export async function refreshMailView(view: MailView, force = false) {
   return syncView(await currentMailbox(), view, "visible", force);
 }
 
-/** Once the visible page lands, fill missing first pages one at a time. Live sync stays demand-only. */
-async function preloadFolders(account: Awaited<ReturnType<typeof currentMailbox>>) {
-  const signal = mailboxSignal();
-  preloading = true;
-  try {
-    const labels = readMailFolders()?.labels;
-    const extras = labels ? userLabelsForList([...labels.values()]).slice(0, PRELOADED_LABELS) : [];
-    for (const { id } of [...SYSTEM_FOLDERS, ...extras]) {
-      if (signal.aborted || !showingFolders()) return;
-      const view: MailView = { kind: "label", labelId: id };
-      if (readThreadList(account.email, view)) continue;
-      await syncView(account, view, "preload");
-    }
-  } catch {
-    // A failed speculative read shouldn't keep trying other folders on a disconnected account.
-  } finally {
-    if (!signal.aborted) preloading = false;
-  }
-}
-
+// Fetching metadata for 150 conversations in unopened folders can exhaust the minute's Gmail quota.
 async function syncView(
   account: Awaited<ReturnType<typeof currentMailbox>>,
   view: MailView,
-  mode: "visible" | "background" | "preload" | "drafts",
+  mode: "visible" | "background" | "drafts",
   force = false,
 ) {
   const { email, historyId } = account;
@@ -309,19 +287,28 @@ async function syncView(
     `list:${email}:${JSON.stringify(view)}`,
     historyId,
     force || !readThreadList(email, view),
-    () => refreshList(email, view, mode === "preload"),
+    () => refreshList(email, view),
   );
-  // Counts may involve dozens of labels. Don't delay the first page or its read-ahead for them.
+  // Label edits already patch counts. Don't recount every folder on every Gmail push.
   const folders =
-    (mode === "visible" || (mode === "background" && watched.size > 0)) &&
+    (mode === "visible" || (mode === "background" && refreshBackgroundFolders())) &&
     unlessCurrent(`folders:${email}`, historyId, force, () => syncFolders(email)).catch(
       () => undefined,
     );
   await list;
-  if (mode === "visible" && !preloading && showingFolders() && readMailAccount() === email)
-    void preloadFolders(account);
   await folders;
   return email;
+}
+
+/** Preserve click order even when a rate-limited edit has to wait. Never carry work into a new login. */
+export function changeThreadLabels(threadId: string, change: Parameters<typeof modifyThread>[1]) {
+  const signal = mailboxSignal();
+  const result = labelWrites.then(async () => {
+    signal.throwIfAborted();
+    await modifyThread(threadId, change, signal);
+  });
+  labelWrites = result.catch(() => undefined);
+  return result;
 }
 
 /** A completed mutation can overtake a list read, even at the same Gmail history ID. */
@@ -361,7 +348,7 @@ export async function loadMoreThreads(email: string, view: MailView) {
 function startBodyRead(key: string, email: string, threadId: string) {
   const controller = new AbortController();
   const signal = AbortSignal.any([mailboxSignal(), controller.signal]);
-  const readers = new Set<{ onProgress: ThreadProgress | undefined }>();
+  const readers = new Set<{ onProgress: ThreadProgress | undefined; speculative: boolean }>();
   const report: ThreadProgress = (loaded, total) => {
     for (const reader of readers) reader.onProgress?.(loaded, total);
   };
@@ -374,11 +361,12 @@ function startBodyRead(key: string, email: string, threadId: string) {
     const cached = readThreadBody(email, threadId);
     const drafts = draftVersion;
     const started = summaries.get(threadId)?.historyId;
-    let thread = await getThread(threadId, signal, cached, report);
+    const speculative = () => !Array.from(readers).some((reader) => !reader.speculative);
+    let thread = await getThread(threadId, signal, cached, report, speculative);
     signal.throwIfAborted();
     const latest = summaries.get(threadId)?.historyId;
     if (drafts !== draftVersion || (latest && latest !== started && latest !== thread.historyId)) {
-      thread = await getThread(threadId, signal, thread, report);
+      thread = await getThread(threadId, signal, thread, report, speculative);
       signal.throwIfAborted();
     }
     if (readMailAccount() !== email) throw new DOMException("Mailbox changed", "AbortError");
@@ -399,6 +387,7 @@ export async function loadThreadBody(
   threadId: string,
   signal?: AbortSignal,
   onProgress?: ThreadProgress,
+  speculative = false,
 ): Promise<GmailThread> {
   const current = signal ? AbortSignal.any([mailboxSignal(), signal]) : mailboxSignal();
   current.throwIfAborted();
@@ -406,7 +395,7 @@ export async function loadThreadBody(
   const key = JSON.stringify([email, threadId]);
   const read = bodyReads.get(key) ?? startBodyRead(key, email, threadId);
   bodyReads.set(key, read);
-  const reader = { onProgress };
+  const reader = { onProgress, speculative };
   read.readers.add(reader);
   const cancelled = Promise.withResolvers<never>();
   const cancel = () => cancelled.reject(current.reason);
@@ -423,13 +412,31 @@ export async function loadThreadBody(
   }
 }
 
-/** The inbox's newest threads, read ahead so opening one shows it at once. */
-async function prefetchInbox(email: string) {
-  const top = readThreadList(email, INBOX)?.threads.slice(0, PREFETCHED_THREADS) ?? [];
-  const stale = top.filter(
-    (thread) => readThreadBody(email, thread.id)?.historyId !== thread.historyId,
-  );
-  await mapLimit(stale, 2, (thread) => loadThreadBody(email, thread.id).catch(() => undefined));
+/** Read ahead in the visible folder or search. Leave request slots for the reader and other apps. */
+export async function prefetchMailView(
+  email: string,
+  threads: readonly ThreadSummary[],
+  selected: string | undefined,
+  signal: AbortSignal,
+) {
+  const index = selected ? threads.findIndex((thread) => thread.id === selected) : -1;
+  const start = Math.max(0, index - 1);
+  const ahead = threads.slice(start, start + PREFETCHED_THREADS);
+  if (index >= 1 && ahead.length > 2) {
+    // When paging, put the next conversation ahead of the previous one.
+    ahead.unshift(...ahead.splice(2, 1));
+  }
+  await mapLimit(ahead, 2, async (thread) => {
+    if (signal.aborted || readMailAccount() !== email || thread.id === selected) return;
+    const cached = readThreadBody(email, thread.id);
+    if (cached && (!thread.historyId || cached.historyId === thread.historyId)) return;
+    // A folder switch or optimistic update must not restart a whole window of expensive full reads.
+    const now = Date.now();
+    while (readAheadStarts.length && readAheadStarts[0]! <= now - 60_000) readAheadStarts.shift();
+    if (readAheadStarts.length >= PREFETCHED_THREADS) return;
+    readAheadStarts.push(now);
+    await loadThreadBody(email, thread.id, signal, undefined, true).catch(() => undefined);
+  });
 }
 
 /** Keeps `view` refreshing with the inbox while the Mail page shows it. */
@@ -438,6 +445,10 @@ export function watchMailView(view: MailView) {
   return () => {
     watched.delete(view);
   };
+}
+
+function refreshBackgroundFolders() {
+  return watched.size > 0 && (foldersReadAt === undefined || Date.now() - foldersReadAt >= 60_000);
 }
 
 /** Only the inbox badge needs background refresh. Open folders revalidate on demand. */
@@ -451,10 +462,23 @@ export async function syncMailInBackground(historyId?: string) {
       ? { email: known, historyId }
       : await currentMailbox();
   const views = new Map([...watched].map((view) => [JSON.stringify(view), view]));
-  const showingInbox = views.has(JSON.stringify(INBOX));
   views.set(JSON.stringify(INBOX), INBOX);
   const signal = mailboxSignal();
+  const inboxOnly = !refreshBackgroundFolders();
   await Promise.all([...views.values()].map((view) => syncView(mailbox, view, "background")));
   signal.throwIfAborted();
-  if (showingInbox) await prefetchInbox(mailbox.email);
+  const { email, historyId: revision } = mailbox;
+  // A later page may contain the only unread thread. Don't load every label while Mail is hidden.
+  if (inboxOnly && readThreadList(email, INBOX)?.nextPageToken) {
+    await unlessCurrent("inbox-count:" + email, revision, false, async () => {
+      const started = version;
+      const count = await countUnreadThreads("INBOX", signal);
+      signal.throwIfAborted();
+      if (started !== version) return;
+      updateMailFolders(email, (current) => ({
+        ...current,
+        unread: new Map(current.unread).set("INBOX", count),
+      }));
+    });
+  }
 }

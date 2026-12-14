@@ -11,6 +11,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { formatBytes } from "@t3tools/shared/formatBytes";
 
+import { mapLimit } from "../mapLimit";
 import { PersonAvatar } from "../people/PersonAvatar";
 import { usePerson } from "../people/peopleDirectory";
 import { MessageRecordLinks } from "../records/MessageRecordLinks";
@@ -70,30 +71,36 @@ function needsFetch(message: ParsedMessage) {
   );
 }
 
-async function loadParts(message: ParsedMessage, signal: AbortSignal): Promise<LoadedParts> {
+async function loadParts(
+  message: ParsedMessage,
+  signal: AbortSignal,
+  showBody: (body: LoadedParts) => void,
+): Promise<LoadedParts> {
   let text = message.content.text;
   let html = message.content.html;
   for (const pending of message.content.pendingBodies) {
+    if (html !== null || (pending.mimeType === "text/plain" && text !== null)) continue;
     const data = await getAttachment(message.id, pending.attachmentId, signal);
     const decoded = decodeBytes(base64UrlToBytes(data), pending.charset);
     if (pending.mimeType === "text/html") html ??= decoded;
     else text ??= decoded;
+    signal.throwIfAborted();
+    showBody({ messageId: message.id, text, html, inlineImages: NO_INLINE_IMAGES });
   }
   const inlineImages = new Map<string, string>();
-  for (const attachment of message.content.attachments) {
-    if (!attachment.contentId || !(html ?? "").includes(`cid:${attachment.contentId}`)) continue;
+  await mapLimit(message.content.attachments, 2, async (attachment) => {
+    const cid = attachment.contentId;
+    if (!cid || !html?.includes(`cid:${cid}`)) return;
+    signal.throwIfAborted();
     const data =
       attachment.data ??
       (attachment.attachmentId
-        ? await getAttachment(message.id, attachment.attachmentId, signal)
+        ? await getAttachment(message.id, attachment.attachmentId, signal).catch(() => null)
         : null);
-    if (data) {
-      inlineImages.set(
-        attachment.contentId,
-        `data:${attachment.mimeType};base64,${base64UrlToBase64(data)}`,
-      );
-    }
-  }
+    if (data)
+      inlineImages.set(cid, `data:${attachment.mimeType};base64,${base64UrlToBase64(data)}`);
+  });
+  signal.throwIfAborted();
   return { messageId: message.id, inlineImages, text, html };
 }
 
@@ -286,7 +293,7 @@ function MessageBody({
 
   const startLoad = useEffectEvent((messageId: string, signal: AbortSignal) => {
     if (message.id !== messageId) return;
-    loadParts(message, signal).then(setLoaded, (cause: unknown) => {
+    loadParts(message, signal, setLoaded).then(setLoaded, (cause: unknown) => {
       if (!signal.aborted) setFailed(errorMessage(cause));
     });
   });
@@ -301,7 +308,10 @@ function MessageBody({
   const parts =
     loaded?.messageId === message.id
       ? loaded
-      : fetchParts && failed === null
+      : fetchParts &&
+          failed === null &&
+          message.content.html === null &&
+          message.content.text === null
         ? null
         : {
             messageId: message.id,
@@ -326,7 +336,11 @@ function MessageBody({
   }, [message.id, blocked]);
 
   if (parts === null) {
-    return <p className="text-muted-foreground text-sm">Loading message…</p>;
+    return (
+      <p className="text-muted-foreground text-sm" aria-busy="true">
+        {message.snippet || "Loading message…"}
+      </p>
+    );
   }
   if (prepared !== null)
     return (

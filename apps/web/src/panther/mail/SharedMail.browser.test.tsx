@@ -31,6 +31,7 @@ import {
   readPantherDraftContextRecords,
 } from "../panel/pantherComposerContextStore";
 import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
+import { PantherTabBadge, WorkspaceBadges } from "../panel/workspaceBadges";
 import { beforeWorkspaceClose } from "../panel/workspaceClose";
 import { usePeople } from "../people/peopleDirectory";
 import { requestTitlecat, titlecatSessionId } from "../titlecat/titlecatAdmin";
@@ -47,6 +48,7 @@ import {
   syncMailInBackground,
 } from "./mailSync";
 import {
+  patchCachedThread,
   readMailAccount,
   readThreadBody,
   writeMailAccount,
@@ -1963,6 +1965,120 @@ it("keeps background refresh to the inbox on a changed Gmail history ID", async 
     },
   ]);
   clearPersonalMailbox();
+});
+
+it("keeps the Mail badge for an unread inbox across tab visits and clears it on read or disconnect", async () => {
+  setup();
+  const email = "employee@example.org";
+  writeMailAccount(email);
+  const row = summarizeThread(
+    {
+      id: "a1",
+      messages: [{ id: "b1", threadId: "a1", internalDate: "1", labelIds: ["INBOX", "UNREAD"] }],
+    },
+    email,
+  );
+  writeThreadList(email, {
+    view: { kind: "label", labelId: "INBOX" },
+    threads: [row],
+    fetchedAt: 1,
+    nextPageToken: undefined,
+  });
+  await using screen = await render(
+    <WorkspaceBadges>
+      <PantherTabBadge section="mail" />
+    </WorkspaceBadges>,
+    { router: "/home" },
+  );
+  const dot = screen.getByText(/Unread mail/);
+  await expect.element(dot).toBeInTheDocument();
+  await screen.router!.navigate({ to: "/mail" });
+  await screen.router!.navigate({ to: "/slack" });
+  await expect.element(dot).toBeInTheDocument();
+  await act(() => patchCachedThread(email, "a1", { add: [], remove: ["UNREAD"] }));
+  await expect.element(dot).not.toBeInTheDocument();
+  await act(() => patchCachedThread(email, "a1", { add: ["UNREAD"], remove: [] }));
+  await expect.element(dot).toBeInTheDocument();
+  await act(clearPersonalMailbox);
+  await expect.element(dot).not.toBeInTheDocument();
+});
+
+it("opens the seventh preloaded conversation while its inline logo is still loading", async () => {
+  const { request } = setup();
+  const email = "me@example.org";
+  const logo = Promise.withResolvers<{ data: string }>();
+  const started = vi.fn();
+  const full: string[] = [];
+  const threads = Array.from({ length: 8 }, (_, i) => ({ id: "aa" + i, historyId: "1" }));
+  request.mockImplementation(async (route, options) => {
+    if (route === "/api/crm") return { accounts: [], support: null };
+    const { path, query } = options!.body as {
+      path: string;
+      query?: { format?: string; q?: string; labelIds?: string[] };
+    };
+    if (path.endsWith("/profile")) return { emailAddress: email, historyId: "1" };
+    if (path.endsWith("/settings/sendAs"))
+      return { sendAs: [{ sendAsEmail: email, isPrimary: true }] };
+    if (path.endsWith("/labels")) return { labels: [] };
+    if (path.endsWith("/threads"))
+      return { threads: query?.labelIds?.[0] === "INBOX" && !query.q ? threads : [] };
+    if (path.endsWith("/attachments/logo")) {
+      started();
+      return logo.promise;
+    }
+    const id = path.split("/").at(-1)!;
+    if (!threads.some((thread) => thread.id === id)) throw new Error("Unexpected request");
+    if (query?.format === "full") full.push(id);
+    return {
+      id,
+      historyId: "1",
+      messages: [
+        {
+          id,
+          threadId: id,
+          labelIds: ["INBOX"],
+          payload: {
+            headers: [
+              { name: "Subject", value: "Correspondence " + id },
+              { name: "From", value: "sender@example.org" },
+            ],
+            mimeType: "multipart/related",
+            parts: [
+              {
+                mimeType: "text/html",
+                body: { data: btoa('<p>Already readable</p><img src="cid:signature">') },
+              },
+              {
+                mimeType: "image/png",
+                filename: "logo.png",
+                headers: [{ name: "Content-ID", value: "<signature>" }],
+                body: { attachmentId: "logo" },
+              },
+            ],
+          },
+        },
+      ],
+    };
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <MailPage />
+    </SidebarProvider>,
+    { router: "/mail" },
+  );
+  await vi.waitFor(() => expect(readThreadBody(email, "aa6")).toBeDefined());
+  expect(started).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: /Correspondence aa6/ }));
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument
+        ?.body?.textContent,
+    ).toContain("Already readable"),
+  );
+  expect(full.filter((id) => id === "aa6")).toHaveLength(1);
+  logo.resolve({ data: "" });
+  await logo.promise;
 });
 
 it("shows one linked thread in both Gmail views when only replies are accessible", async () => {

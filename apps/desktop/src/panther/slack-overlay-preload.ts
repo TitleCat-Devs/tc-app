@@ -9,6 +9,7 @@ import {
   PANTHER_SLACK_OPEN_SESSION_CHANNEL,
   PANTHER_SLACK_PRESENCE_CHANNEL,
   PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
+  PANTHER_SLACK_UNREAD_CHANNEL,
   PANTHER_SLACK_VISIBLE_CHANNEL,
 } from "./channels.ts";
 import { installSlackHuddleLayout } from "./slackHuddleLayout.ts";
@@ -797,6 +798,27 @@ function install(): void {
     });
   };
 
+  // A hidden webview can stop painting. Watch Slack's own navigation markers
+  // independently of message rendering, and send only changes to the unread bit.
+  const unreadMarkers = [
+    "p-channel_sidebar__channel--unread",
+    "p-channel_sidebar__channel--has-badge",
+    "p-channel_sidebar__link--unread",
+    "p-channel_sidebar__link--has-badge",
+    "p-channel_sidebar__section_heading--unreads",
+    "p-tab_rail__button__icon_inner--badge-notch",
+  ].map((name) => document.getElementsByClassName(name));
+  let lastUnreadTeam: string | null = null;
+  let hadUnread = false;
+  const reportUnread = () => {
+    const { teamId } = parseUrlContext();
+    const unread = !!teamId && unreadMarkers.some((markers) => markers.length > 0);
+    if (teamId === lastUnreadTeam && unread === hadUnread) return;
+    lastUnreadTeam = teamId;
+    hadUnread = unread;
+    if (teamId) sendToHost(PANTHER_SLACK_UNREAD_CHANNEL, { teamId, unread });
+  };
+
   // Slack labels its incoming invitation with this ID. Channel huddles, message links and
   // outbound invite dialogs don't have this pair of controls. Never read the invitation text.
   let ringingTeam: string | null = null;
@@ -1051,7 +1073,15 @@ function install(): void {
       const rowOrMarked = ROW_SELECTOR + ", [" + ROW_ATTR + "]";
       const observer = new MutationObserver((mutations) => {
         let changed = false;
+        let checkUnread = false;
+        const navigation =
+          ".p-channel_sidebar, .p-tab_rail, .p-channel_sidebar__channel, .p-channel_sidebar__link";
         for (const { target, addedNodes, removedNodes, attributeName } of mutations) {
+          if (attributeName === "class") {
+            if (target instanceof Element && target.closest(navigation)) checkUnread = true;
+            continue;
+          }
+          if (addedNodes.length || removedNodes.length) checkUnread = true;
           if (
             !(target instanceof Element) ||
             (attributeName && inviteAttributes.includes(attributeName))
@@ -1092,6 +1122,7 @@ function install(): void {
             }
           }
         }
+        if (checkUnread) reportUnread();
         if (changed) scheduleScan();
         else reportHuddle();
       });
@@ -1100,6 +1131,7 @@ function install(): void {
           childList: true,
           subtree: true,
           attributeFilter: [
+            "class",
             "data-item-key",
             "data-msg-ts",
             "data-msg-channel-id",
@@ -1113,6 +1145,7 @@ function install(): void {
           ],
         });
       }
+      reportUnread();
       scheduleScan();
     } catch {
       // Fail silently on unexpected document state.

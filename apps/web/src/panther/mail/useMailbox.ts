@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
 
-import { modifyThread } from "./gmailApi";
 import {
   applyLabelChange,
   applyUnreadDelta,
@@ -26,7 +25,9 @@ import {
   invalidateMailSync,
   loadMoreThreads,
   loadThreadBody,
+  changeThreadLabels,
   mailboxSignal,
+  prefetchMailView,
   refreshMailView,
   watchMailView,
 } from "./mailSync";
@@ -81,6 +82,7 @@ export function useMailbox({
 
   const summary = threadId ? page?.threads.find((thread) => thread.id === threadId) : undefined;
   const detailKey = JSON.stringify([
+    myEmail,
     threadId,
     summary?.historyId,
     summary?.draftMessageId,
@@ -126,19 +128,31 @@ export function useMailbox({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revalidates the cached Gmail list and keeps the background sync refreshing it
   useEffect(() => (active ? startList(viewKey) : undefined), [active, viewKey]);
 
-  const startDetail = useEffectEvent((key: string, signal: AbortSignal) => {
-    if (threadId === undefined || editing) return;
-    if (body && !hasDraft && (summary === undefined || summary.historyId === body.historyId))
-      return;
-    void loadDetail(key, threadId, signal);
+  const needsDetail =
+    threadId !== undefined &&
+    !editing &&
+    (!body ||
+      waitingForDraft ||
+      (!hasDraft && summary !== undefined && summary.historyId !== body.historyId));
+  const startDetail = useEffectEvent((key: string, id: string, signal: AbortSignal) => {
+    void loadDetail(key, id, signal);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the open Gmail thread when it isn't cached or has changed
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the open Gmail thread when missing, evicted or changed
   useEffect(() => {
-    if (!active) return;
+    if (!active || !needsDetail || threadId === undefined) return;
     const controller = new AbortController();
-    startDetail(detailKey, controller.signal);
+    startDetail(detailKey, threadId, controller.signal);
     return () => controller.abort();
-  }, [active, detailKey]);
+  }, [active, detailKey, needsDetail, threadId]);
+
+  const threads = page?.threads;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep read-ahead scoped to the current account and visible page
+  useEffect(() => {
+    if (!active || editing || !threads?.length) return;
+    const controller = new AbortController();
+    void prefetchMailView(myEmail, threads, threadId, controller.signal);
+    return () => controller.abort();
+  }, [active, editing, myEmail, threads, threadId]);
 
   const loadMore = async () => {
     if (loadingMore || page?.nextPageToken === undefined) return;
@@ -224,7 +238,7 @@ export function useMailbox({
       {
         threadId: body.id,
         change: { add: [], remove: ["UNREAD"] },
-        run: () => modifyThread(body.id, { removeLabelIds: ["UNREAD"] }),
+        run: () => changeThreadLabels(body.id, { removeLabelIds: ["UNREAD"] }),
       },
       labelIds,
     );

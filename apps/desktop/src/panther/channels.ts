@@ -2,6 +2,7 @@
 export const PANTHER_CALENDAR_READY_CHANNEL = "panther:calendar-ready";
 export const PANTHER_CALENDAR_ASK_CHANNEL = "panther:calendar-ask";
 export const PANTHER_TITLECAT_CHROME_MENU_CHANNEL = "panther:titlecat-chrome-menu";
+export const PANTHER_OPEN_WEB_LINK = "panther:open-web-link";
 export const PANTHER_WORK_BROWSER = "panther:work-browser";
 export const PANTHER_WORK_BROWSER_STATE = "panther:work-browser-state";
 export const PANTHER_GRANOLA_CHANNEL = "panther:granola";
@@ -19,6 +20,7 @@ export const PANTHER_SLACK_HUDDLE_LAYOUT_CHANNEL = "panther:slack-huddle-layout"
 
 /** Overlay bridge channels between Slack's guest preload and the host renderer's `<webview>`. */
 export const PANTHER_SLACK_CONTEXT_CHANNEL = "panther:slack-context";
+export const PANTHER_SLACK_UNREAD_CHANNEL = "panther:slack-unread";
 export const PANTHER_SLACK_HUDDLE_CHANNEL = "panther:slack-huddle";
 export const PANTHER_SLACK_VISIBLE_CHANNEL = "panther:slack-visible";
 export const PANTHER_SLACK_ASK_CHANNEL = "panther:slack-ask";

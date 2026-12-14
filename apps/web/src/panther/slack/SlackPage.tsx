@@ -19,6 +19,7 @@ import {
   usePantherNavigate,
   usePantherPanelHost,
 } from "../panel/pantherRouter";
+import { openExternalSite } from "../panel/pantherSurface";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { PantherPage } from "../PantherPage";
@@ -135,7 +136,9 @@ export function SlackPage() {
         variant="ghost"
         aria-label="Open in browser"
         title="Open in browser"
-        render={<a href={externalUrl} target="_blank" rel="noreferrer" />}
+        render={
+          <a href={externalUrl} onClick={openExternalSite} target="_blank" rel="noreferrer" />
+        }
       >
         <ExternalLinkIcon />
       </Button>

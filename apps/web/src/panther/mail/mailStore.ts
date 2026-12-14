@@ -1,15 +1,6 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
-import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
-
-import {
-  cacheKeys,
-  clearCacheKey,
-  readCache,
-  subscribeCache,
-  useCacheLoaded,
-  writeCache,
-} from "../persistedCache";
+import { cacheKeys, clearCacheKey, readCache, subscribeCache, writeCache } from "../persistedCache";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { getHeader, type MailAddress, parseAddressList } from "./mime";
@@ -62,7 +53,7 @@ export function useMailFolders() {
   return signedIn ? (current ?? null) : null;
 }
 
-export const readMailFolders = () => readCache<MailFolders>(FOLDERS_KEY);
+const readMailFolders = () => readCache<MailFolders>(FOLDERS_KEY);
 
 export function updateMailFolders(email: string, update: (current: MailFolders) => MailFolders) {
   if (readMailAccount() !== email) return;
@@ -237,28 +228,15 @@ export function patchCachedThread(email: string, threadId: string, change: Label
 
 const INBOX_VIEW: MailView = { kind: "label", labelId: "INBOX" };
 
-function newestUnreadInbox(email: string | undefined) {
-  if (email === undefined) return 0;
-  let newest = 0;
-  for (const thread of readThreadList(email, INBOX_VIEW)?.threads ?? []) {
-    if (thread.date > newest && isUnread(thread.labelIds)) newest = thread.date;
-  }
-  return newest;
-}
-
-/** Unread inbox mail that arrived since the user last opened Mail; opening it (`active`) clears it. */
-export function useMailUnseen(showing: boolean) {
-  const activity = useSyncExternalStore(subscribeDocumentActivity, getDocumentActivity);
-  const active = showing && activity.visible && activity.focused;
+/** Opening a folder or reading one conversation must not acknowledge the rest of the inbox. */
+export function useMailUnread() {
   const account = useMailAccount();
-  const seenKey = "seen:mail:" + account;
-  const newest = useSyncExternalStore(subscribeCache, () => newestUnreadInbox(account));
-  const seen = useSyncExternalStore(subscribeCache, () => readCache<number>(seenKey));
-  const unseen = seen !== undefined && newest > seen;
-  const first = useCacheLoaded() && account !== undefined && seen === undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records in the persisted cache that the user has seen Mail
-  useEffect(() => {
-    if (first || (active && unseen)) writeCache(seenKey, Math.max(Date.now(), newest));
-  }, [active, unseen, first, newest, seenKey]);
-  return !active && unseen;
+  return useSyncExternalStore(subscribeCache, () => {
+    if (!account) return false;
+    const inbox = readThreadList(account, INBOX_VIEW);
+    if (inbox?.threads.some((thread) => isUnread(thread.labelIds))) return true;
+    if (inbox && !inbox.nextPageToken) return false;
+    const folders = readMailFolders();
+    return folders?.email === account && (folders.unread.get("INBOX")?.count ?? 0) > 0;
+  });
 }

@@ -44,6 +44,7 @@ import {
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import { isMeetUrl, openMeetingWindow } from "../panther/MeetingWindow.ts";
+import { openWorkspaceLink } from "../panther/WorkspaceLinks.ts";
 import { onePasswordMenuItems } from "../panther/OnePassword.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -827,10 +828,18 @@ export const make = Effect.gen(function* () {
             Effect.catchCause((cause) => Effect.logWarning("Couldn't open the meeting", { cause })),
           ),
         );
-      } else if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
+      } else if (
+        Option.isSome(ElectronShell.parseWebExternalUrl(url)) &&
+        !openWorkspaceLink(window.webContents, url, environment.platform)
+      ) {
         void runPromise(electronShell.openExternal(url));
       }
       return { action: "deny" } as const;
+    };
+    const openNavigation = (url: string) => {
+      if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) openWebLink({ url });
+      else if (Option.isSome(ElectronShell.parseSafeExternalUrl(url)))
+        void runPromise(electronShell.openExternal(url));
     };
     window.webContents.setWindowOpenHandler((details) => {
       if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
@@ -878,9 +887,7 @@ export const make = Effect.gen(function* () {
       }
 
       event.preventDefault();
-      if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
+      openNavigation(url);
     });
 
     const quitShortcutHandler = makeQuitShortcutHandler({
@@ -938,9 +945,7 @@ export const make = Effect.gen(function* () {
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
-        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-          void runPromise(electronShell.openExternal(url));
-        }
+        openNavigation(url);
       });
       popout.once("closed", () => {
         threadPopouts.delete(frameName);

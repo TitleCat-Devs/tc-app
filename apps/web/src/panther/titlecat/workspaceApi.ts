@@ -33,6 +33,11 @@ export async function workspaceRequest<A>(
     body: request,
     // Slack read methods go as GET too, so the forwarded method alone says whether a retry is safe.
     read: (request.method ?? "GET") === "GET",
+    ...(request.service === "gmail" &&
+    request.method === "POST" &&
+    /^\/gmail\/v1\/users\/me\/threads\/[A-Za-z0-9_-]+\/modify$/.test(request.path)
+      ? { retryRateLimit: true }
+      : {}),
     ...(signal === undefined ? {} : { signal }),
   });
   return schema === undefined

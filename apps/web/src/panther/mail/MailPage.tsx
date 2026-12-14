@@ -22,7 +22,6 @@ import { deriveReply, type ReplyMode } from "./compose";
 import {
   discardDraft,
   findDraftByMessage,
-  modifyThread,
   type ThreadProgress,
   trashThread,
   untrashThread,
@@ -48,6 +47,7 @@ import { removeDraftFromCache, useMailAccount } from "./mailStore";
 import {
   currentMailbox,
   loadThreadBody,
+  changeThreadLabels,
   mailboxSignal,
   mailboxConnectionVersion,
   needsGmailConnection,
@@ -263,13 +263,13 @@ function MailClient({
         mailbox.changeLabels({
           threadId: id,
           change: { add: [], remove: ["UNREAD"] },
-          run: () => modifyThread(id, { removeLabelIds: ["UNREAD"] }),
+          run: () => changeThreadLabels(id, { removeLabelIds: ["UNREAD"] }),
         });
       }
     });
 
   const modify = (id: string, change: LabelChange) => () =>
-    modifyThread(id, { addLabelIds: change.add, removeLabelIds: change.remove });
+    changeThreadLabels(id, { addLabelIds: change.add, removeLabelIds: change.remove });
 
   const act = (
     id: string,

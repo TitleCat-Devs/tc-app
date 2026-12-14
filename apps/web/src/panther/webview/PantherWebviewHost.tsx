@@ -267,12 +267,12 @@ function HostedSlackWebview({ initialUrl }: { readonly initialUrl?: string | und
   );
 }
 
-function HostedCalendarWebview() {
+function HostedCalendarWebview({ initialUrl }: { readonly initialUrl?: string | undefined }) {
   const config = AsyncResult.getOrElse(useAtomValue(calendarWebviewConfigAtom), () => null);
   return (
     <HostedPantherWebviewFrame
       id="calendar"
-      initialSrc={CALENDAR_URL}
+      initialSrc={initialUrl ?? CALENDAR_URL}
       config={config}
       allowPopups
       backgroundClass="bg-white"
@@ -297,7 +297,7 @@ export function PantherWebviewHost() {
         if (entry === undefined) return null;
         switch (id) {
           case "calendar":
-            return <HostedCalendarWebview key={id} />;
+            return <HostedCalendarWebview key={id} initialUrl={entry.initialUrl} />;
           case "slack":
             return slackLoadFailed ? null : (
               <HostedSlackWebview key={id} initialUrl={entry.initialUrl} />

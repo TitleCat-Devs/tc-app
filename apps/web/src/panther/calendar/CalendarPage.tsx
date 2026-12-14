@@ -6,6 +6,7 @@ import { RefreshIcon } from "../../components/ui/refresh-icon";
 import { isElectron } from "../../env";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { HomeToday } from "../home/HomeToday";
+import { openExternalSite } from "../panel/pantherSurface";
 import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
 import { PantherPage } from "../PantherPage";
 import {
@@ -62,7 +63,14 @@ export function CalendarPage() {
         size="icon-sm"
         variant="ghost"
         aria-label="Open in browser"
-        render={<a href={CALENDAR_EXTERNAL_URL} target="_blank" rel="noreferrer" />}
+        render={
+          <a
+            href={CALENDAR_EXTERNAL_URL}
+            onClick={openExternalSite}
+            target="_blank"
+            rel="noreferrer"
+          />
+        }
       >
         <ExternalLinkIcon />
       </Button>

@@ -566,6 +566,8 @@ export interface TitlecatRequestOptions {
    * GET; proxy calls set it from the provider method they forward.
    */
   readonly read?: boolean;
+  /** A rejected label edit may retry on a definite rate limit, never on a lost response. */
+  readonly retryRateLimit?: boolean;
 }
 
 // The admin server rate-limits each employee, so Panther pages share a small in-flight budget
@@ -589,15 +591,16 @@ async function withSlot<A>(run: () => Promise<A>): Promise<A> {
 
 function delay(ms: number, signal: AbortSignal | undefined) {
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason);
-      },
-      { once: true },
-    );
+    signal?.throwIfAborted();
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", abort, { once: true });
   });
 }
 
@@ -605,7 +608,7 @@ function retryDelayMs(response: Response | null, attempt: number) {
   const retryAfter = Number(response?.headers.get("Retry-After"));
   const base =
     Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt;
-  return Math.min(base, 30_000) + Math.random() * 500;
+  return Math.min(base, 60_000) + Math.random() * 500;
 }
 
 /** Calls a Panther endpoint (`/api/...` on the admin server) as the signed-in employee. */
@@ -637,7 +640,14 @@ export async function requestTitlecatBlob(
 
 async function titlecatResponse(
   path: string,
-  { method = "GET", query = {}, body, signal, read = method === "GET" }: TitlecatRequestOptions,
+  {
+    method = "GET",
+    query = {},
+    body,
+    signal,
+    read = method === "GET",
+    retryRateLimit = false,
+  }: TitlecatRequestOptions,
   sessionId: string | null,
 ): Promise<Response> {
   const url = new URL(`${ADMIN_BASE_URL}${path}`);
@@ -671,10 +681,6 @@ async function titlecatResponse(
       await delay(retryDelayMs(null, attempt), signal);
       continue;
     }
-    if (read && response.status === 429 && attempt < MAX_ATTEMPTS) {
-      await delay(retryDelayMs(response, attempt), signal);
-      continue;
-    }
     if (response.status === 401) {
       clearTokens(token);
       throw signInRequired();
@@ -682,7 +688,17 @@ async function titlecatResponse(
     if (!response.ok) {
       const payload: unknown = await response.json().catch(() => null);
       checkSession(sessionId);
-      throw titlecatRequestError(response.status, payload);
+      const error = titlecatRequestError(response.status, payload);
+      // A limit at the gateway is a 429. A limit upstream is wrapped as 502 with providerStatus.
+      if (
+        (read || retryRateLimit) &&
+        attempt < MAX_ATTEMPTS &&
+        (response.status === 429 || titlecatProviderStatus(error) === 429)
+      ) {
+        await delay(retryDelayMs(response, attempt), signal);
+        continue;
+      }
+      throw error;
     }
     return response;
   }

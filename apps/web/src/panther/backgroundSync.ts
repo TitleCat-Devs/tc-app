@@ -17,7 +17,7 @@ const MAIL_MS = 60_000;
 const CALENDAR_MS = 180_000;
 const HOME_MS = 300_000;
 // While the change feed is connected, the timers are only a safety net for missed notices.
-const LIVE_MAIL_MS = 600_000;
+const LIVE_MAIL_MS = 120_000;
 const LIVE_CALENDAR_MS = 600_000;
 
 function syncCalendar() {
@@ -64,12 +64,7 @@ export function useWorkspaceBackgroundSync() {
   useLiveEvents(signedIn, routeEvent, onFeedConnected);
   // Focus can bounce between Electron and its guests. On a healthy stream the
   // change notices still update immediately while focus refreshes are less frequent.
-  useBackgroundRefresh(
-    syncMailInBackground,
-    live ? LIVE_MAIL_MS : MAIL_MS,
-    signedIn,
-    live ? MAIL_MS : 15_000,
-  );
+  useBackgroundRefresh(syncMailInBackground, live ? LIVE_MAIL_MS : MAIL_MS, signedIn, 15_000);
   useBackgroundRefresh(
     prefetchHomeCalendar,
     live ? LIVE_CALENDAR_MS : CALENDAR_MS,

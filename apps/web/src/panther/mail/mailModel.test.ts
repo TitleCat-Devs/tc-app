@@ -5,7 +5,6 @@ import { mailReference, resolveMailReference } from "../links/mailReference";
 import { activityItem } from "../links/itemRef";
 import { publishedItems } from "../links/publishedItems";
 import { readWorkObject, workObjectRecord, workObjectRefs } from "../objects/workObject";
-import { subscribeCache } from "../persistedCache";
 import { requestTitlecat } from "../titlecat/titlecatAdmin";
 import { mailThreadObject } from "./agentPrompt";
 import type { GmailMessage, GmailThread } from "./gmailApi";
@@ -14,7 +13,6 @@ import {
   gmailThreadRef,
   mergeFirstPage,
   summarizeThread,
-  SYSTEM_FOLDERS,
   type ThreadSummary,
   unreadBadge,
 } from "./mailModel";
@@ -27,11 +25,14 @@ import {
   writeThreadList,
 } from "./mailStore";
 import {
+  changeThreadLabels,
   clearPersonalMailbox,
   currentMailbox,
   loadThreadBody,
+  prefetchMailView,
   refreshDrafts,
   refreshMailView,
+  syncMailInBackground,
   watchMailView,
 } from "./mailSync";
 import { getGmailSenders, openMailDrive, validateGmailSender } from "./mailWritingApi";
@@ -64,14 +65,10 @@ describe("Gmail conversation reads", () => {
     request.mockReset();
   });
 
-  it("bounds personal read-ahead to first pages, sharing unchanged thread metadata between folders", async () => {
+  it("only reads opened folders and shares unchanged metadata across them", async () => {
     const folder = (labelId: string) => ({ kind: "label", labelId }) as const;
     const lists: string[] = [];
     const metadata: string[] = [];
-    const ready = Promise.withResolvers<void>();
-    const pair = Promise.withResolvers<void>();
-    let active = 0;
-    let peak = 0;
     request.mockImplementation(async (_, options) => {
       const { path, query } = options!.body as {
         path: string;
@@ -92,32 +89,84 @@ describe("Gmail conversation reads", () => {
       const id = path.split("/").at(-1)!;
       const label = id.split("-")[0]!;
       metadata.push(id);
-      if (label !== "INBOX") {
-        peak = Math.max(peak, ++active);
-        if (active === 2) pair.resolve();
-        await pair.promise;
-        active--;
-      }
       return { id, historyId: "1", messages: [{ id, threadId: id, labelIds: [label] }] };
     });
     const stop = watchMailView(folder("INBOX"));
-    const unsubscribe = subscribeCache(() => {
-      if (SYSTEM_FOLDERS.every(({ id }) => readThreadList(email, folder(id)))) ready.resolve();
-    });
     await refreshMailView(folder("INBOX"));
-    await ready.promise;
-    unsubscribe();
-    for (const id of ["INBOX", "STARRED", "DRAFT"]) {
+    expect(lists).toEqual(["INBOX"]);
+    expect(metadata).toHaveLength(25);
+    for (const id of ["INBOX", "STARRED", "DRAFT", "ALL"]) {
+      await refreshMailView(folder(id));
       const cached = readThreadList(email, folder(id));
       expect(cached?.threads).toHaveLength(25);
       await refreshMailView(folder(id));
       expect(readThreadList(email, folder(id))).toBe(cached);
     }
     stop();
-    expect(lists).toEqual(SYSTEM_FOLDERS.map(({ id }) => id));
-    expect(peak).toBe(2);
-    expect(metadata).toHaveLength(150);
+    expect(lists).toEqual(["INBOX", "STARRED", "DRAFT", "ALL"]);
+    expect(metadata).toHaveLength(75);
     expect(new Set(metadata).size).toBe(metadata.length);
+  });
+
+  it("does not recount every user label for each read receipt while the inbox is open", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const stop = watchMailView(inbox);
+    const counted: string[] = [];
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as {
+        path: string;
+        query?: { q?: string; labelIds: string[] };
+      };
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId: "1" };
+      if (path.endsWith("/labels"))
+        return {
+          labels: ["INBOX", "SPAM", "Invoices"].map((id) => ({
+            id,
+            name: id,
+            type: id === "Invoices" ? "user" : "system",
+          })),
+        };
+      if (query?.q === "is:unread") {
+        counted.push(query.labelIds[0]!);
+        return { threads: [] };
+      }
+      return { threads: [], nextPageToken: "later" };
+    });
+    await refreshMailView(inbox);
+    expect(counted).toEqual(["INBOX", "SPAM", "Invoices"]);
+    await syncMailInBackground("2");
+    await syncMailInBackground("3");
+    expect(counted.slice(3)).toEqual(["INBOX", "INBOX"]);
+    stop();
+  });
+
+  it("queues a burst of label edits in order and abandons queued work on account change", async () => {
+    const calls: string[] = [];
+    let active = 0;
+    let peak = 0;
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as { path: string; query: unknown };
+      expect(query).toEqual({ fields: "id" });
+      calls.push(path);
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return { id: path.split("/").at(-2) };
+    });
+    const read = { removeLabelIds: ["UNREAD"] };
+    const ids = Array.from({ length: 15 }, (_, i) => String(i));
+    await Promise.all([
+      ...ids.map((id) => changeThreadLabels(id, read)),
+      changeThreadLabels("0", { addLabelIds: ["UNREAD"] }),
+    ]);
+    expect(peak).toBe(1);
+    expect(calls).toEqual(
+      [...ids, "0"].map((id) => "/gmail/v1/users/me/threads/" + id + "/modify"),
+    );
+    const last = changeThreadLabels("previous", read);
+    clearPersonalMailbox();
+    await expect(last).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls).toHaveLength(16);
   });
 
   it("refreshes a legacy draft row and removes just its discarded revision from pages and bodies", async () => {
@@ -174,7 +223,7 @@ describe("Gmail conversation reads", () => {
     expect(readThreadList(email, inbox)).toBeUndefined();
   });
 
-  it("does not restore a discarded draft when a speculative page finishes after the discard", async () => {
+  it("does not restore a discarded draft when a previous page finishes after the discard", async () => {
     const inbox = { kind: "label", labelId: "INBOX" } as const;
     const drafts = { kind: "label", labelId: "DRAFT" } as const;
     const old = Promise.withResolvers<unknown>();
@@ -196,11 +245,11 @@ describe("Gmail conversation reads", () => {
       return { threads: [] };
     });
     const stop = watchMailView(inbox);
-    await refreshMailView(inbox);
+    const previous = refreshMailView(drafts);
     await started.promise;
     const fresh = refreshDrafts();
     old.resolve({ threads: [{ id: "t", historyId: "1" }] });
-    await fresh;
+    await Promise.all([previous, fresh]);
     stop();
     expect(readThreadList(email, drafts)?.threads).toEqual([]);
     expect(reads).toBe(2);
@@ -279,6 +328,57 @@ describe("Gmail conversation reads", () => {
     expect(request.mock.calls[0]?.[1]?.body).toMatchObject({ query: { format: "metadata" } });
   });
 
+  it("repairs only the missing body on a first open and verifies the result", async () => {
+    writeMailAccount(email);
+    const first = message("a");
+    const second = message("b");
+    const meta = index("1", [first, second]);
+    request
+      .mockResolvedValueOnce({ ...meta, messages: [first, meta.messages[1]] })
+      .mockResolvedValueOnce(meta)
+      .mockResolvedValueOnce(second)
+      .mockResolvedValueOnce(meta);
+    const thread = await loadThreadBody(email, "t");
+    expect(thread.messages).toEqual([first, second]);
+    expect(request.mock.calls[2]?.[1]?.body).toMatchObject({
+      path: expect.stringMatching(/messages\/b$/),
+    });
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+
+  it("warms the seventh conversation in a visible folder with bounded reads, without marking mail read", async () => {
+    writeMailAccount(email);
+    const threads = Array.from({ length: 25 }, (_, i) => {
+      const id = "t" + i;
+      return {
+        id,
+        historyId: "1",
+        messages: [{ ...message(id), threadId: id, labelIds: ["UNREAD"] }],
+      };
+    });
+    let outstanding = 0;
+    let peak = 0;
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as { path: string; query: { format: string } };
+      expect(query.format).toBe("full");
+      peak = Math.max(peak, ++outstanding);
+      await Promise.resolve();
+      outstanding--;
+      return threads.find((row) => path.endsWith("/threads/" + row.id));
+    });
+    const signal = new AbortController().signal;
+    const rows = threads.map((thread) => summarizeThread(thread, email));
+    await prefetchMailView(email, rows, undefined, signal);
+    expect(peak).toBe(2);
+    expect(readThreadBody(email, "t6")?.messages?.[0]?.labelIds).toEqual(["UNREAD"]);
+    expect(readThreadBody(email, "t24")).toBeUndefined();
+    await prefetchMailView(email, rows, "t6", signal);
+    expect(readThreadBody(email, "t8")).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(8);
+    await loadThreadBody(email, "t24", signal);
+    expect(readThreadBody(email, "t24")?.id).toBe("t24");
+  });
+
   it("repairs incomplete bodies and includes a changed message and new reply during that read", async () => {
     writeMailAccount(email);
     const first = message("a");
@@ -318,7 +418,11 @@ describe("Gmail conversation reads", () => {
     clearPersonalMailbox();
     const next = "another@example.org";
     writeMailAccount(next);
-    request.mockResolvedValueOnce({ id: "t", messages: [{ id: "b", threadId: "t" }] });
+    const missing = { id: "b", threadId: "t" };
+    request
+      .mockResolvedValueOnce({ id: "t", messages: [missing] })
+      .mockResolvedValueOnce(index("1", [missing]))
+      .mockResolvedValueOnce(missing);
     const fresh = loadThreadBody(next, "t");
     loading.resolve({ id: "t", messages: [message("a")] });
     await expect(old).rejects.toMatchObject({ name: "AbortError" });

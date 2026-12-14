@@ -326,6 +326,12 @@ describe("DesktopApplicationMenu", () => {
         ),
       );
 
+      for (const label of ["Reload", "Force Reload"]) {
+        const reload = viewMenu.submenu.find((item) => item.label === label);
+        assert.isFunction(reload?.click);
+        assert.isUndefined(reload?.accelerator);
+      }
+
       const shiftedEqual = viewMenu.submenu.filter(
         (item) => item.accelerator === "CmdOrCtrl+Shift+=",
       );

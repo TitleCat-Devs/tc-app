@@ -4,6 +4,8 @@ import type {
   WorkBrowserState,
   WorkExtensionName,
 } from "@t3tools/contracts";
+import { workspaceLink } from "@t3tools/shared/panther/workspaceLink";
+import { openWorkspaceLink } from "../WorkspaceLinks.ts";
 import { isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
 import { titlecatChromeRecord } from "../TitlecatChromeBridge.ts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
@@ -249,14 +251,14 @@ export class WorkBrowser {
     this.changed();
   }
 
-  private openTab(url: string, owner: WorkExtensionName | null = null) {
+  private openTab(url: string, owner: WorkExtensionName | null = null, active = true) {
     if (this.disposed) return;
     if (this.tabs.size >= 32) {
       this.error = "Close a browser tab before opening another one.";
       this.changed();
       return;
     }
-    return this.create(url, true, owner);
+    return this.create(url, active, owner);
   }
 
   private restrict(contents: Electron.WebContents, owner: WorkExtensionName | null) {
@@ -264,13 +266,23 @@ export class WorkBrowser {
     const allowed = (url: string) =>
       (!!webAddress(url) && !this.profile.proxy.waitingForSettings) ||
       (owner !== null && url.startsWith(extensionOrigin(owner)));
+    const handoff = (address: string) => {
+      if (owner || !this.bounds || this.displayed?.webContents !== contents || this.popup)
+        return false;
+      const url = webAddress(address);
+      return (
+        !!url &&
+        workspaceLink(url) !== null &&
+        openWorkspaceLink(this.host.webContents, url.href, "darwin")
+      );
+    };
     contents.on("will-navigate", (event) => {
-      if (!allowed(event.url)) event.preventDefault();
+      if (!allowed(event.url) || handoff(event.url)) event.preventDefault();
     });
     contents.on("will-redirect", (event) => {
       if (event.isMainFrame && !allowed(event.url)) event.preventDefault();
     });
-    contents.setWindowOpenHandler(({ url }) => {
+    contents.setWindowOpenHandler(({ url, disposition }) => {
       if (
         owner === "Webshare" &&
         contents === this.popup?.view.webContents &&
@@ -283,7 +295,8 @@ export class WorkBrowser {
       if (this.bounds && allowed(url)) {
         const fromPage =
           this.displayed?.webContents === contents && !this.popup && webAddress(contents.getURL());
-        const next = this.openTab(url, owner);
+        if (fromPage && disposition !== "background-tab" && handoff(url)) return { action: "deny" };
+        const next = this.openTab(url, owner, !fromPage || disposition !== "background-tab");
         if (fromPage && next) this.linkOpeners.set(next.view.webContents, contents.id);
       }
       return { action: "deny" };

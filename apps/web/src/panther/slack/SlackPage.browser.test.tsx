@@ -183,7 +183,23 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   expect(screen.container.querySelector(selector)).toBe(guest);
   expect(usePantherWebviewStore.getState().domReady.slack).toBe(true);
   await expect.element(unread).toBeInTheDocument();
+  const sidebarBadge = (value: boolean, teamId = team) =>
+    guest.dispatchEvent(
+      Object.assign(new Event("ipc-message"), {
+        channel: "panther:slack-unread",
+        args: [{ teamId, unread: value }],
+      }),
+    );
+  sidebarBadge(true);
   guest.dispatchEvent(Object.assign(new Event("page-title-updated"), { title: "Work - Slack" }));
+  await expect.element(unread).toBeInTheDocument();
+  sidebarBadge(false, "T2");
+  await expect.element(unread).toBeInTheDocument();
+  sidebarBadge(false);
+  await expect.element(unread).not.toBeInTheDocument();
+  sidebarBadge(true);
+  await expect.element(unread).toBeInTheDocument();
+  sidebarBadge(false);
   await expect.element(unread).not.toBeInTheDocument();
   expect(Alert.sent).toHaveLength(0);
   await userEvent.click(browserPage.getByRole("button", { name: "Dismiss notification" }));

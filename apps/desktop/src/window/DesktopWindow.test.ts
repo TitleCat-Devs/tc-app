@@ -44,6 +44,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { PANTHER_OPEN_WEB_LINK } from "../panther/channels.ts";
 import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
@@ -848,7 +849,7 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect("opens safe off-origin renderer navigations in the system browser", () =>
+  it.effect("routes web navigations to Panther and keeps sign-in in the system browser", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();
       const createCount = yield* Ref.make(0);
@@ -880,6 +881,11 @@ describe("DesktopWindow", () => {
         }
         assert.deepEqual(openedExternalUrls, []);
 
+        const calendar = "https://calendar.google.com/calendar/event?eid=test";
+        const prevent = vi.fn();
+        willNavigate({ preventDefault: prevent }, calendar);
+        assert.equal(prevent.mock.calls.length, 1);
+        assert.deepEqual(fakeWindow.send.mock.lastCall, [PANTHER_OPEN_WEB_LINK, calendar]);
         let prevented = false;
         willNavigate(
           {
@@ -933,7 +939,10 @@ describe("DesktopWindow", () => {
         }
         yield* Effect.promise(() => Promise.resolve());
 
-        assert.deepEqual(openedExternalUrls, ["https://example.com/docs"]);
+        assert.deepEqual(openedExternalUrls, []);
+        assert.deepEqual(fakeWindow.send.mock.calls, [
+          [PANTHER_OPEN_WEB_LINK, "https://example.com/docs"],
+        ]);
 
         // A thread pop-out needs a ticket for its exact name, and a ticket buys one window.
         const popout = {

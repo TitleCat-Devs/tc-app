@@ -9,6 +9,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { installGranolaCompanion } from "./GranolaCompanion.ts";
+import { openWorkspaceLink } from "./WorkspaceLinks.ts";
 import { installWebAppEditMenu } from "./OnePassword.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 import {
@@ -201,6 +202,7 @@ const attachMeetingWebview = (
   contents: Electron.WebContents,
   openMeet: (url: string) => void,
   openExternal: (url: string) => void,
+  platform: NodeJS.Platform,
 ): void => {
   contents.setWindowOpenHandler((details) => {
     const meetTarget = resolveMeetUrl(details.url);
@@ -221,7 +223,8 @@ const attachMeetingWebview = (
       return { action: "deny" };
     }
     if (Option.isSome(ElectronShell.parseWebExternalUrl(details.url))) {
-      openExternal(details.url);
+      if (!openWorkspaceLink(contents.hostWebContents, details.url, platform))
+        openExternal(details.url);
     }
     return { action: "deny" };
   });
@@ -243,7 +246,7 @@ const attachMeetingWebview = (
 /**
  * Intercepts links and popups from embedded webviews sharing the `panther-meetings` browser
  * profile (such as Google Calendar): Meet links open in a Panther meeting window, Google sign-in
- * stays usable in-profile, and other web links open in the system browser.
+ * stays usable in-profile, and other web links go to the workspace.
  */
 export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebviewLinks")(
   function* () {
@@ -292,7 +295,7 @@ export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebvi
     yield* electronApp.on("web-contents-created", (_event, contents: Electron.WebContents) => {
       if (contents.isDestroyed() || contents.getType() !== "webview") return;
       if (contents.session !== meetingSession) return;
-      attachMeetingWebview(contents, openMeet, openExternal);
+      attachMeetingWebview(contents, openMeet, openExternal, environment.platform);
     });
   },
 );

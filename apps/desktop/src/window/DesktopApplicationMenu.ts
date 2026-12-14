@@ -353,15 +353,13 @@ export const make = Effect.gen(function* () {
       {
         label: m(msg({ context: "menu bar title" })`View`),
         submenu: [
-          /* Native reload/DevTools/zoom roles target focused guests; these commands must target the app. */
+          /* Panther: leave the reload shortcuts to the active page. App reload is menu-only. */
           {
             label: m(msg("Reload")),
-            accelerator: "CmdOrCtrl+R",
             click: mainContentsClick("reload"),
           },
           {
             label: m(msg("Force Reload")),
-            accelerator: "Shift+CmdOrCtrl+R",
             click: mainContentsClick("forceReload"),
           },
           {

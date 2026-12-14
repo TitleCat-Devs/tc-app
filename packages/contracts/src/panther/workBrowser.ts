@@ -75,6 +75,7 @@ export interface WorkBrowserCommitment {
 export type WorkBrowserCommandResult = boolean | "cancelled" | "stale";
 
 export interface WorkBrowserBridge {
+  onLink?: (listener: (url: string) => void) => () => void;
   send: (key: string, action: WorkBrowserAction) => Promise<WorkBrowserCommandResult>;
   subscribe: (
     key: string,

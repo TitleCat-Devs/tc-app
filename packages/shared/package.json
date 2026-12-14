@@ -12,6 +12,10 @@
       "types": "./src/panther/addToThread.ts",
       "import": "./src/panther/addToThread.ts"
     },
+    "./panther/workspaceLink": {
+      "types": "./src/panther/workspaceLink.ts",
+      "import": "./src/panther/workspaceLink.ts"
+    },
     "./panther/turnDigest": {
       "types": "./src/panther/turnDigest.ts",
       "import": "./src/panther/turnDigest.ts"

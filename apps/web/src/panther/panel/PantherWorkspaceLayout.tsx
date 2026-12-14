@@ -46,6 +46,7 @@ import {
   supportsWorkBrowser,
 } from "./pantherSurface";
 import { PantherRightPanelHost, PantherWorkspaceProvider } from "./PantherSurfaceContent";
+import { useWorkspaceLinks } from "./useWorkspaceLinks";
 import { isWorkspaceBrowser, isWorkspaceOwner } from "./workspaceBrowser";
 import {
   isStandaloneWorkspace,
@@ -62,6 +63,7 @@ export function PantherWorkspaceLayout({ children }: { readonly children: ReactN
     select: (location) => isStandaloneWorkspace(location.pathname),
   });
   const owner = useStandaloneWorkspaceRef();
+  useWorkspaceLinks(owner, standalone);
   const ownerId = owner?.threadId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release this login's desktop and server pages on account change, never on a thread switch
   useEffect(() => {

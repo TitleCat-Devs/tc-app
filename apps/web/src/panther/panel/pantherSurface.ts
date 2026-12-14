@@ -1,3 +1,12 @@
+import type { MouseEvent } from "react";
+
+/** Panther's explicit external links bypass the default workspace destination. */
+export function openExternalSite(event: MouseEvent<HTMLAnchorElement>) {
+  if (!window.desktopBridge?.openExternal || !supportsWorkBrowser()) return;
+  event.preventDefault();
+  void window.desktopBridge.openExternal(event.currentTarget.href);
+}
+
 /**
  * Panther workspace sections that can open as native T3 right-panel tabs alongside any thread.
  * Each section keeps one reusable tab per environment (`panther:<section>`) whose `href` tracks

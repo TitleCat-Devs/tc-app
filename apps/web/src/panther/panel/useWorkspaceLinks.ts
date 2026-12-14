@@ -1,0 +1,43 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { workspaceLink } from "@t3tools/shared/panther/workspaceLink";
+import { useRouter } from "@tanstack/react-router";
+import { useEffectEvent, useLayoutEffect } from "react";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { titlecatSiteUrl } from "../records/recordLinks";
+import { titlecatSessionId } from "../titlecat/titlecatAdmin";
+import {
+  activatePantherWebview,
+  pantherWebviewLoadUrl,
+  usePantherWebviewStore,
+} from "../webview/pantherWebviewStore";
+import { openTitlecatBrowserTab, visitWorkSite } from "./openWorkspaceTab";
+import { useActiveThreadRef } from "./useActiveThreadRef";
+import { workspaceLocation } from "./workspaceNavigation";
+
+export function useWorkspaceLinks(owner: ScopedThreadRef | null, standalone: boolean) {
+  const thread = useActiveThreadRef();
+  const router = useRouter();
+  const open = useEffectEvent((address: string) => {
+    const url = URL.parse(address);
+    const ref = standalone ? owner : (thread ?? owner);
+    if (!ref || !titlecatSessionId() || url?.protocol !== "https:" || url.username || url.password)
+      return;
+    const target = workspaceLink(url);
+    if (target) {
+      const { section } = target;
+      if (section === "calendar" || section === "slack") {
+        if (usePantherWebviewStore.getState().activated[section])
+          pantherWebviewLoadUrl(section, url.href);
+        else activatePantherWebview(section, url.href);
+      }
+      useRightPanelStore.getState().openPanther(ref, target);
+    } else if (titlecatSiteUrl(address)) {
+      openTitlecatBrowserTab(ref, { url: address, reuseExisting: true });
+    } else {
+      visitWorkSite(ref, address);
+    }
+    if (!standalone && !thread) void router.navigate(workspaceLocation(ref));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- route native guest links only while the signed-in workspace is mounted
+  useLayoutEffect(() => window.desktopBridge?.workBrowser?.onLink?.(open), []);
+}

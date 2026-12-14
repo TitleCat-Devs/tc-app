@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+import { workspaceLink } from "@t3tools/shared/panther/workspaceLink";
+import { workspaceUrl } from "../WorkspaceLinks.ts";
 import { downloadSource } from "./downloads.ts";
 import { popupBounds } from "./extensionPopup.ts";
 import { titlecatTab } from "./tabNavigation.ts";
@@ -44,6 +46,56 @@ it("only exposes browser commands in the local Mac app and requires a gesture fo
   userActivation.isActive = true;
   expect(await api.send("work", { type: "setup" })).toBe(true);
   expect(ipc.invoke).toHaveBeenCalledOnce();
+});
+
+it("opens only the exact guest destination once without a second gesture in the app", async () => {
+  vi.stubGlobal("location", new URL("panther://app/"));
+  vi.stubGlobal("navigator", { userActivation: { isActive: false } });
+  const ipc = { invoke: vi.fn(async () => true), on: vi.fn(), off: vi.fn() };
+  const api = workBrowserBridge("darwin", ipc).workBrowser!;
+  const open = vi.fn();
+  const off = api.onLink!(open);
+  const receive = ipc.on.mock.calls[0]![1];
+  const url =
+    "https://app.titlecat.com/title-commitments/5cc6902d-3d04-4535-9377-3df23df4e78c/example-st";
+  const wrapped = "https://slack-redir.net/link?url=" + encodeURIComponent(url);
+  expect(workspaceUrl(wrapped)?.href).toBe(url);
+  expect(workspaceUrl(url)?.href).toBe(url);
+  expect(workspaceLink(new URL(url))).toBeNull();
+  receive({}, url);
+  expect(open).toHaveBeenCalledWith(url);
+  expect(
+    await api.send("work", { type: "visit", url: "https://other.example/", newTab: true }),
+  ).toBe("cancelled");
+  expect(await api.send("work", { type: "clear" })).toBe("cancelled");
+  expect(await api.send("work", { type: "titlecat", url })).toBe(true);
+  expect(await api.send("work", { type: "titlecat", url })).toBe("cancelled");
+  receive({}, url);
+  off();
+  expect(await api.send("work", { type: "titlecat", url })).toBe("cancelled");
+  expect(ipc.invoke).toHaveBeenCalledOnce();
+});
+
+it("routes supported app destinations without confusing redirectors or login pages with app tabs", () => {
+  const section = (raw: string) => {
+    const url = workspaceUrl(raw);
+    return url && workspaceLink(url)?.section;
+  };
+  expect(section("https://titlecat.slack.com/archives/C0123/p1234567890123456?thread_ts=1.2")).toBe(
+    "slack",
+  );
+  expect(section("https://app.slack.com/client/TABCD/D1234")).toBe("slack");
+  expect(section("https://calendar.google.com/calendar/u/0/r/eventedit/123")).toBe("calendar");
+  expect(section("https://mail.google.com/mail/u/0/#inbox/a6fe12")).toBe("mail");
+  expect(section("https://app.titlecat.com/internal/crm?issue=TIT-31")).toBe("crm");
+  expect(section("https://notes.granola.ai/d/example")).toBe("granola");
+  expect(
+    section("https://www.google.com/url?q=https%3A%2F%2Ftitlecat.slack.com%2Farchives%2FCABC"),
+  ).toBe("slack");
+  expect(section("https://app.slack.com/signin")).toBeUndefined();
+  expect(section("https://titlecat.slack.com.evil.example/archives/C1")).toBeUndefined();
+  expect(workspaceUrl("https://slack-redir.net/link?url=javascript%3Avoid(0)")).toBeNull();
+  expect(workspaceUrl("https://name:password@titlecat.slack.com/archives/C1")).toBeNull();
 });
 
 it("separates logins and keeps privileged addresses out of the omnibox", () => {

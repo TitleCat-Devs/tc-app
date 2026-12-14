@@ -119,6 +119,41 @@ describe("TitleCat session", () => {
     expect(paths.at(-1)).toMatch(/\/api\/b$/);
   });
 
+  it("retries rejected Gmail labels at both limits without retrying sends or uncertain edits", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
+    await load();
+    const { workspaceRequest } = await import("./workspaceApi");
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(
+        Response.json({ code: "rate_limited" }, { status: 429, headers: { "Retry-After": "8" } }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ code: "provider_error", providerStatus: 429 }, { status: 502 }),
+      )
+      .mockResolvedValueOnce(Response.json({ id: "aa" }))
+      .mockRejectedValueOnce(new TypeError("disconnected"))
+      .mockResolvedValueOnce(Response.json({ code: "rate_limited" }, { status: 429 }));
+    vi.stubGlobal("fetch", fetch);
+    const edit = {
+      service: "gmail",
+      method: "POST",
+      path: "/gmail/v1/users/me/threads/aa/modify",
+      body: { removeLabelIds: ["UNREAD"] },
+    } as const;
+    const pending = workspaceRequest(edit);
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(fetch).toHaveBeenCalledOnce();
+    await vi.runAllTimersAsync();
+    await expect(pending).resolves.toEqual({ id: "aa" });
+    await expect(workspaceRequest(edit)).rejects.toThrow("disconnected");
+    await expect(
+      workspaceRequest({ ...edit, path: "/gmail/v1/users/me/drafts/send" }),
+    ).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
   it("does not resubmit a rate-limited write", async () => {
     local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
     const fetch = vi.fn(async () => Response.json({ code: "rate_limited" }, { status: 429 }));

@@ -6,10 +6,8 @@ import * as Schema from "effect/Schema";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
-import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
-import { PANTHER_OPEN_MEETING_CHANNEL } from "./channels.ts";
 import { installGranolaCompanion } from "./GranolaCompanion.ts";
 import { installWebAppEditMenu } from "./OnePassword.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
@@ -197,13 +195,6 @@ export const openMeetingWindow = Effect.fn("panther.openMeetingWindow")(function
       // Chromium shows its own error page; the window stays open to retry.
     });
   });
-});
-
-export const openMeeting = DesktopIpc.makeIpcMethod({
-  channel: PANTHER_OPEN_MEETING_CHANNEL,
-  payload: Schema.String,
-  result: Schema.NullOr(Schema.String),
-  handler: openMeetingWindow,
 });
 
 const attachMeetingWebview = (

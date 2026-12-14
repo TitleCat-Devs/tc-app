@@ -1185,11 +1185,6 @@ export interface DesktopBridge {
    */
   allowThreadPopout: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
-  /**
-   * Panther: opens a Google Meet link in its own window, with the Granola companion when installed.
-   * Settles with the meeting's address once known (`/new` makes one), or null if closed first.
-   */
-  openMeeting?: (url: string) => Promise<string | null>;
   /** Panther: only a native menu selection can open the record or the extension listing. */
   showTitlecatChromeMenu?: (record: {
     readonly kind: "commitment" | "order";

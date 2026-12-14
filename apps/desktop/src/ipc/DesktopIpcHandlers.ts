@@ -87,7 +87,7 @@ import {
   setSnapShotShortcutSuppressed,
 } from "./methods/snapShot.ts";
 import * as PreviewIpc from "./methods/preview.ts";
-import { installMeetingWebviewLinks, openMeeting } from "../panther/MeetingWindow.ts";
+import { installMeetingWebviewLinks } from "../panther/MeetingWindow.ts";
 import { granola } from "../panther/GranolaLibrary.ts";
 import { pantherDraftKey } from "../panther/DraftKey.ts";
 import { checkTitlecatCloneAccess } from "../panther/TitlecatClone.ts";
@@ -124,7 +124,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(AppActivationIpc.setReady);
   yield* ipc.handle(AppActivationIpc.complete);
   yield* ipc.handle(WebLinksIpc.setReady);
-  yield* ipc.handle(openMeeting);
   yield* ipc.handle(granola);
   yield* ipc.handle(pantherDraftKey);
   yield* ipc.handle(checkTitlecatCloneAccess);

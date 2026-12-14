@@ -1,5 +1,4 @@
 /** IPC channels Panther adds; kept out of ipc/channels.ts so upstream merges don't touch it. */
-export const PANTHER_OPEN_MEETING_CHANNEL = "panther:open-meeting";
 export const PANTHER_CALENDAR_READY_CHANNEL = "panther:calendar-ready";
 export const PANTHER_CALENDAR_ASK_CHANNEL = "panther:calendar-ask";
 export const PANTHER_TITLECAT_CHROME_MENU_CHANNEL = "panther:titlecat-chrome-menu";

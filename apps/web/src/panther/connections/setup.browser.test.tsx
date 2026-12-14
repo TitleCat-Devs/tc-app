@@ -1055,6 +1055,35 @@ it("keeps new tabs clear and remembers extension readiness only for the current 
   await expect.element(page.getByRole("button", { name: "Set up 1Password" })).toBeVisible();
 });
 
+it("requires a user choice for a failed Webshare restore and retries just that extension", async () => {
+  using _account = connectionFixture();
+  using browser = localBrowserFixture();
+  await using screen = await render(<AccountRows mode="setup" />, { router: "/setup" });
+  await userEvent.click(screen.getByRole("button", { name: "Set up 1Password" }));
+  await expect.element(page.getByRole("button", { name: "Browser settings" })).toBeVisible();
+  browser.update({
+    proxy: "blocked",
+    extensions: [
+      { name: "1Password", status: "ready", version: "1.0" },
+      { name: "Webshare", status: "store-changed", version: null },
+    ],
+  });
+  const resume = page.getByRole("button", { name: "Use system connection for this session" });
+  await expect.element(resume).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Retry Webshare" }));
+  expect(browser.send).toHaveBeenCalledWith(expect.any(String), {
+    type: "retryExtension",
+    name: "Webshare",
+  });
+  expect(browser.send).not.toHaveBeenCalledWith(expect.any(String), { type: "useSystemProxy" });
+  await userEvent.click(page.getByRole("button", { name: "Browser settings" }));
+  await expect.element(page.getByText(/The Web Store now offers a different build/)).toBeVisible();
+  await userEvent.click(resume);
+  expect(browser.send).toHaveBeenCalledWith(expect.any(String), { type: "useSystemProxy" });
+  browser.update({ proxy: "off" });
+  await expect.element(resume).not.toBeInTheDocument();
+});
+
 it("keeps a native tab under a reused dialog portal and resumes setup only on a fresh click", async () => {
   using _account = connectionFixture();
   using browser = localBrowserFixture();

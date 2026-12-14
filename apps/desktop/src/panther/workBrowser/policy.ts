@@ -1,5 +1,5 @@
 import type { WorkExtensionName } from "@t3tools/contracts";
-import { extensionOrigin, extensionNames } from "./extensions.ts";
+import { extensionOrigin, extensionNames } from "./packages.ts";
 
 export function webAddress(raw: unknown) {
   if (

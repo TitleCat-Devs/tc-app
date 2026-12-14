@@ -54,8 +54,9 @@ The Mac app loads approved 1Password, Webshare and Granola builds from
 `work-browser-extensions/<id>-<version>/` under its own user data directory. It verifies
 Chrome program files locally or retrieves the pinned release directly from the Chrome
 Web Store. Keep cookies and extension storage separate. When changing a pin, verify both
-the CRX and the unpacked files in [extensions.ts](apps/desktop/src/panther/workBrowser/extensions.ts).
-Keep the existing partition names so upgrades retain the user's sign-ins.
+the CRX and the unpacked files in [packages.ts](apps/desktop/src/panther/workBrowser/packages.ts).
+Keep the existing partition names so upgrades retain the user's sign-ins. Meet shares the verified
+Granola program files and helper identity, with separate browser storage and permissions.
 
 The release script exports the pinned TitleCat extension Git tree from `~/tc/titlecat`
 (override with `PANTHER_TITLECAT_REPO`). Update the tree and packaged digest together.

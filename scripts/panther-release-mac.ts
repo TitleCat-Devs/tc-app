@@ -16,6 +16,12 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { packages } from "../apps/desktop/src/panther/workBrowser/packages.ts";
+import {
+  installStorePackage,
+  packageDigest,
+  isStoreBuildChanged,
+} from "../apps/desktop/src/panther/workBrowser/storePackage.ts";
 
 const FEED_URL = "https://d26dwlusf44lwh.cloudfront.net/mac";
 const STACK = "panther-updates";
@@ -147,6 +153,38 @@ const releaseCheckout = (repoRoot: string) =>
       ),
   );
 
+const checkTitlecat = Effect.fn("release.checkTitlecat")(function* (directory: string) {
+  const digest = yield* Effect.tryPromise({
+    try: () => packageDigest(directory),
+    catch: () => new ReleaseError({ message: "Couldn’t read the bundled TitleCat extension." }),
+  });
+  if (digest !== packages.TitleCat.bundled)
+    return yield* fail("The bundled TitleCat extension does not match the reviewed program files.");
+});
+
+// An upgrade can succeed from a warm cache even when a new employee cannot install.
+export const checkBrowserPackages = Effect.fn("release.checkBrowserPackages")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "panther-store-check-" });
+  yield* Effect.forEach(
+    Object.entries(packages),
+    ([name, pkg]) =>
+      "store" in pkg
+        ? Effect.tryPromise({
+            try: () => installStorePackage(pkg.id, pkg.store, path.join(directory, pkg.id)),
+            catch: (cause) =>
+              new ReleaseError({
+                message: isStoreBuildChanged(cause)
+                  ? `The Web Store no longer serves the reviewed ${name} ${pkg.version}. Review the new build before publishing.`
+                  : `Couldn’t verify a fresh ${name} ${pkg.version} install. Check the store and try again.`,
+              }),
+          })
+        : Effect.void,
+    { concurrency: 3, discard: true },
+  );
+});
+
 // Export only the reviewed TitleCat extension tree, independent of the local checkout's branch and edits.
 const stageTitlecat = Effect.fn("release.stageTitlecat")(function* (repository: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -162,12 +200,13 @@ const stageTitlecat = Effect.fn("release.stageTitlecat")(function* (repository: 
     "--format=tar",
     "--output",
     archive,
-    "7a623b51b2f152e92d69843fc41385768d179d25",
+    packages.TitleCat.tree,
     "--",
     ".",
     ":(exclude)QUALIA_DOM.md",
   ]);
   yield* run("tar", ["-xf", archive, "-C", directory]);
+  yield* checkTitlecat(directory);
   return directory;
 });
 
@@ -188,12 +227,7 @@ const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPat
     "titlecat-rows-preload.cjs",
     "granola-sw-preload.cjs",
   ].filter((name) => !files.has(`/apps/desktop/dist-electron/${name}`));
-  const fs = yield* FileSystem.FileSystem;
-  if (
-    !(yield* fs.exists(path.join(appPath, "Contents/Resources/panther-titlecat/manifest.json")))
-  ) {
-    return yield* fail("The app has no bundled TitleCat extension.");
-  }
+  yield* checkTitlecat(path.join(appPath, "Contents/Resources/panther-titlecat"));
   if (required.length === 0 || missing.length > 0) {
     return yield* fail(
       `The app can't start: its boot entry needs ${missing.join(", ") || "nothing it names"}.`,
@@ -313,6 +347,7 @@ const command = Command.make(
       }
 
       yield* preflight();
+      yield* checkBrowserPackages();
       const extension = yield* stageTitlecat(
         hostEnv.PANTHER_TITLECAT_REPO?.trim() ||
           path.join(yield* HostProcess.HomeDirectory, "tc", "titlecat"),

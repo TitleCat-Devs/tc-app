@@ -98,14 +98,10 @@ const prepareMeetingSession = Effect.fn("panther.prepareMeetingSession")(functio
   const { path } = environment;
   yield* Effect.tryPromise({
     try: () =>
-      installGranolaCompanion(session, {
-        homeDirectory: environment.homeDirectory,
-        extensionsDirectory: path.join(Electron.app.getPath("userData"), "Extensions"),
-        serviceWorkerPreloadPath: path.join(
-          path.dirname(environment.preloadPath),
-          "granola-sw-preload.cjs",
-        ),
-      }),
+      installGranolaCompanion(
+        session,
+        path.join(path.dirname(environment.preloadPath), "granola-sw-preload.cjs"),
+      ),
     catch: (cause) => new GranolaCompanionError({ cause }),
   }).pipe(
     Effect.tap((version) =>
@@ -116,6 +112,8 @@ const prepareMeetingSession = Effect.fn("panther.prepareMeetingSession")(functio
     Effect.catchCause((cause) =>
       Effect.logWarning("Couldn't load Granola's browser companion", { cause }),
     ),
+    // A cold store download can finish in the background. Don’t delay joining a call for it.
+    Effect.timeoutOption("1500 millis"),
   );
 });
 

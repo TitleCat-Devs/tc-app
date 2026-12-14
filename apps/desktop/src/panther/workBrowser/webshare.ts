@@ -1,7 +1,7 @@
 import type { WorkBrowserState } from "@t3tools/contracts";
 import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import * as Electron from "electron";
-import { extensionOrigin, packages } from "./extensions.ts";
+import { extensionOrigin, packages } from "./packages.ts";
 import { webAddress } from "./policy.ts";
 import { WORK_EXTENSION_EVENT } from "./protocol.ts";
 
@@ -211,23 +211,32 @@ export class WebshareProxy {
     this.initial = null;
   }
 
+  restoreFailed() {
+    if (!this.initial) return;
+    this.status = "blocked";
+    this.finishRestore();
+    this.changed();
+  }
+
   async restored() {
     const initial = this.initial;
     if (!initial) return;
     const deadline = AbortSignal.timeout(5000);
     const expired = () => {
       if (this.initial !== initial) return;
-      this.status = "error";
-      this.changed();
-      initial.resolve();
+      this.restoreFailed();
     };
     deadline.addEventListener("abort", expired, { once: true });
     await initial.promise;
     deadline.removeEventListener("abort", expired);
   }
 
-  get waitingForSettings() {
+  get restoring() {
     return this.initial !== null;
+  }
+
+  get waitingForSettings() {
+    return this.restoring || this.status === "blocked" || this.status === "connecting";
   }
 
   bind(page: Electron.WebContents) {
@@ -298,7 +307,7 @@ export class WebshareProxy {
       .catch(() => {})
       .then(async () => {
         if (
-          this.status !== "error" &&
+          (this.status === "on" || this.status === "off") &&
           this.endpoint?.host === next?.host &&
           this.endpoint?.port === next?.port
         )
@@ -329,7 +338,8 @@ export class WebshareProxy {
           this.endpoint = next;
           this.status = next ? "on" : "off";
         } catch {
-          this.status = "error";
+          this.status = "blocked";
+          this.finishRestore();
           throw new Error("Could not change the browser proxy");
         } finally {
           this.changed();

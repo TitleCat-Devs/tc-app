@@ -245,6 +245,8 @@ and Panther Dev logins stay in their own profiles.
 To use a proxy on Mac, open **Webshare** in the same toolbar, sign in and choose
 **Connect** beside a proxy. Use **Disconnect** there to turn it off. This affects the
 Persistent browser on this Mac. Thread browsers and other apps keep their own network settings.
+If Panther can’t restore Webshare, browsing pauses. Choose **Retry Webshare** or use
+the system connection for this session. You can retry individual extensions from **Browser settings**.
 Agents can interact with the **Browser** in a thread. Your Persistent browser tabs stay
 outside the agent’s browser tools.
 

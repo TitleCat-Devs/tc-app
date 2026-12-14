@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -15,7 +16,9 @@ interface StorePackage {
 }
 
 const maxSize = 32 * 1024 * 1024;
-const installing = new Map<string, Promise<void>>();
+class StoreBuildChanged extends Schema.TaggedError<StoreBuildChanged>()("StoreBuildChanged", {}) {}
+
+export const isStoreBuildChanged = Schema.is(StoreBuildChanged);
 
 const download = Effect.fn("panther.downloadExtension")(function* (id: string) {
   const update = new URL("https://clients2.google.com/service/update2/crx");
@@ -72,11 +75,11 @@ async function fetchPackage(id: string, expected: string) {
     crx.toString("ascii", 0, 4) !== "Cr24" ||
     crx.readUInt32LE(4) !== 3
   )
-    throw new Error("Unapproved extension build");
+    throw new StoreBuildChanged();
   return crx.subarray(12 + crx.readUInt32LE(8));
 }
 
-async function install(id: string, pkg: StorePackage, directory: string) {
+export async function installStorePackage(id: string, pkg: StorePackage, directory: string) {
   const archive = await fetchPackage(id, pkg.crx);
   await NodeFSP.mkdir(NodePath.dirname(directory), { recursive: true, mode: 0o700 });
   const staging = await NodeFSP.mkdtemp(directory + "-");
@@ -104,14 +107,6 @@ async function install(id: string, pkg: StorePackage, directory: string) {
   } finally {
     await NodeFSP.rm(staging, { recursive: true, force: true });
   }
-}
-
-export function installStorePackage(id: string, pkg: StorePackage, directory: string) {
-  const current = installing.get(directory);
-  if (current) return current;
-  const pending = install(id, pkg, directory).finally(() => installing.delete(directory));
-  installing.set(directory, pending);
-  return pending;
 }
 
 // Unpacked extensions can claim any ID with a public manifest key. Pin the code as well.

@@ -27,7 +27,10 @@ export const WorkBrowserAction = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("titlecat"), url: Schema.optional(Schema.String) }),
   Schema.Struct({ type: Schema.Literals(["select", "close"]), tab: Schema.Int }),
-  Schema.Struct({ type: Schema.Literal("extension"), name: WorkExtensionName }),
+  Schema.Struct({
+    type: Schema.Literals(["extension", "retryExtension"]),
+    name: WorkExtensionName,
+  }),
   Schema.Struct({
     type: Schema.Literals([
       "new",
@@ -36,6 +39,7 @@ export const WorkBrowserAction = Schema.Union([
       "reload",
       "detach",
       "clear",
+      "useSystemProxy",
       "dismiss",
       "setup",
     ]),
@@ -55,10 +59,10 @@ export interface WorkBrowserState {
     readonly name: WorkExtensionName;
     readonly version: string | null;
     readonly icon?: string;
-    readonly status: "loading" | "ready" | "missing" | "unverified" | "failed";
+    readonly status: "loading" | "ready" | "missing" | "unverified" | "store-changed" | "failed";
   }[];
   readonly onePasswordReady: boolean | null;
-  readonly proxy: "off" | "connecting" | "on" | "error";
+  readonly proxy: "off" | "connecting" | "on" | "error" | "blocked";
   readonly error: string | null;
 }
 

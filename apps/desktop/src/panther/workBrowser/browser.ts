@@ -10,14 +10,16 @@ import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import * as Electron from "electron";
 import { PANTHER_WORK_BROWSER_STATE } from "../channels.ts";
 import { onePasswordMenuItems } from "../OnePassword.ts";
-import { extensionNames, extensionOrigin, packages } from "./extensions.ts";
-import { addressInput, canRead, webAddress, workBounds, workTabLabel } from "./policy.ts";
+import { extensionNames, extensionOrigin, packages } from "./packages.ts";
+import { addressInput, webAddress, workBounds, workTabLabel } from "./policy.ts";
 import type { WorkProfile } from "./profile.ts";
 import { extensionAction, tabInfo, type WorkTab } from "./tabApi.ts";
-import { WORK_ADD_COMMITMENT, WORK_EXTENSION_EVENT, WORK_EXTENSION_LAYOUT } from "./protocol.ts";
+import { WORK_ADD_COMMITMENT, WORK_EXTENSION_EVENT } from "./protocol.ts";
 import { openWebshareLogin, webshareChallenge, webshareGoogleLogin } from "./webshare.ts";
 
-const popupWidths = { "1Password": 600, TitleCat: 380, Granola: 320, Webshare: 380 };
+import { popupBounds, openPopup } from "./extensionPopup.ts";
+import { observeTab, titlecatTab } from "./tabNavigation.ts";
+import { downloadSource } from "./downloads.ts";
 
 const titlecatOrigin = "https://" + TITLECAT_ADMIN_HOSTNAME;
 
@@ -33,12 +35,7 @@ export class WorkBrowser {
   private workspace: { key: string; tab: number | null; setupTab?: number } | null = null;
   private bounds: Electron.Rectangle | null = null;
   private displayed: Electron.WebContentsView | null = null;
-  private popup: {
-    name: WorkExtensionName;
-    view: Electron.WebContentsView;
-    width: number;
-    height: number;
-  } | null = null;
+  private popup: ReturnType<typeof openPopup> | null = null;
   private login: ReturnType<typeof openWebshareLogin> | null = null;
   private error: string | null = null;
   private disposed = false;
@@ -163,14 +160,12 @@ export class WorkBrowser {
     }
     if (rect && target) target.setBounds(rect);
     if (!this.popup) return;
-    const { view, width: naturalWidth, height: naturalHeight } = this.popup;
+    const { view } = this.popup;
     if (!rect) {
       this.host.contentView.removeChildView(view);
       return;
     }
-    const width = Math.min(naturalWidth, rect.width);
-    const height = Math.min(naturalHeight, rect.height);
-    view.setBounds({ x: rect.x + rect.width - width, y: rect.y, width, height });
+    view.setBounds(popupBounds(rect, this.popup));
     if (this.host.contentView.children.at(-1) !== view) this.host.contentView.addChildView(view);
   };
 
@@ -267,7 +262,8 @@ export class WorkBrowser {
   private restrict(contents: Electron.WebContents, owner: WorkExtensionName | null) {
     this.profile.bind(contents);
     const allowed = (url: string) =>
-      !!webAddress(url) || (owner !== null && url.startsWith(extensionOrigin(owner)));
+      (!!webAddress(url) && !this.profile.proxy.waitingForSettings) ||
+      (owner !== null && url.startsWith(extensionOrigin(owner)));
     contents.on("will-navigate", (event) => {
       if (!allowed(event.url)) event.preventDefault();
     });
@@ -334,47 +330,13 @@ export class WorkBrowser {
         this.changed();
       }
     });
-    const navigation = (event: string, destination: string) => {
-      if (!canRead("1Password", destination)) return;
-      this.emit("1Password", "webNavigation." + event, [
-        // oxlint-disable-next-line effecttsgo/global-date -- Chrome navigation events carry wall-clock milliseconds.
-        { url: destination, frameId: 0, parentFrameId: -1, tabId: id, timeStamp: Date.now() },
-      ]);
-    };
-    wc.on("did-start-navigation", (event) => {
-      if (!event.isMainFrame || event.isSameDocument) return;
-      tab.pending = event.url;
-      tab.failure = null;
-      navigation("onBeforeNavigate", event.url);
-      this.updateTab(tab, "loading");
+    observeTab(tab, {
+      send: (event, args) => this.emit("1Password", event, args),
+      changed: this.changed,
+      committed: () => this.linkOpeners.delete(wc),
+      update: (status) => this.updateTab(tab, status),
+      close: () => this.close(id),
     });
-    wc.on("did-navigate", (_event, target) => {
-      this.linkOpeners.delete(wc);
-      tab.pending = "";
-      navigation("onCommitted", target);
-      this.changed();
-    });
-    wc.on("did-navigate-in-page", (_event, _url, main) => {
-      if (main) this.changed();
-    });
-    wc.on("dom-ready", () => navigation("onDOMContentLoaded", wc.getURL()));
-    wc.on("did-stop-loading", () => {
-      tab.pending = "";
-      navigation("onCompleted", wc.getURL());
-      this.updateTab(tab, "complete");
-    });
-    wc.on("did-fail-load", (_event, code, _reason, _target, main) => {
-      if (!main || code === -3) return;
-      tab.pending = "";
-      tab.failure = "Couldn’t load this page. Check the address and try again.";
-      this.changed();
-    });
-    wc.on("render-process-gone", () => {
-      tab.failure = "This tab stopped responding. Reload the page to try again.";
-      this.changed();
-    });
-    wc.on("page-title-updated", this.changed);
-    wc.on("destroyed", () => this.close(id));
     wc.on("before-input-event", (event, input) => {
       if (
         input.type !== "keyDown" ||
@@ -416,8 +378,7 @@ export class WorkBrowser {
   visit(tab: WorkTab, url: string) {
     if (webAddress(url) && this.profile.proxy.waitingForSettings) {
       tab.pending = "";
-      tab.failure =
-        "Webshare hasn’t restored its proxy settings. Reopen Persistent browser and try again.";
+      tab.failure = "Check the Webshare connection before opening this page.";
       this.changed();
       return;
     }
@@ -476,21 +437,16 @@ export class WorkBrowser {
       !this.host.isFocused()
     )
       return false;
-    const url = item.getURL();
-    const page = webAddress(contents.getURL());
-    const file = webAddress(url);
-    const source = file ?? page;
+    const opener = this.linkOpeners.get(contents);
+    const page = contents.getURL();
+    const source = downloadSource(
+      page,
+      item.getURL(),
+      this.displayed === tab.view,
+      opener !== undefined && this.tabs.has(opener),
+    );
     if (!source) return false;
-    if (page) {
-      if (this.displayed !== tab.view) return false;
-      if (!file && !(url.startsWith("blob:") && URL.parse(url)?.origin === page.origin))
-        return false;
-    } else {
-      // Attachment responses in a new tab abort navigation before will-download.
-      // There is no committed page, so require a link from our visible web tab.
-      const opener = this.linkOpeners.get(contents);
-      if (!file || contents.getURL() || opener === undefined || !this.tabs.has(opener))
-        return false;
+    if (!page && opener !== undefined) {
       this.linkOpeners.delete(contents);
       item.once("done", () => {
         if (this.disposed || contents.isDestroyed() || contents.getURL() || tab.pending) return;
@@ -560,62 +516,21 @@ export class WorkBrowser {
     this.closePopup();
     if (same || !this.profile.extensions.some((e) => e.name === name && e.status === "ready"))
       return;
-    const view = new Electron.WebContentsView({ webPreferences: this.preferences });
-    view.setBorderRadius(8);
-    const url = extensionOrigin(name) + packages[name].popup;
-    this.popup = { view, name, width: popupWidths[name], height: 1 };
-    const contents = view.webContents;
-    const close = () => {
-      if (this.popup?.view !== view) return;
-      this.closePopup();
-      this.changed();
-    };
-    this.restrict(contents, name);
-    contents.on("dom-ready", () => {
-      if (this.popup?.view === view && contents.getURL() === url)
-        contents.send(WORK_EXTENSION_LAYOUT, name, popupWidths[name]);
-    });
-    contents.ipc.on(WORK_EXTENSION_LAYOUT, (event, width: unknown, height: unknown) => {
-      if (
-        this.popup?.view !== view ||
-        event.senderFrame !== contents.mainFrame ||
-        contents.getURL() !== url ||
-        typeof width !== "number" ||
-        !Number.isSafeInteger(width) ||
-        width < 1 ||
-        width > popupWidths[name] ||
-        typeof height !== "number" ||
-        !Number.isSafeInteger(height) ||
-        height < 1
-      )
-        return;
-      if (this.popup.width === width && this.popup.height === height) return;
-      this.popup.width = width;
-      this.popup.height = height;
-      this.draw();
-    });
-    contents.once("destroyed", close);
-    contents.on("before-input-event", (event, input) => {
-      if (input.type !== "keyDown" || input.key !== "Escape") return;
-      event.preventDefault();
-      close();
-    });
-    contents.on("will-navigate", (event) => {
-      if (!webAddress(event.url)) return;
-      event.preventDefault();
-      this.openTab(event.url, name);
+    this.popup = openPopup(name, this.preferences, {
+      restrict: (contents) => this.restrict(contents, name),
+      current: (view) => this.popup?.view === view,
+      visible: () => this.bounds !== null,
+      changed: this.draw,
+      closePopup: () => {
+        this.closePopup();
+        this.changed();
+      },
+      open: (url) => this.openTab(url, name),
+      fail: () => {
+        this.error = "Couldn’t open " + name + ".";
+      },
     });
     this.draw();
-    void contents.loadURL(url).then(
-      () => {
-        if (this.popup?.view === view && this.bounds) contents.focus();
-      },
-      () => {
-        if (this.popup?.view !== view) return;
-        this.error = "Couldn’t open " + name + ".";
-        close();
-      },
-    );
   }
 
   private async confirm(message: string, detail: string, action: string) {
@@ -650,9 +565,18 @@ export class WorkBrowser {
       return true;
     }
     if (!this.host.isFocused()) return "stale";
-    const revision = this.focusRevision;
+    const revision = ++this.focusRevision;
     const tab = this.current;
-    await this.ready;
+    const target =
+      action.type === "visit"
+        ? addressInput(action.url)
+        : action.type === "titlecat"
+          ? webAddress(action.url ?? titlecatOrigin)
+          : null;
+    if (target) await this.profile.readyForSite(target);
+    else if (action.type === "setup") await this.profile.readyFor("1Password");
+    else if (action.type === "extension") await this.profile.readyFor(action.name);
+    else if (action.type === "clear") await this.ready;
     if (
       !this.matches(key) ||
       !this.host.isFocused() ||
@@ -664,7 +588,27 @@ export class WorkBrowser {
     const wc = tab.view.webContents;
     this.error = null;
     if (action.type !== "extension") this.closePopup();
+    if (
+      this.profile.proxy.waitingForSettings &&
+      (target || action.type === "back" || action.type === "forward" || action.type === "reload")
+    ) {
+      if (this.profile.proxy.status !== "blocked")
+        this.error = "Wait for Webshare to finish connecting, then try again.";
+      this.changed();
+      return "cancelled";
+    }
     switch (action.type) {
+      case "retryExtension":
+        await this.profile.retry(action.name);
+        break;
+      case "useSystemProxy":
+        if (
+          this.profile.proxy.status !== "blocked" ||
+          this.profile.extensions.some((e) => e.name === "Webshare" && e.status === "loading")
+        )
+          return "cancelled";
+        await this.profile.proxy.configure(null).catch(() => {});
+        break;
       case "new":
         this.openTab("");
         break;
@@ -684,27 +628,17 @@ export class WorkBrowser {
         wc.reload();
         break;
       case "visit": {
-        const url = addressInput(action.url);
-        if (!url) {
+        if (!target) {
           this.error = "Enter an HTTPS website address.";
           break;
         }
-        if (action.newTab && (tab.pending || wc.getURL())) this.openTab(url.href);
-        else this.visit(tab, url.href);
+        if (action.newTab && (tab.pending || wc.getURL())) this.openTab(target.href);
+        else this.visit(tab, target.href);
         break;
       }
       case "titlecat": {
-        const target = webAddress(action.url ?? titlecatOrigin);
         if (!target || target.origin !== titlecatOrigin) return false;
-        const matches = (candidate: WorkTab) => {
-          const current = webAddress(candidate.pending || candidate.view.webContents.getURL());
-          return (
-            current?.origin === titlecatOrigin && (!action.url || current.href === target.href)
-          );
-        };
-        const recent = this.lastTitlecat === null ? null : this.tabs.get(this.lastTitlecat);
-        const existing =
-          recent && matches(recent) ? recent : Array.from(this.tabs.values()).find(matches);
+        const existing = titlecatTab(this.tabs, this.lastTitlecat, target, !!action.url);
         if (existing) this.select(existing.view.webContents.id);
         else if (!tab.pending && !wc.getURL()) this.visit(tab, target.href);
         else this.openTab(target.href);

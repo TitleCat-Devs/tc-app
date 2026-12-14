@@ -1,19 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Separate Electron partitions and files under the Mac user's desktop profile.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Electron from "electron";
 import type { WorkExtensionName } from "@t3tools/contracts";
 
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { bridgeNativeMessaging } from "../NativeMessaging.ts";
-import {
-  extensionNames,
-  extensionOrigin,
-  loadPackage,
-  packages,
-  verifiedHost,
-  type WorkExtension,
-} from "./extensions.ts";
+import { extensionRoot, loadPackage, verifiedHost, type WorkExtension } from "./extensions.ts";
+import { extensionNames, extensionOrigin, packages } from "./packages.ts";
+import { canRead } from "./policy.ts";
 import { WORK_EXTENSION_ACTION, WORK_EXTENSION_EVENT } from "./protocol.ts";
 import { WebshareProxy, webshareCookie, webshareEndpoint } from "./webshare.ts";
 
@@ -55,17 +51,20 @@ async function clearExtensionStorage(session: Electron.Session, name: WorkExtens
   }
 }
 
+function isWebshareService(url: string) {
+  const target = URL.parse(url);
+  return (
+    target?.protocol === "https:" && !target.port && /(?:^|\.)webshare\.io$/.test(target.hostname)
+  );
+}
+
 const profiles = new WeakMap<Electron.Session, WorkProfile>();
 
 export function getWorkProfile(login: string | null, preloadDirectory: string) {
   const session = Electron.session.fromPartition(workPartition(login, Electron.app.isPackaged));
   let profile = profiles.get(session);
   if (!profile) {
-    profile = new WorkProfile(
-      session,
-      preloadDirectory,
-      NodePath.join(Electron.app.getPath("userData"), "work-browser-extensions"),
-    );
+    profile = new WorkProfile(session, preloadDirectory, extensionRoot());
     profiles.set(session, profile);
   }
   return profile;
@@ -83,7 +82,10 @@ export class WorkProfile {
   private readonly helpers = new Set<WorkExtensionName>();
   private host: ProfileHost | null = null;
   private transition = Promise.resolve();
+  private readonly installs = new Map<WorkExtensionName, Promise<void>>();
+  private preparing = Promise.resolve();
   private revision = 0;
+  private checkedRoute = false;
   onePasswordReady: boolean | null = null;
   extensions: WorkExtension[] = [];
 
@@ -91,6 +93,15 @@ export class WorkProfile {
     this.session = session;
     this.proxy = new WebshareProxy(session, () => this.host?.changed());
     this.root = root;
+    // Also cover subresources, workers and extension-initiated network requests.
+    // Webshare itself reaches its service outside the proxy during restoration.
+    session.webRequest.onBeforeRequest(
+      { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
+      (request, reply) => {
+        const restoring = !this.checkedRoute || this.proxy.waitingForSettings;
+        reply({ cancel: !this.host || (restoring && !isWebshareService(request.url)) });
+      },
+    );
     session.setPermissionCheckHandler(() => false);
     session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
@@ -164,7 +175,11 @@ export class WorkProfile {
         }
         if (name === "Webshare" && Array.isArray(args)) {
           if (method === "proxy.set") return this.proxy.configure(webshareEndpoint(args[0]));
-          if (method === "proxy.clear") return this.proxy.configure(null);
+          if (method === "proxy.clear") {
+            if (this.proxy.status === "blocked" && !this.proxy.restoring)
+              throw new Error("Choose how to restore the browser connection.");
+            return this.proxy.configure(null);
+          }
           if (method === "proxy.answer") return this.proxy.answer(args[0], args[1]);
           if (method === "cookies.set") return webshareCookie(this.session, method, args[0]);
         }
@@ -206,38 +221,95 @@ export class WorkProfile {
     });
   }
 
+  // Look only for the existence of this profile's extension settings. On upgrades
+  // from .5, an unavailable Webshare worker might be the only copy of a saved route.
+  private async hasSettings(name: WorkExtensionName) {
+    const path = this.session.storagePath;
+    if (!path) return true;
+    try {
+      await NodeFSP.lstat(NodePath.join(path, "Local Extension Settings", packages[name].id));
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    }
+  }
+
+  private async install(name: WorkExtensionName, revision: number) {
+    if (revision !== this.revision) return;
+    const pkg = packages[name];
+    if ("native" in pkg && (await verifiedHost(pkg.native))) {
+      if (revision !== this.revision) return;
+      this.helpers.add(name);
+    }
+    if (revision !== this.revision) return;
+    const result = await loadPackage(this.session, this.root, name);
+    if (revision !== this.revision) return;
+    if (result.status !== "ready") this.helpers.delete(name);
+    if (name === "Webshare") {
+      if (result.status === "ready") await this.proxy.restored();
+      else this.proxy.restoreFailed();
+      if (revision !== this.revision) return;
+    }
+    this.extensions[extensionNames.indexOf(name)] = result;
+    this.host?.changed();
+  }
+
   attach(host: ProfileHost) {
     const revision = ++this.revision;
     this.host = host;
+    this.checkedRoute = false;
     this.extensions = extensionNames.map((name) => ({ name, status: "loading", version: null }));
-    this.transition = this.transition
+    this.preparing = this.transition
       .catch(() => {})
       .then(async () => {
-        if (this.revision !== revision) return;
-        this.proxy.beginRestore();
-        await Promise.all(
-          extensionNames.map(async (name, index) => {
-            // Granola opens its native port as soon as the worker starts.
-            const pkg = packages[name];
-            if ("native" in pkg && (await verifiedHost(pkg.native))) {
-              if (this.revision !== revision) return;
-              this.helpers.add(name);
-            }
-            if (this.revision !== revision) return;
-            const result = await loadPackage(this.session, this.root, name);
-            if (this.revision !== revision) return;
-            if (result.status !== "ready") this.helpers.delete(name);
-            if (name === "Webshare") {
-              if (result.status === "ready") await this.proxy.restored();
-              else this.proxy.finishRestore();
-              if (this.revision !== revision) return;
-            }
-            this.extensions[index] = result;
-            host.changed();
-          }),
-        );
+        const mayHaveRoute = await this.hasSettings("Webshare");
+        if (revision !== this.revision) return;
+        if (mayHaveRoute) this.proxy.beginRestore();
+        this.checkedRoute = true;
       });
+    for (const name of extensionNames)
+      this.installs.set(
+        name,
+        this.preparing.then(() => this.install(name, revision)),
+      );
+    this.transition = Promise.all(this.installs.values()).then(() => {});
     return this.transition;
+  }
+
+  readyFor(name: WorkExtensionName) {
+    return this.installs.get(name);
+  }
+
+  async readyForSite(url: URL) {
+    await this.preparing;
+    const required = [];
+    if (this.proxy.waitingForSettings) required.push(this.readyFor("Webshare"));
+    if (canRead("TitleCat", url.href)) required.push(this.readyFor("TitleCat"));
+    if (url.hostname === "meet.google.com") required.push(this.readyFor("Granola"));
+    if (
+      this.extensions.find((e) => e.name === "1Password")?.status === "loading" &&
+      (await this.hasSettings("1Password"))
+    )
+      required.push(this.readyFor("1Password"));
+    await Promise.all(required);
+  }
+
+  retry(name: WorkExtensionName) {
+    const index = extensionNames.indexOf(name);
+    const status = this.extensions[index]?.status;
+    const routing = name === "Webshare" && this.proxy.status === "blocked";
+    if (!this.host || !status || status === "loading" || (status === "ready" && !routing)) return;
+    if (name === "Webshare") {
+      if (routing) this.proxy.beginRestore();
+      if (this.session.extensions.getExtension(packages.Webshare.id))
+        this.session.extensions.removeExtension(packages.Webshare.id);
+    }
+    this.extensions[index] = { name, version: null, status: "loading" };
+    this.host.changed();
+    const install = this.install(name, this.revision);
+    this.installs.set(name, install);
+    this.transition = Promise.all(this.installs.values()).then(() => {});
+    return install;
   }
 
   detach(host: ProfileHost, clear = false) {

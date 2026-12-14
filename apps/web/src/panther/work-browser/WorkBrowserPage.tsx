@@ -39,12 +39,14 @@ const proxyStatus = {
   connecting: "Changing proxy…",
   on: "Proxy on",
   error: "Proxy failed",
+  blocked: "Webshare needs attention",
 };
 const statusLabels = {
   ready: "Loaded",
   loading: "Loading…",
   missing: "Package missing",
   unverified: "Package changed",
+  "store-changed": "Update required",
   failed: "Couldn’t load",
 };
 
@@ -94,10 +96,12 @@ function BrowserSettings({
                   </span>
                 </div>
                 <p className="mt-0.5 text-pretty text-muted-foreground text-xs leading-4.5">
-                  {(extension.status === "missing" || extension.status === "failed") &&
-                  extension.name !== "TitleCat"
-                    ? "Check your connection and reopen Persistent browser to retry. Check for a Panther update if this continues."
-                    : descriptions[extension.name]}
+                  {extension.status === "store-changed"
+                    ? "The Web Store now offers a different build. Check for a Panther update."
+                    : (extension.status === "missing" || extension.status === "failed") &&
+                        extension.name !== "TitleCat"
+                      ? "Check your connection and try again. If this continues, check for a Panther update."
+                      : descriptions[extension.name]}
                 </p>
               </div>
               {extension.name === "1Password" && state.onePasswordReady === false && ready ? (
@@ -108,10 +112,12 @@ function BrowserSettings({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!ready}
-                  onClick={() => send({ type: "extension", name: extension.name })}
+                  disabled={extension.status === "loading"}
+                  onClick={() =>
+                    send({ type: ready ? "extension" : "retryExtension", name: extension.name })
+                  }
                 >
-                  Open
+                  {ready ? "Open" : "Retry"}
                 </Button>
               )}
             </div>
@@ -160,7 +166,7 @@ function Browser({
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [state?.active]);
   const act = (action: WorkBrowserAction) => {
-    if (action.type !== "clear") setSettings(false);
+    if (action.type !== "clear" && action.type !== "retryExtension") setSettings(false);
     setAddressError(null);
     setEditing(null);
     send(action);
@@ -390,7 +396,7 @@ function Browser({
                   <span
                     className={cn(
                       "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-background",
-                      state.proxy === "error"
+                      state.proxy === "error" || state.proxy === "blocked"
                         ? "bg-destructive"
                         : state.proxy === "on"
                           ? "bg-success"
@@ -420,6 +426,25 @@ function Browser({
           <Button size="sm" onClick={() => act({ type: "setup" })}>
             Continue 1Password setup
           </Button>
+        </div>
+      )}
+      {state?.proxy === "blocked" && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
+          <span className="flex-1 basis-52">
+            Webshare couldn’t restore your proxy. Browsing is paused.
+          </span>
+          {state.extensions.some((e) => e.name === "Webshare" && e.status === "loading") ? (
+            <Spinner />
+          ) : (
+            <>
+              <Button size="sm" onClick={() => act({ type: "retryExtension", name: "Webshare" })}>
+                Retry Webshare
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => act({ type: "useSystemProxy" })}>
+                Use system connection for this session
+              </Button>
+            </>
+          )}
         </div>
       )}
       {error && (

@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+import { downloadSource } from "./downloads.ts";
+import { popupBounds } from "./extensionPopup.ts";
+import { titlecatTab } from "./tabNavigation.ts";
 import { workBrowserBridge } from "./bridge.ts";
-import { extensionOrigin } from "./extensions.ts";
+import { extensionOrigin } from "./packages.ts";
 import { addressInput, workBounds, workTabLabel } from "./policy.ts";
 import { workPartition } from "./profile.ts";
 import {
@@ -214,4 +217,56 @@ it("waits for the saved Webshare route and drains pooled connections before navi
   expect(proxy.status).toBe("off");
   expect(setProxy).toHaveBeenLastCalledWith({ mode: "system" });
   expect(clearAuthCache).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the active record on reopen and sizes popups to the visible area", () => {
+  const target = new URL("https://app.titlecat.com/title-commitments/42");
+  const open = tab(1, target.href);
+  const recent = tab(2, "https://app.titlecat.com/");
+  const tabs = new Map([
+    [1, open],
+    [2, recent],
+  ]);
+  expect(titlecatTab(tabs, 2, target, true)).toBe(open);
+  expect(titlecatTab(tabs, 2, target, false)).toBe(recent);
+  recent.pending = "https://app.titlecat.com.example/";
+  expect(titlecatTab(tabs, 2, target, false)).toBe(open);
+  const rect = { x: 170, y: 44, width: 500, height: 300 };
+  expect(popupBounds(rect, { width: 320, height: 91 })).toEqual({
+    x: 350,
+    y: 44,
+    width: 320,
+    height: 91,
+  });
+  expect(popupBounds(rect, { width: 600, height: 490 })).toEqual(rect);
+});
+
+it("requires a visible secure page or its blank download tab and rejects cross-site blobs", () => {
+  const url = "https://example.test/";
+  const file = "https://cdn.example.test/file";
+  expect(downloadSource(url, file, true, false)?.hostname).toBe("cdn.example.test");
+  expect(downloadSource(url, file, false, true)).toBeNull();
+  expect(downloadSource("", file, false, false)).toBeNull();
+  expect(downloadSource("", file, false, true)?.href).toBe(file);
+  expect(downloadSource(url, "blob:" + file, true, true)).toBeNull();
+  expect(downloadSource(url, "blob:" + url + "id", true, false)?.href).toBe(url);
+});
+
+it("keeps browsing paused after a missing saved route until a deliberate recovery", async () => {
+  const session = {
+    setProxy: vi.fn(async () => {}),
+    clearAuthCache: async () => {},
+    closeAllConnections: async () => {},
+  } as unknown as Electron.Session;
+  const proxy = new WebshareProxy(session, () => {});
+  proxy.beginRestore();
+  const complete = proxy.restored();
+  proxy.restoreFailed();
+  await complete;
+  expect(proxy.status).toBe("blocked");
+  expect(proxy.waitingForSettings).toBe(true);
+  expect(session.setProxy).not.toHaveBeenCalled();
+  await proxy.configure(null);
+  expect(proxy.waitingForSettings).toBe(false);
+  expect(session.setProxy).toHaveBeenCalledWith({ mode: "system" });
 });

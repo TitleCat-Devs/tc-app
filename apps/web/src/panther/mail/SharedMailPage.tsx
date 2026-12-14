@@ -48,7 +48,7 @@ export function SharedMailPage({ accounts }: { readonly accounts: MailAccountsQu
       sidebarScrollKey="mail"
     >
       <div className="self-start p-2 empty:hidden">
-        <PageSidebarToggleButton label="Mail folders" />
+        <PageSidebarToggleButton showLabel />
       </div>
       {accounts.status === "loading" ? (
         <MailPaneSkeleton />

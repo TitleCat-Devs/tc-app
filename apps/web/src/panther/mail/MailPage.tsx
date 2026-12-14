@@ -94,7 +94,7 @@ function PersonalMail({ accounts }: { readonly accounts: MailAccountsQuery }) {
       sidebarScrollKey="mail"
     >
       <div className="self-start p-2 empty:hidden">
-        <PageSidebarToggleButton label="Mail folders" />
+        <PageSidebarToggleButton showLabel />
       </div>
       {profile.status === "ready" || profile.status === "error" ? (
         <MailErrorState

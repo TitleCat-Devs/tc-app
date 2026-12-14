@@ -73,7 +73,7 @@ export function CrmPage({
         <div className="mx-auto flex w-full max-w-[74rem] flex-col gap-4 px-3 pt-3 pb-12 @sm/crm:px-4 @lg/crm:px-6 @lg/crm:pt-5 @3xl/crm:gap-5 @3xl/crm:px-8">
           {embedded ? (
             <div className="flex items-center gap-2">
-              <PageSidebarToggleButton label="CRM navigation" />
+              <PageSidebarToggleButton />
               <h1 className="min-w-0 flex-1 wrap-anywhere font-semibold text-lg leading-tight tracking-tight">
                 {title}
               </h1>

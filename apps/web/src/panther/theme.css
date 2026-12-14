@@ -93,3 +93,8 @@
   padding-inline: 0.625rem 0.75rem;
   max-width: 12rem;
 }
+
+/* The floating workspace control sits above left sheets and would cover their title. */
+body:has([data-panther-section-menu]) [data-sidebar-control] {
+  visibility: hidden;
+}

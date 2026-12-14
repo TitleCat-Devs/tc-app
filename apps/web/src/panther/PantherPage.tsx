@@ -1,4 +1,4 @@
-import { PanelLeftIcon } from "lucide-react";
+import { MenuIcon } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { isElectron } from "../env";
@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { RefreshIcon } from "../components/ui/refresh-icon";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../components/ui/sheet";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
@@ -16,7 +17,7 @@ import { pantherSectionLabel } from "./panel/pantherSurface";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
 const ClosePageSidebarContext = createContext<() => void>(() => {});
-const OpenPageSidebarContext = createContext<(() => void) | null>(null);
+const OpenPageSidebarContext = createContext<{ label: string; open: () => void } | null>(null);
 
 /** Closes the mobile section-navigation sheet when a link inside `PantherPage`'s sidebar is picked. */
 export function useClosePageSidebar() {
@@ -24,19 +25,27 @@ export function useClosePageSidebar() {
 }
 
 /** Inline sidebar drawer button shown only when an embedded right-panel pane is too narrow for its inner nav. */
-export function PageSidebarToggleButton({ label }: { readonly label: string }) {
-  const openSidebar = use(OpenPageSidebarContext);
-  if (openSidebar === null) return null;
+export function PageSidebarToggleButton({ showLabel = false }: { readonly showLabel?: boolean }) {
+  const sidebar = use(OpenPageSidebarContext);
+  if (!sidebar) return null;
   return (
-    <Button
-      size="icon-xs"
-      variant="ghost"
-      aria-label={`Open ${label}`}
-      className="@2xl:hidden shrink-0"
-      onClick={openSidebar}
-    >
-      <PanelLeftIcon />
-    </Button>
+    <SharedTooltipTrigger
+      label={sidebar.label}
+      disabled={showLabel}
+      side="bottom"
+      render={
+        <Button
+          size={showLabel ? "sm" : "icon-sm"}
+          variant="ghost"
+          aria-label={`Open ${sidebar.label}`}
+          className="@2xl:hidden shrink-0"
+          onClick={sidebar.open}
+        >
+          <MenuIcon />
+          {showLabel ? sidebar.label : null}
+        </Button>
+      }
+    />
   );
 }
 
@@ -128,7 +137,7 @@ export function PantherPage({
             {sidebar}
           </PageSidebarColumn>
           <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-            <SheetPopup side="left" className="w-64 max-w-[80vw]">
+            <SheetPopup data-panther-section-menu="" side="left" className="w-64 max-w-[80vw]">
               <SheetHeader>
                 <SheetTitle>{sidebarLabel}</SheetTitle>
               </SheetHeader>
@@ -146,7 +155,9 @@ export function PantherPage({
   if (embedded) {
     return (
       <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        <OpenPageSidebarContext value={sidebar ? () => setMobileNavOpen(true) : null}>
+        <OpenPageSidebarContext
+          value={sidebar ? { label: sidebarLabel, open: () => setMobileNavOpen(true) } : null}
+        >
           {body}
         </OpenPageSidebarContext>
       </div>
@@ -167,7 +178,7 @@ export function PantherPage({
             className="[-webkit-app-region:no-drag] md:hidden"
             onClick={() => setMobileNavOpen(true)}
           >
-            <PanelLeftIcon />
+            <MenuIcon />
           </Button>
         ) : null}
         <WorkspaceBreadcrumb ariaLabel="Page">

@@ -39,7 +39,7 @@ export function MailToolbar({
     <div className="@container/mailbar shrink-0 border-b bg-card @2xl:[--mail-drawer:none]">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 @2xl/mailbar:flex-nowrap @2xl/mailbar:gap-3 @2xl/mailbar:px-5 @2xl/mailbar:py-3">
         <div className="empty:hidden [display:var(--mail-drawer,flex)]">
-          <PageSidebarToggleButton label="Mail folders" />
+          <PageSidebarToggleButton />
         </div>
         <div className="min-w-0 flex-1">
           <SharedTooltipTrigger

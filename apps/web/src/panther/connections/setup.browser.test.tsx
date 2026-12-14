@@ -36,6 +36,7 @@ import {
   useCloseAppModal,
 } from "../../components/sidebar/mainAppLocation";
 import { Button } from "../../components/ui/button";
+import { toastManager } from "../../components/ui/toast";
 import { onNavigationBlocked } from "../../lib/navigationBlockers";
 import { createMemoryStorage } from "../../lib/storage";
 import { installChatRouteCommands } from "../../shortcuts/chatRouteCommands";
@@ -520,12 +521,29 @@ it("keeps a deep link locked until the current employee is verified and locks it
   expect(slack.element()).toBe(originalLink);
   expect(startWorkspace).toHaveBeenCalledOnce();
   expect(stop).not.toHaveBeenCalled();
+  const notice = page.getByText("Added to draft", { exact: true });
+  await act(() => {
+    toastManager.add({ type: "success", title: "Added to draft", timeout: 0 });
+  });
+  await expect.element(notice).toBeVisible();
   await act(reloadConnections);
   await expect.element(signInButton).toBeVisible();
   expect(check).toHaveBeenCalledTimes(5);
   expect(stop).toHaveBeenCalledOnce();
+  expect(notice.query()).toBeNull();
   expect(slack.query()).toBeNull();
   expect(newThreadButton().query()).toBeNull();
+
+  const warning = page.getByText("Signed out on this device", { exact: true });
+  await act(() => {
+    toastManager.add({ type: "warning", title: "Signed out on this device", timeout: 0 });
+  });
+  await expect.element(warning).toBeVisible();
+  check.mockResolvedValueOnce(employee());
+  await signIn("third");
+  await expect.element(slack).toBeVisible();
+  expect(warning.query()).toBeNull();
+  expect(notice.query()).toBeNull();
 });
 
 it("verifies the workspace, a usable agent and a separate gateway login before opening Panther", async () => {

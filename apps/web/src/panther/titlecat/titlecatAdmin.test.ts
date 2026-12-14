@@ -128,6 +128,9 @@ describe("TitleCat session", () => {
       method: "POST",
     }).catch((error: unknown) => error);
     expect(titlecatErrorStatus(failure)).toBe(429);
+    expect(failure).toMatchObject({
+      message: "TitleCat has received too many requests. Wait a moment.",
+    });
     expect(fetch).toHaveBeenCalledOnce();
   });
 
@@ -408,6 +411,16 @@ describe("TitleCat requests", () => {
     expect(await codeOf("/api/connections")).toBe("missing_scope");
   });
 
+  it("keeps malformed document contents out of employee-facing errors", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
+    vi.stubGlobal("fetch", async () => new Response("Confidential draft"));
+    const { requestTitlecat } = await load();
+    await expect(requestTitlecat("/api/crm")).rejects.toMatchObject({
+      message: "Panther couldn’t read the response from TitleCat.",
+      cause: { source: "/api/crm" },
+    });
+  });
+
   it("checks a response against its schema without dropping fields Panther doesn't model", async () => {
     const { decodeTitlecatResponse } = await load();
     const Label = Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) });
@@ -415,7 +428,10 @@ describe("TitleCat requests", () => {
 
     expect(decodeTitlecatResponse(Label, label, "CRM GET /labels")).toBe(label);
     expect(() => decodeTitlecatResponse(Label, { id: 1, name: null }, "CRM GET /labels")).toThrow(
-      /^CRM GET \/labels sent a response Panther can't read\./,
+      expect.objectContaining({
+        message: "Panther couldn’t read the response from TitleCat.",
+        cause: { source: "CRM GET /labels" },
+      }),
     );
   });
 });

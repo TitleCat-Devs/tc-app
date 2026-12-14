@@ -1,7 +1,11 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { decodeTitlecatResponse, requestTitlecat } from "./titlecatAdmin";
+import {
+  decodeTitlecatResponse,
+  requestTitlecat,
+  unreadableTitlecatResponse,
+} from "./titlecatAdmin";
 
 // The admin server forwards these calls to the signed-in employee's own Google or Slack account
 // (titlecat-plugin connections.request), so every view here acts as that employee.
@@ -153,8 +157,7 @@ export async function fetchAttention(
     ...(signal === undefined ? {} : { signal }),
   });
   // Home persists this page. Strip extra CRM people, history and draft fields before caching.
-  return Option.getOrThrowWith(
-    decodeAttentionPage(response),
-    () => new Error("TitleCat attention sent a response Panther can't read."),
+  return Option.getOrThrowWith(decodeAttentionPage(response), () =>
+    unreadableTitlecatResponse("TitleCat attention"),
   );
 }

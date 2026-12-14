@@ -470,10 +470,23 @@ const ErrorPayload = Schema.Struct({
 });
 const decodeErrorPayload = Schema.decodeUnknownOption(ErrorPayload);
 
+function requestFailureMessage(status: number) {
+  switch (status) {
+    case 403:
+      return "Your TitleCat account doesn’t have access.";
+    case 404:
+      return "TitleCat couldn’t find what you requested.";
+    case 429:
+      return "TitleCat has received too many requests. Wait a moment.";
+    default:
+      return "TitleCat couldn’t complete the request.";
+  }
+}
+
 /** Keeps the admin server's stable `code` on the thrown error; views branch on it, not on text. */
 function titlecatRequestError(status: number, body: unknown) {
   const payload = Option.getOrNull(decodeErrorPayload(body));
-  const message = payload?.error ?? `TitleCat request failed (${status}).`;
+  const message = payload?.error?.trim() || requestFailureMessage(status);
   const code = isTitlecatErrorCode(payload?.code)
     ? payload.code
     : status === 409
@@ -518,6 +531,11 @@ export function isTitlecatNotConnected(error: unknown) {
   return titlecatErrorCode(error) === "not_connected";
 }
 
+// Parser diagnostics can include the entire document. Keep only the source for debugging.
+export function unreadableTitlecatResponse(source: string) {
+  return new Error("Panther couldn’t read the response from TitleCat.", { cause: { source } });
+}
+
 const decoders = new WeakMap<Schema.Top, (value: unknown) => unknown>();
 
 /**
@@ -533,8 +551,7 @@ export function decodeTitlecatResponse<A>(schema: Schema.Codec<A>, value: unknow
   try {
     decode(value);
   } catch {
-    // Schema diagnostics can include the entire confidential document.
-    throw new Error(`${source} sent a response Panther can't read.`);
+    throw unreadableTitlecatResponse(source);
   }
   return value as A;
 }
@@ -597,7 +614,12 @@ export async function requestTitlecat<A>(
   options: TitlecatRequestOptions = {},
 ): Promise<A> {
   const sessionId = titlecatSessionId();
-  const data = await (await titlecatResponse(path, options, sessionId)).json();
+  const response = await titlecatResponse(path, options, sessionId);
+  const data: unknown = await response.json().catch((error: unknown) => {
+    checkSession(sessionId);
+    if (error instanceof SyntaxError) throw unreadableTitlecatResponse(path);
+    throw error;
+  });
   checkSession(sessionId);
   return data as A;
 }

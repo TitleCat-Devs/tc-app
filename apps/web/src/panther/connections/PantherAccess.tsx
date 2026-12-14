@@ -4,6 +4,7 @@ import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 
 import { ElectronBrowserHost } from "../../browser/ElectronBrowserHost";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
+import { ToastProvider } from "../../components/ui/toast";
 import { useGranolaAgentReads } from "../granola/granolaAgent";
 import { subscribeTitlecatAuth, titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { PantherWebviewHost } from "../webview/PantherWebviewHost";
@@ -18,7 +19,13 @@ export interface PantherRouterContext {
 
 export function PantherAccess({ children }: { readonly children: ReactNode }) {
   const session = useSyncExternalStore(subscribeTitlecatAuth, titlecatSessionId);
-  if (!session) return <TitlecatSignIn />;
+  // Sign-out can still raise a warning if TitleCat could not confirm revocation.
+  if (!session)
+    return (
+      <ToastProvider>
+        <TitlecatSignIn />
+      </ToastProvider>
+    );
   return <VerifyEmployee key={session}>{children}</VerifyEmployee>;
 }
 

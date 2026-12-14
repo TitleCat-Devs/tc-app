@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { WorkspaceBadges } from "../panther/panel/workspaceBadges";
@@ -154,23 +154,20 @@ function RootRouteNotFoundView() {
   );
 }
 
-function RootRouteView() {
-  // Above every branch: app services raise toasts for the whole page, so the surface they write to
-  // must not unmount when the root switches branches (for example /welcome to the app shell).
+function RootSurface({ children }: { readonly children: ReactNode }) {
+  // Keep notifications across workspace navigation, but discard them when employee access ends.
   return (
     <ToastProvider>
       <AnchoredToastProvider>
         {/* One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
             thread, panel or message pay for tooltips nobody hovers. */}
-        <SharedTooltipProvider>
-          <RootRouteBranch />
-        </SharedTooltipProvider>
+        <SharedTooltipProvider>{children}</SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>
   );
 }
 
-function RootRouteBranch() {
+function RootRouteView() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { authGateState } = Route.useRouteContext();
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
@@ -185,15 +182,24 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (isShellLessPage(pathname)) return <Outlet />;
+  if (isShellLessPage(pathname))
+    return (
+      <RootSurface>
+        <Outlet />
+      </RootSurface>
+    );
 
   // Handle links before onboarding redirects lose them.
   if (hostedPromptLinkLanding !== null) {
-    return hostedPromptLinkLanding;
+    return <RootSurface>{hostedPromptLinkLanding}</RootSurface>;
   }
 
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
-    return <Outlet />;
+    return (
+      <RootSurface>
+        <Outlet />
+      </RootSurface>
+    );
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
@@ -240,31 +246,33 @@ function RootRouteBranch() {
 
   return (
     <PantherAccess>
-      <ChatGptWelcomeCoordinator />
-      {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
+      <RootSurface>
+        <ChatGptWelcomeCoordinator />
+        {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
           an activation in flight, such as the one that opens a project from Welcome. */}
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-        <DesktopAppActivationCoordinator />
-      ) : null}
-      {isWelcome ? (
-        <>
-          {appHosts}
-          {appShell}
-        </>
-      ) : (
-        <FirstRunGate
-          enabled={primaryEnvironmentAuthenticated}
-          hostedStatic={authGateState.status === "hosted-static"}
-        >
-          {appHosts}
-          {primaryEnvironmentAuthenticated ? (
-            <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
-          ) : null}
-          {appShell}
-        </FirstRunGate>
-      )}
-      {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
+        {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+          <DesktopAppActivationCoordinator />
+        ) : null}
+        {isWelcome ? (
+          <>
+            {appHosts}
+            {appShell}
+          </>
+        ) : (
+          <FirstRunGate
+            enabled={primaryEnvironmentAuthenticated}
+            hostedStatic={authGateState.status === "hosted-static"}
+          >
+            {appHosts}
+            {primaryEnvironmentAuthenticated ? (
+              <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+            ) : null}
+            {appShell}
+          </FirstRunGate>
+        )}
+        {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
+        <ThemeEditorHost />
+      </RootSurface>
     </PantherAccess>
   );
 }

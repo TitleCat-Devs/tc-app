@@ -216,8 +216,25 @@ export function draftBody(html: string | null, text: string) {
     : { text, html: undefined };
 }
 
-export function editedBody(editor: HTMLElement) {
+export function splitDraftQuote(html: string | undefined) {
+  if (!html?.includes("gmail_quote")) return;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const marker = template.content.lastElementChild;
+  if (
+    !marker?.matches(QUOTE) ||
+    marker.nextSibling?.textContent?.trim() ||
+    marker.textContent?.trimStart().startsWith("---------- Forwarded message ---------")
+  )
+    return;
+  const quoted = marker.outerHTML;
+  marker.remove();
+  return { body: template.innerHTML, quoted };
+}
+
+export function editedBody(editor: HTMLElement, quoteHtml?: string) {
   const root = mailRoot(editor.innerHTML, true);
+  if (quoteHtml) root.append(...mailRoot(quoteHtml).childNodes);
   return { ...read(root), ids: photoIds(root) };
 }
 

@@ -955,8 +955,11 @@ it("keeps typed text above the signature when adding and removing it from a blan
   await expect.element(button("Send")).toBeEnabled();
   await userEvent.click(button("Sender and signature"));
   await userEvent.click(button("Remove signature"));
-  expect(body.element().textContent).toMatch(/King\sCounty[\s\S]*Which county\?/);
+  expect(body.element().textContent).toMatch(/King\sCounty/);
   expect(body.element().textContent).not.toContain("My name");
+  await expect.element(button("Show quoted text")).toHaveAttribute("aria-expanded", "false");
+  await clickButton(button("Show quoted text"));
+  await expect.element(screen.getByText("> Which county?", { exact: false })).toBeVisible();
   await act(clearPersonalMailbox);
 });
 
@@ -1731,6 +1734,10 @@ it("keeps an unfinished recipient and unsaved reply when Mark as unread would le
   );
   await clickButton(screen.getByRole("button", { name: "Reply to customer@example.org" }));
   const body = screen.getByRole("textbox", { name: "Message" });
+  await expect.element(body).toHaveValue("");
+  await expect
+    .element(screen.getByRole("button", { name: "Show quoted text", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
   const to = screen.getByRole("combobox", { name: "To", exact: true });
   await userEvent.fill(body, "My pending reply");
   await userEvent.fill(to, "Unfinished recipient");
@@ -3128,7 +3135,7 @@ it("discards a late conversation if an employee changes while a standalone draft
 
 it("keeps Gmail quotes out of generation and prevents the writing shortcut from sending mail", async () => {
   const quote = "\n\nOn Monday, Lee wrote:\n> Which county?";
-  const { ui, request, onSent, onClose } = personal({
+  const { ui, request, onSent, onClose, draft } = personal({
     helpWrite: true,
     replyQuote: quote,
     title: "Reply all",
@@ -3139,11 +3146,18 @@ it("keeps Gmail quotes out of generation and prevents the writing shortcut from 
       cc: [{ name: "", email: "jo@example.org" }],
     },
   });
+  request.mockResolvedValue(draft);
   await using screen = await render(ui);
+  using _timers = fakeTimers();
   const body = screen.getByRole("textbox", { name: "Message" });
   const input = screen.getByRole("textbox", { name: "Writing instructions" });
   const button = (name: string) => screen.getByRole("button", { name, exact: true });
-  await expect.element(body).toHaveValue(quote);
+  await expect.element(body).toHaveValue("");
+  await expect.element(button("Show quoted text")).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("> Which county?", { exact: false }).query()).toBeNull();
+  await clickButton(button("Show quoted text"));
+  await expect.element(screen.getByText("> Which county?", { exact: false })).toBeVisible();
+  await clickButton(button("Hide quoted text"));
   await expect.element(button("Send")).toBeDisabled();
   expect(generate).not.toHaveBeenCalled();
   await userEvent.fill(input, "Confirm Friday");
@@ -3153,24 +3167,24 @@ it("keeps Gmail quotes out of generation and prevents the writing shortcut from 
       .dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", metaKey: true }));
   });
   expect(generate.mock.calls[0]?.[0]).toEqual({ instruction: "Confirm Friday", draft: "" });
-  await expect.element(body).toHaveValue(quote);
+  await expect.element(body).toHaveValue("");
   expect(request).not.toHaveBeenCalled();
   await clickButton(button("Apply"));
-  await expect.element(body).toHaveValue(response + quote);
+  await expect.element(body).toHaveValue(response);
   await expect.element(button("Send")).toBeEnabled();
   await expect.element(button("Remove jo@example.org from Cc")).toBeVisible();
   await clickButton(button("Undo"));
-  await expect.element(body).toHaveValue(quote);
+  await expect.element(body).toHaveValue("");
   await expect.element(button("Send")).toBeDisabled();
   await clickButton(button("Remove quoted message"));
-  await expect.element(body).toHaveValue("");
+  expect(button("Show quoted text").query()).toBeNull();
   await clickButton(button("Restore quoted message"));
-  await expect.element(body).toHaveValue(quote);
+  await expect.element(button("Show quoted text")).toHaveAttribute("aria-expanded", "false");
   const editor = body.element() as HTMLTextAreaElement;
   editor.focus();
   editor.setSelectionRange(0, 0);
   await userEvent.keyboard("My reply");
-  expect(editor.value).toBe("My reply" + quote);
+  expect(editor.value).toBe("My reply");
   await expect.element(button("Send")).toBeEnabled();
   await clickButton(button("Help me write"));
   await userEvent.fill(input, "Rephrase");
@@ -3184,8 +3198,13 @@ it("keeps Gmail quotes out of generation and prevents the writing shortcut from 
     );
   });
   expect(generate.mock.calls[1]?.[0]).toEqual({ instruction: "Rephrase", draft: "My reply" });
-  await expect.element(body).toHaveValue("My reply" + quote);
+  await expect.element(body).toHaveValue("My reply");
   expect(request).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  await expect.element(screen.getByText("Draft saved")).toBeVisible();
+  expect(mimePart(rawMime(request.mock.calls[0]?.[1]), "plain")).toBe(
+    ("My reply" + quote).replace(/\n/g, "\r\n"),
+  );
   expect(onSent).not.toHaveBeenCalled();
   expect(onClose).not.toHaveBeenCalled();
   expect(openDraft).not.toHaveBeenCalled();
@@ -3229,7 +3248,11 @@ it("revises only authored text in a saved Gmail draft and undoes the entire rich
   await clickButton(button("Apply"));
   expect(body.element().textContent).toContain("Friday");
   expect(body.element().textContent).toContain("Ana");
-  expect(body.element().textContent).toContain("Earlier mail");
+  expect(body.element().textContent).not.toContain("Earlier mail");
+  await expect.element(button("Show quoted text")).toHaveAttribute("aria-expanded", "false");
+  await clickButton(button("Show quoted text"));
+  await expect.element(screen.getByText("Earlier mail")).toBeVisible();
+  await clickButton(button("Hide quoted text"));
   await expect
     .element(screen.getByRole("link", { name: "form" }))
     .toHaveAttribute("href", "https://example.org/form");

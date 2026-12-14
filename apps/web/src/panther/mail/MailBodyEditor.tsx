@@ -1,4 +1,4 @@
-import { ImageIcon, Link2Icon, PaperclipIcon, QuoteIcon } from "lucide-react";
+import { EllipsisIcon, ImageIcon, Link2Icon, PaperclipIcon, QuoteIcon } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -16,6 +16,7 @@ import {
   inlinePhotoIds,
   mailLink,
   previewMailHtml,
+  splitDraftQuote,
   textFragment,
   writingText,
 } from "./mailBody";
@@ -189,8 +190,10 @@ export function MailBodyEditor({
         contentId && source?.attachmentId && !source.data && PHOTO_TYPES.includes(mimeType),
     );
   const [removedQuote, setRemovedQuote] = useState(false);
+  const [showQuote, setShowQuote] = useState(false);
   const plain = useRef<HTMLTextAreaElement>(null);
   const rich = useRef<HTMLDivElement>(null);
+  const quotePreview = useRef<HTMLDivElement>(null);
   const firstFocus = useRef(true);
   const selection = useRef<Range | null>(null);
   const lastHtml = useRef<string | undefined>(undefined);
@@ -202,12 +205,15 @@ export function MailBodyEditor({
   const editing = link !== null || loadingPhoto;
   const disabled = readOnly || editing;
   const hasQuote = !!quote && text.endsWith(quote);
+  const plainQuote = !html && hasQuote ? quote : undefined;
+  const richQuote = splitDraftQuote(html);
+  const editorHtml = richQuote?.body ?? html;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- update the editable DOM only on external edits so typing keeps the caret and native undo.
   useLayoutEffect(() => {
     const editor = rich.current;
     if (editor && html && lastHtml.current !== html) {
-      editor.innerHTML = previewMailHtml(html);
+      editor.innerHTML = previewMailHtml(editorHtml ?? "");
       showPhotos(editor, urls.current);
       selection.current = null;
       if (firstFocus.current && autoFocus && nextCaret.current === null) nextCaret.current = 0;
@@ -227,7 +233,7 @@ export function MailBodyEditor({
     }
     lastHtml.current = html;
     firstFocus.current = false;
-  }, [autoFocus, disabled, html]);
+  }, [autoFocus, disabled, editorHtml, html]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preview only the editor's local files and Gmail MIME parts, and release their blob URLs with the draft.
   useEffect(() => {
@@ -253,6 +259,7 @@ export function MailBodyEditor({
       if (!blob) return;
       loaded.set(contentId, URL.createObjectURL(blob));
       showPhotos(rich.current, loaded);
+      if (quotePreview.current) showPhotos(quotePreview.current, loaded);
     });
     return () => {
       active = false;
@@ -282,8 +289,9 @@ export function MailBodyEditor({
   };
 
   const commit = (editor: HTMLElement, added?: ComposeAttachment) => {
-    const { ids, ...body } = editedBody(editor);
-    if (editor === rich.current) lastHtml.current = body.html;
+    const isRich = editor === rich.current;
+    const { ids, ...body } = editedBody(editor, isRich ? richQuote?.quoted : undefined);
+    if (isRich) lastHtml.current = body.html;
     if (added?.contentId) remembered.current.set(added.contentId, added);
     updateBody(body, ids);
   };
@@ -451,7 +459,7 @@ export function MailBodyEditor({
               ref={plain}
               unstyled
               rows={placement === "standalone" ? 14 : 8}
-              value={text}
+              value={plainQuote ? text.slice(0, -plainQuote.length) : text}
               autoFocus={autoFocus}
               aria-label="Message"
               placeholder="Write a message…"
@@ -463,7 +471,9 @@ export function MailBodyEditor({
                 event.preventDefault();
                 addPhoto(file);
               }}
-              onChange={(event) => onChange({ text: event.currentTarget.value })}
+              onChange={(event) =>
+                onChange({ text: event.currentTarget.value + (plainQuote ?? "") })
+              }
               onFocus={(event) => {
                 if (firstFocus.current && text.startsWith("\n"))
                   event.currentTarget.setSelectionRange(0, 0);
@@ -472,6 +482,31 @@ export function MailBodyEditor({
             />
           )}
         </div>
+        {plainQuote || richQuote ? (
+          <div className="space-y-1 px-3 @lg/reader:px-4">
+            <Button
+              size="compact"
+              variant="ghost-muted"
+              aria-expanded={showQuote}
+              onClick={() => setShowQuote((shown) => !shown)}
+            >
+              <EllipsisIcon />
+              {showQuote ? "Hide quoted text" : "Show quoted text"}
+            </Button>
+            {showQuote ? (
+              <div
+                className="max-h-48 overflow-auto border-s-2 ps-3 whitespace-pre-wrap text-muted-foreground wrap-anywhere [&_a]:text-primary [&_a]:underline [&_img]:max-w-full"
+                ref={(node) => {
+                  quotePreview.current = node;
+                  if (node && richQuote) showPhotos(node, urls.current);
+                }}
+                {...(richQuote
+                  ? { dangerouslySetInnerHTML: { __html: previewMailHtml(richQuote.quoted) } }
+                  : { children: plainQuote?.trimStart() })}
+              />
+            ) : null}
+          </div>
+        ) : null}
         {deferredPhotos ? (
           <Button
             size="xs"
@@ -571,6 +606,7 @@ export function MailBodyEditor({
               onClick={() => {
                 updateBody(changeQuote(fields, quote, hasQuote));
                 setRemovedQuote(hasQuote);
+                setShowQuote(false);
               }}
             >
               <QuoteIcon />

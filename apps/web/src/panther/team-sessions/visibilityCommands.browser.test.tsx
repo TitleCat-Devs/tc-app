@@ -222,7 +222,9 @@ it("switches immediately in either direction while a withdrawal is still in flig
   );
   const writes = request.mock.calls.slice(from).map(([path]) => path);
   expect(writes.filter((path) => path === "/api/item-sessions").length).toBeGreaterThanOrEqual(2);
-  expect(writes).not.toContain("/api/sessions/sync-thread");
+  // The publisher can refresh the original public copy before the first click.
+  const withdrawal = writes.indexOf("/api/item-sessions");
+  expect(writes.slice(withdrawal)).not.toContain("/api/sessions/sync-thread");
   await expect.element(visibility("Private")).toBeVisible();
 });
 

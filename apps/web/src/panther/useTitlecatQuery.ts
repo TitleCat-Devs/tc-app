@@ -1,3 +1,4 @@
+import * as Equal from "effect/Equal";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 import {
@@ -111,6 +112,7 @@ function startShared(
   generation: number,
   load: (signal: AbortSignal) => Promise<unknown>,
 ) {
+  if (generation !== (sharedGenerations.get(key) ?? 0)) return;
   const previous = sharedEntries.get(key);
   const epoch = titlecatSessionEpoch();
   if (previous?.epoch === epoch && previous.generation === generation) return;
@@ -133,7 +135,17 @@ function startShared(
       titlecatSessionEpoch() !== epoch
     )
       return;
-    sharedEntries.set(key, { ...entry, state, loadedAt: Date.now(), inFlight: false });
+    const unchanged =
+      state.status === "ready" &&
+      entry.state.status === "ready" &&
+      Equal.equals(entry.state.data, state.data);
+    sharedEntries.set(key, {
+      ...entry,
+      state: unchanged ? entry.state : state,
+      loadedAt: Date.now(),
+      inFlight: false,
+    });
+    if (unchanged) return;
     if (state.status === "ready" && !key.startsWith("volatile:"))
       writeCache(`${PERSISTED_PREFIX}${key}`, state.data);
     notifyShared();
@@ -218,10 +230,15 @@ export function evictVolatileTitlecatQuery(key: `volatile:${string}`, denial?: u
   notifyShared();
 }
 
+function sharedState(key: string) {
+  const entry = sharedEntries.get(key);
+  return entry?.epoch === titlecatSessionEpoch() ? entry.state : undefined;
+}
+
 /** A shared query's last result, without fetching it. */
 export function useSharedTitlecatData<A>(key: string): A | undefined {
   const signedIn = useTitlecatSignedIn();
-  const state = useSyncExternalStore(subscribeShared, () => sharedEntries.get(key)?.state);
+  const state = useSyncExternalStore(subscribeShared, () => sharedState(key));
   return signedIn && state?.status === "ready" ? (state.data as A) : undefined;
 }
 
@@ -250,7 +267,7 @@ export function useSharedTitlecatQuery<A>(
 ): TitlecatQueryState<A> & { readonly reload: () => void } {
   const signedIn = useTitlecatSignedIn();
   const generation = useSyncExternalStore(subscribeShared, () => sharedGenerations.get(key) ?? 0);
-  const entry = useSyncExternalStore(subscribeShared, () => sharedEntries.get(key));
+  const snapshot = useSyncExternalStore(subscribeShared, () => sharedState(key));
   const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
   const loadLatest = useEffectEvent(load);
 
@@ -273,7 +290,7 @@ export function useSharedTitlecatQuery<A>(
 
   // Every view passes the same `load` for a key, so its entry holds an A.
   const state = (
-    !signedIn ? { status: "signed-out" } : entry?.epoch === epoch ? entry.state : LOADING
+    !signedIn ? { status: "signed-out" } : (snapshot ?? LOADING)
   ) as TitlecatQueryState<A>;
   return { ...state, reload: () => reloadSharedTitlecatQueries(key) };
 }

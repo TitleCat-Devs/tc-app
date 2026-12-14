@@ -94,7 +94,7 @@ describe("Panther status capture", () => {
     gate.resolve();
     await first;
     status = "working";
-    await capture.sync();
+    expect(await capture.sync()).toBe(1 + 10 * HEARTBEAT_MS);
     expect(writes).toEqual(["working", "needs-you"]);
   });
 
@@ -141,7 +141,7 @@ describe("Panther status capture", () => {
         return sessions.map((session) => session.id);
       },
     });
-    await capture.sync();
+    expect(await capture.sync()).toBe(now + HEARTBEAT_MS);
     online = true;
     await capture.sync();
     now += HEARTBEAT_MS;

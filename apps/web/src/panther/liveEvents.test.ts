@@ -63,21 +63,14 @@ describe("createLiveRouter", () => {
     vi.useRealTimers();
   });
 
-  function setup() {
+  function setup(login?: () => number) {
     const actions = {
       syncMail: vi.fn(() => Promise.resolve()),
       syncCalendar: vi.fn(() => Promise.resolve()),
       syncTeamInbox: vi.fn(() => Promise.resolve()),
-      onSlackNotice: vi.fn(() => Promise.resolve()),
     } satisfies LiveActions;
-    return { actions, route: createLiveRouter(actions) };
+    return { actions, route: createLiveRouter(actions, Date.now, login) };
   }
-
-  const slack = (channel: string, ts: string) =>
-    ({
-      kind: "change",
-      notice: { source: "slack", type: "message", channel, ts, threadTs: null, user: null },
-    }) as const;
 
   it("coalesces targeted team inbox changes without refreshing other sections", async () => {
     const { actions, route } = setup();
@@ -92,22 +85,13 @@ describe("createLiveRouter", () => {
     expect(actions.syncTeamInbox).toHaveBeenCalledOnce();
     expect(actions.syncMail).not.toHaveBeenCalled();
     expect(actions.syncCalendar).not.toHaveBeenCalled();
-    expect(actions.onSlackNotice).not.toHaveBeenCalled();
   });
 
-  it("batches a burst per conversation and spaces Mail syncs", async () => {
+  it("batches a burst and spaces Mail syncs", async () => {
     const { actions, route } = setup();
-    route(slack("C1", "1"));
-    route(slack("C1", "2"));
-    route(slack("C2", "3"));
     route({ kind: "change", notice: { source: "gmail", historyId: "10" } });
     route({ kind: "change", notice: { source: "gmail", historyId: "11" } });
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(actions.onSlackNotice).toHaveBeenCalledTimes(2);
-    expect(actions.onSlackNotice).toHaveBeenCalledWith("C1", [
-      expect.objectContaining({ ts: "1" }),
-      expect.objectContaining({ ts: "2" }),
-    ]);
     expect(actions.syncMail).toHaveBeenCalledExactlyOnceWith("11");
 
     route({ kind: "change", notice: { source: "gmail", historyId: "12" } });
@@ -117,20 +101,35 @@ describe("createLiveRouter", () => {
     expect(actions.syncMail).toHaveBeenLastCalledWith("12");
   });
 
-  it("never overlaps runs for one conversation", async () => {
+  it("keeps a single follow-up while a slow inbox read is running", async () => {
+    vi.setSystemTime(0);
     const { actions, route } = setup();
-    let finish = () => {};
-    actions.onSlackNotice.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (finish = resolve)),
-    );
-    route(slack("C1", "1"));
+    const pending = Promise.withResolvers<void>();
+    actions.syncTeamInbox.mockReturnValueOnce(pending.promise);
+    const change = { kind: "change", notice: { source: "team-inbox" } } as const;
+    route(change);
     await vi.advanceTimersByTimeAsync(300);
-    route(slack("C1", "2"));
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(actions.onSlackNotice).toHaveBeenCalledOnce();
-    finish();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(actions.onSlackNotice).toHaveBeenCalledTimes(2);
+    route(change);
+    await vi.advanceTimersByTimeAsync(300);
+    route(change);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(actions.syncTeamInbox).toHaveBeenCalledOnce();
+    pending.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(actions.syncTeamInbox).toHaveBeenCalledTimes(2);
+    expect(actions.syncTeamInbox).toHaveBeenLastCalledWith(600);
+  });
+
+  it("drops queued notices on employee changes without delaying the new inbox", async () => {
+    let epoch = 0;
+    const { actions, route } = setup(() => epoch);
+    route({ kind: "resync" });
+    epoch++;
+    route({ kind: "change", notice: { source: "gmail", historyId: "21" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(actions.syncMail).toHaveBeenCalledExactlyOnceWith("21");
+    expect(actions.syncTeamInbox).not.toHaveBeenCalled();
+    expect(actions.syncCalendar).not.toHaveBeenCalled();
   });
 
   it("refreshes every source on resync, asking Gmail for its historyId", async () => {

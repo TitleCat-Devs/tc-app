@@ -116,18 +116,25 @@ export function groupAttention(
   }));
 }
 
-function needsYou(item: AttentionItem, now: Date): boolean {
-  const followUpDue = Boolean(item.review_at && Date.parse(item.review_at) <= now.getTime());
-  if (item.waiting) return followUpDue;
-  if (
-    followUpDue ||
-    groupOf(item) !== "tasks" ||
-    item.priority === 1 ||
-    item.priority_group === "now"
-  )
-    return true;
+function needsAttentionAt(item: AttentionItem) {
+  const followUp = item.review_at ? Date.parse(item.review_at) : NaN;
+  const review = Number.isFinite(followUp) ? followUp : Infinity;
+  if (item.waiting) return review;
+  if (groupOf(item) !== "tasks" || item.priority === 1 || item.priority_group === "now")
+    return -Infinity;
   const due = item.due_date ? localDay(item.due_date) : null;
-  return due !== null && due <= now;
+  return Math.min(review, due?.getTime() ?? Infinity);
+}
+
+export function nextAttentionDeadline(groups: readonly AttentionGroup[] | undefined, now: number) {
+  let next = Infinity;
+  for (const group of groups ?? []) {
+    for (const item of group.items) {
+      const at = needsAttentionAt(item);
+      if (at > now && at < next) next = at;
+    }
+  }
+  return Number.isFinite(next) ? next : null;
 }
 
 export function matchesAttentionItem(
@@ -163,7 +170,9 @@ export function attentionForView(
   for (const group of groups) {
     if (view !== "needs" && group.id !== view) continue;
     const items = group.items.filter(
-      (item) => (view !== "needs" || needsYou(item, now)) && matchesAttentionItem(item, query),
+      (item) =>
+        (view !== "needs" || needsAttentionAt(item) <= now.getTime()) &&
+        matchesAttentionItem(item, query),
     );
     if (!items.length) continue;
     const title =

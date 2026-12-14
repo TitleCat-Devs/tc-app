@@ -1,7 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { create } from "zustand";
 
-import { useNowMinute } from "../../hooks/useNowMinute";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { listKitProposals } from "../crm/crmApi";
 import { readCache, subscribeCache, useCacheLoaded, writeCache } from "../persistedCache";
@@ -9,6 +8,7 @@ import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { fetchAttention, workspaceRequest, type AttentionPage } from "../titlecat/workspaceApi";
 import {
+  prefetchSharedTitlecatQuery,
   refreshSharedTitlecatQuery,
   reloadSharedTitlecatQueries,
   useSharedTitlecatData,
@@ -17,6 +17,7 @@ import {
 import {
   attentionForView,
   groupAttention,
+  nextAttentionDeadline,
   type AttentionGroup,
   type CalendarEvent,
 } from "./homeLogic";
@@ -27,6 +28,7 @@ import {
   useHomeQuestions,
   useHomeWork,
   useKitClock,
+  useWorkClock,
 } from "./workData";
 
 // Home and background sync share these query keys.
@@ -167,7 +169,7 @@ export function useHomeUnseen(showingNeeds: boolean) {
   const active = showingNeeds && activity.visible && activity.focused;
   const queue = useSharedTitlecatData<HomeQueue>(ATTENTION_KEY);
   const kit = useSharedTitlecatData<Awaited<ReturnType<typeof fetchKitSuggestions>>>(KIT_KEY);
-  const now = new Date(`${useNowMinute()}Z`);
+  const now = new Date(useWorkClock(queue?.groups, nextAttentionDeadline));
   const seen = useSyncExternalStore(subscribeCache, () =>
     readCache<ReadonlyArray<string>>(SEEN_KEY),
   );
@@ -192,19 +194,16 @@ export function useHomeUnseen(showingNeeds: boolean) {
   return !active && (unseen || inboxUnseen);
 }
 
-let homeTick = 0;
-
-/**
- * Refresh decisions every run, Kit's suggestions every third, and today's events every sixth
- * or when `calendarChanged`.
- */
-export function refreshHomeInBackground(calendarChanged = false) {
-  const tick = homeTick++;
+export async function refreshHomeInBackground() {
   refreshInboxInBackground();
-  refreshSharedTitlecatQuery(ATTENTION_KEY, fetchAttentionGroups);
-  if (tick % 3 === 0) refreshSharedTitlecatQuery(KIT_KEY, fetchKitSuggestions);
-  if (calendarChanged || tick % 6 === 0) refreshHomeCalendar();
-  return Promise.resolve();
+  await Promise.all([
+    prefetchSharedTitlecatQuery(ATTENTION_KEY, fetchAttentionGroups),
+    prefetchSharedTitlecatQuery(KIT_KEY, fetchKitSuggestions, 15 * 60_000),
+  ]);
+}
+
+export function prefetchHomeCalendar() {
+  return prefetchSharedTitlecatQuery(CALENDAR_KEY, fetchCalendarEvents, 15_000);
 }
 
 export function refreshHomeCalendar() {

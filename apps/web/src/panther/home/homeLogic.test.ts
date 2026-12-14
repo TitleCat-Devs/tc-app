@@ -9,6 +9,7 @@ import {
   attentionTarget,
   isHomeView,
   groupAttention,
+  nextAttentionDeadline,
   upcomingMeetings,
   startsIn,
   type CalendarEvent,
@@ -76,7 +77,11 @@ describe("groupAttention", () => {
         group.items.map((row) => row.id),
       );
     expect(visible(now)).toEqual(["question", "draft", "urgent", "today", "late"]);
+    expect(nextAttentionDeadline(groups, now.getTime())).toBe(later.getTime());
     expect(visible(later)).toContain("checkpoint");
+    const midnight = new Date(2026, 11, 7).getTime();
+    expect(nextAttentionDeadline(groups, later.getTime())).toBe(midnight);
+    expect(nextAttentionDeadline(groups, midnight)).toBeNull();
     expect(visible(now, "SURVEY agency")).toEqual(["question"]);
     expect(visible(now, "team@")).toEqual(["question"]);
     expect(attentionForView(groups, "waiting", now, "")[0]?.items[0]?.waiting).toBe(true);

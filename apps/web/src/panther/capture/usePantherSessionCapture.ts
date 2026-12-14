@@ -9,7 +9,7 @@ import { sessionActivity } from "../home/homeLogic";
 import { isTitlecatSignedIn, requestTitlecat } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "../useTitlecatQuery";
-import { createSessionCapture, HEARTBEAT_MS } from "./sessionCapture";
+import { createSessionCapture } from "./sessionCapture";
 import { canSharePantherThread } from "./usePrivatePantherThread";
 
 const decodeCaptures = Schema.decodeUnknownSync(
@@ -57,8 +57,28 @@ function startCapture() {
       return decodeReceipt(result).accepted;
     },
   });
-  void capture.sync();
-  return capture;
+  let timer: number | undefined;
+  let scheduledAt: number | undefined;
+  let stopped = false;
+  async function sync(refresh = false) {
+    const next = await capture.sync(refresh);
+    if (stopped || next === undefined || scheduledAt === next) return;
+    window.clearTimeout(timer);
+    scheduledAt = next;
+    timer = window.setTimeout(() => {
+      scheduledAt = undefined;
+      void sync();
+    }, next - Date.now());
+  }
+  void sync();
+  return {
+    sync,
+    stop() {
+      stopped = true;
+      capture.stop();
+      window.clearTimeout(timer);
+    },
+  };
 }
 
 const refreshListeners = new Set<() => void>();
@@ -82,9 +102,6 @@ export function usePantherSessionCapture() {
     refreshListeners.add(refresh);
     const stopThreads = subscribeAtomChanges(environmentThreadShells.quietThreadShellsAtom, update);
     const stopEnvironments = subscribeAtomChanges(liveShellEnvironmentIdsAtom, update);
-    // The local detail stream may catch up after the shell event. Only an eligible change or
-    // a due heartbeat writes to the network.
-    const timer = setInterval(update, HEARTBEAT_MS / 6);
     window.addEventListener("online", refresh);
     return () => {
       capture.stop();
@@ -92,7 +109,6 @@ export function usePantherSessionCapture() {
       reset();
       stopThreads();
       stopEnvironments();
-      clearInterval(timer);
       window.removeEventListener("online", refresh);
     };
   }, [signedIn]);

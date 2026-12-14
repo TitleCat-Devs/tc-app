@@ -221,6 +221,10 @@ async function runFeed(
     let connectedAt: number | null = null;
     try {
       const response = await openTitlecatStream("/api/events", signal);
+      if (signal.aborted) {
+        await response.body?.cancel();
+        return;
+      }
       const isStream = response.headers.get("Content-Type")?.startsWith("text/event-stream");
       if (!response.ok || response.body === null || !isStream) {
         await response.body?.cancel();
@@ -233,7 +237,7 @@ async function runFeed(
         response.body,
         (message) => {
           const event = readLiveEvent(message);
-          if (event !== null) onEvent(event);
+          if (event !== null && !signal.aborted) onEvent(event);
         },
         signal,
       );
@@ -264,6 +268,7 @@ export function useLiveEvents(
   useEffect(() => {
     if (!enabled || epoch !== titlecatSessionEpoch()) return;
     const controller = new AbortController();
+    const reset = onTitlecatSessionReset(() => controller.abort());
     const wake = new EventTarget();
     const retryNow = () => {
       if (status === "connecting") wake.dispatchEvent(new Event("wake"));
@@ -281,6 +286,7 @@ export function useLiveEvents(
       setStatus("off");
     });
     return () => {
+      reset();
       controller.abort();
       window.removeEventListener("focus", retryNow);
       window.removeEventListener("online", retryNow);

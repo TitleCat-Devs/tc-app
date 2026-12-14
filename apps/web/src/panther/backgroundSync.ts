@@ -1,5 +1,9 @@
 import { useBackgroundRefresh } from "./backgroundRefresh";
-import { refreshHomeCalendar, refreshHomeInBackground } from "./home/homeData";
+import {
+  prefetchHomeCalendar,
+  refreshHomeCalendar,
+  refreshHomeInBackground,
+} from "./home/homeData";
 import { reloadTeamInbox } from "./home/workData";
 import { refreshPresence, routePresenceEvent } from "./links/itemSessionsStore";
 import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvents";
@@ -58,9 +62,19 @@ export function useWorkspaceBackgroundSync() {
   const signedIn = useTitlecatSignedIn();
   const live = useLiveFeedConnected();
   useLiveEvents(signedIn, routeEvent, onFeedConnected);
-  // A new interval restarts each timer with a run, so connecting or dropping the feed catches up
-  // on whatever its notices may have missed.
-  useBackgroundRefresh(syncMailInBackground, live ? LIVE_MAIL_MS : MAIL_MS, signedIn, 15_000);
-  useBackgroundRefresh(syncCalendar, live ? LIVE_CALENDAR_MS : CALENDAR_MS, signedIn);
+  // Focus can bounce between Electron and its guests. On a healthy stream the
+  // change notices still update immediately while focus refreshes are less frequent.
+  useBackgroundRefresh(
+    syncMailInBackground,
+    live ? LIVE_MAIL_MS : MAIL_MS,
+    signedIn,
+    live ? MAIL_MS : 15_000,
+  );
+  useBackgroundRefresh(
+    prefetchHomeCalendar,
+    live ? LIVE_CALENDAR_MS : CALENDAR_MS,
+    signedIn,
+    live ? CALENDAR_MS : 30_000,
+  );
   useBackgroundRefresh(refreshHomeInBackground, HOME_MS, signedIn, 60_000);
 }

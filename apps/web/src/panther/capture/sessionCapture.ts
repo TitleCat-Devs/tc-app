@@ -110,6 +110,12 @@ export function createSessionCapture(source: CaptureSource) {
     } finally {
       running = false;
     }
+    if (signal.aborted) return;
+    const now = source.now();
+    if (retryAt > now) return retryAt;
+    // Detail can catch up after a shell event. Without any shared checkpoints
+    // there's nothing to sample until the next grant refresh.
+    return sessions.length ? Math.min(refreshAt, now + HEARTBEAT_MS / 6) : refreshAt;
   }
 
   return { sync, stop: () => controller.abort() };

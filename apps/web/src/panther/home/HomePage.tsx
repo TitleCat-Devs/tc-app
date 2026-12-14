@@ -1,3 +1,4 @@
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
   CalendarIcon,
   CheckIcon,
@@ -12,9 +13,14 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { useNowMinute } from "../../hooks/useNowMinute";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { cn } from "../../lib/utils";
-import { PantherLink, usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
+import {
+  PantherLink,
+  usePantherLocation,
+  usePantherNavigate,
+  usePantherPanelHost,
+} from "../panel/pantherRouter";
 import { searchText } from "../panel/searchText";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { PantherPage, RefreshButton } from "../PantherPage";
@@ -25,6 +31,8 @@ import { HomeActivity, HomeNeeds, HomeTasks, HomeWaiting } from "./HomeQueue";
 import { HomeToday } from "./HomeToday";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
 import { HANDOVERS_KEY, QUESTIONS_KEY, reloadWork } from "./workApi";
+
+const paused = () => () => {};
 
 const VIEWS = Object.keys(HOME_VIEWS) as ReadonlyArray<keyof typeof HOME_VIEWS>;
 const PRIMARY = ["needs", "running", "waiting"] as const;
@@ -54,7 +62,17 @@ function HomeWorkspace({
   readonly view: HomeView;
   readonly initialQuery: string;
 }) {
-  const now = new Date(`${useNowMinute()}Z`);
+  const host = usePantherPanelHost();
+  const visible = useSyncExternalStore(
+    subscribeDocumentActivity,
+    () => getDocumentActivity().visible,
+  );
+  const ticking = visible && host?.active !== false;
+  const minute = useSyncExternalStore(
+    ticking ? minuteTick.subscribe : paused,
+    minuteTick.getSnapshot,
+  );
+  const now = new Date(`${minute}Z`);
   const [query, setQuery] = useState(initialQuery);
   const [filtering, setFiltering] = useState(Boolean(initialQuery));
   const [revision, setRevision] = useState(0);

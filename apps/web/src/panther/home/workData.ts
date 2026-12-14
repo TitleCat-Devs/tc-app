@@ -57,9 +57,13 @@ export function reloadTeamInbox(changedAt: number) {
 
 // Read the wall clock on a new snapshot, then wake once at the next expiry or follow-up.
 export function useKitClock(rows: readonly SupportRow[] | undefined) {
+  return useWorkClock(rows, nextKitDeadline);
+}
+
+export function useWorkClock<A>(rows: A, deadline: (rows: A, now: number) => number | null) {
   const read = () => ({ rows, at: Date.now() });
   const [snapshot, setSnapshot] = useState(read);
-  const expired = useDeadlinePassed(nextKitDeadline(snapshot.rows, snapshot.at));
+  const expired = useDeadlinePassed(deadline(snapshot.rows, snapshot.at));
   if (snapshot.rows !== rows || expired) setSnapshot(read);
   return snapshot.at;
 }

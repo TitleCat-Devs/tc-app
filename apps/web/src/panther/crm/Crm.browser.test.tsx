@@ -367,14 +367,14 @@ it("renders rich CRM activity mail and opens just the visible recipient in the v
       <ActivityDisclosure activityId={activityId}>Message history</ActivityDisclosure>,
     );
     await userEvent.click(screen.getByText("Message history"));
-    const body = () =>
-      document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument;
-    await vi.waitFor(() => expect(body()?.querySelector("b")?.textContent).toBe("Email Pat"));
+    const frame = page.frameLocator(screen.getByTitle("Message body"));
+    const link = frame.getByRole("link", { name: "Email Pat" });
+    await expect.element(link).toBeVisible();
     expect(downloads).toBe(0);
     await userEvent.click(screen.getByRole("button", { name: "Show images" }));
-    await vi.waitFor(() => expect(body()?.querySelector("img")?.naturalWidth).toBe(1));
+    await expect.element(frame.getByRole("img")).toHaveProperty("naturalWidth", 1);
     expect(downloads).toBe(1);
-    await act(() => body()!.querySelector("b")!.click());
+    await link.click();
     await expect
       .element(page.getByRole("button", { name: "Remove pat@example.org from To" }))
       .toBeVisible();

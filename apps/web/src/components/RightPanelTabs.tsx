@@ -139,6 +139,7 @@ import { PantherTabBadge } from "~/panther/panel/workspaceBadges";
 import { panelShortcut, PanelTabShortcutHints } from "~/panther/panel/panelTabShortcuts";
 import { pantherSurfaceTitle, type PantherLauncherSectionId } from "~/panther/panel/pantherSurface";
 import {
+  followWorkspaceTabOnResize,
   PanelSurfaceMenu,
   PanelTabTooltip,
   PERSISTENT_BROWSER_LABEL,
@@ -1717,6 +1718,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (!props.activeSurfaceId || !tabScrollState.hasOverflow) return;
     const activeTab = tabListRef.current?.querySelector<HTMLElement>("[data-active-tab='true']");
     activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return followWorkspaceTabOnResize(activeTab);
   }, [props.activeSurfaceId, tabScrollState.hasOverflow]);
 
   const attachTabStrip = (strip: HTMLDivElement | null) => {

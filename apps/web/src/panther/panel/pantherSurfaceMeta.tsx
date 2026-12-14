@@ -15,6 +15,7 @@ import type { ComponentProps, ReactNode } from "react";
 import type { RightPanelSurface } from "../../rightPanelStore";
 import type { RightPanelTabsProps } from "~/components/RightPanelTabs";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { observeResize } from "~/lib/observeResize";
 import { isWorkspaceBrowser } from "./workspaceBrowser";
 import { Button } from "../../components/ui/button";
 import {
@@ -51,6 +52,15 @@ const SECTION_ICONS: Readonly<Record<PantherLauncherSectionId, LucideIcon>> = {
 };
 
 export const PERSISTENT_BROWSER_LABEL = pantherSectionLabel("persistent-browser");
+
+// The strip can already be overflowing when opening or widening the thread pane.
+export function followWorkspaceTabOnResize(tab: HTMLElement | null | undefined) {
+  const viewport = tab?.closest('[data-slot="scroll-area-viewport"]');
+  if (!viewport || !tab?.hasAttribute("data-panther-tab")) return;
+  return observeResize(viewport, () => {
+    tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+}
 
 function workspaceLaunchers(
   browserAvailable: boolean,

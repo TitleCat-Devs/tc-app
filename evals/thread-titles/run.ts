@@ -17,6 +17,7 @@ import * as CodexTextGeneration from "../../apps/server/src/textGeneration/Codex
 import { threadTitleEvaluationCases } from "./cases.ts";
 import {
   formatThreadTitleContext,
+  threadTitleMessageText,
   type ThreadTitleMessage,
 } from "@t3tools/provider-core/server/threadTitleContext";
 import * as ThreadTitleLinks from "../../apps/server/src/textGeneration/ThreadTitleLinks.ts";
@@ -85,7 +86,7 @@ await Effect.runPromise(
       );
       if (!firstMessage) throw new Error(`Fixture ${fixture.id} has no user message.`);
       const context = formatThreadTitleContext(fixture.messages);
-      const message = values.initial ? firstMessage.text : context.message;
+      const message = values.initial ? threadTitleMessageText(firstMessage) : context.message;
       const attachments = values.initial ? firstMessage.attachments : context.attachments;
       const [elapsed, { generated, linkedContextDigest }] = yield* Effect.gen(function* () {
         const linkedContext = yield* ThreadTitleLinks.resolveThreadTitleLinks({

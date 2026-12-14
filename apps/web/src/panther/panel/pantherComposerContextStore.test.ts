@@ -1,5 +1,9 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  formatThreadTitleContext,
+  threadTitleMessageText,
+} from "@t3tools/provider-core/server/threadTitleContext";
+import {
   EnvironmentId,
   GranolaAgentRead,
   type GranolaRequest,
@@ -454,6 +458,49 @@ describe("Panther draft context", () => {
     expect(combined.projected).toContain("short transcript");
     expect(combined.projected.length).toBeLessThan(120000);
   });
+
+  it.each([false, true])(
+    "titles a sent mail chip from its contents without unrelated records or credentials (file: %s)",
+    (large) => {
+      const record = workObjectRecord({
+        ...mail,
+        source: "Support",
+        complete: true,
+        body: "Any news? https://example.test/secret?sig=example",
+        author: "Unrelated sender",
+        fields: [{ label: "Mailbox", value: "Secret mailbox" }],
+        thread: [
+          {
+            author: "Sender",
+            body:
+              "To: Private Recipient <test@example.test>\n\nThe deed lacks a notary stamp. token=EXAMPLE_1234 " +
+              (large ? "extra ".repeat(12000) : ""),
+          },
+        ],
+      });
+      const other = workObjectRecord({
+        ...mail,
+        title: "Unrelated subject",
+        source: "Gmail",
+        body: "Private details",
+      });
+      const chip = formatComposerContextReference(record);
+      const text = "Explain " + chip;
+      const plan = planWorkItemFiles([record], text)!;
+      expect(plan.files).toHaveLength(large ? 1 : 0);
+      const context = decodeContext({ version: 1, records: [other, ...plan.records] });
+      const message = { text, context, role: "user" as const };
+      const initial = threadTitleMessageText(message);
+      expect(formatThreadTitleContext([message]).message).toBe("USER:\n" + initial);
+      expect(initial).toContain("The deed lacks a notary stamp");
+      expect(initial).toContain("Any news?");
+      expect(initial).toContain(mail.title);
+      expect(initial).not.toMatch(/unrelated|private|secret|example|https:|panther-item/i);
+      expect(initial.length).toBeLessThan(1_000);
+      const sample = "~~~\n" + chip + "\n~~~";
+      expect(threadTitleMessageText({ ...message, text: sample })).toBe(sample);
+    },
+  );
 
   it("writes every message in chronological order with authors, dates and an intact final line", async () => {
     const first = { author: "A", at: "2026-02-01", body: "earliest ".repeat(14000) };

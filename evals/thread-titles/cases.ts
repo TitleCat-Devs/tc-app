@@ -1,4 +1,5 @@
 import type { ThreadTitleMessage } from "@t3tools/provider-core/server/threadTitleContext";
+import { pantherThreadTitleCases } from "./panther/cases.ts";
 
 const siteRequests = [
   "Let's go for whiter text and pull everything in. One column instead of two.",
@@ -23,6 +24,7 @@ const SITE_REQUEST_DETAIL =
 const detailedRequest = (text: string) => `${text} ${SITE_REQUEST_DETAIL} ${SITE_REQUEST_DETAIL}`;
 
 export const threadTitleEvaluationCases = [
+  ...pantherThreadTitleCases,
   {
     id: "referenced-thread-startup",
     source: "Maintainer report of chart thread references overriding a startup question",

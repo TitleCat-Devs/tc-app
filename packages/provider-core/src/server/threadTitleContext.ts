@@ -1,15 +1,18 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
+  type OrchestrationMessageContext,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
 } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { withPantherTitleContext } from "./panther/threadTitle.ts";
 
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";
   readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly createdBy?: OrchestrationV2Actor | undefined;
   readonly creationSource?: OrchestrationV2CreationSource | undefined;
@@ -39,6 +42,10 @@ export function limitTitleMessage(text: string, budget: number): string {
   return `${text.slice(0, head)}${TRUNCATED}${tail > 0 ? text.slice(-tail) : ""}`;
 }
 
+export function threadTitleMessageText(message: ThreadTitleMessage) {
+  return isAttachmentOnlyBootstrapPrompt(message.text) ? "" : withPantherTitleContext(message);
+}
+
 export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMessage>) {
   const sections = messages.flatMap((source, index) => {
     const message = isAttachmentOnlyBootstrapPrompt(source.text) ? { ...source, text: "" } : source;
@@ -56,7 +63,7 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
   const contentsFor = (section: (typeof sections)[number]) => {
     const cached = formatted.get(section.index);
     if (cached !== undefined) return cached;
-    const text = assistantCitationsToPlainText(section.message.text).trim();
+    const text = assistantCitationsToPlainText(threadTitleMessageText(section.message)).trim();
     const names = section.message.attachments?.map((attachment) => attachment.name).join(", ");
     const contents = [text, ...(names ? [`[Attachments: ${names}]`] : [])]
       .filter(Boolean)

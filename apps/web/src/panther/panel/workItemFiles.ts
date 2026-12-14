@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
+import { titleMessages } from "@t3tools/shared/panther/contextText";
 import * as Option from "effect/Option";
 
 import type { ComposerFileAttachment } from "../../composerDraftStore";
@@ -174,19 +175,28 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
     const item = Option.getOrUndefined(readWorkObject(record.payload));
     if (!item) return null;
     const name = nameFor(record.contextId);
-    const payload = {
+    const mail = item.kind === "email" || item.kind === "shared-mail";
+    const stub = {
       kind: item.kind,
       title: item.title.slice(0, 160),
       source: item.source.slice(0, 100),
       body: `The ${item.complete ? "full" : "selected"} text is in the attached UTF-8 file ${name}.`,
       ...(item.id ? { id: item.id } : {}),
       ...(item.staffWide ? { staffWide: true } : {}),
-      ...(item.kind === "email" || item.kind === "shared-mail"
-        ? { url: item.url, emailIds: item.emailIds }
-        : {}),
+      ...(mail && item.url ? { url: item.url } : {}),
+      ...(mail && item.emailIds ? { emailIds: item.emailIds } : {}),
       completeFile: name,
       archive: "[private]",
     };
+    // The title generator sees file names only. A preview must never force another upload.
+    let payload: typeof stub & { titlePreview?: string } = stub;
+    if (mail && !isRecoveredPantherFile(record)) {
+      const { earlier, latest } = titleMessages(item);
+      const titlePreview = [...(earlier ?? []), latest].filter(Boolean).join("\n");
+      const preview = { ...stub, titlePreview };
+      if (titlePreview && total - size + JSON.stringify(preview).length <= budget)
+        payload = preview;
+    }
     const newSize = JSON.stringify(payload).length;
     if (newSize >= size) continue;
     const text = isRecoveredPantherFile(record) ? item.body : workItemText(item);

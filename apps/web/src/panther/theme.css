@@ -87,11 +87,35 @@
   --sidebar-stage-fade: inherit;
 }
 
+/* Share the available strip until the workspace labels need horizontal scrolling. */
+[data-right-panel-tab-list]:has([data-panther-tab]) [data-slot="scroll-area-viewport"] {
+  container-type: inline-size;
+  --fade-size: 0.5rem;
+  scroll-padding-inline: var(--fade-size);
+}
+
+[data-right-panel-tab-list] :has(> [data-panther-tab]) {
+  width: 100%;
+  min-width: min-content;
+}
+
 [data-panther-tab] {
-  height: 1.875rem;
+  flex: 0 1 14.5rem;
+  min-width: clamp(7rem, 100cqi - 1rem, 10.75rem);
+  max-width: none;
+  height: 2rem;
   gap: 0.4375rem;
   padding-inline: 0.625rem 0.75rem;
-  max-width: 12rem;
+}
+
+[data-panther-tab][data-active-tab="false"]:not(:hover)
+  + [data-panther-tab][data-active-tab="false"]:not(:hover)::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.5rem;
+  inset-inline-start: -0.125rem;
+  border-inline-start: 1px solid var(--border);
+  pointer-events: none;
 }
 
 /* The floating workspace control sits above left sheets and would cover their title. */

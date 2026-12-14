@@ -290,6 +290,7 @@ function SavedThread({
         <TeamTranscriptContext
           value={{
             sessionId: session.id,
+            visualRevision: session.source === "thread" ? session.visualRevision : undefined,
             ready: new Set(session.source === "thread" ? session.readyOutputs : []),
             images: new Set(
               messages.flatMap(

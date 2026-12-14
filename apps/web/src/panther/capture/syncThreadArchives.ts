@@ -53,7 +53,7 @@ export function startThreadArchives(lifetime: AbortSignal, current: () => boolea
     return Boolean(
       entry.id &&
       entry.version &&
-      (entry.status === "public" || (entry.status === "retry" && entry.incomplete)) &&
+      entry.status !== "pending" &&
       (entry.archive === "backfill" || entry.archive === "upload"),
     );
   }
@@ -124,7 +124,9 @@ export function startThreadArchives(lifetime: AbortSignal, current: () => boolea
         const previous = progress.get(id);
         const attempts =
           previous?.version === version && previous.stamp === stamp ? previous.attempts + 1 : 1;
-        const delay = [3000, 15_000, 60_000, 300_000][attempts - 1] ?? 900_000;
+        // A missing historical source should not retry forever. A reconnect, a new
+        // revision, or the next app start gives it another bounded pass.
+        const delay = [3000, 15_000, 60_000, 300_000][attempts - 1] ?? Infinity;
         progress.set(id, { version, stamp, after: Date.now() + delay, attempts });
       }
     } finally {

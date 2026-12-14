@@ -17,7 +17,6 @@ export type Publication = {
   settled?: boolean;
   archive?: "backfill" | "ready" | "upload";
   archiveStamp?: string;
-  incomplete?: boolean;
   repair?: boolean;
 };
 

@@ -280,6 +280,7 @@ export function ConnectedTeamThread({
       <TeamTranscriptContext
         value={{
           sessionId: id,
+          visualRevision: session.visualRevision,
           author: session.mine ? null : session.author || session.owner,
           ready: empty,
           untimed: empty,

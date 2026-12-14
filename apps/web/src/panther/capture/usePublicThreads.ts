@@ -35,7 +35,6 @@ import {
   setPublication,
   type Publication,
 } from "./publicThreads";
-import { publishVisuals } from "./publishVisuals";
 import { projectPublicTranscript } from "./publicTranscript";
 import { HEARTBEAT_MS } from "./sessionCapture";
 import { startThreadArchives } from "./syncThreadArchives";
@@ -73,8 +72,9 @@ export function readShell(ref: ScopedThreadRef) {
 function view(
   shell: EnvironmentThreadShell,
   transcript: Awaited<ReturnType<typeof loadTeamTranscript>>,
+  alreadyShared: boolean,
 ) {
-  const snapshot = projectPublicTranscript(transcript, shell.latestRun?.runId, true);
+  const snapshot = projectPublicTranscript(transcript, shell.latestRun?.runId, true, alreadyShared);
   if (snapshot.kind === "skip") return;
   // The shell can observe completion before the transcript endpoint has the last reply.
   if (
@@ -93,14 +93,13 @@ type Transcript = Awaited<ReturnType<typeof loadTeamTranscript>>;
 type Snapshot = NonNullable<ReturnType<typeof view>>;
 
 function deliver(
-  { entry, reads, missing }: Awaited<ReturnType<typeof publish>>,
+  { entry, reads }: Awaited<ReturnType<typeof publish>>,
   snapshot: Snapshot,
   transcript: Transcript,
   signal: AbortSignal,
   previous?: Publication,
 ) {
   const { ref, id } = entry;
-  publishVisuals(ref, id, snapshot.resources, missing, signal);
   linkPublishedThread(
     ref,
     id,
@@ -130,7 +129,7 @@ export async function shareTeamThread(
   if (!current() || isPrivateWithdrawalPending(ref)) throw new Error("Visibility changed");
   const latest = readShell(ref);
   if (!latest || latest.deletedAt) throw new Error("Thread unavailable");
-  const snapshot = view(latest, transcript);
+  const snapshot = view(latest, transcript, true);
   if (!snapshot) return "Send a message before sharing this conversation.";
   if (!approve(version.privateVersion))
     return "Privacy changed. Review this conversation before sharing again.";
@@ -282,7 +281,7 @@ function start() {
         queued = true;
         return;
       }
-      const snapshot = view(shell, transcript);
+      const snapshot = view(shell, transcript, !!entry.id);
       if (!snapshot) return retry(entry, stamp);
       const updatedAt = DateTime.formatIso(transcript.updatedAt);
       const result = await publish(shell, snapshot, updatedAt, signal, entry.version);

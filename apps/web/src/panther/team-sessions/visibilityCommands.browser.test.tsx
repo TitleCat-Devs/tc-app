@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadTranscript,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
@@ -21,6 +22,7 @@ import "../../components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -57,8 +59,9 @@ vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
   requestTitlecat: vi.fn().mockImplementation(async (path: string) => {
     if (path === "/api/item-sessions") return { ok: true, delta: true, private: true, items: [] };
     if (path === "/api/sessions/thread-index")
-      return { threads: [], privateVersion: "a".repeat(64) };
-    if (path === "/api/sessions/sync-thread") return { ok: true, id: "thread:" + "b".repeat(32) };
+      return { threads: [], version: 0, privateVersion: "a".repeat(64) };
+    if (path === "/api/sessions/sync-thread")
+      return { ok: true, id: "thread:" + "b".repeat(32), version: 1 };
     throw new Error("Offline test");
   }),
 }));
@@ -66,6 +69,7 @@ vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
 const visibility = (label: string) =>
   page.getByRole("switch", { name: "Thread visibility, " + label });
 const encodeTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
+const encodeBounded = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
 
 async function openChat(path: string) {
   await page.viewport(1440, 900);
@@ -147,6 +151,28 @@ function serveTranscript(
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.endsWith("/" + thread.id + "/transcript")) return Response.json(transcript);
+    if (visual && new URL(url).pathname.endsWith("/" + thread.id + "/bounded")) {
+      const projection = makeThreadProjectionFixture();
+      return Response.json(
+        encodeBounded({
+          snapshotSequence: 11,
+          historyCursor: null,
+          hasMoreHistory: false,
+          latestLocalTurnOrdinal: thread.items.at(-1)!.ordinal,
+          projection: {
+            ...projection,
+            thread: { ...projection.thread, id: thread.id },
+            visibleTurnItems: thread.items.map((item, position) => ({
+              position,
+              visibility: "local",
+              sourceThreadId: thread.id,
+              sourceItemId: item.id,
+              item,
+            })),
+          },
+        }),
+      );
+    }
     if (visual && url.endsWith("/api/assets/test/chart.html"))
       return new Response(visual, { headers: { "content-type": "text/html; charset=utf-8" } });
     return fetch(input, init);
@@ -260,6 +286,8 @@ it("repairs a partial team copy after reconnect without opening its original thr
             updatedAt: "2030-01-01T00:00:00Z",
             version: 3,
             projectionVersion: 1,
+            needsArchive: true,
+            settled: false,
             status: "idle",
             completed: true,
           },
@@ -279,7 +307,7 @@ it("repairs a partial team copy after reconnect without opening its original thr
     await vi.waitFor(() => expect(uploads).toHaveLength(2));
     expect(uploads[1]).toMatchObject({
       threadId: thread.id,
-      projectionVersion: 3,
+      projectionVersion: 4,
       baseVersion: 3,
       completed: true,
       messages: [
@@ -323,6 +351,7 @@ it("republishes a completed T3 visual from the original environment when upgradi
   );
   using _asset = answerRpc(WS_METHODS.assetsCreateUrl, mint);
   const bodies: unknown[] = [];
+  const manifests: unknown[] = [];
   await vi.mocked(requestTitlecat).withImplementation(
     async (path: string, options?: { body?: unknown }) => {
       if (path === "/api/sessions/thread-index")
@@ -335,6 +364,8 @@ it("republishes a completed T3 visual from the original environment when upgradi
               updatedAt: "2030-01-01T00:00:00Z",
               version: 5,
               projectionVersion: 2,
+              needsArchive: true,
+              settled: false,
               status: "idle",
               completed: true,
             },
@@ -342,7 +373,16 @@ it("republishes a completed T3 visual from the original environment when upgradi
         };
       if (path === "/api/sessions/sync-thread") {
         bodies.push(options?.body);
-        return { ok: true, id, version: 6, missingOutputs: [output, "e".repeat(32)] };
+        return { ok: true, id, version: 6 };
+      }
+      if (path.endsWith("thread-archive/prepare"))
+        return {
+          missing: (options?.body as { hashes: string[] } | undefined)?.hashes,
+          available: [],
+        };
+      if (path.endsWith("thread-archive/commit")) {
+        manifests.push(options?.body);
+        return { ok: true, archiveVersion: 1 };
       }
       throw new Error("Offline test");
     },
@@ -364,11 +404,29 @@ it("republishes a completed T3 visual from the original environment when upgradi
           }),
         ),
       );
-      await vi.waitFor(() => expect(uploadToTitlecat).toHaveBeenCalledTimes(1));
-      const [path, upload] = vi.mocked(uploadToTitlecat).mock.calls[0]!;
-      expect(path).toBe("/api/sessions/upload-output");
-      expect(upload.query).toEqual({ id, output });
-      expect(await upload.body.text()).toEqual(chart);
+      await vi.waitFor(() => expect(manifests).toHaveLength(1));
+      expect(manifests[0]).toMatchObject({
+        id,
+        version: 6,
+        complete: true,
+        packets: [expect.any(Array), expect.any(Array)],
+      });
+      const uploads = vi.mocked(uploadToTitlecat).mock.calls;
+      expect(uploads.map(([path]) => path)).toEqual([
+        "/api/sessions/thread-archive/stage",
+        "/api/sessions/thread-archive/stage",
+      ]);
+      expect(await uploads[1]![1].body.slice(4).text()).toBe(chart);
+      expect(mint).toHaveBeenCalledTimes(1);
+      expect(
+        vi
+          .mocked(globalThis.fetch)
+          .mock.calls.filter(([input]) =>
+            String(input instanceof Request ? input.url : input).endsWith(
+              "/api/assets/test/chart.html",
+            ),
+          ),
+      ).toHaveLength(1);
     },
   );
 });

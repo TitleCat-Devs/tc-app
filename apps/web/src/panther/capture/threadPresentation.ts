@@ -1,10 +1,8 @@
 import type {
-  AssetResource,
   OrchestrationV2ThreadTranscript,
   OrchestrationV2TurnItem,
   RunId,
 } from "@t3tools/contracts";
-import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -95,7 +93,7 @@ export function attachmentKey(threadId: string, id: string, html = false) {
 function displayItem(
   item: OrchestrationV2TurnItem,
   attached: ReadonlySet<string>,
-): { display: TimelineItem; asset?: AssetResource } | undefined {
+): { display: TimelineItem; path?: string } | undefined {
   if (item.status !== "completed") return;
   const timestamp = DateTime.formatIso(item.startedAt ?? item.completedAt ?? item.updatedAt);
   if (item.type === "proposed_plan" && !item.streaming) {
@@ -115,25 +113,13 @@ function displayItem(
     const title = clip(publicTranscriptText(html.title, attached), 200) || "Visual";
     return {
       display: { type: "html_render", timestamp, ...html, attachmentId, title },
-      asset: {
-        _tag: "attachment",
-        attachmentId: html.attachmentId,
-        mimeType: "text/html",
-        fileName: htmlRenderFileName(html.title),
-        disposition: "inline",
-      },
     };
   }
   const image = generatedImagePath(item);
   if (image) {
     return {
       display: { type: "image", timestamp, attachmentId: image.key },
-      asset: {
-        _tag: "media-file",
-        threadId: item.threadId,
-        path: image.path,
-        hostOnly: true,
-      },
+      path: image.path,
     };
   }
 }
@@ -154,7 +140,7 @@ export function threadPresentation(
   attached: ReadonlySet<string>,
   budget: number,
 ) {
-  const resources = new Map<string, AssetResource>();
+  const visuals = new Set<string>();
   const views = new Map<OrchestrationV2TurnItem, Row>();
   const runs = new Map<RunId | null, Row>();
   const paths = new Map<RunId | null, string[]>();
@@ -188,23 +174,23 @@ export function threadPresentation(
   for (const { row, item } of candidates.reverse()) {
     const result = displayItem(item, attached);
     if (!result) continue;
-    const { display, asset } = result;
-    if (asset?._tag === "media-file") {
+    const { display, path } = result;
+    if (path) {
       const known = paths.get(item.runId) ?? [];
-      known.push(asset.path);
+      known.push(path);
       paths.set(item.runId, known);
     }
     if (row.items.length >= 128 || budget < 64) continue;
     const bytes = encoder.encode(JSON.stringify(display)).length + 1;
     if (bytes > budget || row.bytes + bytes > 95_000) continue;
-    if ("attachmentId" in display && asset) {
-      if (resources.size >= 256 || resources.has(display.attachmentId)) continue;
-      resources.set(display.attachmentId, asset);
+    if ("attachmentId" in display) {
+      if (visuals.size >= 256 || visuals.has(display.attachmentId)) continue;
+      visuals.add(display.attachmentId);
     }
     budget -= bytes;
     row.bytes += bytes;
     row.items.push(display);
   }
   for (const row of views.values()) row.items.reverse();
-  return { resources, views, paths };
+  return { views, paths };
 }

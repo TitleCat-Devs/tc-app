@@ -20,7 +20,7 @@ function attachedItems(transcript: OrchestrationV2ThreadTranscript) {
     const { item, sourceThreadId, visibility } = transcript.items[i]!;
     if (
       item.type !== "user_message" ||
-      !userAuthored(item) ||
+      !userAuthored(item, true) ||
       item.parentItemId ||
       item.deferredWork ||
       visibility !== "local" ||

@@ -36,7 +36,7 @@ import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlec
 import { encodeTeamPacket, liveThreadScope } from "./liveThreadScope";
 import { threadHistory } from "./loadTeamTranscript";
 import { readPublications } from "./publicThreads";
-import { openThreadAsset } from "./publishVisuals";
+import { openThreadAsset } from "./openThreadAsset";
 import { readShell } from "./usePublicThreads";
 
 const encodeItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));

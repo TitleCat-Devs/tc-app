@@ -8,15 +8,12 @@ import { sessionActivity } from "../home/homeLogic";
 import type { SessionStatus } from "../links/itemSessionsApi";
 import { requestTitlecat, titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import type { Publication } from "./publicThreads";
-import { VisualId } from "./threadPresentation";
 import type { projectPublicTranscript } from "./publicTranscript";
 
 const id = Schema.String.check(Schema.isPattern(/^thread:[a-f0-9]{32}$/));
-const archiveProtocol = Schema.optionalKey(Schema.Int);
 const IndexCursor = Schema.Struct({ id, updatedAt: Schema.String });
 const index = Schema.decodeUnknownSync(
   Schema.Struct({
-    archiveProtocol,
     nextCursor: Schema.optionalKey(IndexCursor),
     threads: Schema.Array(
       Schema.Struct({
@@ -28,27 +25,23 @@ const index = Schema.decodeUnknownSync(
         projectionVersion: Schema.Int,
         status: Schema.Literals(["working", "needs-you", "idle"]),
         completed: Schema.Boolean,
-        settled: Schema.optionalKey(Schema.Boolean),
-        needsArchive: Schema.optionalKey(Schema.Boolean),
+        settled: Schema.Boolean,
+        needsArchive: Schema.Boolean,
       }),
     ).check(Schema.isMaxLength(3000)),
   }),
 );
 const decodeVersion = Schema.decodeUnknownSync(
   Schema.Struct({
-    archiveProtocol,
     privateVersion: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
-    version: Schema.optionalKey(Schema.Int),
+    version: Schema.Int,
   }),
 );
 const receipt = Schema.decodeUnknownSync(
   Schema.Struct({
     ok: Schema.Literal(true),
-    archiveProtocol,
     id,
-    version: Schema.optionalKey(Schema.Int),
-    missingOutputs: Schema.optionalKey(Schema.Array(VisualId).check(Schema.isMaxLength(256))),
-    readItemKey: Schema.optionalKey(Schema.String),
+    version: Schema.Int,
     readItemKeys: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(12))),
   }),
 );
@@ -59,8 +52,7 @@ const progress = Schema.decodeUnknownSync(
   }),
 );
 
-const projectionVersion = 3;
-let supportsArchive: boolean | undefined;
+const projectionVersion = 4;
 
 async function readIndex(
   signal: AbortSignal,
@@ -70,7 +62,6 @@ async function readIndex(
   return requestTitlecat<unknown>("/api/sessions/thread-index", {
     method: "POST",
     body: {
-      projectionVersion,
       ...(ref ? { environmentId: ref.environmentId, threadId: ref.threadId } : {}),
       ...(cursor ? { cursor } : {}),
     },
@@ -90,7 +81,6 @@ export async function publishedThreads(signal: AbortSignal): Promise<Publication
     listing = index(await readIndex(signal, undefined, cursor));
     rows.push(...listing.threads);
   }
-  supportsArchive = listing.archiveProtocol === 1;
   return rows.map((row) => ({
     ref: scopeThreadRef(row.environmentId, row.threadId),
     id: row.id,
@@ -99,18 +89,14 @@ export async function publishedThreads(signal: AbortSignal): Promise<Publication
     updatedAt: Date.parse(row.updatedAt),
     activity: row.status,
     completed: row.completed,
-    settled: row.settled ?? false,
-    ...(supportsArchive
-      ? { archive: row.needsArchive ? ("backfill" as const) : ("ready" as const) }
-      : {}),
+    settled: row.settled,
+    archive: row.needsArchive ? ("backfill" as const) : ("ready" as const),
     repair: row.projectionVersion < projectionVersion,
   }));
 }
 
 export async function threadVersion(ref: ScopedThreadRef, signal: AbortSignal) {
-  const info = decodeVersion(await readIndex(signal, ref));
-  supportsArchive = info.archiveProtocol === 1;
-  return info;
+  return decodeVersion(await readIndex(signal, ref));
 }
 
 export async function refreshLiveThreads(
@@ -172,13 +158,7 @@ export async function publish(
       : undefined;
   const outcome = shell.latestRun?.status;
   const settled = shell.settledOverride === "settled";
-  if (supportsArchive === undefined && settled) {
-    await threadVersion(scopeThreadRef(shell.environmentId, shell.id), signal);
-  }
-  const prefix =
-    supportsArchive && baseVersion && !approvedPrivateVersion
-      ? await indexPrefix(snapshot)
-      : undefined;
+  const prefix = baseVersion && !approvedPrivateVersion ? await indexPrefix(snapshot) : undefined;
   const send = (retain?: typeof prefix) =>
     requestTitlecat<unknown>("/api/sessions/sync-thread", {
       method: "POST",
@@ -189,7 +169,7 @@ export async function publish(
         updatedAt,
         status,
         completed,
-        ...(supportsArchive ? { settled } : {}),
+        settled,
         projectionVersion,
         ...(status === "idle" &&
         (outcome === "failed" || outcome === "interrupted" || outcome === "cancelled")
@@ -211,31 +191,23 @@ export async function publish(
       throw error;
     }),
   );
-  supportsArchive = saved.archiveProtocol === 1;
   return {
     entry: {
       ref: scopeThreadRef(shell.environmentId, shell.id),
       id: saved.id,
-      ...(saved.version ? { version: saved.version } : {}),
+      version: saved.version,
       updatedAt: Date.parse(updatedAt),
       status: snapshot.incomplete ? "retry" : "public",
       activity: status,
       settled,
-      ...(supportsArchive
-        ? {
-            archive: "upload" as const,
-            // Checkpoints and late tool details can change after the final answer without
-            // changing any searchable prose or advancing the server's index version.
-            archiveStamp:
-              status === "idle"
-                ? JSON.stringify([shell.updatedAt, shell.visibleItemCount])
-                : status,
-            incomplete: !!snapshot.incomplete,
-          }
-        : {}),
+      archive: "upload" as const,
+      // Checkpoints and late tool details can change after the final answer without
+      // changing any searchable prose or advancing the server's index version.
+      archiveStamp:
+        status === "idle" ? JSON.stringify([shell.updatedAt, shell.visibleItemCount]) : status,
+
       completed,
     } satisfies Publication,
-    missing: saved.missingOutputs,
-    reads: saved.readItemKeys ?? (saved.readItemKey ? [saved.readItemKey] : []),
+    reads: saved.readItemKeys ?? [],
   };
 }

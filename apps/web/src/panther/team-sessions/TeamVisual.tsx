@@ -47,7 +47,15 @@ export function TeamVisual({
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [result, setResult] = useState<{ key: string; source: Source }>();
-  const key = JSON.stringify([id, reader?.readId, attachmentId, html, attempt, ready]);
+  const key = JSON.stringify([
+    id,
+    reader?.readId,
+    transcript?.visualRevision,
+    attachmentId,
+    html,
+    attempt,
+    ready,
+  ]);
   const source = result?.key === key ? result.source : undefined;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read only mounted results and release their bytes with the authorized view

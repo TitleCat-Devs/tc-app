@@ -384,10 +384,8 @@ describe("Public Panther transcripts", () => {
     expect(new TextEncoder().encode(JSON.stringify(long)).byteLength).toBeLessThan(
       3.8 * 1024 * 1024,
     );
-    expect(result.resources?.size).toBe(2);
-    expect(result.resources?.get(uuid.replaceAll("-", ""))).toMatchObject({
-      _tag: "attachment",
-      attachmentId,
+    expect(result.messages[0]?.view?.items[1]).toMatchObject({
+      attachmentId: uuid.replaceAll("-", ""),
     });
     expect(JSON.stringify(result.messages)).not.toMatch(
       /streaming-thread|private|Hidden|foreign|Users|other.png/,
@@ -815,6 +813,18 @@ describe("Public Panther transcripts", () => {
       messages: [{ text: "Can you see this?" }, { text: "Done" }],
     });
     expect(JSON.stringify(projected)).not.toContain("Details");
+    const imported = {
+      ...transcript,
+      items: [
+        row({ ...prompt, creationSource: "server" as const, runId: null, status: "completed" }),
+        row({ ...answer, runId: null }),
+      ],
+    };
+    expect(projectPublicTranscript(imported).kind).toBe("skip");
+    expect(projectPublicTranscript(imported, undefined, true, true)).toMatchObject({
+      kind: "public",
+      messages: [{ role: "user" }, { role: "assistant", text: "Done" }],
+    });
     const ignored = [
       row({ ...prompt, context: { version: 1, guest, records: [] } }),
       row({

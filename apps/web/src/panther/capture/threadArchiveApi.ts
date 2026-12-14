@@ -28,7 +28,10 @@ const decodeMissing = Schema.decodeUnknownSync(
   Schema.Struct({ missing: hashes, available: hashes }),
 );
 const decodeReceipt = Schema.decodeUnknownSync(
-  Schema.Struct({ ok: Schema.Literal(true), archiveVersion: Schema.Int }),
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    archiveVersion: Schema.Int,
+  }),
 );
 
 export async function compareArchive(

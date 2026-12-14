@@ -38,6 +38,7 @@ const Summary = Schema.Union([
     archiveVersion: Schema.optionalKey(Schema.Int),
     historyVersion: Schema.optionalKey(Schema.Int),
     readyOutputs: Schema.optionalKey(Schema.Array(VisualId)),
+    visualRevision: Schema.optionalKey(Schema.String),
     nativeRead: Schema.optionalKey(Schema.Boolean),
     stale: Schema.optionalKey(Schema.Boolean),
     outcome: Schema.optionalKey(Schema.Literals(["interrupted", "cancelled", "failed"])),

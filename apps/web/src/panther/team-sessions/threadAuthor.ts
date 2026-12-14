@@ -5,6 +5,7 @@ interface TeamTranscript {
   readonly reader?: TeamReader;
   readonly generated?: ReadonlyMap<string, string>;
   readonly sessionId: string;
+  readonly visualRevision?: string | undefined;
   readonly ready: ReadonlySet<string>;
   readonly images: ReadonlySet<string>;
   readonly author: string | null;

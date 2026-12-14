@@ -1,6 +1,5 @@
 import {
   isOrchestrationV2WorkActive,
-  type AssetResource,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
   type RunId,
@@ -31,7 +30,6 @@ type PublicTranscript =
       readonly title: string;
       readonly omitted: number;
       readonly incomplete?: true;
-      readonly resources?: ReadonlyMap<string, AssetResource>;
       readonly messages: ReadonlyArray<PublicMessage>;
       readonly turn?: {
         readonly prompts: ReadonlyArray<PublicMessage>;
@@ -43,10 +41,16 @@ type PublicTranscript =
 type UserMessage = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 type AssistantMessage = Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>;
 
-export function userAuthored(item: UserMessage) {
+export function userAuthored(item: UserMessage, alreadyShared = false) {
   return (
     item.createdBy === "user" &&
-    (item.creationSource === "web" || item.creationSource === "mobile") &&
+    // T3 imports can label a human turn "server". Only restore it for a known
+    // publication or an explicit share, never to discover new public threads.
+    (item.creationSource === "web" ||
+      item.creationSource === "mobile" ||
+      (alreadyShared &&
+        item.creationSource === "server" &&
+        (item.runId !== null || item.status === "completed"))) &&
     !item.senderThreadId &&
     !item.linkedSender &&
     !item.scheduledTaskId &&
@@ -83,7 +87,8 @@ function jsonBytes(value: unknown) {
 
 function conversationItems(
   { threadId, items }: OrchestrationV2ThreadTranscript,
-  currentRun?: RunId,
+  currentRun: RunId | undefined,
+  alreadyShared: boolean,
 ) {
   const attached = new Set<string>();
   const conversation: Array<UserMessage | AssistantMessage | undefined> = [];
@@ -103,7 +108,7 @@ function conversationItems(
       continue;
     const run = item.runId;
     if (item.type === "user_message") {
-      if (!userAuthored(item)) {
+      if (!userAuthored(item, alreadyShared)) {
         exchanges.delete(run);
         continue;
       }
@@ -172,10 +177,12 @@ export function projectPublicTranscript(
   transcript: OrchestrationV2ThreadTranscript,
   currentRun?: RunId,
   includeTimeline = false,
+  alreadyShared = false,
 ): PublicTranscript {
   const { conversation, attached, incomplete, usedIntegration } = conversationItems(
     transcript,
     currentRun,
+    alreadyShared,
   );
   const promptIndex = conversation.findLastIndex((item) => item?.type === "user_message");
   const latest = conversation[promptIndex];
@@ -258,7 +265,6 @@ export function projectPublicTranscript(
   }
   return {
     ...header,
-    ...(presentation?.resources.size ? { resources: presentation.resources } : {}),
     omitted,
     messages: messages.reverse(),
     ...(prompts.length ? { turn: { prompts, answered, usedIntegration } } : {}),

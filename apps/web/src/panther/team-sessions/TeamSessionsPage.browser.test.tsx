@@ -669,6 +669,7 @@ it("replays the native timeline offline, follows a returning owner and drops sav
           title: "Team version " + version,
           nativeRead,
           archiveVersion: version,
+          visualRevision: String(version),
           version: 17,
           status: "idle",
           completed: true,
@@ -685,7 +686,7 @@ it("replays the native timeline offline, follows a returning owner and drops sav
       return new Response(null, { status: 403 });
     if (path.endsWith("/read-live") && body.op === "stream") return pending.promise;
     if (body.op === "attachment" && body.target === attachmentId)
-      return new Response("<button>Check totals</button>");
+      return new Response("<button>Check totals " + version + "</button>");
     if (body.op === "attachment" && body.target === file.id)
       return new Response(path.endsWith("/read-live") ? "1030" : "1010");
     if (body.op === "attachment" && (body.target === imageId || body.target === receipt.id))
@@ -743,6 +744,9 @@ it("replays the native timeline offline, follows a returning owner and drops sav
   version = 2;
   refreshTeamThreads();
   await expect.element(screen.getByText("Team version 2")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("iframe")?.srcdoc).toContain("Check totals 2"),
+  );
   expect(saved).toEqual([1]);
   await live.write(new TextEncoder().encode(snapshot(43, "Latest reply", "native-cursor")));
   await expect.element(screen.getByText("Latest reply")).toBeVisible();

@@ -7,7 +7,7 @@ import {
 
 import { readEnvironmentScope } from "../../state/session";
 import { collectThreadArchive } from "./archiveThreadPackets";
-import { openThreadAsset } from "./publishVisuals";
+import { openThreadAsset } from "./openThreadAsset";
 import {
   type ArchiveBase,
   type ArchivePacket,
@@ -181,10 +181,14 @@ export async function publishThreadArchive(
         resource,
       })),
     );
-    // Only T3's immutable attachment ids can be reused. Generated files and tool
-    // output images may change while a run is in progress.
+    // Rendered HTML and generated files can change under a stable ID. Only
+    // user attachments may bypass the read. The chunk hashes still avoid repeat uploads.
     const immutable = group
-      .filter((entry) => entry.resource._tag === "attachment")
+      .filter(
+        ({ resource }) =>
+          resource._tag === "attachment" &&
+          (resource.mimeType !== "text/html" || resource.disposition !== "inline"),
+      )
       .map(({ key }) => key);
     check();
     const known = immutable.length

@@ -8,6 +8,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { CommandPalette } from "../components/CommandPalette";
 import { createMemoryStorage } from "../lib/storage";
+import { refreshTeamThreads } from "./team-sessions/useSessionQuery";
 import { readCache } from "./persistedCache";
 import { useSharedTitlecatQuery } from "./useTitlecatQuery";
 import {
@@ -161,4 +162,64 @@ it("never restores a delayed personal response after a login change or writes a 
   expect(readCache("query:" + key)).toBeUndefined();
   await act(() => account.change());
   await expect.element(screen.getByText("signed-out")).toBeVisible();
+});
+
+it("finds independent published threads and checkpoints, clearing withdrawn hits while a source is slow", async () => {
+  using _account = activeAccount();
+  useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  const slow = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  let withdrawn = false;
+  const query = "[private] Deed 2026023145987";
+  function response(source: string) {
+    const row = {
+      source,
+      id: source + ":" + "b".repeat(32),
+      tool: "panther",
+      owner: "Alex",
+      author: "alex@example.test",
+      title: "Deed 2026",
+      updatedAt: "2026-12-01T10:00:00Z",
+      messageCount: 1,
+      indexing: false,
+      status: "idle",
+      mine: false,
+      following: false,
+      version: 1,
+      offeredTo: null,
+      canRevoke: false,
+      completed: true,
+      omitted: 0,
+    };
+    return Response.json({
+      sessions: withdrawn ? [] : [row],
+      nextCursor: null,
+      total: 1,
+      owners: [],
+      viewer: "sam@example.test",
+    });
+  }
+  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith("/api/sessions/search")) return new Response(null, { status: 404 });
+    const { source, query: term } = JSON.parse(String(init?.body));
+    calls.push(source + ":" + term);
+    if (source === "panther") return withdrawn ? new Response(null, { status: 403 }) : slow.promise;
+    return response(source);
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  openCommandPalette({ query: "sessions: " + query });
+  const read = page.getByRole("option", { name: /Conversation · Alex/ });
+  await expect.element(read).toBeVisible();
+  expect(calls.toSorted()).toEqual(["panther:" + query, "thread:" + query]);
+  slow.resolve(response("panther"));
+  await expect.element(page.getByRole("option", { name: /Checkpoint · Alex/ })).toBeVisible();
+  expect(page.getByRole("option", { name: /Deed 2026/ }).elements()).toHaveLength(2);
+  withdrawn = true;
+  refreshTeamThreads();
+  await expect.element(page.getByText("Couldn’t search Team sessions")).toBeVisible();
+  expect(read.query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  const search = await searchWorkspace("sessions", "2026023145987", new AbortController().signal);
+  expect(search.incomplete).toBe(true);
+  expect(calls.slice(-2).toSorted()).toEqual(["panther:2026023145987", "thread:2026023145987"]);
 });

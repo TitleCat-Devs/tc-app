@@ -25,10 +25,16 @@ const RECORD_UUID =
   /(?:\/crm\/(?:people|issues|companies|threads)\/|[?&](?:issue|company|person|thread)=)[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/gi;
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/;
 
-export function containsLikelySecret(text: string) {
+// Check credentials against the unchanged text. Only a labelled record identifier is
+// exempt from the numeric check, and only in fields that accept record numbers.
+const RECORD_NUMBER =
+  /\b(?:deed|instrument|reception|recording|invoice|file|order|document|commitment)(?:\s+(?:no\.?|number|id))?[\t #:-]*\d{13,19}\b/gi;
+
+export function containsLikelySecret(text: string, context?: "records") {
+  const numericText = context === "records" ? text.replace(RECORD_NUMBER, " ") : text;
   return (
     CREDENTIAL_PATTERNS.some((pattern) => pattern.test(text)) ||
-    (CARD_NUMBER.test(text) && CARD_NUMBER.test(text.replace(RECORD_UUID, " ")))
+    (CARD_NUMBER.test(numericText) && CARD_NUMBER.test(numericText.replace(RECORD_UUID, " ")))
   );
 }
 

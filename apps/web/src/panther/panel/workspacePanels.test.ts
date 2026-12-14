@@ -37,7 +37,10 @@ it("hands only a site or login path to the active employee’s persistent browse
   }
   const action = { type: "visit", url: "https://app.privacy.com/login", newTab: true } as const;
   const visit = vi.fn();
+  const other = EnvironmentId.make("other");
+  requestWorkSite(refA.environmentId, "first", { type: "titlecat" });
   requestWorkSite(refA.environmentId, "first", action);
+  requestWorkSite(other, "first", { type: "titlecat" });
   receiveWorkSites(refA.environmentId, "second", visit)();
   receiveWorkSites(EnvironmentId.make("another"), "first", visit)();
   expect(visit).not.toHaveBeenCalled();
@@ -48,6 +51,9 @@ it("hands only a site or login path to the active employee’s persistent browse
   stop();
   receiveWorkSites(refA.environmentId, "first", visit)();
   expect(visit).toHaveBeenCalledTimes(2);
+  receiveWorkSites(other, "first", visit)();
+  expect(visit).toHaveBeenCalledTimes(3);
+  expect(visit).toHaveBeenLastCalledWith({ type: "titlecat" });
 });
 
 it("migrates the old launcher and keeps persistent navigation out of shared panel state", () => {

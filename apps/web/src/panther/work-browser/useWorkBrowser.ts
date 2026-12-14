@@ -17,6 +17,7 @@ import { titlecatSiteUrl } from "../records/recordLinks";
 
 // A native child view is always above the DOM. Remove it while an app menu or modal owns the space.
 function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => void) {
+  const document = node.ownerDocument;
   let last = "";
   const update = () => {
     const rect = node.getBoundingClientRect();
@@ -24,7 +25,11 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
       document.querySelectorAll(
         '[role="menu"]:not([hidden]),[role="dialog"]:not([hidden]),[role="alertdialog"]:not([hidden])',
       ),
-    ).findLast((element) => !element.closest('[inert], [aria-hidden="true"]'));
+    ).findLast(
+      (element) =>
+        !element.closest('[inert], [hidden], [aria-hidden="true"]') &&
+        element.checkVisibility({ visibilityProperty: true }),
+    );
     const visible =
       node.isConnected &&
       node.checkVisibility({ visibilityProperty: true }) &&
@@ -43,18 +48,42 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
   const position = new IntersectionObserver(update);
   position.observe(node);
   const overlays = new MutationObserver(update);
-  overlays.observe(document.body, { childList: true });
-  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-    overlays.observe(parent, {
-      attributes: true,
-      attributeFilter: ["inert", "aria-hidden", "class", "style"],
-      childList: parent === document.body,
-    });
-  }
+  // Base UI can reuse a portal and open a nested menu without adding a body child.
+  // Leave the large, constantly updating chat subtree out of this observation.
+  const observePortals = () => {
+    overlays.disconnect();
+    const attributeFilter = [
+      "hidden",
+      "inert",
+      "aria-hidden",
+      "class",
+      "style",
+      "role",
+      "data-open",
+      "data-closed",
+    ];
+    for (const portal of document.body.children) {
+      if (portal.id !== "root")
+        overlays.observe(portal, {
+          attributes: true,
+          attributeFilter,
+          childList: true,
+          subtree: true,
+        });
+    }
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      if (parent.parentElement === document.body && parent.id !== "root") continue;
+      overlays.observe(parent, { attributes: true, attributeFilter });
+    }
+    update();
+  };
+  const portals = new MutationObserver(observePortals);
+  portals.observe(document.body, { childList: true });
+  observePortals();
   window.addEventListener("resize", update);
   document.addEventListener("transitionend", update);
-  update();
   return () => {
+    portals.disconnect();
     overlays.disconnect();
     stopSize();
     position.disconnect();
@@ -72,6 +101,8 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
   const [id] = useState(randomUUID);
   const [state, setState] = useState<WorkBrowserState | null>(null);
   const [failed, setFailed] = useState(false);
+  const [resumeSetup, setResumeSetup] = useState(false);
+  const commands = useRef(0);
   const viewport = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const started = useRef(false);
@@ -119,6 +150,23 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
     };
   }, [bridge, id, focus, rememberSetup]);
 
+  const send = useStableCallback((action: WorkBrowserAction) => {
+    if (!active || titlecatSessionId() !== login) return;
+    const command = ++commands.current;
+    setResumeSetup(false);
+    void bridge.send(id, action).then(
+      (result) => {
+        if (command !== commands.current) return;
+        setFailed(result === false);
+        if (action.type === "setup" && (result === "stale" || result === "cancelled"))
+          setResumeSetup(true);
+      },
+      () => {
+        if (command === commands.current) setFailed(true);
+      },
+    );
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native view aligned to the active panel across sidebar and layout changes
   useLayoutEffect(() => {
     if (!active) return;
@@ -131,20 +179,13 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       .send(id, { type: "attach", login, ...(setup && { setup: true }) })
       .then((ok) => {
         if (!current) return;
-        if (!ok) {
+        if (ok !== true) {
           setFailed(true);
           return;
         }
         const open = (action: WorkBrowserAction) => {
           setSettings(false);
-          void bridge
-            .send(id, action)
-            .then((ok) => {
-              if (current && !ok) setFailed(true);
-            })
-            .catch(() => {
-              if (current) setFailed(true);
-            });
+          send(action);
         };
         if (setup && !started.current) {
           started.current = true;
@@ -162,19 +203,11 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       });
     return () => {
       current = false;
+      if (!settings) commands.current++;
       unsubscribe?.();
       unplace?.();
     };
-  }, [active, bridge, id, login, settings, environment, setup]);
-  const send = (action: WorkBrowserAction) => {
-    if (!active) return;
-    void bridge.send(id, action).then(
-      (ok) => {
-        if (!ok) setFailed(true);
-      },
-      () => setFailed(true),
-    );
-  };
+  }, [active, bridge, id, login, settings, environment, setup, send]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the address bar when a blank tab first becomes visible
   useLayoutEffect(() => {
     if (
@@ -214,5 +247,16 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       document.removeEventListener("keydown", escape, true);
     };
   }, [active, popup, bridge, id]);
-  return { state, failed, send, input, focus, viewport, rowAction, settings, setSettings };
+  return {
+    state,
+    failed,
+    resumeSetup,
+    send,
+    input,
+    focus,
+    viewport,
+    rowAction,
+    settings,
+    setSettings,
+  };
 }

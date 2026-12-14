@@ -1055,6 +1055,45 @@ it("keeps new tabs clear and remembers extension readiness only for the current 
   await expect.element(page.getByRole("button", { name: "Set up 1Password" })).toBeVisible();
 });
 
+it("keeps a native tab under a reused dialog portal and resumes setup only on a fresh click", async () => {
+  using _account = connectionFixture();
+  using browser = localBrowserFixture();
+  const original = browser.send.getMockImplementation()!;
+  let blocked = true;
+  browser.send.mockImplementation(async (key, action) =>
+    blocked && action.type === "setup" ? "stale" : original(key, action),
+  );
+  await using screen = await render(<AccountRows mode="setup" />, { router: "/setup" });
+  await userEvent.click(screen.getByRole("button", { name: "Set up 1Password" }));
+  const resume = page.getByRole("button", { name: "Continue 1Password setup" });
+  await expect.element(resume).toBeVisible();
+  expect(page.getByText(/Couldn’t reach Persistent/).query()).toBeNull();
+  const dialog = page.getByRole("dialog").element();
+  const host = dialog.parentElement!;
+  const lastPlace = () => browser.send.mock.calls.findLast(([, a]) => a.type === "place")?.[1];
+  await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: expect.any(Object) }));
+  using cleanup = new DisposableStack();
+  const holder = cleanup.adopt(document.createElement("div"), (node) => node.remove());
+  host.append(holder);
+  const menu = document.createElement("div");
+  menu.setAttribute("role", "menu");
+  holder.append(menu);
+  await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: null }));
+  holder.hidden = true;
+  await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: expect.any(Object) }));
+  holder.hidden = false;
+  await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: null }));
+  menu.remove();
+  await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: expect.any(Object) }));
+  blocked = false;
+  window.dispatchEvent(new Event("focus"));
+  expect(browser.send.mock.calls.filter(([, a]) => a.type === "setup")).toHaveLength(1);
+  await userEvent.click(resume);
+  await expect.element(resume).not.toBeInTheDocument();
+  expect(browser.send.mock.calls.filter(([, a]) => a.type === "setup")).toHaveLength(2);
+  await userEvent.click(page.getByRole("button", { name: "Back to setup" }));
+});
+
 it("opens 1Password in the employee’s browser from setup without completing or leaving setup", async () => {
   using account = connectionFixture();
   using browser = localBrowserFixture();

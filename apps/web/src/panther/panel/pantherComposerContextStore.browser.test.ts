@@ -4,6 +4,7 @@ import {
   collectComposerContextReferences,
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
+import { workObjectRecord } from "../objects/workObject";
 import { expect, it } from "vite-plus/test";
 
 // Each document gets a fresh Zustand store, attachment map and key cache on the same origin.
@@ -14,7 +15,8 @@ async function restart(frame: HTMLIFrameElement, sessionId: string) {
     window.stores = Promise.all([
       import("${new URL("../../composerDraftStore.ts", import.meta.url)}"),
       import("${new URL("./pantherComposerContextStore.ts", import.meta.url)}"),
-      import("${new URL("../persistedCache.ts", import.meta.url)}")
+      import("${new URL("../persistedCache.ts", import.meta.url)}"),
+      import("${new URL("./pantherSendReceipts.ts", import.meta.url)}")
     ]);
   </script>`;
   const loaded = new Promise<void>((resolve) => {
@@ -28,12 +30,13 @@ async function restart(frame: HTMLIFrameElement, sessionId: string) {
         typeof import("../../composerDraftStore"),
         typeof import("./pantherComposerContextStore"),
         typeof import("../persistedCache"),
+        typeof import("./pantherSendReceipts"),
       ]
     >;
   };
-  const [composer, panther, cache] = await tab.stores;
+  const [composer, panther, cache, receipts] = await tab.stores;
   await panther.draftItemsReady;
-  return { composer, panther, cache, store: composer.useComposerDraftStore.getState() };
+  return { composer, panther, cache, receipts, store: composer.useComposerDraftStore.getState() };
 }
 
 function result<T>(request: IDBRequest<T>) {
@@ -138,4 +141,73 @@ it("restores private email and full transcripts only for the original login and 
   for (const chip of collectComposerContextReferences(prompt)) {
     expect(other.panther.preparePantherDraftSend(target, chip.source, local)).toBeNull();
   }
+});
+
+it("restores only a verified sent record and file for its original login, account and destination after a reload", async () => {
+  using cleanup = new DisposableStack();
+  const frame = cleanup.adopt(document.createElement("iframe"), (node) => node.remove());
+  const login = "sent-login";
+  const { receipts, cache } = await restart(frame, login);
+  const ref = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
+  const record = workObjectRecord({
+    kind: "email",
+    source: "Gmail",
+    title: "Restricted subject",
+    body: "Sent content",
+  });
+  const bytes = new TextEncoder().encode("Sent file");
+  const persisted = new Promise<void>((resolve) => {
+    const stop = cache.subscribeCache(() => {
+      if (!cache.cacheKeys("sent-item:").length) return;
+      stop();
+      resolve();
+    });
+  });
+  receipts.markPantherFileContent(record, bytes);
+  receipts.preparePantherReceipt([record])(ref);
+  await persisted;
+  const db = await result(indexedDB.open("panther-cache"));
+  const rows = await result(
+    db
+      .transaction("entries")
+      .objectStore("entries")
+      .getAll(IDBKeyRange.bound("sent-item:", "sent-item:\uffff")),
+  );
+  db.close();
+  expect(rows).toMatchObject([
+    { value: { key: { extractable: false }, content: expect.any(ArrayBuffer) } },
+  ]);
+  expect(JSON.stringify(rows)).not.toContain("Restricted subject");
+  const { receipts: fresh } = await restart(frame, login);
+  let connected = false;
+  let reads = 0;
+  frame.contentWindow!.fetch = async (input) => {
+    if (!String(input).endsWith("/api/connections")) return new Response(null, { status: 404 });
+    reads++;
+    return Response.json({
+      employee: "employee@example.test",
+      google: { connected },
+      slack: { connected: false },
+    });
+  };
+  const altered = { ...record, label: "Changed" };
+  const elsewhere = scopeThreadRef(EnvironmentId.make("remote"), ref.threadId);
+  await fresh.recoverPantherReceipts(elsewhere, [record]);
+  await fresh.recoverPantherReceipts(ref, [altered]);
+  expect(reads).toBe(0);
+  await fresh.recoverPantherReceipts(ref, [record]);
+  expect(fresh.hasPantherReceipt(ref, record)).toBe(false);
+  connected = true;
+  await fresh.recoverPantherReceipts(ref, [record]);
+  expect(fresh.hasPantherReceipt(ref, record, bytes)).toBe(true);
+  expect(fresh.hasPantherReceipt(ref, record, new Uint8Array([0]))).toBe(false);
+  expect(fresh.hasPantherReceipt(ref, altered)).toBe(false);
+  expect(fresh.hasPantherReceipt(elsewhere, record)).toBe(false);
+  frame.contentWindow!.dispatchEvent(
+    new StorageEvent("storage", { key: "panther:provider-change:google" }),
+  );
+  expect(fresh.hasPantherReceipt(ref, record)).toBe(false);
+  const { receipts: other } = await restart(frame, "another-login");
+  await other.recoverPantherReceipts(ref, [record]);
+  expect(other.hasPantherReceipt(ref, record)).toBe(false);
 });

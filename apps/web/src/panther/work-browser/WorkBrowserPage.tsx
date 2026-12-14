@@ -140,8 +140,18 @@ function Browser({
   const tabs = useRef<HTMLDivElement>(null);
   const [addressError, setAddressError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const { state, input, focus, viewport, rowAction, send, failed, settings, setSettings } =
-    useWorkBrowser(bridge, login, setup);
+  const {
+    state,
+    input,
+    focus,
+    viewport,
+    rowAction,
+    send,
+    failed,
+    resumeSetup,
+    settings,
+    setSettings,
+  } = useWorkBrowser(bridge, login, setup);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the current native tab visible in a narrow pane
   useLayoutEffect(() => {
     if (state?.active == null) return;
@@ -405,6 +415,13 @@ function Browser({
           <SlidersHorizontalIcon />
         </Button>
       </div>
+      {resumeSetup && (
+        <div className="flex justify-center py-2">
+          <Button size="sm" onClick={() => act({ type: "setup" })}>
+            Continue 1Password setup
+          </Button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="px-4 py-2 text-destructive text-sm">
           {error}

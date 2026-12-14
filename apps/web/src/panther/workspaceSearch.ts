@@ -99,7 +99,7 @@ export function isWorkspaceQuery(input: string) {
 }
 
 export function canSearchWorkspace(text: string, scope?: WorkspaceSearchScope) {
-  if (scope === "files" && /^[1-9]\d{1,17}$/.test(text)) return true;
+  if ((scope === "files" || scope === "sessions") && /^[1-9]\d{1,17}$/.test(text)) return true;
   const recording = /^rec:/i.test(text);
   // Instrument numbers routinely have as many digits as a credit card number.
   if (/^rec: *\d+(?:[./-]\d+)*$/i.test(text)) return isRecordSearch(text);
@@ -107,8 +107,8 @@ export function canSearchWorkspace(text: string, scope?: WorkspaceSearchScope) {
     text.length >= 2 &&
     text.length <= 100 &&
     (recording ? isRecordSearch(text) && !text.includes("..") : !text.includes("/")) &&
-    !containsLikelySecret(text) &&
-    !isPrivateMarker(text) &&
+    !containsLikelySecret(text, scope === "sessions" ? "records" : undefined) &&
+    (scope === "sessions" || !isPrivateMarker(text)) &&
     !/\b(?:bearer|password|token|secret|api[ _-]?key)\s+\S+/i.test(text) &&
     !/\b(?:grn_|gh[pousr]_|github_pat_|sk-|xox[baprs]-)\S+/i.test(text) &&
     !/[\n\r\t\\<>{}=?]/.test(text) &&
@@ -186,23 +186,70 @@ async function searchMail(
   }));
 }
 
+type SearchMatches = {
+  results: WorkspaceSearchResult[];
+  moreFiles: boolean;
+  incomplete: boolean;
+};
+
 async function searchSessions(
   query: string,
   scope: "sessions" | "archive",
   signal: AbortSignal,
-): Promise<WorkspaceSearchResult[]> {
-  const { listTeamSessions } = await import("./team-sessions/teamSessionsApi");
+  onPartial?: (rows: WorkspaceSearchResult[]) => void,
+): Promise<SearchMatches> {
+  const [{ listTeamSessions }, { sessionQueries, sessionTitle }] = await Promise.all([
+    import("./team-sessions/teamSessionsApi"),
+    import("./team-sessions/teamSessions"),
+  ]);
   signal.throwIfAborted();
-  const { sessions } = await listTeamSessions(
-    { source: scope === "archive" ? "archive" : "panther", query, limit: 8 },
-    signal,
+  const limit = 8;
+  const { notes, threads } = sessionQueries(
+    {
+      source: scope === "archive" ? "archive" : "panther",
+      owner: "",
+      view: "all",
+      q: query,
+    },
+    0,
+    0,
+    limit,
   );
-  return sessions.map((session) => ({
-    scope,
-    title: session.title || "Untitled session",
-    detail: session.owner,
-    href: `/sessions?${new URLSearchParams({ session: session.id })}`,
-  }));
+  let shown = false;
+  const responses = await Promise.allSettled(
+    (threads ? [threads, notes] : [notes]).map(async (request) => {
+      const { sessions } = await listTeamSessions(request, signal);
+      signal.throwIfAborted();
+      const rows = sessions.slice(0, limit).map((session) => ({
+        scope,
+        title: sessionTitle(session),
+        detail:
+          session.source === "archive"
+            ? session.owner
+            : (session.source === "thread" ? "Conversation" : "Checkpoint") + " · " + session.owner,
+        href: `/sessions?${new URLSearchParams({ session: session.id })}`,
+      }));
+      if (threads && rows.length && !shown) {
+        shown = true;
+        onPartial?.(rows);
+      }
+      return rows;
+    }),
+  );
+  signal.throwIfAborted();
+  const [first, second] = responses.map((response) =>
+    response.status === "fulfilled" ? response.value : [],
+  );
+  // Keep a checkpoint reachable even when all eight conversation slots match.
+  const results = [...first!.slice(0, second?.length ? limit - 1 : limit), ...(second ?? [])].slice(
+    0,
+    limit,
+  );
+  return {
+    results,
+    moreFiles: false,
+    incomplete: responses.some((result) => result.status === "rejected"),
+  };
 }
 
 async function meetings(query: string, signal: AbortSignal): Promise<WorkspaceSearchResult[]> {
@@ -222,10 +269,13 @@ export async function searchWorkspace(
   scope: WorkspaceSearchScope,
   query: string,
   signal: AbortSignal,
-) {
+  onPartial?: (rows: WorkspaceSearchResult[]) => void,
+): Promise<SearchMatches> {
   signal.throwIfAborted();
   if (!canSearchWorkspace(query, scope))
     return { results: [], incomplete: false, moreFiles: false };
+  if (scope === "sessions" || scope === "archive")
+    return searchSessions(query, scope, signal, onPartial);
   const sources: Promise<WorkspaceSearchResult[]>[] = [];
   if (scope === "titlecat" || scope === "customers")
     sources.push(customers(query, signal), people(query, signal));
@@ -240,8 +290,7 @@ export async function searchWorkspace(
     );
   }
   if (scope === "mail" || scope === "support") sources.push(searchMail(query, scope, signal));
-  if (scope === "sessions" || scope === "archive")
-    sources.push(searchSessions(query, scope, signal));
+
   if (scope === "meetings") sources.push(meetings(query, signal));
   const settled = await Promise.allSettled(sources);
   signal.throwIfAborted();

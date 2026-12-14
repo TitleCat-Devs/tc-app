@@ -132,7 +132,7 @@ function WritingPanel({
   const disabled = readOnly || pending || !!problem || !instruction.trim();
   const generate = async () => {
     if (disabled || controller.current || !writer || account?.aborted) return;
-    if (containsLikelySecret(instruction) || containsLikelySecret(draft)) {
+    if (containsLikelySecret(instruction, "records") || containsLikelySecret(draft, "records")) {
       setError(
         "Remove sensitive numbers or credentials from the draft and instructions to continue.",
       );
@@ -156,7 +156,7 @@ function WritingPanel({
           ? "In Settings → Threads → Text generation, choose a text generator, a connected ChatGPT account or Grok Build."
           : "Couldn’t generate a suggestion. Check your model connection and try again.",
       );
-    } else if (containsLikelySecret(result.body) || isPrivateMarker(result.body)) {
+    } else if (containsLikelySecret(result.body, "records") || isPrivateMarker(result.body)) {
       setError("The suggestion may contain sensitive details. Try different instructions.");
     } else {
       const after = reviseBody(before, result.body, quote);

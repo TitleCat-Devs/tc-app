@@ -25,6 +25,7 @@ import {
   hasPantherReceipt,
   isRecoveredPantherFile,
   markRecoveredPantherFile,
+  recoverPantherReceipts,
 } from "./pantherSendReceipts";
 import { bytesToBase64Url } from "../mail/mime";
 import { fileFor, workItemFileNames, workItemText } from "./workItemFiles";
@@ -74,7 +75,7 @@ function sameItem(existing: ComposerContextRecord, restored: ComposerContextReco
   );
 }
 
-export function preparePantherRewind(
+export async function preparePantherRewind(
   input: {
     readonly message: ChatMessage;
     readonly environmentId: EnvironmentId;
@@ -115,6 +116,7 @@ export function preparePantherRewind(
     reattach();
 
   const isCurrent = () => records.every((record) => hasPantherReceipt(routeThreadRef, record));
+  if (!isCurrent()) await recoverPantherReceipts(routeThreadRef, records);
   if (!isCurrent()) reattach();
 
   const names = workItemFileNames(records);

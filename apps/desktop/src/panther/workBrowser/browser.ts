@@ -1,4 +1,9 @@
-import type { WorkBrowserAction, WorkBrowserState, WorkExtensionName } from "@t3tools/contracts";
+import type {
+  WorkBrowserAction,
+  WorkBrowserCommandResult,
+  WorkBrowserState,
+  WorkExtensionName,
+} from "@t3tools/contracts";
 import { isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
 import { titlecatChromeRecord } from "../TitlecatChromeBridge.ts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
@@ -37,6 +42,8 @@ export class WorkBrowser {
   private login: ReturnType<typeof openWebshareLogin> | null = null;
   private error: string | null = null;
   private disposed = false;
+  private focusRevision = 0;
+  private publishing = false;
   private ready: Promise<void>;
   private preferences: Electron.WebPreferences;
 
@@ -63,6 +70,7 @@ export class WorkBrowser {
   }
 
   private focusChanged = () => {
+    if (!this.host.isFocused()) this.focusRevision++;
     this.profile.send("1Password", "windows.onFocusChanged", [
       this.host.isFocused() ? this.host.id : -1,
     ]);
@@ -108,6 +116,7 @@ export class WorkBrowser {
   }
 
   private hide() {
+    this.focusRevision++;
     this.bounds = null;
     this.draw();
     this.closePopup();
@@ -166,6 +175,15 @@ export class WorkBrowser {
   };
 
   changed = () => {
+    if (this.publishing || this.disposed) return;
+    this.publishing = true;
+    queueMicrotask(() => {
+      this.publishing = false;
+      this.publish();
+    });
+  };
+
+  private publish() {
     if (this.disposed || this.host.isDestroyed() || this.host.webContents.isDestroyed()) return;
     this.draw();
     const tab = this.current;
@@ -199,7 +217,7 @@ export class WorkBrowser {
       error: this.error ?? tab?.failure ?? null,
     };
     this.host.webContents.send(PANTHER_WORK_BROWSER_STATE, this.key, state);
-  };
+  }
 
   request = (name: WorkExtensionName, method: unknown, args: unknown) => {
     if (this.disposed) throw new Error("Closed");
@@ -613,10 +631,13 @@ export class WorkBrowser {
     return response === 1 && this.matches(key) && !this.host.isDestroyed();
   }
 
-  async perform(key: string, action: WorkBrowserAction) {
-    if (!this.matches(key)) return false;
+  async perform(key: string, action: WorkBrowserAction): Promise<WorkBrowserCommandResult> {
+    if (!this.matches(key)) return "stale";
     if (action.type === "dismiss" || (action.type === "place" && !action.bounds)) {
-      if (action.type === "place") this.bounds = null;
+      if (action.type === "place") {
+        this.focusRevision++;
+        this.bounds = null;
+      }
       if (this.popup) {
         this.closePopup();
         this.changed();
@@ -628,10 +649,18 @@ export class WorkBrowser {
       this.draw();
       return true;
     }
-    await this.ready;
-    if (!this.matches(key) || !this.host.isFocused()) return false;
+    if (!this.host.isFocused()) return "stale";
+    const revision = this.focusRevision;
     const tab = this.current;
-    if (!tab) return false;
+    await this.ready;
+    if (
+      !this.matches(key) ||
+      !this.host.isFocused() ||
+      revision !== this.focusRevision ||
+      !tab ||
+      tab !== this.current
+    )
+      return "stale";
     const wc = tab.view.webContents;
     this.error = null;
     if (action.type !== "extension") this.closePopup();
@@ -726,7 +755,7 @@ export class WorkBrowser {
           this.ready = this.profile.attach(this);
           this.create("", true);
           await this.ready;
-        }
+        } else return "cancelled";
         break;
       default:
         return false;

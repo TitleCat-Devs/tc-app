@@ -94,7 +94,7 @@ export function parseSessionFilters(params: URLSearchParams): SessionFilters {
   };
 }
 
-export function sessionSearch(filters: SessionFilters, cursor: number): SessionSearch {
+export function sessionSearch(filters: SessionFilters, cursor: number, limit = 30): SessionSearch {
   const { q, owner, source, view } = filters;
   return {
     source: source === "panther" ? "panther" : "archive",
@@ -103,8 +103,22 @@ export function sessionSearch(filters: SessionFilters, cursor: number): SessionS
     ...(owner ? { owner } : {}),
     ...(q ? { query: q } : {}),
     cursor,
-    limit: 30,
+    limit,
   };
+}
+
+export function sessionQueries(
+  filters: SessionFilters,
+  cursor: number,
+  threadCursor: number,
+  limit = 30,
+) {
+  const notes = sessionSearch(filters, cursor, limit);
+  const threads =
+    notes.source === "panther" && !notes.handovers
+      ? { ...notes, source: "thread" as const, cursor: threadCursor }
+      : null;
+  return { notes, threads };
 }
 
 export function sourceName(session: TeamSession) {

@@ -10,7 +10,7 @@ import { readPrimaryEnvironmentId } from "../../state/environments";
 import { onAccountChange } from "../connections/accountChanges";
 import { readAutomaticAgentAccess } from "../connections/agentSetupIntent";
 import { workspaceAgentGrant } from "../connections/titlecatMcp";
-import { hasPantherReceipt } from "../panel/pantherSendReceipts";
+import { hasPantherReceipt, recoverPantherReceipts } from "../panel/pantherSendReceipts";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { captureGranolaConnection, readNote, readTranscript } from "./granola";
 
@@ -18,19 +18,33 @@ type Position = {
   readonly source: string;
   readonly apiCursor?: string | undefined;
   readonly offset: number;
+  readonly page?: { text: string; next: string | null };
 };
-// Keep only positions. Reading a subsequent chunk goes back through the same employee, grant
-// and Granola permission checks, even when it continues a single long utterance.
-const positions = new Map<string, Position>();
-onTitlecatSessionReset(() => positions.clear());
+type Pending = Position & { expires: number; timer: ReturnType<typeof setTimeout> };
+
+// One single-use cursor holds the remainder of one provider page, never a meeting history.
+const positions = new Map<string, Pending>();
+const lifetime = 60_000;
+function forget(id: string) {
+  clearTimeout(positions.get(id)?.timer);
+  positions.delete(id);
+}
+function clearPages() {
+  for (const id of positions.keys()) forget(id);
+}
+onTitlecatSessionReset(clearPages);
 onAccountChange((source) => {
-  if (source === "granola") positions.clear();
+  if (source === "granola") clearPages();
 });
 
 function remember(position: Position) {
   const id = randomUUID();
-  positions.set(id, position);
-  if (positions.size > 128) positions.delete(positions.keys().next().value!);
+  positions.set(id, {
+    ...position,
+    expires: performance.now() + lifetime,
+    timer: setTimeout(() => forget(id), lifetime),
+  });
+  if (positions.size > 16) forget(positions.keys().next().value!);
   return id;
 }
 
@@ -43,7 +57,12 @@ function page(text: string, next: string | null, position: Position): GranolaAge
   const end = read < remaining.length && line > read / 2 ? line + 1 : read;
   const nextCursor =
     end < remaining.length
-      ? remember({ ...position, offset: position.offset + end })
+      ? remember({
+          source: position.source,
+          apiCursor: position.apiCursor,
+          offset: position.offset + end,
+          page: { text, next },
+        })
       : next
         ? remember({ source: position.source, apiCursor: next, offset: 0 })
         : null;
@@ -59,12 +78,34 @@ export async function readAttachedMeeting(request: GranolaAgentRead): Promise<Gr
     readAutomaticAgentAccess() &&
     readPrimaryEnvironmentId() === environmentId &&
     hasPantherReceipt(request, record);
-  if (granolaReferenceId(record) !== noteId || !authorized()) return { error: "reattach" };
+  if (granolaReferenceId(record) !== noteId) return { error: "reattach" };
+  if (
+    !cursor &&
+    current() &&
+    readAutomaticAgentAccess() &&
+    environmentId === readPrimaryEnvironmentId() &&
+    !hasPantherReceipt(request, record)
+  )
+    await recoverPantherReceipts(request, [record]);
+  if (!authorized()) {
+    if (cursor) forget(cursor);
+    return { error: "reattach" };
+  }
   const source = JSON.stringify([environmentId, threadId, record.contextId, noteId, part]);
-  const position = cursor ? positions.get(cursor) : { source, offset: 0 };
-  if (position?.source !== source) return { error: "expired" };
+  const pending = cursor ? positions.get(cursor) : undefined;
+  if (cursor && pending?.source !== source) return { error: "expired" };
+  const position: Position = pending ?? { source, offset: 0 };
   try {
-    if (!(await workspaceAgentGrant()) || !authorized()) return { error: "reconnect" };
+    if (!(await workspaceAgentGrant()) || !authorized()) {
+      clearPages();
+      return { error: "reconnect" };
+    }
+    if (cursor && pending) {
+      if (positions.get(cursor) !== pending) return { error: "expired" };
+      forget(cursor);
+      if (performance.now() >= pending.expires) return { error: "expired" };
+      if (pending.page) return page(pending.page.text, pending.page.next, position);
+    }
     if (part === "summary") {
       const note = await readNote(noteId);
       if (!authorized() || note.id !== noteId) return { error: "reattach" };
@@ -81,8 +122,10 @@ export async function readAttachedMeeting(request: GranolaAgentRead): Promise<Gr
     if (
       error instanceof Error &&
       ["session", "key", "denied", "disconnected"].includes(String(error.cause))
-    )
+    ) {
+      clearPages();
       return { error: "reconnect" };
+    }
     return { error: "unavailable" };
   }
 }

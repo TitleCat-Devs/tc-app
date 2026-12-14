@@ -35,7 +35,12 @@ import {
   type WorkObject,
 } from "../objects/workObject";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import { hasPantherReceipt, kindsByAccount, preparePantherReceipt } from "./pantherSendReceipts";
+import {
+  hasPantherReceipt,
+  kindsByAccount,
+  preparePantherReceipt,
+  recoverPantherReceipts,
+} from "./pantherSendReceipts";
 import { forgetDraftItem, loadDraftItems, saveDraftItem, type DraftItem } from "./draftItemCache";
 import { fileFor, planWorkItemFiles, queuedItemFile, workItemUploads } from "./workItemFiles";
 
@@ -262,12 +267,23 @@ export function restoreQueuedPantherContexts(
   files: ReadonlyArray<ChatAttachment>,
 ) {
   clearPantherDraftContexts(target);
-  registerRestoredPantherContexts(
-    target,
-    ref.environmentId,
-    records.filter((record) => hasPantherReceipt(ref, record)),
-    (record) => queuedItemFile(record, records, files),
-  );
+  const restore = (items: ReadonlyArray<ComposerContextRecord>) =>
+    registerRestoredPantherContexts(target, ref.environmentId, items, (record) =>
+      queuedItemFile(record, records, files),
+    );
+  const current = records.filter((record) => record.kind === WORK_OBJECT_KIND);
+  restore(current.filter((record) => hasPantherReceipt(ref, record)));
+  const missing = current.filter((record) => !hasPantherReceipt(ref, record));
+  if (!missing.length) return;
+  void recoverPantherReceipts(ref, missing).then(() => {
+    const prompt = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
+    const referenced = referencedItems(prompt);
+    restore(
+      missing.filter(
+        (record) => referenced.has(record.contextId) && hasPantherReceipt(ref, record),
+      ),
+    );
+  });
 }
 
 export function registerRestoredPantherContexts(

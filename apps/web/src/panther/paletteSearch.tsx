@@ -32,6 +32,7 @@ import { hasGranolaBridge, useGranolaGeneration } from "./granola/granola";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { inspectRecordHref } from "./records/recordInspector";
+import { onTeamThreadsChanged } from "./team-sessions/useSessionQuery";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 import {
@@ -176,7 +177,10 @@ function scopePicker(): CommandPaletteGroup {
   };
 }
 
-type Matches = Awaited<ReturnType<typeof searchWorkspace>> & { readonly key: string };
+type Matches = Awaited<ReturnType<typeof searchWorkspace>> & {
+  readonly key: string;
+  readonly searching?: boolean;
+};
 
 export function useWorkspaceSearchGroups(input: {
   readonly localGroups: ReadonlyArray<CommandPaletteGroup>;
@@ -189,7 +193,8 @@ export function useWorkspaceSearchGroups(input: {
   const selected = group?.startsWith(PREFIX) ? searchScope(group.slice(PREFIX.length)) : undefined;
   const enabled = !input.disabled && (currentView === null || selected !== undefined);
   const { scope, text } = workspaceSearchQuery(query, selected);
-  const direct = enabled ? directWorkspaceResult(text) : null;
+  const direct =
+    enabled && scope !== "sessions" && scope !== "archive" ? directWorkspaceResult(text) : null;
   const open = useOpenDestination();
   const signedIn = useTitlecatSignedIn();
   const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
@@ -204,21 +209,41 @@ export function useWorkspaceSearchGroups(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel stale remote searches as the employee types or switches accounts.
   useEffect(() => {
     if (!key || !scope) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void searchWorkspace(scope, text, controller.signal).then(
+    let pending: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const run = () => {
+      const controller = new AbortController();
+      pending = controller;
+      const { signal } = controller;
+      void searchWorkspace(scope, text, signal, (results) => {
+        if (!signal.aborted)
+          setMatches({ key, results, searching: true, incomplete: false, moreFiles: false });
+      }).then(
         (result) => {
-          if (!controller.signal.aborted) setMatches({ key, ...result });
+          if (!signal.aborted) setMatches({ key, ...result });
         },
         () => {
-          if (!controller.signal.aborted)
-            setMatches({ key, results: [], incomplete: true, moreFiles: false });
+          if (!signal.aborted) setMatches({ key, results: [], incomplete: true, moreFiles: false });
         },
       );
-    }, 250);
+    };
+    timer = setTimeout(run, 250);
+    const refresh = () => {
+      pending?.abort();
+      clearTimeout(timer);
+      setMatches(null);
+      if (!document.hidden) timer = setTimeout(run, 150);
+    };
+    const stop = scope === "sessions" ? onTeamThreadsChanged(refresh) : undefined;
+    if (stop) document.addEventListener("visibilitychange", refresh);
     return () => {
       clearTimeout(timer);
-      controller.abort();
+      pending?.abort();
+      stop?.();
+      if (stop) {
+        document.removeEventListener("visibilitychange", refresh);
+        setMatches(null);
+      }
     };
   }, [scope, text, key]);
 
@@ -312,10 +337,12 @@ export function useWorkspaceSearchGroups(input: {
         }),
       ],
     });
+  } else if (matches.searching) {
+    groups.push(statusGroup("Searching · Team sessions"));
   } else if (matches.incomplete) {
     groups.push(
       statusGroup(
-        scope === "titlecat"
+        scope === "titlecat" || (scope === "sessions" && matches.results.length > 0)
           ? "Some sources couldn’t be searched"
           : `Couldn’t search ${SEARCH_SCOPES[scope]}`,
         true,

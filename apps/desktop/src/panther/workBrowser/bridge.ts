@@ -23,7 +23,7 @@ export function workBrowserBridge(
           !["attach", "detach", "place", "dismiss"].includes(action.type) &&
           !navigator.userActivation.isActive
         )
-          return false;
+          return "cancelled";
         return ipc.invoke(PANTHER_WORK_BROWSER, { key, action });
       },
       subscribe: (key, onState, focusAddress, onAddCommitment) => {

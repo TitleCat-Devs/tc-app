@@ -215,7 +215,7 @@ export async function rewindToMessage(input: {
     }
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
-    const panther = preparePantherRewind(input, recallComposerMessage);
+    const panther = await preparePantherRewind(input, recallComposerMessage);
     const files = await prepareRevertedMessageAttachments({
       message,
       environmentId,

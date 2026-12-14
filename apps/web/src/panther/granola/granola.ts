@@ -94,12 +94,16 @@ async function request<T extends ResultType>(
   return response as Result<T>;
 }
 
+export async function checkGranolaConnection() {
+  return (await request({ type: "status" }, "status")).connected;
+}
+
 export function useGranolaConnection() {
   const { generation, rejected } = useSyncExternalStore(subscribe, () => session);
   // Shared TitleCat queries persist their payloads. Keep this and all note data component-local.
   const status = useTitlecatQuery(`granola:${generation}`, async () => {
     if (!isTitlecatSignedIn()) return false;
-    return (await request({ type: "status" }, "status")).connected;
+    return checkGranolaConnection();
   });
   return { ...status, generation, rejected };
 }

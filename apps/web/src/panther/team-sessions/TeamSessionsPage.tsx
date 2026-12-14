@@ -46,7 +46,7 @@ import {
 import {
   canAcceptHandover,
   parseSessionFilters,
-  sessionSearch,
+  sessionQueries,
   sessionTitle,
   type SessionFilters,
 } from "./teamSessions";
@@ -153,18 +153,21 @@ function SessionIndex({
 }) {
   const navigate = usePantherNavigate();
   const archive = filters.source !== "panther";
-  const request = sessionSearch({ ...filters, q: search }, pages.cursor);
+  const threadPages = useSessionPages();
+  const { notes: request, threads: threadRequest } = sessionQueries(
+    { ...filters, q: search },
+    pages.cursor,
+    threadPages.cursor,
+  );
   const result = useSessionQuery(
     JSON.stringify(request),
     (signal) => listTeamSessions(request, signal),
     archive ? "once" : "live",
   );
-  const threadPages = useSessionPages();
-  const browseThreads = !archive && filters.view !== "handovers";
-  const threadRequest = { ...request, source: "thread" as const, cursor: threadPages.cursor };
+  const browseThreads = threadRequest !== null;
   const threads = useSessionQuery(
     JSON.stringify(threadRequest),
-    (signal) => listTeamSessions(threadRequest, signal),
+    (signal) => listTeamSessions(threadRequest!, signal),
     browseThreads ? "live" : "off",
     browseThreads,
   );

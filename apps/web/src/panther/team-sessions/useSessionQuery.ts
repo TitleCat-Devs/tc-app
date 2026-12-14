@@ -20,6 +20,13 @@ const isVisible = () => document.visibilityState !== "hidden";
 const alwaysVisible = () => true;
 const noSubscription = () => () => {};
 
+export function onTeamThreadsChanged(refresh: () => void) {
+  threadQueries.add(refresh);
+  return () => {
+    threadQueries.delete(refresh);
+  };
+}
+
 export function refreshTeamThreads() {
   for (const refresh of threadQueries) refresh();
 }
@@ -118,12 +125,12 @@ export function useSessionQuery<A>(
       window.clearTimeout(timer);
       timer = window.setTimeout(run, 150);
     };
-    if (mode === "live") threadQueries.add(refresh);
+    const stop = mode === "live" ? onTeamThreadsChanged(refresh) : undefined;
     run();
     if (!revalidateOnReturn) document.addEventListener("visibilitychange", run);
     window.addEventListener("online", run);
     return () => {
-      threadQueries.delete(refresh);
+      stop?.();
       controller.abort();
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", run);

@@ -1,6 +1,8 @@
 import type { EnvironmentId, WorkBrowserAction } from "@t3tools/contracts";
 import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+
 // Transfer the site, never a preview grant, customer record path or OAuth callback.
 export function workSite(raw: string) {
   const page = URL.parse(raw);
@@ -18,22 +20,36 @@ export function workSite(raw: string) {
 }
 
 type BrowserRequest = Extract<WorkBrowserAction, { type: "visit" | "titlecat" }>;
-type Handoff = {
-  environment: EnvironmentId;
-  login: string | null;
-  action: BrowserRequest;
-  time: number;
-};
-
-let next: Handoff | null = null;
+// A second click replaces an unconsumed destination for this login and environment only.
+const pending = new Map<
+  string,
+  { action: BrowserRequest; expires: number; timer: ReturnType<typeof setTimeout> }
+>();
 const receivers = new Set<() => void>();
+const lifetime = 4000;
+
+function forget(key: string) {
+  clearTimeout(pending.get(key)?.timer);
+  pending.delete(key);
+}
+
+onTitlecatSessionReset(() => {
+  for (const key of pending.keys()) forget(key);
+  selectTitlecatSite(null);
+});
 
 export function requestWorkSite(
   environment: EnvironmentId,
   login: string | null,
   action: BrowserRequest,
 ) {
-  next = { environment, login, action, time: performance.now() };
+  const key = JSON.stringify([environment, login]);
+  forget(key);
+  pending.set(key, {
+    action,
+    expires: performance.now() + lifetime,
+    timer: setTimeout(() => forget(key), lifetime),
+  });
   for (const receive of receivers) receive();
 }
 
@@ -42,11 +58,12 @@ export function receiveWorkSites(
   login: string | null,
   visit: (action: BrowserRequest) => void,
 ) {
+  const key = JSON.stringify([environment, login]);
   const receive = () => {
-    const handoff = next;
-    if (!handoff || handoff.environment !== environment || handoff.login !== login) return;
-    next = null;
-    if (performance.now() - handoff.time < 4000) visit(handoff.action);
+    const handoff = pending.get(key);
+    if (!handoff) return;
+    forget(key);
+    if (performance.now() < handoff.expires) visit(handoff.action);
   };
   receivers.add(receive);
   receive();

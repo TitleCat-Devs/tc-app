@@ -1,7 +1,7 @@
-import { hexToBytes } from "@noble/hashes/utils.js";
 import type { ChatFileAttachment, ComposerContextRecord, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
+import { openItem, sealItem, type SealedItem } from "./protectedItems";
 import { accountRevision, onAccountChange } from "../connections/accountChanges";
 import type { ItemRef } from "../links/itemRef";
 import { readWorkObject, WORK_OBJECT_KIND } from "../objects/workObject";
@@ -22,16 +22,8 @@ export interface DraftItem {
   readonly links: ReadonlyArray<ItemRef>;
 }
 
-interface SealedItem {
-  readonly key: CryptoKey | string;
-  readonly iv: Uint8Array<ArrayBuffer>;
-  readonly content: ArrayBuffer;
-}
-
 const prefix = "draft-item:";
 const accounts = ["google", "granola", "slack"] as const;
-const encoder = new TextEncoder();
-const cipher = "AES-GCM";
 
 function source(item: DraftItem) {
   const { record } = item;
@@ -54,28 +46,6 @@ function associatedData(id: string) {
   return JSON.stringify([1, login, id, provider ? accountRevision(provider) : null]);
 }
 
-async function material(stored?: SealedItem) {
-  const bridge = window.desktopBridge;
-  if (bridge) {
-    if (!bridge.pantherDraftKey || (stored && typeof stored.key !== "string")) return;
-    const wrapped = stored && typeof stored.key === "string" ? stored.key : undefined;
-    const pair = await bridge.pantherDraftKey(wrapped);
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new Uint8Array(hexToBytes(pair.key)),
-      cipher,
-      false,
-      ["encrypt", "decrypt"],
-    );
-    return { key, save: pair.wrapped };
-  }
-  const key = stored
-    ? stored.key
-    : await crypto.subtle.generateKey({ name: cipher, length: 256 }, false, ["encrypt", "decrypt"]);
-  if (!(key instanceof CryptoKey) || key.extractable) return;
-  return { key, save: key };
-}
-
 export async function saveDraftItem(item: DraftItem, current: () => boolean) {
   if (typeof indexedDB === "undefined") return;
   const id = context(item);
@@ -83,16 +53,9 @@ export async function saveDraftItem(item: DraftItem, current: () => boolean) {
   const scope = associatedData(id);
   if (!scope) return;
   const epoch = titlecatSessionEpoch();
-  const keys = await material();
-  if (!keys || !current()) return;
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const content = await crypto.subtle.encrypt(
-    { name: cipher, iv, additionalData: encoder.encode(scope) },
-    keys.key,
-    encoder.encode(JSON.stringify({ item, recovered: isRecoveredPantherFile(item.record) })),
-  );
-  if (epoch === titlecatSessionEpoch() && current() && associatedData(id) === scope)
-    writeCache(id, { key: keys.save, iv, content } satisfies SealedItem);
+  const sealed = await sealItem(scope, { item, recovered: isRecoveredPantherFile(item.record) });
+  if (sealed && epoch === titlecatSessionEpoch() && current() && associatedData(id) === scope)
+    writeCache(id, sealed);
 }
 
 export function forgetDraftItem(item: DraftItem) {
@@ -119,20 +82,15 @@ export async function loadDraftItems(
       const sealed = readCache<SealedItem>(id);
       const scope = associatedData(id);
       if (!sealed || !scope) continue;
-      const keys = await material(sealed);
-      if (!keys) continue;
-      const content = await crypto.subtle.decrypt(
-        { name: cipher, iv: sealed.iv, additionalData: encoder.encode(scope) },
-        keys.key,
-        sealed.content,
-      );
+      const content = await openItem(scope, sealed);
+      if (!content) continue;
       if (
         epoch !== titlecatSessionEpoch() ||
         scope !== associatedData(id) ||
         readCache(id) !== sealed
       )
         continue;
-      const { item, recovered } = JSON.parse(new TextDecoder().decode(content)) as {
+      const { item, recovered } = content as {
         item: DraftItem;
         recovered: boolean;
       };

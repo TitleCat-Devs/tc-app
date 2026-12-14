@@ -243,6 +243,25 @@ describe("Reviewed checkpoint excerpts", () => {
     }
   });
 
+  it("accepts labelled deed and invoice numbers in mail without weakening checkpoint and credential checks", () => {
+    for (const example of [
+      "Deed 2026023145987",
+      "Invoice #123456789012345",
+      "Instrument No. 2026012345678",
+    ]) {
+      expect(containsLikelySecret(example, "records")).toBe(false);
+      expect(containsLikelySecret(example)).toBe(true);
+    }
+    for (const example of [
+      "Card 4111 1111 1111 1111",
+      "Deed 2026023145987, token=abc",
+      "Invoice #123456789012345. Pay 4111111111111111",
+      "password: invoice 2026023145987",
+    ]) {
+      expect(containsLikelySecret(example, "records")).toBe(true);
+    }
+  });
+
   it("checks the entire reply before truncation and never splits a surrogate pair", () => {
     const replaceAnswer = (text: string): OrchestrationV2ProjectedTurnItem[] =>
       rows.map((row) =>

@@ -68,8 +68,10 @@ export interface WorkBrowserCommitment {
   readonly newThread: boolean;
 }
 
+export type WorkBrowserCommandResult = boolean | "cancelled" | "stale";
+
 export interface WorkBrowserBridge {
-  send: (key: string, action: WorkBrowserAction) => Promise<boolean>;
+  send: (key: string, action: WorkBrowserAction) => Promise<WorkBrowserCommandResult>;
   subscribe: (
     key: string,
     onState: (state: WorkBrowserState) => void,

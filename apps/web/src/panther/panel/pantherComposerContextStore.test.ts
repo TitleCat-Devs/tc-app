@@ -309,6 +309,7 @@ describe("Panther draft context", () => {
       ).toEqual({ error: "reattach" });
       expect(await readAttachedMeeting(request)).toEqual({ text: "Decision", nextCursor: null });
       if (typeof destination === "string") {
+        bridge.mockClear();
         let cursor: string | null = null;
         let speech = "";
         let pages = 0;
@@ -332,6 +333,32 @@ describe("Panther draft context", () => {
         } while (cursor && ++pages < 50);
         expect(cursor).toBeNull();
         expect(speech).toBe(`Alex: ${long}\nAlex: Final line Å\n`);
+        expect(bridge).toHaveBeenCalledTimes(3);
+        bridge.mockImplementationOnce(async () => ({
+          type: "note",
+          note: {
+            ...note,
+            owner: "Alex",
+            createdAt: note.meetingAt,
+            summary: "a".repeat(12_100),
+            hasPersonalNotes: false,
+            attendees: [],
+            passages: [],
+            url: null,
+          },
+        }));
+        const summary = await readAttachedMeeting(request);
+        if (!("text" in summary) || !summary.nextCursor) throw new Error("Missing summary cursor");
+        const continued = { ...request, input: { ...request.input, cursor: summary.nextCursor } };
+        const chunk = await readAttachedMeeting(continued);
+        if (!("text" in chunk) || !chunk.nextCursor) throw new Error("Missing continuation");
+        expect(summary.text + chunk.text).toBe("a".repeat(12_000));
+        expect(bridge).toHaveBeenCalledTimes(4);
+        grant.mockResolvedValueOnce(false);
+        const revoked = { ...request, input: { ...request.input, cursor: chunk.nextCursor } };
+        expect(await readAttachedMeeting(revoked)).toEqual({ error: "reconnect" });
+        expect(await readAttachedMeeting(revoked)).toEqual({ error: "expired" });
+        expect(bridge).toHaveBeenCalledTimes(4);
         bridge.mockImplementationOnce(async () => {
           accountChanged("granola");
           return {

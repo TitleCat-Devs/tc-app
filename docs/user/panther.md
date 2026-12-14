@@ -24,8 +24,14 @@ enable, check or disconnect access here. Start a new thread or restart the agent
 thread to pick up newly enabled tools.
 
 Signing out also revokes tool access linked to that login. Browser and remote connections use
-a separate sign-in. If you’re switching people on a shared device, check **Settings → Tools**
-and the separate desktop windows for Google, Slack and TitleCat.
+a separate sign-in. Before handing over a shared Mac, check **Settings → Tools** and
+sign out of Google and Slack in **Settings → Accounts**. Their device logins can outlast
+your TitleCat session.
+
+On Mac, choose **Set up 1Password** during setup or in **Settings → Accounts**. Open
+**Persistent browser** to use saved logins and passkeys. If Webshare can’t restore a proxy,
+browsing pauses. Choose **Retry Webshare** to reconnect. Choose **Use system connection
+for this session** only if you want to browse without that proxy.
 
 Keep Slack connected and signed in on this computer to receive huddle invitations while you
 work elsewhere in Panther. **Open Slack** lets you respond. To see the alert when another
@@ -52,6 +58,10 @@ Use **Find** in the sidebar for a TitleCat search. You can also press **⌘K** o
 **Ctrl+K** elsewhere. Try `customers: Harborlight`, `issues: invoice`,
 `support: missing exhibit` or `archive: county index`. A regular search stays local until you
 choose **Search TitleCat**.
+
+Use **Find → Team sessions** or type `sessions: survey` to search shared conversations
+and checkpoint notes together. A record number or the literal text `[private]` in that
+search stays within Team sessions. **Session archive** searches the separate tool archives.
 
 In **Find → Files and recordings**, enter a file number, address or ID. For a recording, try
 `rec:123456`. You can also paste a TitleCat link or enter `commitment:8421` directly in Find.
@@ -185,7 +195,9 @@ Turn it back on or send `/public` to share the whole history, including older lo
 These commands stay in Panther. Writing `[private]` in a message has no effect on visibility.
 
 The switch changes immediately. If TitleCat can’t confirm the change, earlier messages
-may still be visible to teammates. Reconnect or click the cloud warning to retry. Panther
+may still be visible to teammates. Reconnect or click the cloud warning to retry. If you
+turn sharing back on while offline, Panther confirms the withdrawal first. **Only here**
+means Panther has no record of publishing the thread. Panther
 also checks previously shared threads for missing replies when you sign in on the original
 computer.
 

@@ -165,7 +165,7 @@ function AppSignInRow({
 export async function signOutWebApp(logins: DesktopLogins, app: WebApp, loginId: string) {
   const { busy, setBusy, setStatus } = logins;
   const clear = window.desktopBridge?.signOutWebApp;
-  if (busy || !clear) return;
+  if (busy || !clear || logins.epoch !== titlecatSessionEpoch()) return;
   const sessionId = titlecatSessionId();
   const epoch = titlecatSessionEpoch();
   const title = ROW_COPY[app].title;
@@ -184,6 +184,7 @@ export async function signOutWebApp(logins: DesktopLogins, app: WebApp, loginId:
       return;
     }
     const cleared = await clear({ app, loginId });
+    if (epoch !== titlecatSessionEpoch()) return;
     if (cleared) {
       forgetPantherWebview(app === "google" ? "calendar" : "slack");
     } else {
@@ -194,6 +195,7 @@ export async function signOutWebApp(logins: DesktopLogins, app: WebApp, loginId:
     }
     setStatus("loading");
   } catch {
+    if (epoch !== titlecatSessionEpoch()) return;
     // The desktop may have closed a guest before failing to clear its storage.
     forgetPantherWebview(app === "google" ? "calendar" : "slack");
     setStatus("loading");
@@ -239,7 +241,7 @@ export function WebAppSignInRows({
   };
 
   const signIn = (app: WebApp) => {
-    if (busy !== null) return;
+    if (busy !== null || logins.epoch !== titlecatSessionEpoch()) return;
     setBusy({ app, kind: "sign-in" });
     void window.desktopBridge
       ?.signInWebApp?.(app)
@@ -247,6 +249,7 @@ export function WebAppSignInRows({
         if (next) applyLogins(next);
       })
       .catch(() => {
+        if (logins.epoch !== titlecatSessionEpoch()) return;
         toastManager.add({
           type: "error",
           title: `Couldn't open ${ROW_COPY[app].title}. Try again.`,
@@ -281,7 +284,8 @@ export function WebAppSignInRows({
     input: { readonly sourceProfileDirectory: string; readonly target: WizardTarget },
   ): Promise<ImportOutcome> => {
     const importer = window.desktopBridge?.importWebAppCookies;
-    if (!importer) return { kind: "blocked", reason: "sessionUnavailable" };
+    if (!importer || logins.epoch !== titlecatSessionEpoch())
+      return { kind: "blocked", reason: "sessionUnavailable" };
     try {
       const target = toImportTarget(input.target);
       const response = await importer({

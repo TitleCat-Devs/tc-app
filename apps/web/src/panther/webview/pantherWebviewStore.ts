@@ -221,7 +221,11 @@ export function failSlackWebview() {
   usePantherWebviewStore.setState({ slackLoadFailed: true });
 }
 
-onTitlecatSessionReset(() => forgetPantherWebview("slack"));
+onTitlecatSessionReset(() => {
+  // Calendar keeps the device login, but a pending redirect belongs to the old employee.
+  pendingUrls.delete("calendar");
+  forgetPantherWebview("slack");
+});
 
 export function isCurrentSlackHuddle(invite: SlackHuddle) {
   const view = elements.get("slack");

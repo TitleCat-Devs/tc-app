@@ -42,7 +42,13 @@ import { installChatRouteCommands } from "../../shortcuts/chatRouteCommands";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { workspaceBrowserRef } from "../panel/workspaceBrowser";
 import { readTitlecatProject } from "../project/titlecatProject";
-import { usePantherWebviewStore } from "../webview/pantherWebviewStore";
+import {
+  usePantherWebviewStore,
+  attachPantherWebviewElement,
+  notifyPantherWebviewDomReady,
+  pantherWebviewLoadUrl,
+  type PantherWebviewElement,
+} from "../webview/pantherWebviewStore";
 import { AccountsSettings } from "./AccountsSettings";
 import { PantherSetup } from "./PantherSetup";
 import { AccountRows } from "./AccountRows";
@@ -619,8 +625,8 @@ function connectionFixture(provider: "google" | "slack" = "slack") {
   const local = createMemoryStorage();
   const key = "panther:titlecat-auth";
   const storage = stubGlobal("localStorage", local);
-  const employee = (clientId: string) => {
-    local.setItem(key, JSON.stringify({ clientId, accessToken: "fixture" }));
+  const employee = (clientId: string, accessToken = "fixture") => {
+    local.setItem(key, JSON.stringify({ clientId, accessToken }));
     window.dispatchEvent(new StorageEvent("storage", { key }));
   };
   employee("first");
@@ -872,6 +878,52 @@ it("keeps Calendar sign-in separate after Google approval and imports only the m
   await expect.element(screen.getByText("Calendar available")).toBeVisible();
   expect(signInWebApp).not.toHaveBeenCalled();
   expect(openExternal).toHaveBeenCalledOnce();
+});
+
+it("drops a pending device login and Calendar navigation when employees switch", async () => {
+  using account = connectionFixture("google");
+  const pending = Promise.withResolvers<{ google: boolean; slack: boolean }>();
+  const signInWebApp = vi.fn(() => pending.promise);
+  const check = vi.fn(async () => ({ google: false, slack: true }));
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => false,
+    getClientSettings: async () => ({}),
+    getWebAppSignInStatus: check,
+    signInWebApp,
+  });
+  const apps = usePantherWebviewStore.getState();
+  using _restore = {
+    [Symbol.dispose]: () => {
+      attachPantherWebviewElement("calendar", null);
+      usePantherWebviewStore.setState(apps, true);
+      pending.resolve({ google: true, slack: true });
+    },
+  };
+  apps.activate("calendar");
+  apps.activate("slack");
+  const loadURL = vi.fn(async () => {});
+  const guest = Object.assign(document.createElement("webview"), { loadURL });
+  attachPantherWebviewElement("calendar", guest as PantherWebviewElement);
+  await using screen = await render(<AccountRows mode="setup" />, { router: "/setup" });
+  const signIn = screen.getByRole("button", { name: "Sign in to Google" });
+  await userEvent.click(signIn);
+  expect(signInWebApp).toHaveBeenCalledOnce();
+  const reads = check.mock.calls.length;
+  account.employee("first", "rotated");
+  expect(check).toHaveBeenCalledTimes(reads);
+  expect(usePantherWebviewStore.getState().activated.slack).toBeDefined();
+  pantherWebviewLoadUrl("calendar", "https://calendar.google.com/calendar/u/0/r");
+  account.employee("second");
+  expect(usePantherWebviewStore.getState().activated.slack).toBeUndefined();
+  expect(usePantherWebviewStore.getState().activated.calendar).toBeDefined();
+  notifyPantherWebviewDomReady("calendar");
+  expect(loadURL).not.toHaveBeenCalled();
+  await expect.element(signIn).toBeEnabled();
+  expect(check.mock.calls.length).toBeGreaterThan(reads);
+  pending.resolve({ google: true, slack: true });
+  await pending.promise;
+  await expect.element(signIn).toBeEnabled();
+  expect(loadURL).not.toHaveBeenCalled();
 });
 
 it("releases the previous employee’s Slack view without signing out the next employee", async () => {

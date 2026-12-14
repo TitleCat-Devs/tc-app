@@ -53,11 +53,15 @@ export function useDesktopLogins() {
     team: string | null;
     status: DesktopWebAppSignInStatus | "failed";
   } | null>(null);
-  const [busy, setBusy] = useState<LoginAction | null>(null);
+  const [pending, setPending] = useState<{ epoch: number; action: LoginAction } | null>(null);
   const supported =
     window.desktopBridge?.getWebAppSignInStatus !== undefined &&
     window.desktopBridge?.signInWebApp !== undefined;
   const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
+  const busy = pending?.epoch === epoch ? pending.action : null;
+  const setBusy = (action: LoginAction | null) => {
+    if (epoch === titlecatSessionEpoch()) setPending(action && { epoch, action });
+  };
   const team = usePantherWebviewStore((state) => state.slackContext.teamId);
   const loginState = result?.epoch === epoch && result.team === team ? result.status : null;
   const loading = loginState === null;

@@ -16,7 +16,7 @@ import { isStandaloneWorkspace } from "../panel/workspaceNavigation";
 import { isWorkspaceSurface } from "../panel/workspaceBrowser";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import { isTitlecatPreviewSession } from "../titlecat-site/openTitlecatBrowser";
+import { isTitlecatPreviewSession } from "../titlecat-site/titlecatPreview";
 import { resolveSessionProject } from "./sessionProject";
 
 export { isStandaloneWorkspace };

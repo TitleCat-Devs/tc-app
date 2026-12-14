@@ -16,7 +16,7 @@ import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
 import {
   isBrowserForOwner,
   isRetiredWorkspaceOwner,
-  isWorkspaceBrowser,
+  threadPreviewTab,
   isWorkspaceOwner,
 } from "../../panther/panel/workspaceBrowser";
 import { getClientSettings } from "../../hooks/useSettings";
@@ -327,9 +327,8 @@ function floatBrowserSurface(
 export function panelSurfaceMiniPlayerSource(
   surface: RightPanelSurface | null,
 ): PreviewMiniPlayerSource | null {
-  if (surface?.kind === "preview" && surface.resourceId && !isWorkspaceBrowser(surface)) {
-    return browserMiniPlayerSource(surface.resourceId);
-  }
+  const tabId = threadPreviewTab(surface);
+  if (tabId) return browserMiniPlayerSource(tabId);
   if (surface?.kind === "device" && surface.target) return { kind: "device", ...surface.target };
   return null;
 }

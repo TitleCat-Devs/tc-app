@@ -15,13 +15,11 @@ import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { previewNavStatus, readThreadPreviewState } from "../../previewStateStore";
-import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { isThreadRoutePathname } from "../../threadRoutes";
 import { ADD_TO_THREAD_TOOLTIP, isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
 import { AddToThreadIcon } from "../AddToThreadIcon";
-import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import {
   parseTitlecatRecordUrl,
@@ -140,16 +138,12 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator | nu
     try {
       const file = await getTitlecatRecord(source, controller.signal);
       if (isCurrent()) {
-        const items = { objects: [recordObject(file)], links: [recordItemRef(file)] };
-        if (!composer || !target || newThread) {
-          await addToThread({ ...items, newThread: true });
-        } else {
-          attachWorkObjectsToComposer({ ...items, target, threadRef: composer });
-          const panel = useRightPanelStore.getState();
-          if (window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches)
-            panel.close(composer);
-          else panel.setMaximized(composer, false);
-        }
+        await addToThread({
+          objects: [recordObject(file)],
+          links: [recordItemRef(file)],
+          newThread: newThread || standalone,
+          composer: composer && target ? { threadRef: composer, target } : undefined,
+        });
       }
     } catch (error) {
       if (isCurrent()) {

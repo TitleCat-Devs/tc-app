@@ -32,12 +32,10 @@ import { useEnvironmentScope } from "../../state/session";
 import { overlayOwnsKeys } from "../pageShortcuts";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { TitlecatSiteFallback } from "../titlecat-site/TitlecatSitePage";
-import {
-  isTitlecatPreviewSession,
-  openTitlecatBrowserTab,
-} from "../titlecat-site/openTitlecatBrowser";
+import { isTitlecatPreviewSession } from "../titlecat-site/titlecatPreview";
 import {
   duplicatePersistentBrowser,
+  openTitlecatBrowserTab,
   openWorkspaceTab,
   releaseWorkspaceBrowsers,
   selectWorkspaceTab,

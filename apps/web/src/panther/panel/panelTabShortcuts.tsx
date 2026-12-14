@@ -5,7 +5,18 @@ import { Kbd } from "~/components/ui/kbd";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { workspaceShortcutBlocked } from "../pageShortcuts";
 
-export function handlePanelTabShortcut(
+export function panelShortcut(event: KeyboardEvent, props: RightPanelTabsProps) {
+  const command = resolveShortcutCommand(event, props.keybindings, {
+    matchCommand: (candidate) =>
+      candidate === "rightPanel.new" ||
+      candidate === "panther.panel.nextTab" ||
+      candidate === "panther.panel.previousTab",
+    readContext: () => ({ ...props.getShortcutContext(), rightPanelOpen: true }),
+  });
+  return handlePanelTabShortcut(event, command, props) ? null : command;
+}
+
+function handlePanelTabShortcut(
   event: KeyboardEvent,
   command: KeybindingCommand | null,
   { surfaces, activeSurfaceId, onActivate, getShortcutContext, keybindings }: RightPanelTabsProps,

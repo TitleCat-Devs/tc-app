@@ -6,6 +6,10 @@ import { DEFAULT_LOCALE } from "~/i18n/locales";
 
 const list = new Intl.ListFormat(DEFAULT_LOCALE);
 
+export function localUpdateTooltip(description: string) {
+  return `${FORK_APP_NAME} · ${description}`;
+}
+
 export function updateToolName(provider: string) {
   return provider === "Claude" ? "Claude Code" : provider;
 }

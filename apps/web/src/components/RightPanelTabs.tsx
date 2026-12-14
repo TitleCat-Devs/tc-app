@@ -88,11 +88,7 @@ import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore"
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
-import {
-  resolveShortcutCommand,
-  shortcutLabelForCommand,
-  type ShortcutMatchContext,
-} from "~/keybindings";
+import { shortcutLabelForCommand, type ShortcutMatchContext } from "~/keybindings";
 import { readLocalApi } from "~/localApi";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -140,11 +136,11 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useWorkspacePreviews } from "~/panther/panel/useWorkspacePreviews";
 import { isWorkspaceBrowser } from "~/panther/panel/workspaceBrowser";
 import { PantherTabBadge } from "~/panther/panel/workspaceBadges";
-import { handlePanelTabShortcut, PanelTabShortcutHints } from "~/panther/panel/panelTabShortcuts";
+import { panelShortcut, PanelTabShortcutHints } from "~/panther/panel/panelTabShortcuts";
 import { pantherSurfaceTitle, type PantherLauncherSectionId } from "~/panther/panel/pantherSurface";
 import {
-  PantherAddSurfaceMenuItems,
-  PantherThreadMenuGroup,
+  PanelSurfaceMenu,
+  PanelTabTooltip,
   PERSISTENT_BROWSER_LABEL,
   PantherEmptyStateSection,
   PantherSurfaceIcon,
@@ -1241,7 +1237,10 @@ function RightPanelTab(
           }}
         />
       ) : (
-        <SharedTooltipTrigger
+        <PanelTabTooltip
+          surface={surface}
+          title={title}
+          hints={props.shortcutHints}
           render={
             <button
               type="button"
@@ -1276,21 +1275,15 @@ function RightPanelTab(
             </button>
           }
           label={
-            <>
-              {surface.kind === "device" ? (
-                <DeviceTabTooltip
-                  surface={surface}
-                  environmentId={props.environmentId}
-                  title={title}
-                />
-              ) : (
-                title
-              )}
-              {isWorkspaceBrowser(surface) && title !== PERSISTENT_BROWSER_LABEL ? (
-                <span className="block text-muted-foreground">{PERSISTENT_BROWSER_LABEL}</span>
-              ) : null}
-              {props.shortcutHints}
-            </>
+            surface.kind === "device" ? (
+              <DeviceTabTooltip
+                surface={surface}
+                environmentId={props.environmentId}
+                title={title}
+              />
+            ) : (
+              title
+            )
           }
         />
       )}
@@ -1511,14 +1504,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     !addSurfaceMenuOpen && view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
   const onPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
-    const command = resolveShortcutCommand(event, props.keybindings, {
-      matchCommand: (candidate) =>
-        candidate === "rightPanel.new" ||
-        candidate === "panther.panel.nextTab" ||
-        candidate === "panther.panel.previousTab",
-      readContext: () => ({ ...props.getShortcutContext(), rightPanelOpen: true }),
-    });
-    if (handlePanelTabShortcut(event, command, props)) return;
+    const command = panelShortcut(event, props);
     if (command !== "rightPanel.new" || !canAddSurface) return;
     if (addSurfaceMenuBlocked()) return;
     event.preventDefault();
@@ -1920,76 +1906,66 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                   >
                     <Plus className="size-3.5" />
                   </SharedTooltipTrigger>
-                  <MenuPopup
+                  <PanelSurfaceMenu
+                    panel={props}
+                    onChoose={() => setAddSurfaceMenuOpen(false)}
                     align="start"
                     side="bottom"
                     sideOffset={6}
                     onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                   >
-                    {!props.workspaceOnly ? (
-                      <PantherThreadMenuGroup grouped={props.onAddPanther !== undefined}>
-                        {addSurfaceActions.map((action) => {
-                          const Icon = action.icon;
-                          if (action.label === "Browser" && action.available) {
-                            return (
-                              <MenuSub key={action.label}>
-                                <MenuSubTrigger
-                                  className="[&>svg:last-child]:ms-0"
-                                  aria-keyshortcuts={action.shortcut}
-                                  onClick={(event) => {
-                                    const pointerType =
-                                      "pointerType" in event.nativeEvent &&
-                                      typeof event.nativeEvent.pointerType === "string"
-                                        ? event.nativeEvent.pointerType
-                                        : undefined;
-                                    if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
-                                      return;
-                                    setAddSurfaceMenuOpen(false);
-                                    action.onClick();
-                                  }}
-                                >
-                                  <Icon />
-                                  {messages(action.label)}
-                                  <MenuShortcut>{action.shortcut}</MenuShortcut>
-                                </MenuSubTrigger>
-                                <MenuSubPopup className="max-w-56">
-                                  {browserProfiles.map((profile) => (
-                                    <MenuItem
-                                      key={profile.id}
-                                      onClick={() => props.onAddBrowserInProfile(profile.id)}
-                                    >
-                                      <span className="min-w-0 truncate">{profile.name}</span>
-                                    </MenuItem>
-                                  ))}
-                                </MenuSubPopup>
-                              </MenuSub>
-                            );
-                          }
-                          return (
-                            <SurfaceMenuItem
-                              key={action.label}
-                              available={action.available}
-                              disabledReason={action.disabledReason}
-                              shortcut={action.shortcut}
-                              {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
-                              onClick={action.onClick}
+                    {addSurfaceActions.map((action) => {
+                      const Icon = action.icon;
+                      if (action.label === "Browser" && action.available) {
+                        return (
+                          <MenuSub key={action.label}>
+                            <MenuSubTrigger
+                              className="[&>svg:last-child]:ms-0"
+                              aria-keyshortcuts={action.shortcut}
+                              onClick={(event) => {
+                                const pointerType =
+                                  "pointerType" in event.nativeEvent &&
+                                  typeof event.nativeEvent.pointerType === "string"
+                                    ? event.nativeEvent.pointerType
+                                    : undefined;
+                                if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
+                                  return;
+                                setAddSurfaceMenuOpen(false);
+                                action.onClick();
+                              }}
                             >
                               <Icon />
                               {messages(action.label)}
-                            </SurfaceMenuItem>
-                          );
-                        })}
-                      </PantherThreadMenuGroup>
-                    ) : null}
-                    {props.onAddPanther ? (
-                      <PantherAddSurfaceMenuItems
-                        surfaces={props.surfaces}
-                        browserAvailable={props.browserAvailable}
-                        onAddPanther={props.onAddPanther}
-                        onSelect={() => setAddSurfaceMenuOpen(false)}
-                      />
-                    ) : null}
-                  </MenuPopup>
+                              <MenuShortcut>{action.shortcut}</MenuShortcut>
+                            </MenuSubTrigger>
+                            <MenuSubPopup className="max-w-56">
+                              {browserProfiles.map((profile) => (
+                                <MenuItem
+                                  key={profile.id}
+                                  onClick={() => props.onAddBrowserInProfile(profile.id)}
+                                >
+                                  <span className="min-w-0 truncate">{profile.name}</span>
+                                </MenuItem>
+                              ))}
+                            </MenuSubPopup>
+                          </MenuSub>
+                        );
+                      }
+                      return (
+                        <SurfaceMenuItem
+                          key={action.label}
+                          available={action.available}
+                          disabledReason={action.disabledReason}
+                          shortcut={action.shortcut}
+                          {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
+                          onClick={action.onClick}
+                        >
+                          <Icon />
+                          {messages(action.label)}
+                        </SurfaceMenuItem>
+                      );
+                    })}
+                  </PanelSurfaceMenu>
                 </Menu>
               ) : null}
             </div>

@@ -1,15 +1,17 @@
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import {
   type ComposerThreadTarget,
   composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { toastManager } from "../../components/ui/toast";
 import type { ItemRef } from "../links/itemRef";
 import type { WorkObject } from "../objects/workObject";
 import { useOpenPantherDraft } from "../sessions/newThread";
-import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { attachWorkObjectsToComposer } from "./pantherComposerContextStore";
 import { usePantherPanelHost } from "./pantherRouter";
 import { revealPantherThread } from "./usePromotePageToPanel";
@@ -25,6 +27,25 @@ export interface AttachmentTarget {
 export function useAddItemsToThread() {
   const panelHost = usePantherPanelHost();
   const openDraft = useOpenPantherDraft();
+  const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
+  const target = panelHost?.composerDraftTarget
+    ? composerTargetKey(panelHost.composerDraftTarget)
+    : null;
+  const destination = JSON.stringify([
+    epoch,
+    target,
+    panelHost?.active,
+    panelHost?.href,
+    panelHost?.environmentId,
+  ]);
+  const current = useRef<typeof destination | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate handlers retained by an async source read when its panel or composer changes
+  useLayoutEffect(() => {
+    current.current = destination;
+    return () => {
+      current.current = null;
+    };
+  }, [destination]);
 
   return async (input: {
     readonly objects: ReadonlyArray<WorkObject>;
@@ -34,12 +55,17 @@ export function useAddItemsToThread() {
     readonly composer?: AttachmentTarget | undefined;
   }): Promise<ScopedThreadRef | null> => {
     const { objects, links, isCurrent } = input;
-    if (objects.length === 0 || isCurrent?.() === false) return null;
-
-    if (panelHost && !panelHost.active) return null;
+    if (
+      !objects.length ||
+      current.current !== destination ||
+      epoch !== titlecatSessionEpoch() ||
+      panelHost?.active === false ||
+      isCurrent?.() === false
+    )
+      return null;
     if (input.composer && !input.newThread) {
       attachWorkObjectsToComposer({ ...input.composer, objects, links });
-      revealPantherThread(input.composer.threadRef);
+      revealPantherThread(input.composer.threadRef, { includeThreadPreview: true });
       return input.composer.threadRef;
     }
     if (panelHost?.threadRef && !input.newThread) {
@@ -48,7 +74,6 @@ export function useAddItemsToThread() {
       return panelHost.threadRef;
     }
 
-    const epoch = titlecatSessionEpoch();
     const opened = await (input.newThread ? openDraft({ newThread: true }) : openDraft());
     if (opened === null || epoch !== titlecatSessionEpoch() || isCurrent?.() === false) return null;
     if (

@@ -1,3 +1,5 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { beforeWorkspaceClose } from "./workspaceClose";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 
 import type { ThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
@@ -9,7 +11,12 @@ import {
   isWorkspaceSurface,
   type WorkspaceBrowserSurface,
 } from "./workspaceBrowser";
-import { defaultPantherSurfaceTarget, pantherSurface, type PantherSurface } from "./pantherSurface";
+import {
+  defaultPantherSurfaceTarget,
+  pantherSurface,
+  type PantherSurface,
+  type PantherSurfaceTarget,
+} from "./pantherSurface";
 
 type Panels = Record<string, ThreadRightPanelState>;
 type WorkspacePanel = ThreadRightPanelState & {
@@ -49,10 +56,52 @@ export function resetWorkspacePanelsOnSessionChange(store: typeof useRightPanelS
   });
 }
 
-export function updateWorkspaceTab(
+type PanelUpdate = (panel: ThreadRightPanelState) => ThreadRightPanelState;
+type WorkspacePatch = { readonly href?: string; readonly title?: string | undefined };
+
+export interface WorkspacePanelActions {
+  openPanther: (
+    ref: ScopedThreadRef,
+    target: PantherSurfaceTarget,
+    options?: { readonly preserveExistingHref?: boolean },
+  ) => void;
+  updatePantherSurface: (ref: ScopedThreadRef, surfaceId: string, patch: WorkspacePatch) => void;
+}
+
+export function workspacePanelActions(
+  commit: (ref: ScopedThreadRef, update: PanelUpdate, open?: PantherSurface) => void,
+  activate: (ref: ScopedThreadRef, id: string) => void,
+): WorkspacePanelActions {
+  const change = (
+    ref: ScopedThreadRef,
+    id: string,
+    patch: WorkspacePatch,
+    open?: PantherSurface,
+  ) => {
+    const update = () => commit(ref, (panel) => updateWorkspaceTab(panel, id, patch), open);
+    if (!patch.href) return update();
+    beforeWorkspaceClose(
+      ref.environmentId,
+      [{ id }],
+      update,
+      (blocked) => activate(ref, blocked),
+      patch.href,
+    );
+  };
+  return {
+    openPanther(ref, target, options) {
+      const tab = pantherSurface(target);
+      if (options?.preserveExistingHref) return commit(ref, (panel) => panel, tab);
+      change(ref, tab.id, tab, tab);
+    },
+    updatePantherSurface: change,
+  };
+}
+
+function updateWorkspaceTab(
   current: ThreadRightPanelState,
   surfaceId: string,
-  patch: { readonly href?: string; readonly title?: string | undefined },
+  patch: WorkspacePatch,
 ): ThreadRightPanelState {
   const tab = current.surfaces.find((surface) => surface.id === surfaceId);
   if (tab?.kind !== "panther") return current;

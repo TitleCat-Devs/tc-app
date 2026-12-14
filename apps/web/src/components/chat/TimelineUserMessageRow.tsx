@@ -569,7 +569,6 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
 }
 
 function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const transcript = use(TeamTranscriptContext);
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
@@ -581,6 +580,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     (row.message.senderThreadId === undefined
       ? null
       : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
+  const transcript = use(TeamTranscriptContext);
   const sentImages = useTeamImageUrls(transcript?.reader, row.message.attachments);
   const resources = selectMessageImageResources(transcript ? undefined : row.message.attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);

@@ -2,7 +2,6 @@ import { restartConfirmation, updateLabel, RestartOffer } from "../../panther/pa
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { FORK_APP_NAME } from "@t3tools/shared/forkBrand";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
@@ -13,7 +12,7 @@ import { m } from "../../i18n/messages";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
-import { useSidebarUpdateCopy } from "../../panther/sidebarUpdateCopy";
+import { useSidebarUpdateCopy, localUpdateTooltip } from "../../panther/sidebarUpdateCopy";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -201,20 +200,11 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill({
-  orientation = "horizontal",
-}: {
-  readonly orientation?: "horizontal" | "vertical";
-} = {}) {
-  return <SidebarUpdateControl orientation={orientation} />;
+export function SidebarUpdatePill() {
+  return <SidebarUpdateControl />;
 }
 
-function SidebarUpdateControl({
-  orientation,
-}: {
-  readonly orientation: "horizontal" | "vertical";
-}) {
-  const vertical = orientation === "vertical";
+export function SidebarUpdateControl({ vertical = false }: { vertical?: boolean }) {
   const popupSide = vertical ? "right" : "top";
   const popupAlign = vertical ? "end" : "center";
   const state = useDesktopUpdateState();
@@ -286,7 +276,7 @@ function SidebarUpdateControl({
     ? (copy?.action ?? everything.summary)
     : showUpdateDetails
       ? state
-        ? `${FORK_APP_NAME} · ${getDesktopUpdateButtonTooltip(state, messages)}`
+        ? localUpdateTooltip(getDesktopUpdateButtonTooltip(state, messages))
         : gt`Update available`
       : showCheckIcon
         ? gt`Checking for updates…`
@@ -479,13 +469,7 @@ function SidebarUpdateControl({
             ? { status: "downloading", percent: state.downloadPercent }
             : { status: "waiting" };
       control = (
-        <SidebarMenuItem
-          className={
-            vertical
-              ? "@container/sidebar-update flex w-8 shrink-0 justify-center"
-              : "@container/sidebar-update ml-auto flex min-w-8 flex-1"
-          }
-        >
+        <SidebarMenuItem className="@container/sidebar-update ml-auto flex min-w-8 flex-1">
           <SidebarUpdateCapsule
             run={run}
             current={everything.machines}
@@ -569,7 +553,7 @@ function SidebarUpdateControl({
       );
 
       control = (
-        <SidebarMenuItem className={cn("shrink-0", !vertical && "ml-auto")}>
+        <SidebarMenuItem className="ml-auto shrink-0">
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}

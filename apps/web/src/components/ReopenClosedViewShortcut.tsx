@@ -27,7 +27,7 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { isWorkspaceOwner, workspaceBrowserRef } from "../panther/panel/workspaceBrowser";
+import { isWorkspaceOwner, reopenWorkspaceEntry } from "../panther/panel/workspaceBrowser";
 import { workspaceLocation } from "../panther/panel/workspaceNavigation";
 import {
   planNextReopen,
@@ -164,17 +164,7 @@ export function ReopenClosedViewShortcut() {
     const entries = useClosedViewStore
       .getState()
       .entries.filter((entry) => requested.has(entry.id))
-      .map((entry) =>
-        entry.kind === "panel-tab" && entry.surface.kind === "panther"
-          ? {
-              ...entry,
-              threadRef:
-                threadRef?.environmentId === entry.threadRef.environmentId
-                  ? threadRef
-                  : workspaceBrowserRef(entry.threadRef.environmentId),
-            }
-          : entry,
-      );
+      .map((entry) => reopenWorkspaceEntry(entry, threadRef));
     return planNextReopen(entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);

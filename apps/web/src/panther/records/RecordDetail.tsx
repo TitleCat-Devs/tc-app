@@ -14,7 +14,7 @@ import type { AttachmentTarget } from "../panel/useAddItemsToThread";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { supportsWorkBrowser } from "../panel/pantherSurface";
 import { useWorkspacePanelRef } from "../panel/workspaceNavigation";
-import { openTitlecatBrowserTab } from "../titlecat-site/openTitlecatBrowser";
+import { openTitlecatBrowserTab } from "../panel/openWorkspaceTab";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { recordId, recordLabel, recordSourceUrl, type RecordLocator } from "./recordLinks";
 import { RecordList } from "./RecordList";

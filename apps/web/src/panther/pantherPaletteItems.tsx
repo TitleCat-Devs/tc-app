@@ -10,13 +10,12 @@ import {
 import { useRightPanelStore } from "../rightPanelStore";
 import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
 import { workspaceSearchMenu, useWorkspaceDestinations } from "./paletteSearch";
-import { parsePantherHref } from "./panel/pantherSurface";
 import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { useOpenPantherDraft, workspaceOwnsNewThread } from "./sessions/newThread";
 import type { SlackConversation } from "./slack/slackApi";
 import { conversationTitle, userDisplayName } from "./slack/slackLogic";
 import { useSlackState, type SlackDirectory } from "./slack/slackStore";
-import { openWorkspaceTab } from "./panel/openWorkspaceTab";
+import { launchWorkspacePage } from "./panel/openWorkspaceTab";
 
 function slackConversationIcon(conversation: SlackConversation) {
   if (conversation.is_im || conversation.is_mpim) {
@@ -83,10 +82,7 @@ export function useWorkspacePaletteItems(
       title: `Open ${label}`,
       icon: <Icon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        if (panelRef !== null) {
-          const section = to === "/titlecat" ? "titlecat" : parsePantherHref(to)?.section;
-          if (section) return openWorkspaceTab(panelRef, section, true);
-        }
+        if (launchWorkspacePage(panelRef, to)) return;
         await navigate(to);
       },
     }),

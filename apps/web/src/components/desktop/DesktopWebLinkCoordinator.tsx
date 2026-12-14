@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { teamThreadAppPath } from "@t3tools/shared/forkBrand";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { useRouter } from "@tanstack/react-router";
@@ -25,7 +24,8 @@ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
-import { browserOwner, workspaceBrowserRef } from "../../panther/panel/workspaceBrowser";
+import { linkTabRef, openLinkedConversation } from "../../panther/panel/workspaceNavigation";
+import { browserOwner } from "../../panther/panel/workspaceBrowser";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
@@ -192,13 +192,9 @@ export function DesktopWebLinkCoordinator({
     }
     const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
     const activeThreadRef = routeThreadRef(routeParams);
-    const workspaceId =
-      !isFile && router.state.matches.at(-1)?.pathname === "/browser"
-        ? router.state.location.state.pantherEnvironmentId
-        : undefined;
     const threadRef =
       threadShowingBrowser(
-        workspaceId ? workspaceBrowserRef(workspaceId) : activeThreadRef,
+        linkTabRef(router, activeThreadRef, isFile),
         isFile ? primaryEnvironmentId : null,
       ) ??
       (await startThread(
@@ -244,15 +240,8 @@ export function DesktopWebLinkCoordinator({
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const routeTarget = resolveThreadRouteTarget(routeParams);
     const activeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : undefined;
-    const session = teamThreadAppPath(url);
-    if (session) {
-      if (activeThreadRef)
-        useRightPanelStore
-          .getState()
-          .openPanther(activeThreadRef, { section: "sessions", href: session });
-      else await router.navigate({ href: session });
-      return;
-    }
+    const conversation = openLinkedConversation(url, activeThreadRef, router);
+    if (conversation) return conversation;
     const activeThread = activeThreadRef ? readThreadShell(activeThreadRef) : null;
     const activeProject =
       activeThread && activeThreadRef

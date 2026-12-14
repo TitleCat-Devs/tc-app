@@ -19,18 +19,14 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
-import {
-  decodePantherSurface,
-  pantherSurface,
-  type PantherSurface,
-  type PantherSurfaceTarget,
-} from "./panther/panel/pantherSurface";
+import { decodePantherSurface, type PantherSurface } from "./panther/panel/pantherSurface";
 import {
   migrateWorkspacePanels,
   persistWorkspacePanel,
   resetWorkspacePanelsOnSessionChange,
   selectPanelByKey,
-  updateWorkspaceTab,
+  workspacePanelActions,
+  type WorkspacePanelActions,
   writeWorkspacePanel,
 } from "./panther/panel/workspacePanels";
 import {
@@ -41,7 +37,6 @@ import {
   workspaceBrowserSurface,
   type WorkspaceBrowserSurface,
 } from "./panther/panel/workspaceBrowser";
-import { beforeWorkspaceClose } from "./panther/panel/workspaceClose";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -210,7 +205,7 @@ export interface ThreadPanelVisibility {
   popoverOpen: boolean;
 }
 
-interface RightPanelStoreState {
+interface RightPanelStoreState extends WorkspacePanelActions {
   byThreadKey: Record<string, ThreadRightPanelState>;
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
@@ -246,17 +241,6 @@ interface RightPanelStoreState {
       | "workflow-run"
       | "panther"
     >,
-  ) => void;
-  // Panther: workspace tabs are shared within the current environment.
-  openPanther: (
-    ref: ScopedThreadRef,
-    target: PantherSurfaceTarget,
-    options?: { readonly preserveExistingHref?: boolean },
-  ) => void;
-  updatePantherSurface: (
-    ref: ScopedThreadRef,
-    surfaceId: string,
-    patch: { readonly href?: string; readonly title?: string | undefined },
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -1451,40 +1435,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             upsertSurface(current, terminalSurface(terminalId)),
           ),
         ),
-      openPanther: (ref, target, options) => {
-        const tab = pantherSurface(target);
-        const open = () =>
+      ...workspacePanelActions(
+        (ref, update, open) =>
           set((state) =>
-            userAction(state, scopedThreadKey(ref), (current) => {
-              const next = upsertSurface(current, tab);
-              return options?.preserveExistingHref ? next : updateWorkspaceTab(next, tab.id, tab);
-            }),
-          );
-        if (options?.preserveExistingHref) return open();
-        beforeWorkspaceClose(
-          ref.environmentId,
-          [tab],
-          open,
-          (id) => get().activateSurface(ref, id),
-          tab.href,
-        );
-      },
-      updatePantherSurface: (ref, surfaceId, patch) => {
-        const update = () =>
-          set((state) =>
-            automaticUpdate(state, scopedThreadKey(ref), (current) =>
-              updateWorkspaceTab(current, surfaceId, patch),
+            (open ? userAction : automaticUpdate)(state, scopedThreadKey(ref), (current) =>
+              update(open ? upsertSurface(current, open) : current),
             ),
-          );
-        if (!patch.href) return update();
-        beforeWorkspaceClose(
-          ref.environmentId,
-          [{ id: surfaceId }],
-          update,
-          (id) => get().activateSurface(ref, id),
-          patch.href,
-        );
-      },
+          ),
+        (ref, id) => get().activateSurface(ref, id),
+      ),
       splitTerminal: (ref, surfaceId, terminalId, direction = "horizontal") =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({

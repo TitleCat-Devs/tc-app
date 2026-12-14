@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 
 import { randomUUID } from "../../lib/utils";
-import type { ClosedView } from "../../closedViewStore";
+import type { ClosedView, ClosedViewEntry } from "../../closedViewStore";
 import type { RightPanelSurface } from "../../rightPanelStore";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import type { PantherSurface } from "./pantherSurface";
@@ -26,6 +26,30 @@ export function isWorkspaceOwner(ref: ScopedThreadRef) {
 
 export function isRetiredWorkspaceOwner(ref: ScopedThreadRef) {
   return ref.threadId.startsWith(OWNER_PREFIX) && !isWorkspaceOwner(ref);
+}
+
+export function reopenWorkspaceEntry(
+  entry: ClosedViewEntry,
+  thread: ScopedThreadRef | null,
+): ClosedViewEntry {
+  if (entry.kind !== "panel-tab" || entry.surface.kind !== "panther") return entry;
+  const environmentId = entry.threadRef.environmentId;
+  return {
+    ...entry,
+    threadRef:
+      thread?.environmentId === environmentId ? thread : workspaceBrowserRef(environmentId),
+  };
+}
+
+export function previewCloseConfirmation(
+  thread: ScopedThreadRef,
+  surfaces: readonly RightPanelSurface[],
+  confirm: (ref: ScopedThreadRef, tabs: readonly RightPanelSurface[]) => string | null,
+) {
+  const mine = surfaces.filter((surface) => !isWorkspaceBrowser(surface));
+  const message = mine.length ? confirm(thread, mine) : null;
+  if (message || mine.length === surfaces.length) return message;
+  return confirm(workspaceBrowserRef(thread.environmentId), surfaces.filter(isWorkspaceBrowser));
 }
 
 export function isWorkspaceView(view: ClosedView) {
@@ -69,4 +93,8 @@ export function browserOwner(thread: ScopedThreadRef, surface: RightPanelSurface
 
 export function workspaceOwnerId() {
   return owner;
+}
+
+export function threadPreviewTab(surface: RightPanelSurface | null | undefined) {
+  return surface?.kind === "preview" && !isWorkspaceBrowser(surface) ? surface.resourceId : null;
 }

@@ -39,7 +39,11 @@ import {
   duplicatePersistentBrowser,
   selectWorkspaceTab,
 } from "../../panther/panel/openWorkspaceTab";
-import { isWorkspaceBrowser, isWorkspaceSurface } from "../../panther/panel/workspaceBrowser";
+import {
+  isWorkspaceBrowser,
+  isWorkspaceSurface,
+  threadPreviewTab,
+} from "../../panther/panel/workspaceBrowser";
 import { setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
@@ -250,12 +254,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useRightPanelStore.getState().byThreadKey,
       activeThreadRef,
     );
-    const tabId = panelBrowserTabId(
-      activePreviewState,
-      panelSurface?.kind === "preview" && !isWorkspaceBrowser(panelSurface)
-        ? panelSurface.resourceId
-        : null,
-    );
+    const tabId = panelBrowserTabId(activePreviewState, threadPreviewTab(panelSurface));
     if (tabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, tabId);
       dockFloatingPreviewInPanel(activeThreadRef);

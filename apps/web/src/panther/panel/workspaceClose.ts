@@ -1,3 +1,4 @@
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 type Check = (destination?: string) => Promise<boolean> | boolean;
@@ -27,6 +28,7 @@ export function beforeWorkspaceClose(
 ) {
   const tabs = checks.get(environment);
   if (!tabs) return proceed();
+  const epoch = titlecatSessionEpoch();
   const pending = surfaces.flatMap(({ id }) =>
     Array.from(tabs.get(id) ?? [], (check) => ({ id, check })),
   );
@@ -34,12 +36,13 @@ export function beforeWorkspaceClose(
     const guard = pending[index];
     if (!guard) return proceed();
     const advance = (allowed: boolean) => {
+      if (epoch !== titlecatSessionEpoch()) return;
       if (allowed) next(index + 1);
       else blocked(guard.id);
     };
     const result = guard.check(destination);
     if (typeof result === "boolean") advance(result);
-    else void result.then(advance, () => blocked(guard.id));
+    else void result.then(advance, () => advance(false));
   };
   next(0);
 }

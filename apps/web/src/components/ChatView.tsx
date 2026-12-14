@@ -219,18 +219,11 @@ import {
   withoutConversationSurfaces,
   useRightPanelStore,
 } from "../rightPanelStore";
-import {
-  PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY,
-  pantherRightPanelDefaultWidth,
-  type PantherLauncherSectionId,
-  type PantherSurface,
-} from "../panther/panel/pantherSurface";
 import { hasPantherDraftContext } from "../panther/panel/pantherComposerContextStore";
-import { openWorkspaceTab } from "../panther/panel/openWorkspaceTab";
-import { isWorkspaceBrowser, isWorkspaceSurface } from "../panther/panel/workspaceBrowser";
+import { isWorkspaceBrowser } from "../panther/panel/workspaceBrowser";
 import {
   PantherCloseThreadButton,
-  useClosePantherThread,
+  useChatWorkspace,
 } from "../panther/panel/PantherCloseThreadButton";
 import { scratchComposerHint } from "../panther/project/scratchLabel";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
@@ -3878,14 +3871,14 @@ export default function ChatView(props: ChatViewProps) {
     (folders: Parameters<ChatComposerHandle["addDroppedFolders"]>[0]) =>
       composerRef.current?.addDroppedFolders(folders),
   );
-  const addPantherSurfaceStable = useStableCallback((section: PantherLauncherSectionId) => {
-    if (activeThreadRef) openWorkspaceTab(activeThreadRef, section);
+  const workspace = useChatWorkspace({
+    routeThread: routeThreadRef,
+    thread: activeThreadRef,
+    active: activeRightPanelSurface,
+    surfaces: renderedRightPanelSurfaces,
+    maximize: toggleRightPanelMaximizedStable,
+    container: workspaceLayoutElement,
   });
-  const workspaceOpen = renderedRightPanelSurfaces.some(isWorkspaceSurface);
-  const closePantherThread = useClosePantherThread(routeThreadRef, toggleRightPanelMaximizedStable);
-  const pantherRightPanelSurfaces = renderedRightPanelSurfaces.filter(
-    (surface): surface is PantherSurface => surface.kind === "panther",
-  );
   // Above the early return, where React Compiler can cache it for the side chat pane.
   const sideChatParentPanel = {
     hostRef: scopeThreadRef(environmentId, threadId),
@@ -3916,7 +3909,7 @@ export default function ChatView(props: ChatViewProps) {
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
-      pantherSurfaces={pantherRightPanelSurfaces}
+      pantherSurfaces={workspace.surfaces}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,
@@ -3989,7 +3982,7 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = (
     <ThreadPanelHeaderControl
       {...panelToggleControlProps}
-      trailing={<PantherCloseThreadButton onClick={closePantherThread} />}
+      trailing={<PantherCloseThreadButton onClick={workspace.closeThread} />}
     />
   );
   const panelLayoutControls = (
@@ -4749,17 +4742,8 @@ export default function ChatView(props: ChatViewProps) {
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
-          onCollapseThread={
-            isWorkspaceSurface(activeRightPanelSurface) ? closePantherThread : undefined
-          }
-          widthStorageKey={
-            workspaceOpen
-              ? PANTHER_RIGHT_PANEL_WIDTH_STORAGE_KEY
-              : `t3code:preview-panel-width:${activeThreadKey}`
-          }
-          {...(workspaceOpen
-            ? { defaultWidth: pantherRightPanelDefaultWidth(workspaceLayoutElement) }
-            : {})}
+          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+          {...workspace.panel}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
           open={rightPanelOpen}
@@ -4812,7 +4796,6 @@ export default function ChatView(props: ChatViewProps) {
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          onAddPanther={addPantherSurfaceStable}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}

@@ -50,10 +50,21 @@ function resolveThreadRefFromPathname(pathname: string): ScopedThreadRef | null 
 }
 
 /** Choosing a chat must reveal it even when the workspace covered the previous chat. */
-export function revealPantherThread(ref: ScopedThreadRef) {
+export function revealPantherThread(
+  ref: ScopedThreadRef,
+  options?: { includeThreadPreview: boolean },
+) {
   const store = useRightPanelStore.getState();
   const panel = selectThreadRightPanelState(store.byThreadKey, ref);
-  if (!panel.isOpen || !panel.activeSurfaceId?.startsWith("panther:")) return;
+  if (!panel.isOpen) return;
+  if (
+    !panel.activeSurfaceId?.startsWith("panther:") &&
+    !(
+      options?.includeThreadPreview &&
+      panel.surfaces.some((s) => s.id === panel.activeSurfaceId && s.kind === "preview")
+    )
+  )
+    return;
   if (
     typeof window !== "undefined" &&
     window.matchMedia?.(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches

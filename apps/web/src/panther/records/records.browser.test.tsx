@@ -33,7 +33,20 @@ const draft = vi.hoisted(() =>
     ({ objects }: { objects: ReadonlyArray<WorkObject>; newThread?: boolean }) => Promise<void>
   >(async () => {}),
 );
-vi.mock("../panel/useAddItemsToThread", () => ({ useAddItemsToThread: () => draft }));
+vi.mock(import("../panel/useAddItemsToThread"), async (load) => {
+  const real = await load();
+  return {
+    ...real,
+    useAddItemsToThread() {
+      const attach = real.useAddItemsToThread();
+      return async (input) => {
+        if (input.composer && !input.newThread) return attach(input);
+        await draft(input);
+        return scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("new"));
+      };
+    },
+  };
+});
 vi.mock(import("../../state/session"), async (load) => ({
   ...(await load()),
   readEnvironmentScope: () => true,

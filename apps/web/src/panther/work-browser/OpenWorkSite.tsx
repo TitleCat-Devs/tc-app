@@ -2,12 +2,11 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { PuzzleIcon } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { useRightPanelStore } from "../../rightPanelStore";
-import { defaultPantherSurfaceTarget, supportsWorkBrowser } from "../panel/pantherSurface";
+import { visitWorkSite } from "../panel/openWorkspaceTab";
+import { supportsWorkBrowser } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import { isWorkspaceOwner } from "../panel/workspaceBrowser";
-import { titlecatSessionId } from "../titlecat/titlecatAdmin";
-import { requestWorkSite, workSite } from "./workSite";
+import { workSite } from "./workSite";
 
 export function OpenWorkSite({ url, threadRef }: { url: string; threadRef: ScopedThreadRef }) {
   const thread = useActiveThreadRef();
@@ -24,18 +23,7 @@ export function OpenWorkSite({ url, threadRef }: { url: string; threadRef: Scope
           size="icon-sm"
           variant="ghost-muted"
           aria-label={label}
-          onClick={() => {
-            requestWorkSite(ref.environmentId, titlecatSessionId(), {
-              type: "visit",
-              url: site,
-              newTab: true,
-            });
-            useRightPanelStore
-              .getState()
-              .openPanther(ref, defaultPantherSurfaceTarget("persistent-browser"), {
-                preserveExistingHref: true,
-              });
-          }}
+          onClick={() => visitWorkSite(ref, site)}
         />
       }
     >

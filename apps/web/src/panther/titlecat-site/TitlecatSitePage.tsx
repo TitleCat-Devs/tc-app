@@ -3,7 +3,7 @@ import { ExternalLinkIcon } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
 import { PantherPage } from "../PantherPage";
-import { TITLECAT_SITE_URL } from "./openTitlecatBrowser";
+import { TITLECAT_SITE_URL } from "./titlecatPreview";
 
 // The workspace layout handles /titlecat when the environment can host a browser.
 export function TitlecatSitePage() {

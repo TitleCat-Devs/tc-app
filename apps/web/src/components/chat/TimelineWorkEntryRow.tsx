@@ -955,8 +955,8 @@ function QuestionAnswerHistory({
             ) : null}
             <div className="flex flex-wrap gap-2">
               {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
-                if (renderTeamAttachment) return renderTeamAttachment(attachment);
                 const url = urls[attachments.indexOf(attachment)];
+                if (renderTeamAttachment) return renderTeamAttachment(attachment);
                 return (
                   <a
                     key={attachment.id}

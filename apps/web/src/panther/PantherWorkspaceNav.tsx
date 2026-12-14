@@ -39,10 +39,10 @@ import { useWorkspaceBadges } from "./panel/workspaceBadges";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { browserOwner } from "./panel/workspaceBrowser";
-import { openWorkspaceTab } from "./panel/openWorkspaceTab";
+import { launchWorkspacePage } from "./panel/openWorkspaceTab";
 import { usePromotePageToPanel } from "./panel/usePromotePageToPanel";
 import { titlecatSiteSelection } from "./work-browser/workSite";
-import { isTitlecatPreviewSession } from "./titlecat-site/openTitlecatBrowser";
+import { isTitlecatPreviewSession } from "./titlecat-site/titlecatPreview";
 import { WORKSPACE_SEARCH_QUERY } from "./workspaceSearch";
 import { registerWorkspaceShortcuts, workspaceShortcutLabel } from "./workspaceShortcuts";
 
@@ -125,10 +125,7 @@ function useGoToWorkspace() {
   const { isMobile, setOpenMobile } = useSidebarMobile();
   return (to: WorkspacePagePath) => {
     if (isMobile) setOpenMobile(false);
-    if (panelRef !== null) {
-      const section = to === "/titlecat" ? "titlecat" : parsePantherHref(to)?.section;
-      if (section) return openWorkspaceTab(panelRef, section, true);
-    }
+    if (launchWorkspacePage(panelRef, to)) return;
     void navigate({ to });
   };
 }
@@ -314,7 +311,7 @@ export function PantherWorkspaceRail() {
         </div>
         {!isMobile ? (
           <div className="mt-auto self-center pt-2">
-            <SidebarUtilityMenu orientation="vertical" />
+            <SidebarUtilityMenu rail />
           </div>
         ) : null}
       </div>

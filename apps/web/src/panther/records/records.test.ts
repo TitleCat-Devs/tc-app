@@ -11,7 +11,8 @@ import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "../../pre
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { itemHref } from "../links/itemRef";
 import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
-import { openTitlecatBrowserTab } from "../titlecat-site/openTitlecatBrowser";
+import { receiveWorkSites } from "../work-browser/workSite";
+import { launchWorkspacePage, openTitlecatBrowserTab } from "../panel/openWorkspaceTab";
 import { workspaceBrowserRef } from "../panel/workspaceBrowser";
 import * as access from "../../state/session";
 import { messageRecords } from "./messageRecords";
@@ -94,7 +95,7 @@ describe("TitleCat links", () => {
     load(page, "order", signedOrder);
     load(thread, "order", signedOrder);
     expect(active()).toBe("browser:order");
-    openTitlecatBrowserTab(thread, { reuseExisting: true });
+    expect(launchWorkspacePage(thread, "/titlecat")).toBe(true);
     expect(active()).toBe("panther:browser:order");
     openTitlecatBrowserTab(thread, { reuseExisting: true, url: origin });
     expect(active()).toBe("panther:browser:home");
@@ -110,6 +111,23 @@ describe("TitleCat links", () => {
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({ threadRef: page, url: origin + "/" }),
     );
+
+    signIn();
+    vi.stubGlobal("window", { desktopBridge: { workBrowser: {} } });
+    const requested = vi.fn();
+    const stop = receiveWorkSites(host, "test", requested);
+    try {
+      expect(launchWorkspacePage(thread, "/titlecat")).toBe(true);
+      expect(active()).toBe("panther:persistent-browser");
+      expect(requested).toHaveBeenLastCalledWith({ type: "titlecat" });
+      openTitlecatBrowserTab(thread, { url: signedOrder });
+      expect(requested).toHaveBeenLastCalledWith({ type: "titlecat", url: signedOrder });
+      expect(active()).toBe("panther:persistent-browser");
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(useRightPanelStore.getState().byThreadKey)).not.toContain("signature");
+    } finally {
+      stop();
+    }
   });
 
   it("deduplicates explicit CRM links without converting file numbers or internal references", () => {

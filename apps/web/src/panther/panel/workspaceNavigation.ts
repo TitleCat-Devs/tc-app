@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { useLocation } from "@tanstack/react-router";
+import { teamThreadAppPath } from "@t3tools/shared/forkBrand";
+import { useLocation, type AnyRouter } from "@tanstack/react-router";
 import { useSyncExternalStore } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
@@ -70,4 +71,26 @@ export function workspaceLocation(
       ...(isWorkspaceBrowser(surface) ? { pantherBrowserTabId: surface.resourceId } : {}),
     },
   };
+}
+
+// A file grant belongs to an actual thread on the serving machine. Only web
+// links can resume a standalone workspace browser.
+export function linkTabRef(router: AnyRouter, active: ScopedThreadRef | null, file: boolean) {
+  const { matches, location } = router.state;
+  const environment = location.state.pantherEnvironmentId;
+  return !file && matches.at(-1)?.pathname === "/browser" && environment
+    ? workspaceBrowserRef(environment)
+    : active;
+}
+
+export function openLinkedConversation(
+  url: string,
+  thread: ScopedThreadRef | undefined,
+  router: AnyRouter,
+) {
+  const href = teamThreadAppPath(url);
+  if (!href) return null;
+  if (!thread) return router.navigate({ href });
+  useRightPanelStore.getState().openPanther(thread, { section: "sessions", href });
+  return Promise.resolve();
 }

@@ -17,9 +17,8 @@ import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
 import {
   browserOwner,
-  isWorkspaceBrowser,
   isWorkspaceOwner,
-  workspaceBrowserRef,
+  previewCloseConfirmation,
 } from "../panther/panel/workspaceBrowser";
 import { beforeWorkspaceClose } from "../panther/panel/workspaceClose";
 import { readThreadPreviewState, setActivePreviewTab } from "../previewStateStore";
@@ -106,15 +105,12 @@ export function useRightPanelSurfaceClose(input: {
     closeSurfaces: () => void,
   ) => {
     if (!threadRef) return;
-    const message =
+    const message = previewCloseConfirmation(threadRef, toClose, (owner, surfaces) =>
       agentControlledBrowserCloseConfirmation(
-        toClose.filter((surface) => !isWorkspaceBrowser(surface)),
-        readThreadPreviewState(threadRef).desktopByTabId,
-      ) ??
-      agentControlledBrowserCloseConfirmation(
-        toClose.filter(isWorkspaceBrowser),
-        readThreadPreviewState(workspaceBrowserRef(threadRef.environmentId)).desktopByTabId,
-      );
+        surfaces,
+        readThreadPreviewState(owner).desktopByTabId,
+      ),
+    );
     if (!message) {
       closeSurfaces();
       return;

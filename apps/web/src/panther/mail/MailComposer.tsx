@@ -31,6 +31,7 @@ import { writingText } from "./mailBody";
 import { MailBodyEditor } from "./MailBodyEditor";
 import { ComposerAttachment, ComposerField, ComposerIconButton } from "./MailComposerFields";
 import { MailHelpWrite } from "./MailHelpWrite";
+import { DraftPreview } from "./MailMessageView";
 import { sameMailLocation } from "./mailModel";
 import { refreshDrafts } from "./mailSync";
 import { formatAddress } from "./mime";
@@ -246,16 +247,24 @@ export function MailComposer({
     )
       return;
     refreshing.current = true;
-    const failure = await session.refresh().then(
-      () => null,
-      (cause: unknown) => cause,
+    const result = await session.refresh().then(
+      (loaded) => ({ loaded }),
+      (failure: unknown) => ({ failure }),
     );
     refreshing.current = false;
     if (!mounted.current || !session.current() || locked.current || writing.current) return;
+    if ("loaded" in result) {
+      if (result.loaded && session.isClean(latest.current)) adopt(result.loaded);
+      return;
+    }
+    const { failure } = result;
     // A failed poll isn't evidence of deletion. A save still checks its revision on the server.
-    if (!isDraftConflict(failure)) return;
-    if (failure.remote && session.isClean(latest.current)) adopt(failure.remote);
-    else saveFailed(failure);
+    if (isDraftConflict(failure)) {
+      if (failure.remote && session.isClean(latest.current)) adopt(failure.remote);
+      else saveFailed(failure);
+    } else if (request.review?.message.content.pendingBodies.length) {
+      setError("Couldn’t load the whole draft. Try again or open it in Gmail.");
+    }
   };
   const checkOnFocus = useEffectEvent(checkGmail);
 
@@ -476,6 +485,23 @@ export function MailComposer({
     status === "copying";
   const busy = pending || status === "locked" || status === "conflict";
   const needsReply = emptyReply(fields, request.replyQuote);
+  const review = request.review;
+  const loadingBody = !!review?.message.content.pendingBodies.length;
+  const sendButtonControl = (editing = false) => (
+    <SharedTooltipTrigger
+      label={needsReply ? REPLY_HINT : "Send with ⌘ Enter or Ctrl Enter"}
+      render={
+        <Button
+          ref={sendButton}
+          disabled={busy || editing || needsReply}
+          onClick={() => void send()}
+        />
+      }
+    >
+      <SendIcon />
+      Send
+    </SharedTooltipTrigger>
+  );
   const focusSubject =
     request.seed.to.length > 0 &&
     !request.seed.subject &&
@@ -552,7 +578,7 @@ export function MailComposer({
             </details>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            {!request.openInGmail && (
+            {!review && (
               <Button size="sm" disabled={pending} onClick={() => save(true)}>
                 Save as new draft
               </Button>
@@ -584,20 +610,51 @@ export function MailComposer({
           </div>
         </div>
       ) : null}
-      {request.openInGmail ? (
-        <div className="space-y-3 p-4 text-sm">
-          <p>Open this draft in Gmail to keep its embedded images or large message body intact.</p>
-          {error && !conflict && <p role="alert">{error}</p>}
-          <div className="flex items-center gap-2">
+      {review ? (
+        <>
+          <div className="min-h-0 space-y-3 overflow-y-auto p-4 text-sm">
+            <div className="space-y-1 border-b pb-3 wrap-anywhere">
+              <p>To {fields.to}</p>
+              {fields.cc && <p>Cc {fields.cc}</p>}
+              {fields.bcc && <p>Bcc {fields.bcc}</p>}
+              <p className="font-medium">{fields.subject}</p>
+            </div>
+            {loadingBody ? (
+              !error && <p aria-busy="true">Loading draft…</p>
+            ) : (
+              <DraftPreview
+                key={review.message.id}
+                message={review.message}
+                myEmail={request.myEmail ?? ""}
+              />
+            )}
+            {error && !conflict && <p role="alert">{error}</p>}
+          </div>
+          <footer className="flex min-h-14 flex-wrap items-center gap-2 border-t px-3 py-2 @lg/reader:px-4">
+            {!loadingBody && sendButtonControl()}
+            {loadingBody && error && !conflict && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  void checkGmail();
+                }}
+              >
+                Try again
+              </Button>
+            )}
             <Button
               size="sm"
-              render={<a href={request.openInGmail} target="_blank" rel="noreferrer noopener" />}
+              variant="outline"
+              render={<a href={review.url} target="_blank" rel="noreferrer noopener" />}
             >
-              Open in Gmail
+              {loadingBody ? "Open in Gmail" : "Edit in Gmail"}
             </Button>
+            <div className="flex-1" />
             {discardButton}
-          </div>
-        </div>
+          </footer>
+        </>
       ) : (
         <>
           <div className="px-3 @lg/reader:px-4">
@@ -668,19 +725,7 @@ export function MailComposer({
                   </p>
                 )}
                 <footer className="flex min-h-14 flex-wrap items-center gap-1.5 border-t px-3 py-2 @lg/reader:px-4">
-                  <SharedTooltipTrigger
-                    label={needsReply ? REPLY_HINT : "Send with ⌘ Enter or Ctrl Enter"}
-                    render={
-                      <Button
-                        ref={sendButton}
-                        disabled={busy || editing || needsReply}
-                        onClick={() => void send()}
-                      />
-                    }
-                  >
-                    <SendIcon />
-                    Send
-                  </SharedTooltipTrigger>
+                  {sendButtonControl(editing)}
                   {tools}
                   {status === "failed" && (
                     <Button size="sm" variant="ghost" onClick={() => save()}>

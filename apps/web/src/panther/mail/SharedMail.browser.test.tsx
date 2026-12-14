@@ -1201,6 +1201,119 @@ it.each(["success", "unknown"] as const)(
   },
 );
 
+it("loads a Gmail reply body stored separately and edits only the existing draft", async () => {
+  const part = Promise.withResolvers<unknown>();
+  const message = parseMessage({
+    id: "revision-1",
+    threadId: "gmail-thread",
+    labelIds: ["DRAFT"],
+    payload: {
+      mimeType: "text/plain",
+      headers: [{ name: "To", value: "customer@example.org" }],
+      body: { attachmentId: "body-1", size: 9 },
+    },
+  });
+  const { request, draft, ui, onSent } = personal(
+    draftRequest(message, [message], "me@example.org"),
+  );
+  request.mockImplementation(async (_, options) => {
+    const { path, method } = options!.body as { path: string; method?: string };
+    if (path.endsWith("/drafts")) return { drafts: [draft] };
+    if (path.endsWith("/attachments/body-1")) return part.promise;
+    if (method === "PUT") return { ...draft, message: { ...draft.message, id: "revision-2" } };
+    if (path.endsWith("/drafts/send")) return { id: "sent", threadId: message.threadId };
+    return draft;
+  });
+  await using screen = await render(ui);
+  const send = screen.getByRole("button", { name: "Send", exact: true });
+  await expect.element(screen.getByText("Loading draft…")).toBeVisible();
+  expect(send.query()).toBeNull();
+  await act(() => part.resolve({ data: btoa("All done."), size: 9 }));
+  const body = screen.getByRole("textbox", { name: "Message" });
+  await expect.element(body).toHaveValue("All done.");
+  await userEvent.fill(body, "All done. Thanks!");
+  await userEvent.click(send);
+  await vi.waitFor(() => expect(onSent).toHaveBeenCalledOnce());
+  const writes = request.mock.calls.filter(([, options]) => options?.read === false);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]?.[1]?.body).toMatchObject({
+    method: "PUT",
+    path: "/gmail/v1/users/me/drafts/draft-1/edit",
+    body: { expectedRevision: "revision-1" },
+  });
+  expect(writes[1]?.[1]?.body).toMatchObject({
+    path: "/gmail/v1/users/me/drafts/send",
+    body: { expectedRevision: "revision-2" },
+  });
+});
+
+it("reviews a short reply with a non-editable signature and sends the exact Gmail revision without a rewrite", async () => {
+  const message = parseMessage({
+    id: "revision-1",
+    threadId: "gmail-thread",
+    labelIds: ["DRAFT"],
+    payload: {
+      mimeType: "multipart/mixed",
+      headers: [
+        { name: "To", value: "customer@example.org" },
+        { name: "Cc", value: "copy@example.org" },
+        { name: "Bcc", value: "blind@example.org" },
+        { name: "Subject", value: "Re: Status" },
+      ],
+      parts: [
+        {
+          mimeType: "text/html",
+          body: {
+            data: btoa('All done.<div class="gmail_signature"><img src="cid:signature"></div>'),
+          },
+        },
+        {
+          mimeType: "application/pdf",
+          filename: "report.pdf",
+          body: { attachmentId: "report", size: 123 },
+        },
+      ],
+    },
+  });
+  const { request, draft, ui, onSent } = personal(
+    draftRequest(message, [message], "me@example.org"),
+  );
+  request.mockImplementation(async (_, options) => {
+    const { path } = options!.body as { path: string };
+    if (path.endsWith("/drafts")) return { drafts: [draft] };
+    if (path.endsWith("/drafts/send")) return { id: "sent", threadId: message.threadId };
+    return draft;
+  });
+  await using screen = await render(ui);
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument
+        ?.body?.textContent,
+    ).toContain("All done."),
+  );
+  await expect.element(screen.getByText("Bcc blind@example.org")).toBeVisible();
+  await expect.element(screen.getByText("report.pdf")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+  await vi.waitFor(() => expect(onSent).toHaveBeenCalledOnce());
+  const writes = request.mock.calls.filter(([, options]) => options?.read === false);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]?.[1]?.body).toEqual({
+    service: "gmail",
+    path: "/gmail/v1/users/me/drafts/send",
+    method: "POST",
+    body: {
+      id: draft.id,
+      expectedRevision: message.id,
+      expectedThreadId: message.threadId,
+      expectedRecipients: {
+        to: "customer@example.org",
+        cc: "copy@example.org",
+        bcc: "blind@example.org",
+      },
+    },
+  });
+});
+
 function changedDraft() {
   return {
     id: "draft-1",

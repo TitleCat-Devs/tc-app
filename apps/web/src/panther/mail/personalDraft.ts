@@ -30,6 +30,7 @@ import { mailboxSignal } from "./mailSync";
 import { validateGmailSender } from "./mailWritingApi";
 import {
   base64UrlToBytes,
+  extractMessageContent,
   formatAddress,
   type ParsedMessage,
   parseAddressList,
@@ -61,7 +62,11 @@ export interface ComposeRequest {
   readonly helpWrite?: boolean;
   readonly replyQuote?: string;
   readonly draftMessageId?: string;
-  readonly openInGmail?: string;
+  readonly review?: {
+    readonly message: ParsedMessage;
+    readonly quote?: string;
+    readonly url: string;
+  };
 }
 
 export interface PersonalFields {
@@ -121,7 +126,11 @@ function openDraft(
     draftMessageId: draft.id,
     ...(!canEditDraft(draft)
       ? {
-          openInGmail: `https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${encodeURIComponent(draft.threadId)}`,
+          review: {
+            message: draft,
+            ...(quote && { quote }),
+            url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${encodeURIComponent(draft.threadId)}`,
+          },
         }
       : {}),
   };
@@ -240,13 +249,33 @@ export function createPersonalDraft(request: ComposeRequest) {
       removeDraftFromCache(source.myEmail, source.draftMessageId);
   };
 
+  const loadBody = async (message: ParsedMessage) => {
+    if (!message.content.pendingBodies.length) return message;
+    const { pendingBodies, pendingPayload } = message.content;
+    if (!pendingPayload) throw new Error("Gmail couldn’t load the whole draft.");
+    const bodies = await mapLimit(pendingBodies, 2, async (part) => {
+      check();
+      const data = await getAttachment(message.id, part.attachmentId, signal);
+      if (
+        (!data && part.size !== 0) ||
+        (part.size !== undefined && base64UrlToBytes(data).length !== part.size)
+      )
+        throw new Error("Gmail returned an incomplete draft.");
+      return [part.attachmentId, data] as const;
+    });
+    check();
+    const content = extractMessageContent(pendingPayload, new Map(bodies));
+    if (content.pendingBodies.length) throw new Error("Gmail couldn’t load the whole draft.");
+    return { ...message, content };
+  };
+
   const changed = async () => {
     if (!saved) return new DraftConflict({ reason: "missing" });
     try {
       const draft = await getDraft(saved.draft.id, "full", signal);
       if (!draft) return new DraftConflict({ reason: "missing" });
       const next = openDraft(
-        parseMessage(draft.message),
+        await loadBody(parseMessage(draft.message)),
         request.myEmail ?? "",
         source.placement === "inline",
         source.replyQuote,
@@ -277,9 +306,11 @@ export function createPersonalDraft(request: ComposeRequest) {
   };
 
   const persist = async (fields: PersonalFields) => {
-    if (source.openInGmail) throw new Error("Open this draft in Gmail to edit it.");
     await identify();
+    if (source.review?.message.content.pendingBodies.length)
+      throw new Error("Wait for the entire draft to load before sending.");
     if (saved?.fields === fields) return saved.draft;
+    if (source.review) throw new Error("Open this draft in Gmail to edit it.");
     const problem = recipientError(fields, { allowEmpty: true });
     if (problem) throw new Error(problem);
     const { from, to, cc, bcc, subject, text, html, attachments } = fields;
@@ -344,7 +375,7 @@ export function createPersonalDraft(request: ComposeRequest) {
       const files = source.attachments;
       if (
         !source.draftMessageId ||
-        source.openInGmail ||
+        source.review ||
         files.reduce((total, item) => total + item.size, 0) > MAX_ATTACHMENT_BYTES
       )
         return;
@@ -353,10 +384,20 @@ export function createPersonalDraft(request: ComposeRequest) {
     isClean: (fields: PersonalFields) => fields === (saved?.fields ?? initial),
     refresh: () =>
       enqueue(async () => {
-        if (!saved) return identify();
-        const latest = await getDraft(saved.draft.id, "minimal", signal);
-        if (!latest) throw new DraftConflict({ reason: "missing" });
-        if (latest.message.id !== saved.draft.message.id) throw await changed();
+        if (!saved) await identify();
+        else {
+          const latest = await getDraft(saved.draft.id, "minimal", signal);
+          if (!latest) throw new DraftConflict({ reason: "missing" });
+          if (latest.message.id !== saved.draft.message.id) throw await changed();
+        }
+        const review = source.review;
+        if (!review?.message.content.pendingBodies.length || !saved) return;
+        const { message, quote } = review;
+        const loaded = await loadBody(message);
+        return {
+          draft: saved.draft,
+          request: openDraft(loaded, source.myEmail ?? "", source.placement === "inline", quote),
+        };
       }),
     adopt: (remote: RemoteDraft) => {
       check();

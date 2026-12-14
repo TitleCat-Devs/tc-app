@@ -278,6 +278,32 @@ export function MailMessageView({
   );
 }
 
+export function DraftPreview({
+  message,
+  myEmail,
+}: {
+  readonly message: ParsedMessage;
+  readonly myEmail: string;
+}) {
+  const [images, setImages] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  return (
+    <>
+      {blocked && !images && (
+        <Button size="sm" variant="outline" onClick={() => setImages(true)}>
+          Show images
+        </Button>
+      )}
+      <MessageBody
+        message={message}
+        showImages={images}
+        onBlockedImages={(_, hidden) => setBlocked(hidden)}
+      />
+      <AttachmentList message={message} myEmail={myEmail} />
+    </>
+  );
+}
+
 function MessageBody({
   message,
   showImages,

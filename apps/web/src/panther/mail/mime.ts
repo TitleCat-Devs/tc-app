@@ -204,6 +204,7 @@ interface MessageContent {
   readonly attachments: readonly MailAttachment[];
   /** Text parts too large for Gmail to inline; fetch them through the attachments endpoint. */
   readonly pendingBodies: readonly PendingBody[];
+  readonly pendingPayload?: GmailMessagePart;
 }
 
 interface Collected {
@@ -219,7 +220,7 @@ function join(left: string | null, right: string | null, separator: string) {
   return left + separator + right;
 }
 
-function collect(part: GmailMessagePart, into: Collected) {
+function collect(part: GmailMessagePart, into: Collected, bodies?: ReadonlyMap<string, string>) {
   const mimeType = (part.mimeType ?? "text/plain").toLowerCase();
   if (mimeType.startsWith("multipart/") || (mimeType === "message/rfc822" && !part.filename)) {
     const children = part.parts ?? [];
@@ -231,13 +232,13 @@ function collect(part: GmailMessagePart, into: Collected) {
           attachments: into.attachments,
           pendingBodies: into.pendingBodies,
         };
-        collect(child, alternative);
+        collect(child, alternative, bodies);
         into.text ??= alternative.text;
         into.html ??= alternative.html;
       }
       return;
     }
-    for (const child of children) collect(child, into);
+    for (const child of children) collect(child, into, bodies);
     return;
   }
 
@@ -262,7 +263,11 @@ function collect(part: GmailMessagePart, into: Collected) {
     return;
   }
   const charset = contentType.params.get("charset");
-  if (part.body?.attachmentId && !part.body.data) {
+  const data =
+    part.body?.attachmentId && !part.body.data
+      ? bodies?.get(part.body.attachmentId)
+      : part.body?.data;
+  if (part.body?.attachmentId && data === undefined) {
     into.pendingBodies.push({
       mimeType,
       attachmentId: part.body.attachmentId,
@@ -271,15 +276,22 @@ function collect(part: GmailMessagePart, into: Collected) {
     });
     return;
   }
-  if (part.body?.data === undefined) return;
-  const decoded = decodeBytes(base64UrlToBytes(part.body.data), charset);
+  if (data === undefined) return;
+  const decoded = decodeBytes(base64UrlToBytes(data), charset);
   if (mimeType === "text/html") into.html = join(into.html, decoded, "<hr>");
   else into.text = join(into.text, decoded, "\n\n");
 }
 
-export function extractMessageContent(payload: GmailMessagePart | undefined): MessageContent {
+export function extractMessageContent(
+  payload: GmailMessagePart | undefined,
+  bodies?: ReadonlyMap<string, string>,
+): MessageContent {
   const collected: Collected = { text: null, html: null, attachments: [], pendingBodies: [] };
-  if (payload) collect(payload, collected);
+  if (payload) {
+    collect(payload, collected, bodies);
+    // Reassemble deferred text in its original MIME order, including multipart alternatives.
+    if (collected.pendingBodies.length) return { ...collected, pendingPayload: payload };
+  }
   return collected;
 }
 

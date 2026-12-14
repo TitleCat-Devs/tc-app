@@ -31,7 +31,6 @@ import { writingText } from "./mailBody";
 import { MailBodyEditor } from "./MailBodyEditor";
 import { ComposerAttachment, ComposerField, ComposerIconButton } from "./MailComposerFields";
 import { MailHelpWrite } from "./MailHelpWrite";
-import { DraftPreview } from "./MailMessageView";
 import { sameMailLocation } from "./mailModel";
 import { refreshDrafts } from "./mailSync";
 import { formatAddress } from "./mime";
@@ -221,7 +220,6 @@ export function MailComposer({
     setError(null);
     setStatus("saved");
     locked.current = false;
-    session.retainAttachments();
     onSaved(remote.draft);
   };
 
@@ -262,7 +260,7 @@ export function MailComposer({
     if (isDraftConflict(failure)) {
       if (failure.remote && session.isClean(latest.current)) adopt(failure.remote);
       else saveFailed(failure);
-    } else if (request.review?.message.content.pendingBodies.length) {
+    } else if (request.pendingBody) {
       setError("Couldn’t load the whole draft. Try again or open it in Gmail.");
     }
   };
@@ -271,7 +269,6 @@ export function MailComposer({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- check the Gmail revision while this editor is visible and on return from another app
   useEffect(() => {
     if (!active) return;
-    session.retainAttachments();
     const refresh = () => void checkOnFocus();
     refresh();
     const interval = window.setInterval(refresh, 30_000);
@@ -282,7 +279,7 @@ export function MailComposer({
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [active, session]);
+  }, [active]);
 
   const flushOnUnmount = useEffectEvent(() => {
     if (autosaveTimer.current === undefined) return;
@@ -485,8 +482,7 @@ export function MailComposer({
     status === "copying";
   const busy = pending || status === "locked" || status === "conflict";
   const needsReply = emptyReply(fields, request.replyQuote);
-  const review = request.review;
-  const loadingBody = !!review?.message.content.pendingBodies.length;
+  const pendingBody = request.pendingBody;
   const sendButtonControl = (editing = false) => (
     <SharedTooltipTrigger
       label={needsReply ? REPLY_HINT : "Send with ⌘ Enter or Ctrl Enter"}
@@ -578,7 +574,7 @@ export function MailComposer({
             </details>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            {!review && (
+            {!pendingBody && (
               <Button size="sm" disabled={pending} onClick={() => save(true)}>
                 Save as new draft
               </Button>
@@ -610,7 +606,7 @@ export function MailComposer({
           </div>
         </div>
       ) : null}
-      {review ? (
+      {pendingBody ? (
         <>
           <div className="min-h-0 space-y-3 overflow-y-auto p-4 text-sm">
             <div className="space-y-1 border-b pb-3 wrap-anywhere">
@@ -619,20 +615,11 @@ export function MailComposer({
               {fields.bcc && <p>Bcc {fields.bcc}</p>}
               <p className="font-medium">{fields.subject}</p>
             </div>
-            {loadingBody ? (
-              !error && <p aria-busy="true">Loading draft…</p>
-            ) : (
-              <DraftPreview
-                key={review.message.id}
-                message={review.message}
-                myEmail={request.myEmail ?? ""}
-              />
-            )}
+            {!error && <p aria-busy="true">Loading draft…</p>}
             {error && !conflict && <p role="alert">{error}</p>}
           </div>
           <footer className="flex min-h-14 flex-wrap items-center gap-2 border-t px-3 py-2 @lg/reader:px-4">
-            {!loadingBody && sendButtonControl()}
-            {loadingBody && error && !conflict && (
+            {error && !conflict && (
               <Button
                 size="sm"
                 disabled={busy}
@@ -647,9 +634,9 @@ export function MailComposer({
             <Button
               size="sm"
               variant="outline"
-              render={<a href={review.url} target="_blank" rel="noreferrer noopener" />}
+              render={<a href={pendingBody.url} target="_blank" rel="noreferrer noopener" />}
             >
-              {loadingBody ? "Open in Gmail" : "Edit in Gmail"}
+              Open in Gmail
             </Button>
             <div className="flex-1" />
             {discardButton}

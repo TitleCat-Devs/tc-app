@@ -19,7 +19,7 @@ import {
 /**
  * The signed-in Gmail account's last-known mailbox: folder counts, each view's thread list and
  * recently read threads. Mail, its sidebar nav, Home and the background sync all read and write
- * it, and it survives restarts through the persisted cache.
+ * it. Only verified inbox and sent pages and delivered mail persist in the encrypted store.
  */
 interface MailFolders {
   readonly email: string;
@@ -29,14 +29,13 @@ interface MailFolders {
 
 const ACCOUNT_KEY = "mail:account";
 const FOLDERS_KEY = "mail:folders";
-const PERSISTED_THREADS = 100;
 
 const listPrefix = (email: string) => `mail:list:${email}:`;
 const listKey = (email: string, view: MailView) => `${listPrefix(email)}${JSON.stringify(view)}`;
 const bodyPrefix = (email: string) => `mail:thread:${email}:`;
 const bodyKey = (email: string, threadId: string) => `${bodyPrefix(email)}${threadId}`;
 
-/** The last Gmail address Mail synced, so the page can show its cache before the profile loads. */
+/** Available after the employee’s Google account has been verified for this login. */
 export function useMailAccount() {
   const signedIn = useTitlecatSignedIn();
   const account = useSyncExternalStore(subscribeCache, () => readCache<string>(ACCOUNT_KEY));
@@ -71,16 +70,22 @@ export function useThreadList(email: string, view: MailView) {
   return useSyncExternalStore(subscribeCache, () => readThreadList(email, view));
 }
 
-/** Pages past the first few stay in memory only; on disk they'd need their page tokens. */
 export function writeThreadList(email: string, page: ThreadPage) {
-  if (readMailAccount() !== email) return;
-  writeCache(
-    listKey(email, page.view),
-    page,
-    page.threads.length > PERSISTED_THREADS
-      ? { ...page, threads: page.threads.slice(0, PERSISTED_THREADS), nextPageToken: undefined }
-      : page,
-  );
+  if (readMailAccount() === email) writeCache(listKey(email, page.view), page);
+}
+
+export function forgetThreads(email: string, ids: ReadonlySet<string>) {
+  if (readMailAccount() !== email || !ids.size) return;
+  for (const id of ids) clearCacheKey(bodyKey(email, id));
+  for (const key of cacheKeys(listPrefix(email))) {
+    const page = readCache<ThreadPage>(key);
+    if (!page?.threads.some((row) => ids.has(row.id))) continue;
+    writeThreadList(email, { ...page, threads: page.threads.filter((row) => !ids.has(row.id)) });
+  }
+}
+
+export function forgetBody(email: string, threadId: string) {
+  clearCacheKey(bodyKey(email, threadId));
 }
 
 export const readThreadBody = (email: string, threadId: string) =>

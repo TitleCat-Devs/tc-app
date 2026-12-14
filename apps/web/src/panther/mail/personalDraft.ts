@@ -9,7 +9,6 @@ import {
 } from "../titlecat/titlecatAdmin";
 import {
   buildMimeMessage,
-  canEditDraft,
   type ComposeSeed,
   deriveReply,
   draftSeed,
@@ -18,6 +17,7 @@ import {
 import {
   createDraft,
   discardDraft,
+  type DraftChanges,
   findDraftByMessage,
   getAttachment,
   getDraft,
@@ -62,7 +62,7 @@ export interface ComposeRequest {
   readonly helpWrite?: boolean;
   readonly replyQuote?: string;
   readonly draftMessageId?: string;
-  readonly review?: {
+  readonly pendingBody?: {
     readonly message: ParsedMessage;
     readonly quote?: string;
     readonly url: string;
@@ -90,8 +90,8 @@ export function remoteAttachments(
 ): ComposeAttachment[] {
   return message.content.attachments
     .filter((attachment) => includeInline || !attachment.inline)
-    .map((attachment) => ({
-      key: `${message.id}:${attachment.partId}`,
+    .map((attachment, index) => ({
+      key: `${message.id}:${attachment.partId}:${index}`,
       filename: attachment.filename,
       mimeType: attachment.mimeType,
       size: attachment.size,
@@ -124,9 +124,9 @@ function openDraft(
     ...(replyQuote ? { replyQuote } : {}),
     attachments: remoteAttachments(draft, true),
     draftMessageId: draft.id,
-    ...(!canEditDraft(draft)
+    ...(draft.content.pendingBodies.length
       ? {
-          review: {
+          pendingBody: {
             message: draft,
             ...(quote && { quote }),
             url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${encodeURIComponent(draft.threadId)}`,
@@ -161,6 +161,25 @@ function fieldsFor({ seed, attachments }: ComposeRequest): PersonalFields {
     text: seed.text,
     html: seed.html,
     attachments,
+  };
+}
+
+function draftChanges(previous: PersonalFields, next: PersonalFields): DraftChanges {
+  const occurrence = new Map<string, number>();
+  const remove = previous.attachments.flatMap((file) => {
+    const name = file.filename;
+    const cid = file.contentId ?? "";
+    const key = JSON.stringify([name, cid]);
+    const index = occurrence.get(key) ?? 0;
+    occurrence.set(key, index + 1);
+    return next.attachments.includes(file) ? [] : [{ name, cid, index }];
+  });
+  return {
+    body: previous.text !== next.text || previous.html !== next.html,
+    headers: (["from", "to", "cc", "bcc", "subject"] as const).filter(
+      (key) => previous[key] !== next[key],
+    ),
+    remove,
   };
 }
 
@@ -209,8 +228,28 @@ export function createPersonalDraft(request: ComposeRequest) {
 
   // Gmail retires attachment IDs as soon as another editor replaces the underlying message.
   const resolved = new WeakMap<ComposeAttachment, Promise<Uint8Array>>();
-  const loadAttachment = async ({ file, source, filename, size }: ComposeAttachment) => {
+  const loadAttachment = async (item: ComposeAttachment) => {
     check();
+    const { file, filename, size } = item;
+    let { source } = item;
+    if (
+      source?.attachmentId &&
+      !source.data &&
+      saved &&
+      source.messageId !== saved.draft.message.id &&
+      saved.fields.attachments.includes(item)
+    ) {
+      // Gmail replaces the attachment handles along with the draft revision.
+      const { draft, fields } = saved;
+      const refreshed = await getDraft(draft.id, "full", signal);
+      check();
+      if (!refreshed || refreshed.message.id !== draft.message.id) throw await changed();
+      const matches = (entry: ComposeAttachment) =>
+        entry.filename === filename && entry.contentId === item.contentId && entry.size === size;
+      const occurrence = fields.attachments.filter(matches).indexOf(item);
+      source = remoteAttachments(parseMessage(refreshed.message), true).filter(matches)[occurrence]
+        ?.source;
+    }
     let bytes: Uint8Array;
     if (file) bytes = new Uint8Array(await file.arrayBuffer());
     else if (source?.data !== undefined) bytes = base64UrlToBytes(source.data);
@@ -307,16 +346,19 @@ export function createPersonalDraft(request: ComposeRequest) {
 
   const persist = async (fields: PersonalFields) => {
     await identify();
-    if (source.review?.message.content.pendingBodies.length)
-      throw new Error("Wait for the entire draft to load before sending.");
+    if (source.pendingBody) throw new Error("Wait for the entire draft to load before sending.");
     if (saved?.fields === fields) return saved.draft;
-    if (source.review) throw new Error("Open this draft in Gmail to edit it.");
     const problem = recipientError(fields, { allowEmpty: true });
     if (problem) throw new Error(problem);
     const { from, to, cc, bcc, subject, text, html, attachments } = fields;
-    if (attachments.reduce((total, item) => total + item.size, 0) > MAX_ATTACHMENT_BYTES)
+    const base = source.draftMessageId ? saved?.fields : undefined;
+    // Edits are applied to the reviewed raw MIME. Only new files cross the wire.
+    const added = base
+      ? attachments.filter((item) => !base.attachments.includes(item))
+      : attachments;
+    if (added.reduce((total, item) => total + item.size, 0) > MAX_ATTACHMENT_BYTES)
       throw new Error("Attachments must total 12 MB or less.");
-    const files = await mapLimit(attachments, 3, async (attachment) => ({
+    const files = await mapLimit(added, 3, async (attachment) => ({
       filename: attachment.filename,
       mimeType: attachment.mimeType,
       contentId: attachment.contentId,
@@ -345,15 +387,23 @@ export function createPersonalDraft(request: ComposeRequest) {
 
     const prior = saved?.draft;
     const threadId = prior?.message.threadId ?? source.seed.threadId;
-    const draft = prior
-      ? await updateDraft(prior.id, prior.message.id, raw, threadId, signal)
-      : await createDraft(raw, threadId, signal).catch((cause: unknown) => {
-          const status = titlecatErrorStatus(cause);
-          // Retrying a POST whose response was lost can create a second draft.
-          if (status === null || status === 408 || status >= 500)
-            throw new DraftConflict({ reason: "unconfirmed" });
-          throw cause;
-        });
+    const write = prior
+      ? updateDraft(
+          prior.id,
+          prior.message.id,
+          raw,
+          threadId,
+          signal,
+          base ? draftChanges(base, fields) : undefined,
+        )
+      : createDraft(raw, threadId, signal);
+    const draft = await write.catch((cause: unknown) => {
+      const status = titlecatErrorStatus(cause);
+      // A missing response can mean Gmail already replaced or created this draft.
+      if (status === null || status === 408 || status >= 500)
+        throw new DraftConflict({ reason: "unconfirmed" });
+      throw cause;
+    });
     check();
     if (
       !draft.id ||
@@ -371,16 +421,6 @@ export function createPersonalDraft(request: ComposeRequest) {
     signal,
     initial,
     readAttachment,
-    retainAttachments: () => {
-      const files = source.attachments;
-      if (
-        !source.draftMessageId ||
-        source.review ||
-        files.reduce((total, item) => total + item.size, 0) > MAX_ATTACHMENT_BYTES
-      )
-        return;
-      void mapLimit(files, 3, (file) => readAttachment(file).catch(() => undefined));
-    },
     isClean: (fields: PersonalFields) => fields === (saved?.fields ?? initial),
     refresh: () =>
       enqueue(async () => {
@@ -390,9 +430,8 @@ export function createPersonalDraft(request: ComposeRequest) {
           if (!latest) throw new DraftConflict({ reason: "missing" });
           if (latest.message.id !== saved.draft.message.id) throw await changed();
         }
-        const review = source.review;
-        if (!review?.message.content.pendingBodies.length || !saved) return;
-        const { message, quote } = review;
+        if (!source.pendingBody || !saved) return;
+        const { message, quote } = source.pendingBody;
         const loaded = await loadBody(message);
         return {
           draft: saved.draft,

@@ -13,7 +13,7 @@ interface RetentionRule {
 const RETENTION_RULES: ReadonlyArray<RetentionRule> = [
   { prefix: "sent-item:", maxAgeDays: 30, maxEntries: 256 },
   { prefix: "draft-item:", maxAgeDays: 30, maxEntries: 128 },
-  // Mail bodies are most of the cache; the background sync reads the inbox's newest again.
+  // The hot set only. Personal mail persists separately in the encrypted mailbox.
   { prefix: "mail:thread:", maxAgeDays: 14, maxEntries: 30, owner: "mail:account" },
   { prefix: "mail:list:", maxAgeDays: 30, maxEntries: 100, owner: "mail:account" },
   // One per team viewed; each holds a few hundred feed rows.

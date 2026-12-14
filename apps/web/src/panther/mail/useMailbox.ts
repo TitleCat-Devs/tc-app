@@ -27,6 +27,7 @@ import {
   loadThreadBody,
   changeThreadLabels,
   mailboxSignal,
+  openReaderThread,
   prefetchMailView,
   refreshMailView,
   watchMailView,
@@ -73,7 +74,11 @@ export function useMailbox({
   const viewKey = JSON.stringify(view);
   const active = useMailActive();
   const page = useThreadList(myEmail, view);
-  const body = useThreadBody(myEmail, threadId);
+  const latestBody = useThreadBody(myEmail, threadId);
+  // A background deletion, refresh or hot-set eviction must not unmount an unsaved reply.
+  const [editingBody, setEditingBody] = useState<typeof latestBody>();
+  const body = editing && editingBody?.id === threadId && editingBody ? editingBody : latestBody;
+  if (editingBody !== (editing ? body : undefined)) setEditingBody(editing ? body : undefined);
   const folders = useMailFolders();
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<{ key: string; error: unknown } | null>(null);
@@ -108,7 +113,10 @@ export function useMailbox({
     );
 
   const loadDetail = (key: string, id: string, signal?: AbortSignal) =>
-    loadThreadBody(myEmail, id, signal).then(
+    (signal && !hasDraft
+      ? openReaderThread(myEmail, id, summary, signal)
+      : loadThreadBody(myEmail, id, signal)
+    ).then(
       (thread) => {
         if (
           !signal?.aborted &&

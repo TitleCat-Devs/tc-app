@@ -18,6 +18,15 @@ const STYLES = [
   "text-decoration",
   "text-align",
   "vertical-align",
+  "line-height",
+  "letter-spacing",
+  "padding",
+  "margin",
+  "border",
+  "border-collapse",
+  "width",
+  "height",
+  "max-width",
   "white-space",
 ];
 
@@ -30,7 +39,8 @@ export function mailLink(value: string) {
 }
 
 function photoSource(src: string) {
-  if (/^cid:[a-z\d_.+@-]+$/i.test(src)) return `cid:${src.slice(4)}`;
+  if (/^cid:[^\s<>"\\]+$/i.test(src)) return `cid:${src.slice(4)}`;
+  if (/^data:image\/[a-z\d.+-]+;base64,[a-z\d+/=\s]+$/i.test(src)) return src;
   return /^https?:/i.test(src) ? mailLink(src) : null;
 }
 
@@ -91,6 +101,13 @@ function mailRoot(html: string, fromEditor = false) {
       "style",
       "width",
       "height",
+      "colspan",
+      "rowspan",
+      "align",
+      "valign",
+      "border",
+      "cellspacing",
+      "cellpadding",
       "face",
       "color",
       "size",
@@ -138,7 +155,8 @@ export function previewMailHtml(html: string) {
     const src = image.getAttribute("src")!;
     image.removeAttribute("src");
     image.dataset.mailImage = src;
-    if (!/^cid:/i.test(src)) image.title = "Remote image hidden";
+    if (/^https?:/i.test(src)) image.title = "Remote image hidden";
+    else if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) image.setAttribute("src", src);
   }
   for (const link of root.querySelectorAll("a[href]")) {
     link.setAttribute("target", "_blank");
@@ -185,9 +203,6 @@ export function inlinePhotoIds(html: string | null | undefined) {
   if (!html || !/<img/i.test(html)) return new Set<string>();
   const template = document.createElement("template");
   template.innerHTML = html;
-  for (const image of template.content.querySelectorAll("img")) {
-    if (!photoSource(image.getAttribute("src") ?? "")) return null;
-  }
   return photoIds(template.content);
 }
 
@@ -196,7 +211,9 @@ export function draftBody(html: string | null, text: string) {
   const root = mailRoot(html);
   if (root.firstChild && root.firstChild === root.querySelector(SIGNATURE)) ensureWritingLine(root);
   const clean = read(root);
-  return clean.html && clean.text.trim() ? clean : { text, html: undefined };
+  return clean.html && (clean.text.trim() || root.querySelector("img"))
+    ? clean
+    : { text, html: undefined };
 }
 
 export function editedBody(editor: HTMLElement) {

@@ -169,6 +169,33 @@ describe("Gmail conversation reads", () => {
     expect(calls).toHaveLength(16);
   });
 
+  it("combines adjacent label intents without crossing another conversation or losing a rollback", async () => {
+    const changes: unknown[] = [];
+    request.mockImplementation(async (_, options) => {
+      const { path, body } = options!.body as { path: string; body: unknown };
+      changes.push(body);
+      return { id: path.split("/").at(-2) };
+    });
+    const read = { removeLabelIds: ["UNREAD"] };
+    const unread = { addLabelIds: ["UNREAD"] };
+    await Promise.all([
+      changeThreadLabels("t", read),
+      changeThreadLabels("t", { addLabelIds: ["STARRED"] }),
+      changeThreadLabels("t", unread),
+      changeThreadLabels("elsewhere", read),
+      changeThreadLabels("t", read),
+    ]);
+    expect(changes).toEqual([{ addLabelIds: ["UNREAD", "STARRED"] }, read, read]);
+    request.mockRejectedValueOnce(new TypeError("lost response"));
+    const rollback: string[] = [];
+    await Promise.all([
+      changeThreadLabels("t", read).catch(() => rollback.push("first")),
+      changeThreadLabels("t", unread).catch(() => rollback.push("second")),
+    ]);
+    expect(rollback).toEqual(["second", "first"]);
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+
   it("refreshes a legacy draft row and removes just its discarded revision from pages and bodies", async () => {
     writeMailAccount(email);
     const inbox = { kind: "label", labelId: "INBOX" } as const;

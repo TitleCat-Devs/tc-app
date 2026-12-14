@@ -154,6 +154,91 @@ describe("TitleCat session", () => {
     expect(fetch).toHaveBeenCalledTimes(5);
   });
 
+  it("distinguishes Gmail quota 403s from a denied grant and stops speculative work on throttles", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
+    await load();
+    const { workspaceRequest } = await import("./workspaceApi");
+    const { canPrefetchMail, mailUsageSnapshot } = await import("../mail/mailUsage");
+    vi.useFakeTimers();
+    const failure = (providerReason: string) =>
+      Response.json(
+        {
+          code: "provider_error",
+          providerStatus: 403,
+          providerReason,
+          retryAfterSeconds: 4,
+        },
+        { status: 502 },
+      );
+    const fetch = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(failure("userRateLimitExceeded"))
+      .mockResolvedValueOnce(failure("rateLimitExceeded"))
+      .mockResolvedValueOnce(Response.json({ id: "thread" }))
+      .mockResolvedValueOnce(failure("insufficientPermissions"))
+      .mockResolvedValueOnce(failure("rateLimitExceeded"));
+    vi.stubGlobal("fetch", fetch);
+    const request = {
+      service: "gmail",
+      method: "POST",
+      path: "/gmail/v1/users/me/threads/sensitive-value/modify",
+      body: { removeLabelIds: ["UNREAD"] },
+    } as const;
+    const pending = workspaceRequest(request);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(canPrefetchMail()).toBe(false);
+    await vi.runAllTimersAsync();
+    await expect(pending).resolves.toEqual({ id: "thread" });
+    await expect(workspaceRequest(request)).rejects.toMatchObject({
+      cause: { providerReason: "insufficientPermissions" },
+    });
+    await expect(
+      workspaceRequest({ ...request, path: "/gmail/v1/users/me/drafts/send" }),
+    ).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(mailUsageSnapshot()).toMatchObject([
+      { operation: "threads.modify", attempts: 4, estimatedUnits: 40, throttles: 2 },
+      { operation: "drafts.send", attempts: 1, estimatedUnits: 100, throttles: 1 },
+    ]);
+    expect(JSON.stringify(mailUsageSnapshot())).not.toContain("sensitive-value");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(canPrefetchMail()).toBe(true);
+  });
+
+  it("reserves foreground slots for clicks and writes when background work is queued", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
+    const { requestTitlecat } = await load();
+    const occupied = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const paths: string[] = [];
+    vi.stubGlobal("fetch", async (url: URL) => {
+      paths.push(url.pathname);
+      if (paths.length === 4) occupied.resolve();
+      if (url.pathname.endsWith("/background")) await gate.promise;
+      return Response.json({ ok: true });
+    });
+    const background = Array.from({ length: 10 }, () =>
+      requestTitlecat("/api/background", { priority: "background" }),
+    );
+    await occupied.promise;
+    await Promise.all(
+      ["click", "write"].map((kind) =>
+        requestTitlecat("/api/" + kind, { priority: "interactive" }),
+      ),
+    );
+    expect(paths.map((path) => path.split("/").at(-1))).toEqual([
+      "background",
+      "background",
+      "background",
+      "background",
+      "click",
+      "write",
+    ]);
+    gate.resolve();
+    await Promise.all(background);
+  });
+
   it("does not resubmit a rate-limited write", async () => {
     local.setItem(STORAGE_KEY, JSON.stringify(signedIn));
     const fetch = vi.fn(async () => Response.json({ code: "rate_limited" }, { status: 429 }));

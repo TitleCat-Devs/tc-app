@@ -1,7 +1,7 @@
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { describe, expect, it } from "vite-plus/test";
 
-import { canEditDraft, draftSeed } from "./compose";
+import { draftSeed } from "./compose";
 import {
   changeQuote,
   changeSignature,
@@ -55,18 +55,17 @@ describe("Gmail draft editing", () => {
         ],
       },
     });
-    expect(canEditDraft(draft)).toBe(true);
-    expect(canEditDraft({ ...draft, content: { ...draft.content, attachments: [] } })).toBe(false);
-    expect(
-      canEditDraft({
-        ...draft,
-        content: {
-          ...draft.content,
-          attachments: [],
-          html: '<img src="data:image/png;base64,AAAA">',
-        },
-      }),
-    ).toBe(false);
+    const unsupported = draftSeed({
+      ...draft,
+      content: {
+        ...draft.content,
+        attachments: [],
+        html: '<div>Reply</div><img src="cid:no-match"><img src="data:image/tiff;base64,AAAA">',
+      },
+    });
+    expect(unsupported.html).toContain("cid:no-match");
+    expect(unsupported.html).toContain("data:image/tiff;base64,AAAA");
+    expect(previewMailHtml(unsupported.html!)).not.toContain(' src="');
     const seed = draftSeed(draft);
     const editor = document.createElement("div");
     editor.innerHTML = previewMailHtml(seed.html!);

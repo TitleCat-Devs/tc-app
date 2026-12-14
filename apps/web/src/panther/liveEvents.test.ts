@@ -66,6 +66,7 @@ describe("createLiveRouter", () => {
   function setup(login?: () => number) {
     const actions = {
       syncMail: vi.fn(() => Promise.resolve()),
+      syncMailCache: vi.fn(() => Promise.resolve()),
       syncCalendar: vi.fn(() => Promise.resolve()),
       syncTeamInbox: vi.fn(() => Promise.resolve()),
     } satisfies LiveActions;
@@ -85,6 +86,18 @@ describe("createLiveRouter", () => {
     expect(actions.syncTeamInbox).toHaveBeenCalledOnce();
     expect(actions.syncMail).not.toHaveBeenCalled();
     expect(actions.syncCalendar).not.toHaveBeenCalled();
+  });
+
+  it("reconciles mailbox changes from other devices without a Gmail round trip", async () => {
+    const { actions, route } = setup();
+    const event = readLiveEvent({ event: "change", data: '{"source":"gmail-cache"}' });
+    if (event) {
+      route(event);
+      route(event);
+    }
+    await vi.advanceTimersByTimeAsync(500);
+    expect(actions.syncMailCache).toHaveBeenCalledOnce();
+    expect(actions.syncMail).not.toHaveBeenCalled();
   });
 
   it("batches a burst and spaces Mail syncs", async () => {

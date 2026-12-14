@@ -4,6 +4,7 @@ import { titlecatSessionEpoch } from "./titlecat/titlecatSession";
 export interface LiveActions {
   /** `historyId` is null when the sync must ask Gmail for it. */
   readonly syncMail: (historyId: string | null) => Promise<unknown>;
+  readonly syncMailCache: () => Promise<unknown>;
   readonly syncCalendar: () => Promise<unknown>;
   readonly syncTeamInbox: (changedAt: number) => void | Promise<unknown>;
 }
@@ -76,16 +77,20 @@ export function createLiveRouter(
     now,
     login,
   );
+  const cache = batch<void>(actions.syncMailCache, 250, 2_000, () => undefined, now, login);
   const calendar = batch<void>(actions.syncCalendar, 1000, 5000, () => undefined, now, login);
   const inbox = batch(actions.syncTeamInbox, 200, 0, (_, next) => next, now, login);
   return (event: LiveEvent) => {
     if (event.kind === "resync") {
       mail(null);
+      cache();
       calendar();
       inbox(now());
       return;
     }
     switch (event.notice.source) {
+      case "gmail-cache":
+        return cache();
       case "gmail":
         return mail(event.notice.historyId);
       case "calendar":

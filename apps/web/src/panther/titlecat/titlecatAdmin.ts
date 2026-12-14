@@ -459,6 +459,8 @@ interface RequestFailure {
   readonly scope?: string;
   /** Google's or Slack's own HTTP status, with `provider_error`. */
   readonly providerStatus?: number;
+  readonly providerReason?: string;
+  readonly retryAfterSeconds?: number;
 }
 
 const ErrorPayload = Schema.Struct({
@@ -467,6 +469,8 @@ const ErrorPayload = Schema.Struct({
   provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
   scope: Schema.optionalKey(Schema.String),
   providerStatus: Schema.optionalKey(Schema.Number),
+  providerReason: Schema.optionalKey(Schema.String),
+  retryAfterSeconds: Schema.optionalKey(Schema.Number),
 });
 const decodeErrorPayload = Schema.decodeUnknownOption(ErrorPayload);
 
@@ -498,6 +502,10 @@ function titlecatRequestError(status: number, body: unknown) {
     provider: payload?.provider ?? null,
     ...(payload?.scope === undefined ? {} : { scope: payload.scope }),
     ...(payload?.providerStatus === undefined ? {} : { providerStatus: payload.providerStatus }),
+    ...(payload?.providerReason === undefined ? {} : { providerReason: payload.providerReason }),
+    ...(payload?.retryAfterSeconds === undefined
+      ? {}
+      : { retryAfterSeconds: payload.retryAfterSeconds }),
   };
   return new Error(message, { cause: failure });
 }
@@ -520,6 +528,19 @@ export function titlecatErrorStatus(error: unknown): number | null {
 
 export function titlecatProviderStatus(error: unknown): number | null {
   return requestFailure(error)?.providerStatus ?? null;
+}
+
+export function titlecatRateLimited(error: unknown) {
+  const failure = requestFailure(error);
+  if (!failure) return false;
+  const status = failure.providerStatus ?? failure.status;
+  return (
+    failure.status === 429 ||
+    status === 429 ||
+    (status === 403 &&
+      (failure.providerReason === "userRateLimitExceeded" ||
+        failure.providerReason === "rateLimitExceeded"))
+  );
 }
 
 export function titlecatErrorCode(error: unknown): TitlecatErrorCode | null {
@@ -568,6 +589,9 @@ export interface TitlecatRequestOptions {
   readonly read?: boolean;
   /** A rejected label edit may retry on a definite rate limit, never on a lost response. */
   readonly retryRateLimit?: boolean;
+  readonly priority?: "background" | "interactive";
+  /** A local timing hook per attempt, with backoff duration only on a definite throttle. */
+  readonly measure?: () => (retryMs?: number) => void;
 }
 
 // The admin server rate-limits each employee, so Panther pages share a small in-flight budget
@@ -575,17 +599,32 @@ export interface TitlecatRequestOptions {
 const MAX_IN_FLIGHT = 6;
 const MAX_ATTEMPTS = 3;
 let inFlight = 0;
-const waiting: Array<() => void> = [];
+const waiting: Array<{ priority: number; start: () => void }> = [];
 
-async function withSlot<A>(run: () => Promise<A>): Promise<A> {
-  if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((resolve) => waiting.push(resolve));
-  else inFlight += 1;
+function scheduleRequests() {
+  while (waiting.length && inFlight < MAX_IN_FLIGHT) {
+    // Background prefetch leaves two slots available for a click or write.
+    if (waiting[0]!.priority === 2 && inFlight >= MAX_IN_FLIGHT - 2) return;
+    inFlight++;
+    waiting.shift()!.start();
+  }
+}
+
+async function withSlot<A>(
+  run: () => Promise<A>,
+  priority: TitlecatRequestOptions["priority"],
+): Promise<A> {
+  const rank = priority === "interactive" ? 0 : priority === "background" ? 2 : 1;
+  await new Promise<void>((start) => {
+    waiting.push({ priority: rank, start });
+    waiting.sort((a, b) => a.priority - b.priority);
+    scheduleRequests();
+  });
   try {
     return await run();
   } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else inFlight -= 1;
+    inFlight--;
+    scheduleRequests();
   }
 }
 
@@ -604,11 +643,16 @@ function delay(ms: number, signal: AbortSignal | undefined) {
   });
 }
 
-function retryDelayMs(response: Response | null, attempt: number) {
-  const retryAfter = Number(response?.headers.get("Retry-After"));
-  const base =
-    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt;
-  return Math.min(base, 60_000) + Math.random() * 500;
+function retryDelayMs(response: Response | null, attempt: number, error?: unknown) {
+  const value = response?.headers.get("Retry-After");
+  const seconds = Number(value);
+  const header =
+    value && !Number.isFinite(seconds) ? (Date.parse(value) - Date.now()) / 1000 : seconds;
+  const retryAfter = Math.max(
+    Number.isFinite(header) ? header : 0,
+    requestFailure(error)?.retryAfterSeconds ?? 0,
+  );
+  return (retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt) + Math.random() * 500;
 }
 
 /** Calls a Panther endpoint (`/api/...` on the admin server) as the signed-in employee. */
@@ -647,6 +691,8 @@ async function titlecatResponse(
     signal,
     read = method === "GET",
     retryRateLimit = false,
+    priority,
+    measure,
   }: TitlecatRequestOptions,
   sessionId: string | null,
 ): Promise<Response> {
@@ -655,12 +701,15 @@ async function titlecatResponse(
   for (let attempt = 1; ; attempt += 1) {
     let response: Response;
     let token: string | undefined;
+    let finish: ReturnType<NonNullable<TitlecatRequestOptions["measure"]>> | undefined;
     try {
       response = await withSlot(async () => {
         signal?.throwIfAborted();
         checkSession(sessionId);
         token = await accessToken();
         checkSession(sessionId);
+        signal?.throwIfAborted();
+        finish = measure?.();
         return fetch(url, {
           method,
           headers: {
@@ -670,10 +719,12 @@ async function titlecatResponse(
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           ...(signal === undefined ? {} : { signal }),
           redirect: "error",
+          cache: "no-store",
         });
-      });
+      }, priority);
       checkSession(sessionId);
     } catch (error) {
+      finish?.();
       // A write may have reached Slack or Google before the connection dropped; never resend it.
       if (signal?.aborted || !read || !(error instanceof TypeError) || attempt >= MAX_ATTEMPTS) {
         throw error;
@@ -682,6 +733,7 @@ async function titlecatResponse(
       continue;
     }
     if (response.status === 401) {
+      finish?.();
       clearTokens(token);
       throw signInRequired();
     }
@@ -689,17 +741,24 @@ async function titlecatResponse(
       const payload: unknown = await response.json().catch(() => null);
       checkSession(sessionId);
       const error = titlecatRequestError(response.status, payload);
-      // A limit at the gateway is a 429. A limit upstream is wrapped as 502 with providerStatus.
+      const retryMs = titlecatRateLimited(error)
+        ? retryDelayMs(response, attempt, error)
+        : undefined;
+      finish?.(retryMs);
+      // A longer Retry-After is a stop signal, never truncate it and retry early.
       if (
         (read || retryRateLimit) &&
         attempt < MAX_ATTEMPTS &&
-        (response.status === 429 || titlecatProviderStatus(error) === 429)
+        priority !== "background" &&
+        retryMs !== undefined &&
+        retryMs < 61_000
       ) {
-        await delay(retryDelayMs(response, attempt), signal);
+        await delay(retryMs, signal);
         continue;
       }
       throw error;
     }
+    finish?.();
     return response;
   }
 }

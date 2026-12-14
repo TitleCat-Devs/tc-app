@@ -61,12 +61,15 @@ function recipientLine(message: ParsedMessage, myEmail: string) {
   return [to && `To ${to}`, cc && `Cc ${cc}`].filter(Boolean).join(" · ");
 }
 
-function needsFetch(message: ParsedMessage) {
+function needsFetch(message: ParsedMessage, showImages: boolean) {
   const html = message.content.html ?? "";
   return (
     message.content.pendingBodies.length > 0 ||
     message.content.attachments.some(
-      (attachment) => attachment.contentId && html.includes(`cid:${attachment.contentId}`),
+      (attachment) =>
+        (showImages || !!attachment.data) &&
+        attachment.contentId &&
+        html.includes(`cid:${attachment.contentId}`),
     )
   );
 }
@@ -74,6 +77,7 @@ function needsFetch(message: ParsedMessage) {
 async function loadParts(
   message: ParsedMessage,
   signal: AbortSignal,
+  showImages: boolean,
   showBody: (body: LoadedParts) => void,
 ): Promise<LoadedParts> {
   let text = message.content.text;
@@ -94,7 +98,7 @@ async function loadParts(
     signal.throwIfAborted();
     const data =
       attachment.data ??
-      (attachment.attachmentId
+      (showImages && attachment.attachmentId
         ? await getAttachment(message.id, attachment.attachmentId, signal).catch(() => null)
         : null);
     if (data)
@@ -278,32 +282,6 @@ export function MailMessageView({
   );
 }
 
-export function DraftPreview({
-  message,
-  myEmail,
-}: {
-  readonly message: ParsedMessage;
-  readonly myEmail: string;
-}) {
-  const [images, setImages] = useState(false);
-  const [blocked, setBlocked] = useState(false);
-  return (
-    <>
-      {blocked && !images && (
-        <Button size="sm" variant="outline" onClick={() => setImages(true)}>
-          Show images
-        </Button>
-      )}
-      <MessageBody
-        message={message}
-        showImages={images}
-        onBlockedImages={(_, hidden) => setBlocked(hidden)}
-      />
-      <AttachmentList message={message} myEmail={myEmail} />
-    </>
-  );
-}
-
 function MessageBody({
   message,
   showImages,
@@ -315,11 +293,11 @@ function MessageBody({
 }) {
   const [loaded, setLoaded] = useState<LoadedParts | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const fetchParts = needsFetch(message);
+  const fetchParts = needsFetch(message, showImages);
 
-  const startLoad = useEffectEvent((messageId: string, signal: AbortSignal) => {
+  const startLoad = useEffectEvent((messageId: string, signal: AbortSignal, images: boolean) => {
     if (message.id !== messageId) return;
-    loadParts(message, signal, setLoaded).then(setLoaded, (cause: unknown) => {
+    loadParts(message, signal, images, setLoaded).then(setLoaded, (cause: unknown) => {
       if (!signal.aborted) setFailed(errorMessage(cause));
     });
   });
@@ -327,9 +305,9 @@ function MessageBody({
   useEffect(() => {
     if (!fetchParts) return;
     const controller = new AbortController();
-    startLoad(message.id, controller.signal);
+    startLoad(message.id, controller.signal, showImages);
     return () => controller.abort();
-  }, [fetchParts, message.id]);
+  }, [fetchParts, message.id, showImages]);
 
   const parts =
     loaded?.messageId === message.id
@@ -353,7 +331,16 @@ function MessageBody({
           inspectRecords: true,
         })
       : null;
-  const blocked = !showImages && (prepared?.remoteImageCount ?? 0) > 0;
+  const blocked =
+    !showImages &&
+    ((prepared?.remoteImageCount ?? 0) > 0 ||
+      message.content.attachments.some(
+        (file) =>
+          file.attachmentId &&
+          !file.data &&
+          file.contentId &&
+          parts?.html?.includes(`cid:${file.contentId}`),
+      ));
   const reportBlocked = useEffectEvent(onBlockedImages);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the reader shows one Show images control for the whole thread
   useEffect(() => {

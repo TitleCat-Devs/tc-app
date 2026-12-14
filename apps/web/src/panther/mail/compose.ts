@@ -1,4 +1,4 @@
-import { draftBody, inlinePhotoIds } from "./mailBody";
+import { draftBody } from "./mailBody";
 import {
   bytesToBase64,
   bytesToBase64Url,
@@ -350,23 +350,4 @@ export function draftSeed(draft: ParsedMessage): ComposeSeed {
     ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}),
     ...(draft.references ? { references: draft.references } : {}),
   };
-}
-
-export function canEditDraft(draft: ParsedMessage) {
-  const { html, pendingBodies, attachments } = draft.content;
-  if (pendingBodies.length) return false;
-  const ids = inlinePhotoIds(html);
-  if (!ids) return false;
-  for (const file of attachments) {
-    if (!file.inline) continue;
-    if (
-      !file.contentId ||
-      !PHOTO_ID.test(file.contentId) ||
-      !PHOTO_TYPES.includes(file.mimeType) ||
-      (!file.attachmentId && !file.data) ||
-      !ids.delete(file.contentId)
-    )
-      return false;
-  }
-  return ids.size === 0;
 }

@@ -810,8 +810,11 @@ function mimePart(mime: string, type: "plain" | "html") {
 
 it("keeps an edited link and inline photo through Gmail draft and writing revisions until removed", async () => {
   const { request, draft, ui, onSent } = personal();
+  const pngData = document.createElement("canvas").toDataURL().split(",")[1]!;
+  const readLogo = vi.fn(() => ({ data: pngData }));
   request.mockImplementation(async (_path, options) => {
     const { path, method } = options!.body as { path: string; method?: string };
+    if (path.endsWith("/attachments/only-on-request")) return readLogo();
     if (path.endsWith("/drafts") && !method) return { drafts: [draft] };
     return draft;
   });
@@ -837,7 +840,7 @@ it("keeps an edited link and inline photo through Gmail draft and writing revisi
   await expect.element(body).toHaveFocus();
   await expect.element(body).toHaveTextContent("Visit the courthouse today");
   await expect.element(body).toHaveAttribute("spellcheck", "true");
-  const png = document.createElement("canvas").toDataURL().split(",")[1]!;
+  const png = pngData;
   const input = screen.container.querySelector<HTMLInputElement>("input[type=file][accept]")!;
   await userEvent.upload(input, new File(["invalid"], "bad.png", { type: "image/png" }));
   await expect.element(screen.getByText("Choose a JPEG, PNG, GIF or WebP photo.")).toBeVisible();
@@ -870,7 +873,7 @@ it("keeps an edited link and inline photo through Gmail draft and writing revisi
           mimeType: "image/png",
           filename: "photo.png",
           headers: [{ name: "Content-ID", value: `<${contentId}>` }],
-          body: { data: png },
+          body: { attachmentId: "only-on-request" },
         },
       ],
     },
@@ -884,7 +887,10 @@ it("keeps an edited link and inline photo through Gmail draft and writing revisi
       onSaved={vi.fn()}
     />,
   );
+  expect(readLogo).not.toHaveBeenCalled();
+  await userEvent.click(button("Show inline images"));
   await expect.element(photo).toHaveAttribute("src");
+  expect(readLogo).toHaveBeenCalledOnce();
   await userEvent.click(button("Help me write"));
   await userEvent.fill(screen.getByRole("textbox", { name: "Writing instructions" }), "Rewrite");
   await userEvent.click(button("Generate"));
@@ -905,6 +911,9 @@ it("keeps an edited link and inline photo through Gmail draft and writing revisi
   await userEvent.keyboard("{Backspace}");
   await act(() => vi.advanceTimersByTimeAsync(2500));
   await expect.element(screen.getByText("Draft saved")).toBeVisible();
+  expect(request.mock.calls.at(-1)?.[1]?.body).toMatchObject({
+    body: { changes: { body: true, remove: [{ name: "photo.png", cid: contentId, index: 0 }] } },
+  });
   const updated = rawMime(request.mock.calls.at(-1)?.[1]);
   expect(updated).not.toContain("Content-ID:");
   expect(mimePart(updated, "plain")).toContain("Visit the courthouse today");
@@ -1247,7 +1256,7 @@ it("loads a Gmail reply body stored separately and edits only the existing draft
   });
 });
 
-it("reviews a short reply with a non-editable signature and sends the exact Gmail revision without a rewrite", async () => {
+it("opens a short reply with a missing signature image in the editor and sends untouched MIME unchanged", async () => {
   const message = parseMessage({
     id: "revision-1",
     threadId: "gmail-thread",
@@ -1285,13 +1294,12 @@ it("reviews a short reply with a non-editable signature and sends the exact Gmai
     return draft;
   });
   await using screen = await render(ui);
-  await vi.waitFor(() =>
-    expect(
-      document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument
-        ?.body?.textContent,
-    ).toContain("All done."),
-  );
-  await expect.element(screen.getByText("Bcc blind@example.org")).toBeVisible();
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  await expect.element(editor).toHaveTextContent("All done.");
+  await expect.element(editor).toHaveAttribute("contenteditable", "true");
+  await expect
+    .element(screen.getByRole("button", { name: "Remove blind@example.org from Bcc" }))
+    .toBeVisible();
   await expect.element(screen.getByText("report.pdf")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
   await vi.waitFor(() => expect(onSent).toHaveBeenCalledOnce());
@@ -1380,8 +1388,10 @@ it("adopts all fields of a newer Gmail revision only while untouched and updates
   });
   const mime = rawMime(update);
   expect(mime).toContain("Bcc: private@example.org");
-  expect(mime).toContain('filename="new.pdf"');
-  expect(mime).toContain(btoa("pdf"));
+  expect(mime).not.toContain('filename="new.pdf"');
+  expect(update?.body).toMatchObject({
+    body: { changes: { headers: [], body: true, remove: [] } },
+  });
 });
 
 it("stops a stale Gmail send and closes only after the reviewed edit is saved", async () => {
@@ -2116,7 +2126,7 @@ it("keeps the Mail badge for an unread inbox across tab visits and clears it on 
   await expect.element(dot).not.toBeInTheDocument();
 });
 
-it("opens the seventh preloaded conversation while its inline logo is still loading", async () => {
+it("reads a preloaded conversation without downloading an inline logo until Show images", async () => {
   const { request } = setup();
   const email = "me@example.org";
   const logo = Promise.withResolvers<{ data: string }>();
@@ -2182,7 +2192,6 @@ it("opens the seventh preloaded conversation while its inline logo is still load
   await vi.waitFor(() => expect(readThreadBody(email, "aa6")).toBeDefined());
   expect(started).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: /Correspondence aa6/ }));
-  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
   await vi.waitFor(() =>
     expect(
       document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument
@@ -2190,6 +2199,9 @@ it("opens the seventh preloaded conversation while its inline logo is still load
     ).toContain("Already readable"),
   );
   expect(full.filter((id) => id === "aa6")).toHaveLength(1);
+  expect(started).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Show images" }));
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
   logo.resolve({ data: "" });
   await logo.promise;
 });

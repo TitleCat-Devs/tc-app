@@ -1,6 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { gmailOperation, measureMailAttempt } from "../mail/mailUsage";
 import {
   decodeTitlecatResponse,
   requestTitlecat,
@@ -19,16 +20,27 @@ export interface WorkspaceRequest {
   readonly query?: Readonly<Record<string, string | number | boolean | readonly string[]>>;
   readonly body?: unknown;
   readonly signal?: AbortSignal;
+  readonly priority?: "background" | "interactive";
 }
 
 /** Calls Google or Slack through the admin server; with `schema`, a malformed response fails here. */
 export function workspaceRequest<A>(request: WorkspaceRequest, schema: Schema.Codec<A>): Promise<A>;
 export function workspaceRequest<A = unknown>(request: WorkspaceRequest): Promise<A>;
 export async function workspaceRequest<A>(
-  { signal, ...request }: WorkspaceRequest,
+  { signal, priority, ...request }: WorkspaceRequest,
   schema?: Schema.Codec<A>,
 ): Promise<A> {
+  const operation = request.service === "gmail" ? gmailOperation(request) : undefined;
   const response = await requestTitlecat<unknown>("/api/workspace", {
+    ...(priority ? { priority } : {}),
+    ...(operation
+      ? {
+          measure: () => measureMailAttempt(operation),
+          ...(request.method && request.method !== "GET"
+            ? { priority: "interactive" as const }
+            : {}),
+        }
+      : {}),
     method: "POST",
     body: request,
     // Slack read methods go as GET too, so the forwarded method alone says whether a retry is safe.

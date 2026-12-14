@@ -1,12 +1,5 @@
 import { ImageIcon, Link2Icon, PaperclipIcon, QuoteIcon } from "lucide-react";
-import {
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -187,6 +180,14 @@ export function MailBodyEditor({
   const { text, html, attachments } = fields;
   const [link, setLink] = useState<LinkEdit | null>(null);
   const [loadingPhoto, setLoadingPhoto] = useState(false);
+  const [showInline, setShowInline] = useState(false);
+  const deferredPhotos =
+    !showInline &&
+    html &&
+    attachments.some(
+      ({ contentId, mimeType, source }) =>
+        contentId && source?.attachmentId && !source.data && PHOTO_TYPES.includes(mimeType),
+    );
   const [removedQuote, setRemovedQuote] = useState(false);
   const plain = useRef<HTMLTextAreaElement>(null);
   const rich = useRef<HTMLDivElement>(null);
@@ -228,9 +229,6 @@ export function MailBodyEditor({
     firstFocus.current = false;
   }, [autoFocus, disabled, html]);
 
-  const photoError = useEffectEvent((name: string) =>
-    onError(`Couldn’t load ${name}. Reopen the draft to try again.`),
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preview only the editor's local files and Gmail MIME parts, and release their blob URLs with the draft.
   useEffect(() => {
     let active = true;
@@ -240,6 +238,11 @@ export function MailBodyEditor({
       const { contentId, file } = attachment;
       if (!active || !contentId) return;
       remembered.current.set(contentId, attachment);
+      if (
+        !PHOTO_TYPES.includes(attachment.mimeType) ||
+        (!file && !attachment.source?.data && !showInline)
+      )
+        return;
       const blob =
         file ??
         (await readAttachment(attachment).then(
@@ -247,7 +250,7 @@ export function MailBodyEditor({
           () => null,
         ));
       if (!active || !rich.current) return;
-      if (!blob) return photoError(attachment.filename);
+      if (!blob) return;
       loaded.set(contentId, URL.createObjectURL(blob));
       showPhotos(rich.current, loaded);
     });
@@ -255,21 +258,23 @@ export function MailBodyEditor({
       active = false;
       for (const url of loaded.values()) URL.revokeObjectURL(url);
     };
-  }, [attachments, readAttachment]);
+  }, [attachments, readAttachment, showInline]);
 
   const updateBody = (
     body: Partial<PersonalFields>,
     photos?: ReturnType<typeof inlinePhotoIds>,
   ) => {
     const ids = photos === undefined ? inlinePhotoIds(body.html) : photos;
-    if (!ids) return onError("This image format can’t be saved here.");
-    const next = attachments.filter((item) => !item.contentId || ids.has(item.contentId));
+    const before = inlinePhotoIds(html);
+    const next = attachments.filter(
+      (item) => !item.contentId || ids.has(item.contentId) || !before.has(item.contentId),
+    );
     for (const id of ids) {
       if (next.some((item) => item.contentId === id)) continue;
       // Native undo can restore an image after it was removed from the draft.
       const file = remembered.current.get(id);
-      if (!file) return onError("An inline photo is unavailable. Reinsert it before saving.");
-      next.push(file);
+      // An existing unresolved CID is part of the original HTML, not a new local upload.
+      if (file) next.push(file);
     }
     const changed =
       next.length !== attachments.length || next.some((file, index) => file !== attachments[index]);
@@ -467,6 +472,16 @@ export function MailBodyEditor({
             />
           )}
         </div>
+        {deferredPhotos ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="self-start"
+            onClick={() => setShowInline(true)}
+          >
+            <ImageIcon /> Show inline images
+          </Button>
+        ) : null}
         {link && !readOnly ? (
           <LinkForm
             link={link}

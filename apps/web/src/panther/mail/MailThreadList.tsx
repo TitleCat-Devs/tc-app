@@ -19,6 +19,9 @@ import type { GmailLabel, ThreadProgress } from "./gmailApi";
 import { MailList, MailListRow, MailRowAction } from "./MailList";
 import { isUnread, type MailView, type ThreadSummary } from "./mailModel";
 import { MailListEmpty } from "./MailStates";
+import { useMailAccount } from "./mailStore";
+import { prefetchMailView } from "./mailSync";
+import { useMailActive } from "./useMailAccounts";
 
 function emptyCopy(view: MailView) {
   if (view.kind === "search")
@@ -43,6 +46,62 @@ type AddMailToThread = (
   newThread: boolean,
   onProgress: ThreadProgress,
 ) => Promise<void>;
+
+function useListReadAhead(threads: readonly ThreadSummary[]) {
+  const panel = useRef<HTMLDivElement>(null);
+  const email = useMailAccount();
+  const active = useMailActive();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the visible rows and the user's next target warm as the list moves
+  useEffect(() => {
+    const list = panel.current;
+    if (!active || !list || !email || !threads.length) return;
+    const controller = new AbortController();
+    const rows = new Map(threads.map((thread) => [thread.id, thread]));
+    const entered = new Set<string>();
+    let intent: number | undefined;
+    let scroll: number | undefined;
+    const read = (items: ThreadSummary[]) => {
+      void prefetchMailView(email, items, undefined, controller.signal);
+    };
+    const observer = new IntersectionObserver(
+      (changes) => {
+        for (const { isIntersecting, target } of changes) {
+          const id = target.getAttribute("data-thread-id");
+          if (!id) continue;
+          if (isIntersecting) entered.add(id);
+          else entered.delete(id);
+        }
+        window.clearTimeout(scroll);
+        scroll = window.setTimeout(() => {
+          read([...entered].reverse().flatMap((id) => rows.get(id) ?? []));
+          entered.clear();
+        }, 100);
+      },
+      { rootMargin: "100px 0px" },
+    );
+    for (const row of list.querySelectorAll("[data-thread-id]")) observer.observe(row);
+    const point = (event: Event) => {
+      if (!(event.target instanceof Element)) return;
+      const id = event.target.closest("[data-thread-id]")?.getAttribute("data-thread-id");
+      const row = id && rows.get(id);
+      if (!row) return;
+      window.clearTimeout(intent);
+      if (event.type === "focusin") read([row]);
+      else intent = window.setTimeout(() => read([row]), 75);
+    };
+    list.addEventListener("pointerover", point);
+    list.addEventListener("focusin", point);
+    return () => {
+      controller.abort();
+      observer.disconnect();
+      window.clearTimeout(scroll);
+      window.clearTimeout(intent);
+      list.removeEventListener("pointerover", point);
+      list.removeEventListener("focusin", point);
+    };
+  }, [active, email, threads]);
+  return panel;
+}
 
 export function MailThreadList({
   view,
@@ -74,6 +133,7 @@ export function MailThreadList({
   readonly onAddToThread?: AddMailToThread | undefined;
 }) {
   const touch = useMediaQuery({ pointer: "coarse" });
+  const panel = useListReadAhead(threads);
   if (threads.length === 0) {
     return (
       <MailListEmpty
@@ -85,7 +145,7 @@ export function MailThreadList({
 
   const activeLabelId = view.kind === "label" ? view.labelId : undefined;
   return (
-    <div>
+    <div ref={panel}>
       <MailList label="Conversations">
         {threads.map((thread) => (
           <ThreadRow

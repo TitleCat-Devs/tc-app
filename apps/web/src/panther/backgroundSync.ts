@@ -8,7 +8,7 @@ import { reloadTeamInbox } from "./home/workData";
 import { refreshPresence, routePresenceEvent } from "./links/itemSessionsStore";
 import { type LiveEvent, useLiveEvents, useLiveFeedConnected } from "./liveEvents";
 import { createLiveRouter } from "./liveRouting";
-import { syncMailInBackground } from "./mail/mailSync";
+import { syncMailCache, syncMailInBackground } from "./mail/mailSync";
 import { refreshTeamThreads } from "./team-sessions/useSessionQuery";
 import { titlecatSessionEpoch } from "./titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
@@ -26,10 +26,15 @@ function syncCalendar() {
 }
 
 const routeLiveEvent = createLiveRouter({
+  syncMailCache,
   syncMail: (historyId) => syncMailInBackground(historyId ?? undefined),
   syncCalendar,
   syncTeamInbox: reloadTeamInbox,
 });
+
+async function syncPersonalMail() {
+  await Promise.allSettled([syncMailCache(), syncMailInBackground()]);
+}
 
 function routeEvent(event: LiveEvent) {
   if (event.kind === "change" && event.notice.source === "thread-read") {
@@ -64,7 +69,7 @@ export function useWorkspaceBackgroundSync() {
   useLiveEvents(signedIn, routeEvent, onFeedConnected);
   // Focus can bounce between Electron and its guests. On a healthy stream the
   // change notices still update immediately while focus refreshes are less frequent.
-  useBackgroundRefresh(syncMailInBackground, live ? LIVE_MAIL_MS : MAIL_MS, signedIn, 15_000);
+  useBackgroundRefresh(syncPersonalMail, live ? LIVE_MAIL_MS : MAIL_MS, signedIn, 15_000);
   useBackgroundRefresh(
     prefetchHomeCalendar,
     live ? LIVE_CALENDAR_MS : CALENDAR_MS,

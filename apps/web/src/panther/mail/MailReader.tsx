@@ -37,8 +37,9 @@ import { MailAgentActions } from "./MailAgentActions";
 import { MailComposer, type MailComposerHandle } from "./MailComposer";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { gmailThreadRef } from "./mailModel";
+import { loadThreadBody } from "./mailSync";
 import { ReaderContent, ReaderToolbar, ToolbarButton } from "./MailReaderLayout";
-import { displayName, type ParsedMessage } from "./mime";
+import { displayName, parseMessage, type ParsedMessage } from "./mime";
 import type { ComposeRequest } from "./personalDraft";
 import { isSentryMail, sentryIssueFromMail } from "./sentryIssue";
 
@@ -170,6 +171,18 @@ export function MailReader({
         })
       : null;
   const threadRef = gmailThreadRef(sent, thread.id);
+  const loadForThread = async (signal: AbortSignal, id?: string) => {
+    const current = await loadThreadBody(myEmail, thread.id, signal);
+    const delivered = (current.messages ?? []).filter((row) => !row.labelIds?.includes("DRAFT"));
+    // A cached view can lag Gmail. Don't attach a newly arrived message the user didn't review.
+    if (delivered.length !== sent.length || delivered.some((row, i) => row.id !== sent[i]?.id))
+      throw new Error("The conversation changed.");
+    const selected = id ? delivered.filter((row) => row.id === id) : delivered;
+    return mailThreadObject(
+      { messages: selected.map(parseMessage), ref: threadRef, myEmail },
+      signal,
+    );
+  };
   const itemIds = emailItemIds(threadRef, sent);
   const links = presentRefs([
     sentry && sentryIssueRef(sentry.groupId, sentry.title, sentry.url, sentry.project),
@@ -280,9 +293,7 @@ export function MailReader({
                     ? { open: () => onReply("reply", lastSent, true) }
                     : undefined
                 }
-                load={(signal) =>
-                  mailThreadObject({ messages: sent, ref: threadRef, myEmail }, signal)
-                }
+                load={(signal) => loadForThread(signal)}
               />
             )}
             {!showImages && blockedImages.size > 0 ? (
@@ -336,9 +347,7 @@ export function MailReader({
                       single
                       personal
                       links={[]}
-                      load={(signal) =>
-                        mailThreadObject({ messages: [message], ref: threadRef, myEmail }, signal)
-                      }
+                      load={(signal) => loadForThread(signal, message.id)}
                     />
                   </div>
                 )}

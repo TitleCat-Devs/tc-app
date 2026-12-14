@@ -10,6 +10,7 @@ export type SlackNoticeType = "message" | "message_changed" | "message_deleted" 
 
 export type LiveNotice =
   | ThreadReadNotice
+  | { readonly source: "gmail-cache" }
   | { readonly source: "gmail"; readonly historyId: string | null }
   | { readonly source: "calendar"; readonly calendarId: string | null }
   | { readonly source: "team-inbox" }
@@ -93,6 +94,8 @@ export function readLiveEvent({ event, data }: SseMessage): LiveEvent | null {
   switch (raw.source) {
     case "thread-read":
       return isThreadReadNotice(raw) ? { kind: "change", notice: raw } : null;
+    case "gmail-cache":
+      return { kind: "change", notice: { source: "gmail-cache" } };
     case "gmail":
       return { kind: "change", notice: { source: "gmail", historyId: text(raw.historyId) } };
     case "calendar":

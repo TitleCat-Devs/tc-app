@@ -17,9 +17,10 @@ interface Entry {
 }
 
 const STORE = "entries";
-// Bump whenever the shape of any cached value changes: opening the database at a newer version
-// drops every entry an older build wrote, so readers never see a shape they don't expect.
-const CACHE_VERSION = 3;
+// Version 3 persisted Gmail in plaintext. Drop only these ranges before reading the other
+// sections, which also include the references needed to restore unsent work.
+const CACHE_VERSION = 4;
+const memoryOnly = (key: string) => key.startsWith("mail:") || key.startsWith("seen:mail");
 const entries = new Map<string, Entry>();
 const discardedWhileLoading = new Set<(key: string) => boolean>();
 const listeners = new Set<() => void>();
@@ -38,11 +39,24 @@ function result<A>(request: IDBRequest<A>) {
 
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const open = indexedDB.open("panther-cache", CACHE_VERSION);
-  open.onupgradeneeded = () => {
+  open.onupgradeneeded = (event) => {
+    if (
+      event.oldVersion === 3 &&
+      open.transaction &&
+      open.result.objectStoreNames.contains(STORE)
+    ) {
+      const entries = open.transaction.objectStore(STORE);
+      for (const prefix of ["mail:", "seen:mail"])
+        entries.delete(IDBKeyRange.bound(prefix, prefix + "\uffff"));
+      return;
+    }
     if (open.result.objectStoreNames.contains(STORE)) open.result.deleteObjectStore(STORE);
     open.result.createObjectStore(STORE);
   };
-  open.onsuccess = () => resolve(open.result);
+  open.onsuccess = () => {
+    open.result.onversionchange = () => open.result.close();
+    resolve(open.result);
+  };
   open.onerror = () => reject(open.error);
 }).catch(() => null);
 
@@ -74,6 +88,7 @@ export const cacheReady: Promise<void> = database
     const expired = expiredKeys(stored, Date.now());
     for (const [key, entry] of stored) {
       if (
+        memoryOnly(key) ||
         entry.sessionId !== sessionId ||
         [...discardedWhileLoading].some((matches) => matches(key))
       )
@@ -123,6 +138,7 @@ export function writeCache(key: string, value: unknown, stored: unknown = value)
   const evicted = overCap(retentionRule(key), entries);
   for (const old of evicted) entries.delete(old);
   notify();
+  if (memoryOnly(key)) return;
   persist((store) => {
     store.put({ value: stored, savedAt, sessionId } satisfies Entry, key);
     for (const old of evicted) store.delete(old);
@@ -158,7 +174,8 @@ function discard(matches: (key: string) => boolean) {
   if (keys.length === 0) return;
   for (const key of keys) entries.delete(key);
   notify();
-  persist((store) => keys.forEach((key) => store.delete(key)));
+  const stored = keys.filter((key) => !memoryOnly(key));
+  if (stored.length) persist((store) => stored.forEach((key) => store.delete(key)));
 }
 
 onTitlecatSessionReset(clearCache);

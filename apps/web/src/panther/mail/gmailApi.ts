@@ -1,9 +1,15 @@
 import * as Schema from "effect/Schema";
 
 import { mapLimit } from "../mapLimit";
-import { titlecatErrorCode, titlecatProviderStatus } from "../titlecat/titlecatAdmin";
+import {
+  decodeTitlecatResponse,
+  requestTitlecat,
+  titlecatErrorCode,
+  titlecatProviderStatus,
+} from "../titlecat/titlecatAdmin";
 import { workspaceRequest } from "../titlecat/workspaceApi";
 import type { UnreadCount } from "./mailModel";
+import { measureMailAttempt } from "./mailUsage";
 
 const optionalString = Schema.optionalKey(Schema.String);
 
@@ -87,6 +93,7 @@ function gmail<A>(
     readonly query?: Readonly<Record<string, string | number | boolean | readonly string[]>>;
     readonly body?: unknown;
     readonly signal?: AbortSignal | undefined;
+    readonly priority?: "background" | "interactive";
   } = {},
 ) {
   const { signal, ...rest } = options;
@@ -104,6 +111,51 @@ function gmail<A>(
 const id = encodeURIComponent;
 
 const Profile = Schema.Struct({ emailAddress: Schema.String, historyId: Schema.String });
+
+const MailCacheProfile = Schema.Struct({
+  emailAddress: Schema.String,
+  grantId: Schema.String,
+  cacheKey: Schema.String,
+});
+export type MailCacheProfile = typeof MailCacheProfile.Type;
+const MailChanges = Schema.Struct({
+  emailAddress: Schema.String,
+  grantId: Schema.String,
+  cursor: Schema.String,
+  more: Schema.Boolean,
+  reset: Schema.Boolean,
+  threads: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      historyId: Schema.String,
+      messages: Schema.Array(GmailMessage),
+      complete: Schema.Boolean,
+    }),
+  ),
+  removed: Schema.Array(Schema.String),
+});
+export type MailChanges = typeof MailChanges.Type;
+
+export async function mailCacheProfile(signal: AbortSignal) {
+  const page = await requestTitlecat("/api/mail/sync", { query: { profile: "1" }, signal });
+  return decodeTitlecatResponse(MailCacheProfile, page, "Gmail cache access");
+}
+
+export async function mailChanges(cursor: string | undefined, signal: AbortSignal) {
+  const page = await requestTitlecat("/api/mail/sync", {
+    query: cursor ? { cursor } : {},
+    signal,
+    priority: "background",
+    measure: () => measureMailAttempt("sync.page"),
+  });
+  const result = decodeTitlecatResponse(MailChanges, page, "Gmail changes");
+  if (!result.cursor || (result.more && result.cursor === cursor)) throw incompleteThread();
+  for (const thread of result.threads) {
+    if (threadMessages(thread, thread.id).some((message) => message.labelIds?.includes("DRAFT")))
+      throw incompleteThread();
+  }
+  return result;
+}
 
 export function getProfile(signal?: AbortSignal) {
   return gmail("/profile", Profile, { signal });
@@ -183,10 +235,11 @@ function completePart(part: GmailMessagePart): boolean {
   const type = part.mimeType?.toLowerCase() ?? "text/plain";
   if (type.startsWith("multipart/") && !part.parts?.length) return false;
   if (part.parts?.length) return part.parts.every(completePart);
-  if (type !== "text/plain" && type !== "text/html") return true;
   const body = part.body;
+  // A small inline file stripped from the encrypted copy may not have a separate Gmail
+  // attachment ID. Only a fresh message read can recover it.
   if (!body?.data) return !!body?.attachmentId || body?.size === 0;
-  return completeData(body.data, body.size);
+  return (type !== "text/plain" && type !== "text/html") || completeData(body.data, body.size);
 }
 
 function incompleteThread() {
@@ -205,10 +258,11 @@ function threadMessages(thread: GmailThread, threadId: string) {
   return messages;
 }
 
-async function fullThread(threadId: string, signal: AbortSignal) {
+async function fullThread(threadId: string, signal: AbortSignal, speculative: boolean) {
   try {
     const thread = await gmail(`/threads/${id(threadId)}`, GmailThread, {
       signal,
+      priority: speculative ? "background" : "interactive",
       query: { format: "full" },
     });
     signal.throwIfAborted();
@@ -221,7 +275,7 @@ async function fullThread(threadId: string, signal: AbortSignal) {
   }
 }
 
-function hasCompleteBodies(thread: GmailThread) {
+export function hasCompleteBodies(thread: GmailThread) {
   return thread.messages?.every(({ payload }) => !!payload && completePart(payload));
 }
 
@@ -233,7 +287,7 @@ export async function getThread(
   speculative?: () => boolean,
 ): Promise<GmailThread> {
   const cached = previous?.id === threadId ? previous : undefined;
-  const initial = cached ?? (await fullThread(threadId, signal));
+  const initial = cached ?? (await fullThread(threadId, signal, !!speculative?.()));
   if (!cached) {
     if (initial && hasCompleteBodies(initial)) return initial;
     // Leave oversized threads and per-message repairs to an actual reader.
@@ -247,6 +301,7 @@ export async function getThread(
     signal.throwIfAborted();
     const index = await gmail(`/threads/${id(threadId)}`, GmailThread, {
       signal,
+      priority: speculative?.() ? "background" : "interactive",
       query: {
         format: "metadata",
         fields: "id,historyId,messages(id,threadId,historyId,labelIds)",
@@ -285,7 +340,7 @@ export async function getThread(
     // Recheck after a multi-request read and catch up once if Gmail changed underneath it.
     if (pass === 2 || speculative?.()) throw incompleteThread();
     if (pass === 0 && cached && missing.length > MESSAGE_READS) {
-      const full = await fullThread(threadId, signal);
+      const full = await fullThread(threadId, signal, false);
       if (full && hasCompleteBodies(full)) return full;
     }
     let loaded = rows.length - missing.length;
@@ -294,6 +349,7 @@ export async function getThread(
       signal.throwIfAborted();
       const message = await gmail(`/messages/${id(row.id)}`, GmailMessage, {
         signal,
+        priority: "interactive",
         query: { format: "full" },
       });
       signal.throwIfAborted();
@@ -354,17 +410,32 @@ export function createDraft(raw: string, threadId: string | undefined, signal: A
   });
 }
 
+export interface DraftChanges {
+  readonly body: boolean;
+  readonly headers: readonly ("from" | "to" | "cc" | "bcc" | "subject")[];
+  readonly remove: readonly {
+    readonly name: string;
+    readonly cid: string;
+    readonly index: number;
+  }[];
+}
+
 export function updateDraft(
   draftId: string,
   expectedRevision: string,
   raw: string,
   threadId: string | undefined,
   signal: AbortSignal,
+  changes?: DraftChanges,
 ) {
   return gmail(`/drafts/${id(draftId)}/edit`, GmailDraft, {
     signal,
     method: "PUT",
-    body: { expectedRevision, message: { raw, ...(threadId ? { threadId } : {}) } },
+    body: {
+      expectedRevision,
+      message: { raw, ...(threadId ? { threadId } : {}) },
+      ...(changes ? { changes } : {}),
+    },
   });
 }
 

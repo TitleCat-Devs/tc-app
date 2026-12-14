@@ -471,6 +471,7 @@ const ActivityData = Schema.Struct({
   cc: AddressList,
   direction: optionalNullableString,
   text: optionalNullableString,
+  html: optionalNullableString,
   truncated: Schema.optionalKey(Schema.Boolean),
   summary: optionalNullableString,
   author: optionalNullableString,
@@ -490,7 +491,16 @@ const ActivityData = Schema.Struct({
   transcript_complete: Schema.optionalKey(Schema.Unknown),
   hasTranscript: Schema.optionalKey(Schema.Boolean),
   attachments: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        size: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+        url: optionalNullableString,
+        contentId: Schema.optionalKey(Schema.String),
+        image: Schema.optionalKey(Schema.String),
+      }),
+    ),
   ),
 });
 
@@ -529,8 +539,9 @@ function visibleActivity(activity: typeof ActivityResponse.Type): CrmActivity {
 
 const ActivityDetail = Schema.Struct({ activity: ActivityResponse });
 
-export async function getActivity(activityId: string, signal?: AbortSignal) {
+export async function getActivity(activityId: string, signal?: AbortSignal, include?: "html") {
   const { activity } = await crmRequest("GET", `/activities/${id(activityId)}`, ActivityDetail, {
+    ...(include && { query: { include } }),
     signal,
   });
   return visibleActivity(activity);
@@ -643,9 +654,14 @@ const ThreadResponse = Schema.Struct({
   pagination: Pagination,
 });
 
-export async function getThread(threadId: string, signal?: AbortSignal, page = 1) {
+export async function getThread(
+  threadId: string,
+  signal?: AbortSignal,
+  page = 1,
+  include?: "html",
+) {
   const result = await crmRequest("GET", `/threads/${id(threadId)}`, ThreadResponse, {
-    query: { page: page === 1 ? undefined : page },
+    query: { page: page === 1 ? undefined : page, include },
     signal,
   });
   return { ...result, messages: result.messages.map(visibleActivity) };

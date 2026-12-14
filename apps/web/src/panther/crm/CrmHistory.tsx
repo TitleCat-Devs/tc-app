@@ -18,6 +18,7 @@ import { hasGranolaBridge } from "../granola/granola";
 import { workObject } from "../objects/workObject";
 import { PantherLink } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
+import { ActivityMailContent } from "../mail/SharedBodyContent";
 import { MessageRecordLinks } from "../records/MessageRecordLinks";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
@@ -199,7 +200,7 @@ function ActivityDetails({
   readonly allowIssue: boolean;
 }) {
   const detail = useTitlecatQuery(`crm-activity:${activityId}`, (signal) =>
-    getActivity(activityId, signal),
+    getActivity(activityId, signal, "html"),
   );
   return (
     <div className="flex max-w-prose flex-col gap-3 px-1 pt-1 pb-5 @lg/list:ps-9">
@@ -224,12 +225,24 @@ function ActivityDetails({
               {attendees ? (
                 <p className="wrap-anywhere text-muted-foreground text-xs">With {attendees}</p>
               ) : null}
-              <MessageRecordLinks source="activity" text={body} sourceUrl={activity.sourceUrl} />
-              {body ? (
-                <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">{body}</p>
-              ) : !transcript ? (
-                <p className="text-muted-foreground text-sm">No notes are available.</p>
-              ) : null}
+              {kind === "email" ? (
+                <ActivityMailContent activity={activity} />
+              ) : (
+                <>
+                  <MessageRecordLinks
+                    source="activity"
+                    text={body}
+                    sourceUrl={activity.sourceUrl}
+                  />
+                  {body ? (
+                    <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
+                      {body}
+                    </p>
+                  ) : !transcript ? (
+                    <p className="text-muted-foreground text-sm">No notes are available.</p>
+                  ) : null}
+                </>
+              )}
               {notes && notes !== body ? <MeetingText label="Notes" text={notes} /> : null}
               {transcript ? <MeetingText label="Transcript" text={transcript} /> : null}
               {kind === "meeting" && transcript && !fullTranscript(activity) ? (

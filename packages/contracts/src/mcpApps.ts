@@ -12,6 +12,8 @@ export const McpAppCallToolInput = Schema.Struct({
   ...McpAppTarget,
   name: TrimmedNonEmptyString,
   arguments: Schema.Record(Schema.String, Schema.Unknown),
+  /** Refuse the call if the trusted route changed after the app checked the tool. */
+  requireAutoApproval: Schema.optional(Schema.Literal(true)),
 });
 export type McpAppCallToolInput = typeof McpAppCallToolInput.Type;
 
@@ -32,6 +34,7 @@ export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 export const McpAppToolInfo = Schema.Struct({
   callable: Schema.Boolean,
   readOnly: Schema.Boolean,
+  autoApprove: Schema.optional(Schema.Boolean),
   title: Schema.optional(Schema.String),
   tool: Schema.optional(Schema.Unknown),
 });

@@ -1,7 +1,6 @@
 import {
   ArchiveIcon,
   ForwardIcon,
-  ImageIcon,
   InboxIcon,
   MailIcon,
   MailOpenIcon,
@@ -24,24 +23,57 @@ import {
   MenuGroup,
   MenuGroupLabel,
   MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { emailItemIds, presentRefs, sentryIssueRef } from "../links/itemRef";
 import { usePantherLocation } from "../panel/pantherRouter";
-import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { mailThreadObject } from "./agentPrompt";
 import { replyEnvelope, type ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailAgentActions } from "./MailAgentActions";
 import { MailComposer, type MailComposerHandle } from "./MailComposer";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
-import { gmailThreadRef } from "./mailModel";
+import { gmailThreadRef, type MailLabelNode, mailLabelTree, shortLabelName } from "./mailModel";
 import { loadThreadBody } from "./mailSync";
 import { ReaderContent, ReaderToolbar, ToolbarButton } from "./MailReaderLayout";
 import { displayName, parseMessage, type ParsedMessage } from "./mime";
 import type { ComposeRequest } from "./personalDraft";
 import { isSentryMail, sentryIssueFromMail } from "./sentryIssue";
+
+function LabelMenuItem({
+  node,
+  selected,
+  toggle,
+}: {
+  readonly node: MailLabelNode;
+  readonly selected: ReadonlySet<string>;
+  readonly toggle: (id: string) => void;
+}) {
+  const { label, name, path, children } = node;
+  const item = label && (
+    <MenuCheckboxItem checked={selected.has(label.id)} onCheckedChange={() => toggle(label.id)}>
+      {path === "CRM" ? "CRM · Share with staff" : name}
+    </MenuCheckboxItem>
+  );
+  if (!children.size) return item;
+  return (
+    <MenuSub>
+      <MenuSubTrigger inset>{name}</MenuSubTrigger>
+      <MenuSubPopup>
+        {item}
+        {item && <MenuSeparator />}
+        {[...children.values()].map((child) => (
+          <LabelMenuItem key={child.path} node={child} selected={selected} toggle={toggle} />
+        ))}
+      </MenuSubPopup>
+    </MenuSub>
+  );
+}
 
 export interface ThreadActions {
   readonly archive: () => void;
@@ -53,9 +85,6 @@ export interface ThreadActions {
   readonly toggleStar: () => void;
   readonly toggleLabel: (labelId: string) => void;
 }
-
-const threadsShowingImages = new Set<string>();
-onTitlecatSessionReset(() => threadsShowingImages.clear());
 
 export function MailReader({
   thread,
@@ -125,22 +154,6 @@ export function MailReader({
       else next.add(id);
       return next;
     });
-
-  const imageKey = JSON.stringify([myEmail, thread.id]);
-  const [showImages, setShowImages] = useState(() => threadsShowingImages.has(imageKey));
-  const [blockedImages, setBlockedImages] = useState<ReadonlySet<string>>(() => new Set());
-  const reportBlockedImages = (messageId: string, blocked: boolean) =>
-    setBlockedImages((current) => {
-      if (current.has(messageId) === blocked) return current;
-      const next = new Set(current);
-      if (blocked) next.add(messageId);
-      else next.delete(messageId);
-      return next;
-    });
-  const revealImages = () => {
-    threadsShowingImages.add(imageKey);
-    setShowImages(true);
-  };
 
   const subject = messages[0]?.subject || "(no subject)";
   const trashed = labelIds.has("TRASH");
@@ -257,14 +270,13 @@ export function MailReader({
               {userLabels.length === 0 ? (
                 <p className="px-2 py-1 text-muted-foreground text-xs">No labels yet</p>
               ) : (
-                userLabels.map((label) => (
-                  <MenuCheckboxItem
-                    key={label.id}
-                    checked={labelIds.has(label.id)}
-                    onCheckedChange={() => actions.toggleLabel(label.id)}
-                  >
-                    {label.name === "CRM" ? "CRM · Share with staff" : label.name}
-                  </MenuCheckboxItem>
+                mailLabelTree(userLabels).map((node) => (
+                  <LabelMenuItem
+                    key={node.path}
+                    node={node}
+                    selected={labelIds}
+                    toggle={actions.toggleLabel}
+                  />
                 ))
               )}
             </MenuGroup>
@@ -272,13 +284,17 @@ export function MailReader({
         </Menu>
       </ReaderToolbar>
       <ReaderContent
+        imageKey={JSON.stringify(["gmail", myEmail, thread.id])}
         subject={subject}
         conversationId={itemIds.length ? itemIds : null}
         labels={shownLabels.map((label) => (
           <Badge key={label.id} variant={label.name === "CRM" ? "info" : "secondary"}>
-            <span className="max-w-[min(16rem,75cqi)] truncate">
-              {label.name === "CRM" ? "CRM · Shared with staff" : label.name}
-            </span>
+            <SharedTooltipTrigger
+              label={label.name}
+              render={<span className="max-w-[min(16rem,75cqi)] truncate" />}
+            >
+              {label.name === "CRM" ? "CRM · Shared with staff" : shortLabelName(label.name)}
+            </SharedTooltipTrigger>
           </Badge>
         ))}
         actions={
@@ -296,22 +312,6 @@ export function MailReader({
                 load={(signal) => loadForThread(signal)}
               />
             )}
-            {!showImages && blockedImages.size > 0 ? (
-              <SharedTooltipTrigger
-                label="Show remote images in this conversation. The sender may learn that you opened the email."
-                render={
-                  <Button
-                    size="compact"
-                    variant="ghost-muted"
-                    aria-label="Show images"
-                    onClick={revealImages}
-                  />
-                }
-              >
-                <ImageIcon className="size-4" />
-                <span className="@max-xl/reader:sr-only">Show images</span>
-              </SharedTooltipTrigger>
-            ) : null}
           </>
         }
       >
@@ -336,10 +336,8 @@ export function MailReader({
                 myEmail={myEmail}
                 myEmails={myEmails}
                 expanded={expanded.has(message.id)}
-                showImages={showImages}
                 onToggle={() => toggle(message.id)}
                 onReply={(mode) => onReply(mode, message)}
-                onBlockedImages={reportBlockedImages}
               >
                 {sent.length > 1 && expanded.has(message.id) && (
                   <div className="mt-3">

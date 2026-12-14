@@ -2126,6 +2126,104 @@ it("keeps the Mail badge for an unread inbox across tab visits and clears it on 
   await expect.element(dot).not.toBeInTheDocument();
 });
 
+it("keeps label branches collapsed, browses the exact label and restores only keyboard highlights", async () => {
+  await page.viewport(1280, 800);
+  const { request } = setup();
+  const labels = [
+    { id: "Label_3", name: "TitleCat/Feedback/Ohio" },
+    { id: "Label_1", name: "TitleCat" },
+    { id: "Label_2", name: "TitleCat/Feedback", labelListVisibility: "labelHide" },
+    { id: "Label_4", name: "TitleCat/Feedback/Florida" },
+  ].map((label) => ({ ...label, type: "user" }));
+  const url =
+    "https://app.titlecat.com/title-commitments/00000000-0000-4000-8000-000000000042/12-example-rd";
+  request.mockImplementation(async (route, options) => {
+    if (route === "/api/crm") return { accounts: [], support: null };
+    const { path } = options!.body as { path: string };
+    if (path.endsWith("/profile")) return { emailAddress: "me@example.org", historyId: "1" };
+    if (path.endsWith("/settings/sendAs")) return { sendAs: [] };
+    if (path.endsWith("/labels")) return { labels };
+    const id = path.split("/").at(-1)!;
+    if (path.includes("/labels/")) return { id, threadsUnread: id === "Label_3" ? 7 : 0 };
+    if (path.endsWith("/threads"))
+      return {
+        threads: [
+          { id: "a1", historyId: "1" },
+          { id: "b2", historyId: "1" },
+        ],
+      };
+    return {
+      id,
+      historyId: "1",
+      messages: [
+        {
+          id,
+          threadId: id,
+          labelIds: ["INBOX", "Label_3"],
+          payload: {
+            headers: [
+              { name: "Subject", value: "Report " + id },
+              { name: "From", value: "sender@example.org" },
+            ],
+            mimeType: "text/plain",
+            body: { data: btoa("View title commitment: " + url + ".") },
+          },
+        },
+      ],
+    };
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <MailPage />
+    </SidebarProvider>,
+    { router: "/mail" },
+  );
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await expect.element(button("Expand TitleCat")).toBeVisible();
+  expect(button("TitleCat/Feedback").query()).toBeNull();
+  await userEvent.click(button("Expand TitleCat"));
+  const branch = button("TitleCat/Feedback");
+  await expect.element(branch).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(branch);
+  const ohio = button("TitleCat/Feedback/Ohio, 7 unread");
+  await expect.element(ohio.getByText("Ohio")).toBeVisible();
+  await userEvent.click(ohio);
+  await expect.element(ohio).toHaveAttribute("aria-current", "page");
+  expect(screen.router?.state.location.search).toMatchObject({ label: "Label_3" });
+  await userEvent.click(button("Collapse TitleCat"));
+  expect(ohio.query()).toBeNull();
+  await userEvent.click(button("TitleCat"));
+  await expect.element(button("TitleCat")).toHaveAttribute("aria-current", "page");
+  expect(screen.router?.state.location.search).toMatchObject({ label: "Label_1" });
+  await userEvent.click(button("Inbox"));
+  const first = screen.getByRole("button", { name: /Report a1/ });
+  await expect.element(first).toBeVisible();
+  const row = () => first.element().closest("li")!;
+  const background = getComputedStyle(row()).backgroundColor;
+  const actions = () => row().querySelector<HTMLButtonElement>('[aria-label="Archive"]');
+  await userEvent.click(first);
+  await expect.element(screen.getByRole("link", { name: url })).toHaveAttribute("href", url);
+  await userEvent.click(button("Labels"));
+  await userEvent.hover(page.getByRole("menuitem", { name: "TitleCat", exact: true }));
+  await userEvent.hover(page.getByRole("menuitem", { name: "Feedback", exact: true }));
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Ohio" }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Florida" }))
+    .toHaveAttribute("aria-checked", "false");
+  await userEvent.keyboard("{Escape}{Escape}{Escape}");
+  await userEvent.click(button("Back to Inbox"));
+  await expect.element(first).toHaveFocus();
+  await userEvent.hover(button("Inbox"));
+  expect(getComputedStyle(row()).backgroundColor).toBe(background);
+  expect(actions()?.checkVisibility()).toBe(false);
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(screen.getByRole("button", { name: /Report b2/ })).toHaveFocus();
+  await userEvent.keyboard("{ArrowUp}");
+  expect(actions()?.checkVisibility()).toBe(true);
+});
+
 it("reads a preloaded conversation without downloading an inline logo until Show images", async () => {
   const { request } = setup();
   const email = "me@example.org";
@@ -2600,6 +2698,89 @@ it("expires Kit’s case-specific pause without a new request and hides it on a 
 
 const response = "Hi Lee,\n\nWe can add that county on Friday.";
 
+it.each(["support", "crm"])(
+  "renders safe HTML and loads referenced %s images after consent",
+  async (route) => {
+    const { request, draft } = setup();
+    const mailbox = route === "crm" ? route : "support@example.org";
+    const id = draft.thread_id;
+    const message = {
+      id: draft.reply_to,
+      date: 3,
+      subject: draft.subject,
+      from: draft.to,
+      to: mailbox,
+      cc: "",
+      reply_to: "",
+      snippet: "See the file.",
+    };
+    const image =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==";
+    request
+      .mockResolvedValueOnce({ id, messages: [message], next_page: "" })
+      .mockResolvedValueOnce({
+        body: "Fallback",
+        truncated: false,
+        html: '<body style="color:#301c22"><div><b>See the file.</b> https://app.titlecat.com/tc/42.<img src="cid:logo"><img src="cid:logo"></div><div class="gmail_quote" style="height:140px">Earlier reply</div><script>void 0</script></body>',
+        attachments: [
+          { name: "Logo.png", size: 128, url: null, contentId: "logo", image: "a".repeat(64) },
+          {
+            name: "Report.pdf",
+            size: 12,
+            url: "https://app.titlecat.com/internal/crm/attachments/report",
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ image });
+    await using screen = await render(
+      <SharedMailReader
+        account={{
+          mailbox,
+          route,
+          support: route === "support",
+          folder: "inbox",
+          search: "",
+          title: route,
+        }}
+        threadId={id}
+        onBack={vi.fn()}
+        onPrevious={undefined}
+        onNext={undefined}
+        composerOpen={false}
+        onReply={vi.fn()}
+        onCaseChange={vi.fn()}
+        onResumeDraft={vi.fn()}
+      />,
+    );
+    const frame = () => document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')!;
+    const body = () => frame()?.contentDocument;
+    await vi.waitFor(() => expect(body()?.querySelector("b")?.textContent).toBe("See the file."));
+    expect(body()?.querySelector("a")?.href).toBe("https://app.titlecat.com/tc/42");
+    expect(body()?.querySelector("img[src],script")).toBeNull();
+    expect(screen.getByText("Fallback").query()).toBeNull();
+    expect(screen.getByText("Logo.png").query()).toBeNull();
+    await expect.element(screen.getByText("Report.pdf")).toBeVisible();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[1]?.[1]?.body).toMatchObject({ query: { mailbox, include: "html" } });
+    await userEvent.click(screen.getByRole("button", { name: "Show images" }));
+    await vi.waitFor(() => expect(body()?.querySelectorAll("img[src]")).toHaveLength(2));
+    expect(body()?.querySelector("img")?.src).toBe(image);
+    await vi.waitFor(() => expect(body()?.querySelector("img")?.naturalWidth).toBe(1));
+    expect(body()?.body.style.color).toBe("rgb(48, 28, 34)");
+    const summary = body()!.querySelector("summary")!;
+    const before = frame().offsetHeight;
+    summary.click();
+    await vi.waitFor(() => expect(frame().offsetHeight).toBeGreaterThan(before + 120));
+    summary.click();
+    await vi.waitFor(() => expect(frame().offsetHeight).toBe(before));
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls[2]?.[1]?.body).toMatchObject({
+      path: "/shared-mail/messages/" + message.id,
+      query: { mailbox, image: "a".repeat(64) },
+    });
+  },
+);
+
 it("keeps Support writing in Mail and loads every page only for Add to thread", async () => {
   const { request, draft } = setup();
   const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("support"));
@@ -2640,7 +2821,12 @@ it("keeps Support writing in Mail and loads every page only for Add to thread", 
   const latestPage = { id, messages: [middle, last], next_page: "older" };
   request
     .mockResolvedValueOnce({ id, messages: [newest], next_page: "headers-only" })
-    .mockResolvedValueOnce({ body: last.body, truncated: false, attachments: [] })
+    .mockResolvedValueOnce({
+      body: last.body,
+      html: "<div>&nbsp;<br></div>",
+      truncated: false,
+      attachments: [],
+    })
     .mockResolvedValueOnce(latestPage)
     .mockResolvedValueOnce({ id, next_page: "", messages: [{ ...original, truncated: true }] })
     .mockResolvedValueOnce(latestPage)

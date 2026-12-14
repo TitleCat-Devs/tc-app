@@ -98,7 +98,10 @@ export function mergeMailPages<T extends { readonly id: string }>(
 
 export function sharedAttachmentUrl(value: string | null) {
   if (!value) return null;
-  const url = URL.parse(value);
+  const url = URL.parse(
+    value,
+    value.startsWith("/internal/crm/") ? `https://${TITLECAT_ADMIN_HOSTNAME}` : undefined,
+  );
   return url?.origin === `https://${TITLECAT_ADMIN_HOSTNAME}` && !url.username && !url.password
     ? url.href
     : null;

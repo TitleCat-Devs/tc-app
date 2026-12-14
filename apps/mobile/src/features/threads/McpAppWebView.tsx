@@ -329,6 +329,7 @@ export function ThreadMcpApp(props: {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         if (
           !info.value.readOnly &&
+          !info.value.autoApprove &&
           !(await confirm(
             m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
             JSON.stringify(args, null, 2),
@@ -340,7 +341,12 @@ export function ThreadMcpApp(props: {
         requireCurrentDocument();
         const result = await latest.current.callTool({
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: {
+            ...input,
+            name,
+            arguments: args,
+            ...(info.value.autoApprove && { requireAutoApproval: true as const }),
+          },
         });
         if (result._tag !== "Success") throw commandFailure(result);
         return result.value;

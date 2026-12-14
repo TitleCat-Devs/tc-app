@@ -251,6 +251,38 @@ export function userLabelsForList(labels: readonly GmailLabel[]) {
     .toSorted((left, right) => left.name.localeCompare(right.name));
 }
 
+export interface MailLabelNode {
+  readonly name: string;
+  readonly path: string;
+  readonly children: Map<string, MailLabelNode>;
+  label?: GmailLabel;
+}
+
+// Gmail gives each label its own ID. A path prefix may have no label or be hidden.
+export function mailLabelTree(labels: readonly GmailLabel[]) {
+  const roots = new Map<string, MailLabelNode>();
+  for (const label of labels) {
+    let siblings = roots;
+    let path = "";
+    const parts = label.name.split("/");
+    for (const name of parts.every(Boolean) ? parts : [label.name]) {
+      path = path ? `${path}/${name}` : name;
+      let node = siblings.get(name);
+      if (!node) {
+        node = { name, path, children: new Map() };
+        siblings.set(name, node);
+      }
+      if (path === label.name) node.label = label;
+      siblings = node.children;
+    }
+  }
+  return [...roots.values()];
+}
+
+export function shortLabelName(name: string) {
+  return name.slice(name.lastIndexOf("/") + 1) || name;
+}
+
 export function formatListDate(timestamp: number, now: Date) {
   const date = new Date(timestamp);
   if (date.toDateString() === now.toDateString()) {

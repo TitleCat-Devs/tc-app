@@ -1,6 +1,7 @@
 import type { KeybindingCommand } from "@t3tools/contracts";
-import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, ImageIcon } from "lucide-react";
+import { createContext, type ReactNode, useState } from "react";
+import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 
 import { Button, InlineButton } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -101,13 +102,23 @@ export function ReaderToolbar({
   );
 }
 
+const threadsShowingImages = new Set<string>();
+onTitlecatSessionReset(() => threadsShowingImages.clear());
+
+export const MailImageContext = createContext<{
+  readonly showImages: boolean;
+  readonly reportBlockedImages: (id: string, blocked: boolean) => void;
+} | null>(null);
+
 export function ReaderContent({
+  imageKey,
   subject,
   conversationId,
   labels,
   actions,
   children,
 }: {
+  readonly imageKey: string;
   readonly subject: string;
   readonly conversationId: ItemSessionIds;
   readonly labels?: ReactNode;
@@ -115,6 +126,21 @@ export function ReaderContent({
   readonly children: ReactNode;
 }) {
   const panel = usePantherPanelHost();
+  const [showImages, setShowImages] = useState(() => threadsShowingImages.has(imageKey));
+  const [blockedImages, setBlockedImages] = useState<ReadonlySet<string>>(() => new Set());
+  const reportBlockedImages = (messageId: string, blocked: boolean) =>
+    setBlockedImages((current) => {
+      if (current.has(messageId) === blocked) return current;
+      const next = new Set(current);
+      if (blocked) next.add(messageId);
+      else next.delete(messageId);
+      return next;
+    });
+  const revealImages = () => {
+    threadsShowingImages.add(imageKey);
+    setShowImages(true);
+  };
+
   return (
     <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl px-3 pt-4 pb-8 @sm/reader:px-4 @lg/reader:px-6 @lg/reader:pt-6 @2xl/reader:px-8">
@@ -128,10 +154,27 @@ export function ReaderContent({
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-2 empty:hidden @lg/reader:mt-3">
             {actions}
+            {!showImages && blockedImages.size > 0 ? (
+              <ShowMailImages onClick={revealImages} />
+            ) : null}
           </div>
         </header>
-        {children}
+        <MailImageContext value={{ showImages, reportBlockedImages }}>{children}</MailImageContext>
       </div>
     </div>
+  );
+}
+
+export function ShowMailImages({ onClick }: { readonly onClick: () => void }) {
+  return (
+    <SharedTooltipTrigger
+      label="Show remote images in this conversation. The sender may learn that you opened the email."
+      render={
+        <Button size="compact" variant="ghost-muted" aria-label="Show images" onClick={onClick} />
+      }
+    >
+      <ImageIcon className="size-4" />
+      <span className="@max-xl/reader:sr-only">Show images</span>
+    </SharedTooltipTrigger>
   );
 }

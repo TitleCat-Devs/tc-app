@@ -32,7 +32,15 @@ import { SectionNavLabel, SectionNavCount } from "../PantherNavParts";
 import { useClosePageSidebar } from "../PantherPage";
 import { usePeople } from "../people/peopleDirectory";
 import type { TitlecatQueryState } from "../useTitlecatQuery";
-import { ALL_MAIL, SYSTEM_FOLDERS, unreadBadge, userLabelsForList } from "./mailModel";
+import {
+  ALL_MAIL,
+  type MailLabelNode,
+  mailLabelTree,
+  SYSTEM_FOLDERS,
+  type UnreadCount,
+  unreadBadge,
+  userLabelsForList,
+} from "./mailModel";
 import { useMailAccount, useMailFolders } from "./mailStore";
 import { SUPPORT_FOLDERS } from "./sharedMail";
 import type { SharedAccounts } from "./sharedMailApi";
@@ -120,6 +128,74 @@ function Teammates({
         </p>
       ) : null}
     </SidebarGroup>
+  );
+}
+
+function LabelRow({
+  node,
+  depth,
+  selected,
+  unread,
+  onSelect,
+}: {
+  readonly node: MailLabelNode;
+  readonly depth: number;
+  readonly selected: string | undefined;
+  readonly unread: ReadonlyMap<string, UnreadCount> | undefined;
+  readonly onSelect: (id: string) => void;
+}) {
+  const { label, children, name, path } = node;
+  const [toggle, setToggle] = useState<{ open: boolean; at: string | undefined }>();
+  const active = selected === path;
+  const expanded = toggle?.open || (toggle?.at !== selected && !!selected?.startsWith(path + "/"));
+  const change = () => setToggle({ open: !expanded, at: selected });
+  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
+  const badge = label && unreadBadge(unread?.get(label.id));
+  return (
+    <SidebarMenuItem>
+      <div className="flex items-center" style={{ paddingInlineStart: Math.min(4, depth) * 12 }}>
+        {children.size > 0 && label ? (
+          <SidebarMenuButton
+            size="icon"
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${path}`}
+            aria-expanded={expanded}
+            onClick={change}
+          >
+            <Chevron />
+          </SidebarMenuButton>
+        ) : null}
+        <SidebarMenuButton
+          isActive={active}
+          aria-current={active ? "page" : undefined}
+          aria-label={badge ? `${path}, ${badge} unread` : path}
+          aria-expanded={label ? undefined : expanded}
+          onClick={label ? () => onSelect(label.id) : change}
+        >
+          {!label ? <Chevron /> : !children.size ? <TagIcon /> : null}
+          <SharedTooltipTrigger
+            label={path}
+            render={<span className={cn("flex-1 truncate", active && "text-info-foreground")} />}
+          >
+            {name}
+          </SharedTooltipTrigger>
+          <SectionNavCount value={badge} />
+        </SidebarMenuButton>
+      </div>
+      {expanded && children.size > 0 ? (
+        <SidebarMenu aria-label={path}>
+          {[...children.values()].map((child) => (
+            <LabelRow
+              key={child.path}
+              node={child}
+              depth={depth + 1}
+              selected={selected}
+              unread={unread}
+              onSelect={onSelect}
+            />
+          ))}
+        </SidebarMenu>
+      ) : null}
+    </SidebarMenuItem>
   );
 }
 
@@ -253,7 +329,18 @@ export function MailSectionNav({
       {userLabels.length > 0 ? (
         <SidebarGroup>
           <SectionNavLabel>Labels</SectionNavLabel>
-          <SidebarMenu aria-label="Labels">{userLabels.map(folder)}</SidebarMenu>
+          <SidebarMenu key={myEmail} aria-label="Labels">
+            {mailLabelTree(userLabels).map((node) => (
+              <LabelRow
+                key={node.path}
+                node={node}
+                depth={0}
+                selected={selected ? folders?.labels?.get(selected)?.name : undefined}
+                unread={folders?.unread}
+                onSelect={(id) => open(undefined, id)}
+              />
+            ))}
+          </SidebarMenu>
         </SidebarGroup>
       ) : null}
       {crm && teammates.length > 0 ? (

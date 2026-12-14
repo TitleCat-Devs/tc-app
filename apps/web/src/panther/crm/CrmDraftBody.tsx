@@ -6,6 +6,7 @@ import { Textarea } from "../../components/ui/textarea";
 import { toastManager } from "../../components/ui/toast";
 import { escapeHtml } from "../escapeHtml";
 import { MailHtmlFrame } from "../mail/MailHtmlFrame";
+import { LinkedText } from "../mail/MailMessageView";
 import { prepareMailHtml } from "../mail/mailHtml";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { draftAttachmentUrl, type CrmDraft } from "./crmApi";
@@ -146,7 +147,7 @@ function DraftPreview({
           </mark>
         ) : (
           // oxlint-disable-next-line react/no-array-index-key -- parts are positional and rebuilt from the text
-          <span key={index}>{part.text}</span>
+          <LinkedText key={index} text={part.text} />
         ),
       )}
     </div>

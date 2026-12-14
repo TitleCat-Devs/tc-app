@@ -112,6 +112,40 @@ describe("Gmail draft editing", () => {
 });
 
 describe("prepareMailHtml", () => {
+  it("links addresses and bare URLs without changing authored links, punctuation or CSS", () => {
+    const { srcDoc, contentIds, remoteImageCount } = prepareMailHtml(
+      "<style>p{background:url(https://example.org/bg)}</style>" +
+        "<p>See (https://app.titlecat.com/t/12-example-rd?x=1&amp;y=2), www.example.org and me@example.org.</p>" +
+        '<a href="https://example.org/actual"><strong>https://example.org/caption</strong></a>' +
+        '<code>https://example.org/code</code><a href="/internal">Local</a>' +
+        '<a href="www.example.org/page">Sender link</a><pre>example.org/text</pre>' +
+        '<img src="CID:%3Clogo%40example.org%3E"><img src="cid:%broken">' +
+        '<div class="gmail_quote">Earlier https://example.org/a_(b).</div>',
+      {
+        showRemoteImages: false,
+        inlineImages: new Map([["logo@example.org", "data:image/png;base64,AAAA"]]),
+      },
+    );
+    const doc = parse(srcDoc);
+    expect([...doc.querySelectorAll("a[href]")].map((link) => link.getAttribute("href"))).toEqual([
+      "https://app.titlecat.com/t/12-example-rd?x=1&y=2",
+      "https://www.example.org",
+      "mailto:me@example.org",
+      "https://example.org/actual",
+      "https://www.example.org/page",
+      "https://example.org/text",
+      "https://example.org/a_(b)",
+    ]);
+    expect(doc.querySelector("p")?.textContent).toBe(
+      "See (https://app.titlecat.com/t/12-example-rd?x=1&y=2), www.example.org and me@example.org.",
+    );
+    expect(doc.querySelectorAll("a a, code a")).toHaveLength(0);
+    expect(doc.querySelector("details a")?.textContent).toBe("https://example.org/a_(b)");
+    expect(doc.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect([...contentIds]).toEqual(["logo@example.org", "%broken"]);
+    expect(remoteImageCount).toBe(1);
+  });
+
   it("extracts only explicit record destinations from the displayed message", () => {
     const site = `https://${TITLECAT_ADMIN_HOSTNAME}`;
     const { records } = prepareMailHtml(

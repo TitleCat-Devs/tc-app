@@ -330,6 +330,64 @@ it("guards CRM mail against reload before autosave and after a failed save", asy
   }
 });
 
+it("renders rich CRM activity mail and opens just the visible recipient in the verified composer", async () => {
+  const activityId = "00000000-0000-4000-8000-000000000073";
+  const image = "a".repeat(64);
+  const sender = "lee@example.org";
+  let downloads = 0;
+  using client = setup((call) => {
+    if (call.path === "/gmail/v1/users/me/profile") return { emailAddress: sender, historyId: "1" };
+    if (call.path !== `/activities/${activityId}`) return null;
+    if (call.query?.image === image) {
+      downloads++;
+      return { image: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" };
+    }
+    if (call.query?.include !== "html") return null;
+    return {
+      activity: {
+        id: activityId,
+        occurredAt: "2026-03-08T10:00:00Z",
+        kind: "email",
+        visibility: "staff",
+        source: "gmail",
+        threadId: null,
+        subject: "Project",
+        data: {
+          text: "Email Pat",
+          html: '<img src="cid:picture"><a href="mailto:pat@example.org?subject=Site%20visit&amp;bcc=hidden@example.org"><b>Email Pat</b></a>',
+          attachments: [{ id: "file", name: "Picture.gif", size: 34, contentId: "picture", image }],
+        },
+      },
+    };
+  });
+  client.signIn(sender);
+  writeMailAccount(sender);
+  try {
+    await using screen = await render(
+      <ActivityDisclosure activityId={activityId}>Message history</ActivityDisclosure>,
+    );
+    await userEvent.click(screen.getByText("Message history"));
+    const body = () =>
+      document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument;
+    await vi.waitFor(() => expect(body()?.querySelector("b")?.textContent).toBe("Email Pat"));
+    expect(downloads).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: "Show images" }));
+    await vi.waitFor(() => expect(body()?.querySelector("img")?.naturalWidth).toBe(1));
+    expect(downloads).toBe(1);
+    await act(() => body()!.querySelector("b")!.click());
+    await expect
+      .element(page.getByRole("button", { name: "Remove pat@example.org from To" }))
+      .toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Subject" })).toHaveValue("Site visit");
+    expect(page.getByRole("dialog").element().textContent).not.toContain("hidden@example.org");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(client.writes).toEqual([]);
+  } finally {
+    clearPersonalMailbox();
+  }
+});
+
 it("starts a fresh Gmail draft for the selected CRM address only after verifying the sender", async () => {
   const person = {
     id: "07dee7ef-8932-4880-b997-ff9a0631cd4d",

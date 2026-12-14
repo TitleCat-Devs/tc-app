@@ -1,22 +1,19 @@
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
-import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { pantherTurnDigest } from "@t3tools/shared/panther/turnDigest";
 import * as Effect from "effect/Effect";
 
 import type { McpGatewayUpstream } from "../mcp/McpGateway.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { isTitlecatUpstream } from "./titlecatTools.ts";
 
 export function agentReadRun(
   scope: McpThreadInvocationScope,
-  { name, transport }: McpGatewayUpstream,
+  upstream: McpGatewayUpstream,
   shell: OrchestrationV2ThreadShell,
 ) {
   const runId = shell.activeRunId;
   if (
-    name !== "titlecat" ||
-    transport.url !== `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin/mcp` ||
-    transport.headers.length ||
-    transport.oauth !== undefined ||
+    !isTitlecatUpstream(upstream) ||
     scope.thread.subagent ||
     scope.thread.threadId !== shell.id ||
     scope.thread.providerInstanceId !== shell.providerInstanceId ||

@@ -202,7 +202,7 @@ function MailRowEnd({
             "pointer-events-none flex items-center gap-1.5",
             progress && "sr-only",
             (actions || onAddToThread) &&
-              "not-pointer-coarse:group-focus-within/row:sr-only not-pointer-coarse:group-hover/row:sr-only",
+              "not-pointer-coarse:group-has-focus-visible/row:sr-only not-pointer-coarse:group-hover/row:sr-only",
             unread ? "font-medium text-info-foreground" : "text-muted-foreground",
           )}
         >
@@ -218,7 +218,7 @@ function MailRowEnd({
       {actions || onAddToThread ? (
         <div
           className={cn(
-            "-me-1.5 relative items-center whitespace-nowrap group-focus-within/row:flex group-hover/row:flex pointer-coarse:me-0 pointer-coarse:flex pointer-coarse:gap-3 sm:pointer-coarse:gap-4",
+            "-me-1.5 relative items-center whitespace-nowrap group-has-focus-visible/row:flex group-hover/row:flex pointer-coarse:me-0 pointer-coarse:flex pointer-coarse:gap-3 sm:pointer-coarse:gap-4",
             progress ? "flex" : "hidden",
           )}
         >
@@ -292,7 +292,7 @@ export function MailListRow({
       data-thread-id={id}
       className={cn(
         rowLayout,
-        "group/row relative hover:bg-accent/50 focus-within:bg-info/10 active:bg-info/15",
+        "group/row relative hover:bg-accent/50 has-focus-visible:bg-info/10 active:bg-info/15",
         unread && "bg-card",
       )}
     >
@@ -324,7 +324,7 @@ export function MailListRow({
             className={cn(
               "relative flex min-w-0 max-w-[25cqi] items-center gap-1 overflow-hidden text-xs @xl/threads:max-w-[18cqi]",
               actions &&
-                "@max-sm/threads:group-hover/row:sr-only @max-sm/threads:group-focus-within/row:sr-only @max-md/threads:pointer-coarse:sr-only",
+                "@max-sm/threads:group-hover/row:sr-only @max-sm/threads:group-has-focus-visible/row:sr-only @max-md/threads:pointer-coarse:sr-only",
             )}
           >
             {metadata}

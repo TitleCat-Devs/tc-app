@@ -92,6 +92,9 @@ it("inspects an email link only on demand and returns to the same report after a
   );
   const trigger = screen.getByRole("button", { name: /Inspect Title commitment/ });
   await expect.element(trigger).toBeVisible();
+  const links = screen.getByRole("link", { name: source }).elements();
+  expect(links).toHaveLength(2);
+  for (const link of links) expect(link.getAttribute("href")).toBe(source);
   expect(requests).toEqual([]);
   await userEvent.click(trigger);
   await expect.element(screen.getByRole("heading", { name: "File 912" })).toBeVisible();

@@ -79,6 +79,7 @@ export class McpGateway extends Context.Service<
       threadId: ThreadId,
       providerInstanceId: ProviderInstanceId,
       name: string,
+      require?: "signed-in",
     ) => Effect.Effect<McpGatewayUpstream | undefined>;
     /** The route a session credential holds to a server; undefined refuses the request. */
     readonly upstream: (
@@ -211,9 +212,12 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     providerInstanceId: ProviderInstanceId,
     name: string,
+    require?: "signed-in",
   ) {
     const binding = (yield* Ref.get(bindings)).get(threadId);
     if (binding === undefined || binding.providerInstanceId !== providerInstanceId)
+      return undefined;
+    if (require === "signed-in" && (!binding.routed.has(name) || binding.signInRequired.has(name)))
       return undefined;
     return binding.candidates.get(name);
   });

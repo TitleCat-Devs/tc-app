@@ -17,7 +17,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import type { GmailLabel, ThreadProgress } from "./gmailApi";
 import { MailList, MailListRow, MailRowAction } from "./MailList";
-import { isUnread, type MailView, type ThreadSummary } from "./mailModel";
+import { isUnread, type MailView, shortLabelName, type ThreadSummary } from "./mailModel";
 import { MailListEmpty } from "./MailStates";
 import { useMailAccount } from "./mailStore";
 import { prefetchMailView } from "./mailSync";
@@ -241,7 +241,7 @@ function ThreadRow({
           <span key={label.id} className="flex min-w-0 @max-4xl/threads:not-first:hidden">
             <Badge size="sm" variant="secondary" className="max-w-full">
               <SharedTooltipTrigger label={label.name} render={<span className="truncate" />}>
-                {label.name}
+                {shortLabelName(label.name)}
               </SharedTooltipTrigger>
             </Badge>
           </span>

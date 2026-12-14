@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import type { PreparedMailHtml } from "./mailHtml";
+import { useMailto } from "./NewMailDialog";
 
 /**
  * Renders a sanitized email in an iframe that cannot run scripts. `allow-same-origin` (safe
@@ -14,6 +15,12 @@ export function MailHtmlFrame({ prepared }: { readonly prepared: PreparedMailHtm
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(0);
   const appearance = useRenderedAppearance();
+  const { openMailto, dialog } = useMailto();
+  const onLink = useEffectEvent((event: MouseEvent) => {
+    const target = event.target as Element | null;
+    const href = target?.closest?.("a")?.getAttribute("href");
+    if (href && openMailto(href)) event.preventDefault();
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the iframe document, which React does not own
   useEffect(() => {
@@ -21,38 +28,57 @@ export function MailHtmlFrame({ prepared }: { readonly prepared: PreparedMailHtm
     if (!iframe) return;
     // A frame whose color scheme differs from its embedder gets an opaque canvas.
     iframe.style.colorScheme = prepared.styled ? "light" : appearance;
-    let unobserve: (() => void) | undefined;
+    let detach: (() => void) | undefined;
     const attach = () => {
       const document = iframe.contentDocument;
       if (!document?.body) return;
       if (!prepared.styled) document.documentElement.style.color = getComputedStyle(iframe).color;
-      unobserve?.();
-      setHeight(document.documentElement.scrollHeight);
-      unobserve = observeResize(document.body, () =>
-        setHeight(document.documentElement.scrollHeight),
-      );
+      detach?.();
+      const onClick = (event: MouseEvent) => onLink(event);
+      document.addEventListener("click", onClick);
+      // The root's scrollHeight includes the previous frame height even after a quote closes.
+      const body = document.body;
+      const measure = () => {
+        const bounds = body.getBoundingClientRect();
+        const bottom = Number.parseFloat(getComputedStyle(body).marginBottom) || 0;
+        setHeight(Math.ceil(bounds.top + Math.max(bounds.height, body.scrollHeight) + bottom));
+      };
+      measure();
+      let queued = 0;
+      const stop = observeResize(body, () => {
+        cancelAnimationFrame(queued);
+        queued = requestAnimationFrame(measure);
+      });
+      detach = () => {
+        document.removeEventListener("click", onClick);
+        stop();
+        cancelAnimationFrame(queued);
+      };
     };
     iframe.addEventListener("load", attach);
     attach();
     return () => {
       iframe.removeEventListener("load", attach);
-      unobserve?.();
+      detach?.();
     };
   }, [prepared, appearance]);
 
   return (
-    <iframe
-      ref={frame}
-      title="Message body"
-      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-      srcDoc={prepared.srcDoc}
-      referrerPolicy="no-referrer"
-      className={cn(
-        "block w-full border-0",
-        prepared.styled && "rounded-lg bg-white",
-        height === 0 && "h-24",
-      )}
-      style={height > 0 ? { height } : undefined}
-    />
+    <>
+      <iframe
+        ref={frame}
+        title="Message body"
+        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        srcDoc={prepared.srcDoc}
+        referrerPolicy="no-referrer"
+        className={cn(
+          "block w-full border-0",
+          prepared.styled && "rounded-lg bg-white",
+          height === 0 && "h-24",
+        )}
+        style={height > 0 ? { height } : undefined}
+      />
+      {dialog}
+    </>
   );
 }

@@ -302,7 +302,7 @@ export function McpAppFrame(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
+        if (!info.value.readOnly && !info.value.autoApprove) {
           const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           );
@@ -311,7 +311,12 @@ export function McpAppFrame(props: {
         requireCurrentDocument();
         const result = await readLive().callTool({
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: {
+            ...input,
+            name,
+            arguments: args,
+            ...(info.value.autoApprove && { requireAutoApproval: true as const }),
+          },
         });
         if (result._tag !== "Success") throw commandFailure(result);
         return result.value;

@@ -326,6 +326,7 @@ export function McpAppFrame(props: {
         }
         if (
           !info.readOnly &&
+          !info.autoApprove &&
           !(await confirm(
             mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
             JSON.stringify(args, null, 2),
@@ -337,7 +338,12 @@ export function McpAppFrame(props: {
         requireCurrentDocument();
         return run(mcpAppEnvironment.callTool, {
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: {
+            ...input,
+            name,
+            arguments: args,
+            ...(info.autoApprove && { requireAutoApproval: true as const }),
+          },
         });
       },
       readResource: ({ uri: resourceUri }) => {

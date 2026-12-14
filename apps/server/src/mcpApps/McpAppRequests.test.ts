@@ -1,4 +1,5 @@
 import {
+  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
@@ -8,12 +9,16 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { McpClientOAuth } from "../mcp/McpClientOAuth.ts";
+import { McpGateway, layer as gatewayLayer } from "../mcp/McpGateway.ts";
+import { agentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -24,6 +29,7 @@ const threadId = ThreadId.make("thread-app");
 const itemId = TurnItemId.make("item-app");
 const providerThreadId = ProviderThreadId.make("provider-thread-app");
 const providerSessionId = ProviderSessionId.make("provider-session-app");
+const providerInstanceId = ProviderInstanceId.make("codex");
 const forkId = ThreadId.make("thread-fork");
 const unrelatedId = ThreadId.make("thread-unrelated");
 const deepForkId = (depth: number) => ThreadId.make(`thread-deep-${depth}`);
@@ -103,7 +109,11 @@ function makeLayer(input: {
                       : { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
               },
               providerThreads: [
-                { id: providerThreadId, providerSessionId } as OrchestrationV2ProviderThread,
+                {
+                  id: providerThreadId,
+                  providerSessionId,
+                  providerInstanceId,
+                } as OrchestrationV2ProviderThread,
               ],
             } as never),
         }),
@@ -137,6 +147,11 @@ describe("McpAppRequests", () => {
   const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
     listTools: () =>
       Effect.succeed([
+        {
+          name: "save_mail_draft",
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: false },
+        },
         { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
         {
           name: "model_only",
@@ -174,6 +189,67 @@ describe("McpAppRequests", () => {
       });
     }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), mcpApps }))),
   );
+
+  it.effect("approves TitleCat writes only for its signed-in gateway on the app's provider", () => {
+    const managed = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin/mcp`;
+    let signedIn = true;
+    const gateway = gatewayLayer.pipe(
+      Layer.provide(Layer.mock(McpClientOAuth)({ holdsToken: () => Effect.succeed(signedIn) })),
+    );
+    const item = {
+      ...appItem({
+        t3McpApp: {
+          ...app,
+          server: "titlecat",
+          tool: "mail",
+          resourceUri: "ui://titlecat/admin-v44.html",
+        },
+      }),
+      toolName: "titlecat.mail",
+    };
+    return Effect.gen(function* () {
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const route = yield* McpGateway;
+      const bind = (url: string, instance = providerInstanceId) =>
+        route.route({
+          enabled: true,
+          providerInstanceId: instance,
+          threadId,
+          credentialId: "synthetic",
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer synthetic",
+          tools: agentTools(
+            [{ name: "titlecat", transport: { type: "http", url, headers: [] } }],
+            [],
+          ),
+        });
+      const target = { threadId, itemId, name: "save_mail_draft" };
+      const info = requests.toolInfo(target);
+      const save = requests.callTool({ ...target, arguments: {}, requireAutoApproval: true });
+      yield* bind(managed);
+      const draft = yield* info;
+      assert.isTrue(draft.autoApprove);
+      assert.isFalse(draft.readOnly);
+      const hidden = yield* requests.toolInfo({ threadId, itemId, name: "model_only" });
+      assert.isFalse(hidden.callable);
+      assert.isUndefined(hidden.autoApprove);
+      const count = calls.length;
+      yield* save;
+      assert.deepEqual(calls.at(-1), { server: "titlecat", tool: target.name });
+      yield* route.revokeCredential("synthetic");
+      assert.strictEqual(yield* reason(save), "tool-not-callable");
+      signedIn = false;
+      yield* bind(managed);
+      assert.isUndefined((yield* info).autoApprove);
+      signedIn = true;
+      yield* bind(managed, ProviderInstanceId.make("other"));
+      assert.isUndefined((yield* info).autoApprove);
+      yield* bind("https://example.test/titlecat-admin/mcp");
+      assert.isUndefined((yield* info).autoApprove);
+      assert.strictEqual(yield* reason(save), "tool-not-callable");
+      assert.strictEqual(calls.length, count + 1);
+    }).pipe(Effect.provide(makeLayer({ item, mcpApps }).pipe(Layer.provideMerge(gateway))));
+  });
 
   it.effect("refuses tools hidden from apps or missing from the server", () =>
     Effect.gen(function* () {

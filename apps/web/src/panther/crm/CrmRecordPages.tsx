@@ -1,4 +1,4 @@
-import { Building2Icon, MailIcon, NotebookTextIcon, PaperclipIcon } from "lucide-react";
+import { Building2Icon, MailIcon, NotebookTextIcon } from "lucide-react";
 import { useState } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
@@ -10,7 +10,7 @@ import { MailAgentActions } from "../mail/MailAgentActions";
 import { sharedThreadRef } from "../mail/sharedMail";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { MessageRecordLinks } from "../records/MessageRecordLinks";
+import { ActivityMailContent } from "../mail/SharedBodyContent";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { ContactEmail } from "./ContactEmail";
 import { getPerson, getProject, getThread, type CrmActivity } from "./crmApi";
@@ -199,7 +199,7 @@ export function CrmThreadPage() {
 function CrmThreadView({ threadId }: { readonly threadId: string }) {
   const [page, setPage] = useState(1);
   const thread = useTitlecatQuery(`crm-thread:${threadId}:${page}`, async (signal) => {
-    const result = await getThread(threadId, signal, page);
+    const result = await getThread(threadId, signal, page, "html");
     return { ...result, companies: await fetchLinkedCompanies(result.companyIds, signal) };
   });
   const title = thread.status === "ready" ? thread.data.subject || "Email thread" : "Email thread";
@@ -297,7 +297,6 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
 function ThreadMessage({ message }: { readonly message: CrmActivity }) {
   const to = addressList(message.data.to);
   const cc = addressList(message.data.cc);
-  const attachments = message.data.attachments ?? [];
   return (
     <li className="flex min-w-0 flex-col gap-3 py-5">
       <div className="flex flex-wrap items-baseline gap-2">
@@ -325,26 +324,8 @@ function ThreadMessage({ message }: { readonly message: CrmActivity }) {
           Only the date and type of this message are shared.
         </p>
       ) : (
-        <>
-          <MessageRecordLinks source="email" text={message.data.text} />
-          <p className="max-w-prose whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
-            {message.data.text || "This message has no text."}
-          </p>
-        </>
+        <ActivityMailContent activity={message} />
       )}
-      {attachments.length > 0 ? (
-        <ul className="flex flex-wrap gap-1.5">
-          {attachments.map((file) => (
-            <li
-              key={file.id}
-              className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs"
-            >
-              <PaperclipIcon aria-hidden className="size-4 shrink-0" />
-              <span className="wrap-anywhere">{file.name}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </li>
   );
 }

@@ -16,7 +16,7 @@ import {
   type SharedMessage,
   type SupportDraft,
 } from "./sharedMailApi";
-import { SharedBodyContent } from "./SharedMailReader";
+import { SharedBodyContent } from "./SharedBodyContent";
 
 const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 
@@ -150,7 +150,7 @@ export function SupportReview({
                   </p>
                 </header>
                 <div className="space-y-2">
-                  <SharedBodyContent content={content} />
+                  <SharedBodyContent content={content} messageId={message.id} />
                 </div>
               </article>
             ))}

@@ -1,6 +1,5 @@
 import type { KeybindingCommand } from "@t3tools/contracts";
-import { formatBytes } from "@t3tools/shared/formatBytes";
-import { PaperclipIcon, ReplyAllIcon, ReplyIcon } from "lucide-react";
+import { ReplyAllIcon, ReplyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -9,13 +8,12 @@ import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { MailContextError, sharedMailObject } from "./agentPrompt";
 import { MailAgentActions } from "./MailAgentActions";
-import { MailText, MessageHeader } from "./MailMessageView";
+import { MessageHeader } from "./MailMessageView";
 import { ReaderContent, ReaderToolbar } from "./MailReaderLayout";
 import { MailPaneSkeleton, SharedMailError, SharedMailMore } from "./MailStates";
 import { parseAddressList } from "./mime";
 import {
   mergeMailPages,
-  sharedAttachmentUrl,
   sharedThreadRef,
   supportReplyEnvelope,
   type SharedMailbox,
@@ -25,10 +23,10 @@ import {
   fetchSharedBody,
   fetchSharedThread,
   type ReplyDraft,
-  type SharedBody,
   type SharedMessage,
   type SupportCase,
 } from "./sharedMailApi";
+import { SharedBodyContent } from "./SharedBodyContent";
 import { SupportContext } from "./SupportContext";
 import { useSharedMailPages } from "./useSharedMailPages";
 
@@ -167,6 +165,7 @@ export function SharedMailReader({
         </>
       ) : (
         <ReaderContent
+          imageKey={JSON.stringify(["shared", account.mailbox, threadId])}
           subject={newest.subject ?? ""}
           conversationId={conversation.id}
           actions={
@@ -332,7 +331,7 @@ function ExpandedMail({
   readonly offerSingle: boolean;
 }) {
   const body = useTitlecatQuery(`shared-mail:${account.mailbox}:${message.id}`, (signal) =>
-    fetchSharedBody(account.mailbox, message.id, signal),
+    fetchSharedBody(account.mailbox, message.id, signal, "html"),
   );
   const ref = sharedThreadRef(account, threadId);
   if (body.status === "error")
@@ -341,7 +340,11 @@ function ExpandedMail({
     return <p className="text-muted-foreground text-xs">Loading message…</p>;
   return (
     <>
-      <SharedBodyContent content={body.data} inspectRecords />
+      <SharedBodyContent
+        content={body.data}
+        messageId={message.id}
+        source={{ mailbox: account.mailbox }}
+      />
       {offerSingle && (
         <MailAgentActions
           links={[ref]}
@@ -355,59 +358,6 @@ function ExpandedMail({
           }
         />
       )}
-    </>
-  );
-}
-
-export function SharedBodyContent({
-  content,
-  inspectRecords = false,
-}: {
-  readonly content: SharedBody;
-  readonly inspectRecords?: boolean;
-}) {
-  return (
-    <>
-      {content.body ? (
-        <MailText text={content.body} inspectRecords={inspectRecords} />
-      ) : (
-        <p className="text-muted-foreground text-sm">No message text</p>
-      )}
-      {content.truncated ? (
-        <p className="text-muted-foreground text-xs">
-          Showing the first part of this long message.
-        </p>
-      ) : null}
-      {content.attachments.length > 0 ? (
-        <ul className="flex flex-wrap gap-2" aria-label="Attachments">
-          {content.attachments.map((file) => {
-            const url = sharedAttachmentUrl(file.url);
-            return (
-              <li
-                key={url ?? `${file.name}:${file.size}`}
-                className="flex min-h-8 min-w-0 items-center gap-2 text-sm"
-              >
-                <PaperclipIcon className="size-4 shrink-0 text-muted-foreground" />
-                {url ? (
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-info-foreground underline-offset-2 wrap-anywhere hover:underline focus-visible:underline"
-                  >
-                    {file.name}
-                  </a>
-                ) : (
-                  <span className="wrap-anywhere">{file.name} (unavailable)</span>
-                )}
-                <span className="shrink-0 text-muted-foreground text-xs">
-                  {formatBytes(file.size)}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
     </>
   );
 }

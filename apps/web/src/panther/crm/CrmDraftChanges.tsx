@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/button";
+import { LinkedText } from "../mail/MailMessageView";
 import { PantherLink } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -73,7 +74,9 @@ export function CrmDraftChanges({
                         {new Date(message.occurredAt).toLocaleString()}
                       </time>
                     </div>
-                    <p className="whitespace-pre-wrap">{message.data.text}</p>
+                    <p className="whitespace-pre-wrap">
+                      <LinkedText text={message.data.text ?? ""} />
+                    </p>
                     {message.data.attachments?.map((file) => (
                       <span key={file.id} className="text-muted-foreground text-xs">
                         {file.name}

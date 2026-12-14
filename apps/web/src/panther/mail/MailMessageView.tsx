@@ -7,7 +7,7 @@ import {
   ReplyAllIcon,
   ReplyIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useContext, useEffect, useEffectEvent, useState } from "react";
 
 import { formatBytes } from "@t3tools/shared/formatBytes";
 
@@ -24,8 +24,10 @@ import { cn } from "../../lib/utils";
 import { formatMailDate, replyEnvelope, type ReplyMode } from "./compose";
 import { getAttachment } from "./gmailApi";
 import { AddMailFile, downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
-import { prepareMailHtml } from "./mailHtml";
+import { mailLinks, prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
+import { MailImageContext, ShowMailImages } from "./MailReaderLayout";
+import { useMailto } from "./NewMailDialog";
 
 import {
   base64UrlToBase64,
@@ -39,11 +41,10 @@ import {
 } from "./mime";
 import { errorMessage } from "../errorMessage";
 
-const NO_INLINE_IMAGES: ReadonlyMap<string, string> = new Map();
+export type MailImage = string | ((signal: AbortSignal) => Promise<string>);
 
 interface LoadedParts {
   readonly messageId: string;
-  readonly inlineImages: ReadonlyMap<string, string>;
   readonly text: string | null;
   readonly html: string | null;
 }
@@ -61,25 +62,21 @@ function recipientLine(message: ParsedMessage, myEmail: string) {
   return [to && `To ${to}`, cc && `Cc ${cc}`].filter(Boolean).join(" · ");
 }
 
-function needsFetch(message: ParsedMessage, showImages: boolean) {
-  const html = message.content.html ?? "";
-  return (
-    message.content.pendingBodies.length > 0 ||
-    message.content.attachments.some(
-      (attachment) =>
-        (showImages || !!attachment.data) &&
-        attachment.contentId &&
-        html.includes(`cid:${attachment.contentId}`),
-    )
-  );
+function gmailImages(message: ParsedMessage) {
+  const images = new Map<string, MailImage>();
+  for (const { contentId, mimeType, attachmentId, data } of message.content.attachments) {
+    if (!contentId || !mimeType.startsWith("image/")) continue;
+    const url = (value: string) => `data:${mimeType};base64,${base64UrlToBase64(value)}`;
+    if (data) images.set(contentId, url(data));
+    else if (attachmentId)
+      images.set(contentId, async (signal) =>
+        url(await getAttachment(message.id, attachmentId, signal)),
+      );
+  }
+  return images;
 }
 
-async function loadParts(
-  message: ParsedMessage,
-  signal: AbortSignal,
-  showImages: boolean,
-  showBody: (body: LoadedParts) => void,
-): Promise<LoadedParts> {
+async function loadBody(message: ParsedMessage, signal: AbortSignal): Promise<LoadedParts> {
   let text = message.content.text;
   let html = message.content.html;
   for (const pending of message.content.pendingBodies) {
@@ -89,23 +86,8 @@ async function loadParts(
     if (pending.mimeType === "text/html") html ??= decoded;
     else text ??= decoded;
     signal.throwIfAborted();
-    showBody({ messageId: message.id, text, html, inlineImages: NO_INLINE_IMAGES });
   }
-  const inlineImages = new Map<string, string>();
-  await mapLimit(message.content.attachments, 2, async (attachment) => {
-    const cid = attachment.contentId;
-    if (!cid || !html?.includes(`cid:${cid}`)) return;
-    signal.throwIfAborted();
-    const data =
-      attachment.data ??
-      (showImages && attachment.attachmentId
-        ? await getAttachment(message.id, attachment.attachmentId, signal).catch(() => null)
-        : null);
-    if (data)
-      inlineImages.set(cid, `data:${attachment.mimeType};base64,${base64UrlToBase64(data)}`);
-  });
-  signal.throwIfAborted();
-  return { messageId: message.id, inlineImages, text, html };
+  return { messageId: message.id, text, html };
 }
 
 const briefDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
@@ -196,21 +178,16 @@ export function MailMessageView({
   myEmail,
   myEmails,
   expanded,
-  showImages,
   onToggle,
   onReply,
-  onBlockedImages,
 }: {
   readonly children?: ReactNode;
   readonly message: ParsedMessage;
   readonly myEmail: string;
   readonly myEmails: readonly string[];
   readonly expanded: boolean;
-  /** The thread's one decision about remote images. */
-  readonly showImages: boolean;
   readonly onToggle: () => void;
   readonly onReply: (mode: ReplyMode) => void;
-  readonly onBlockedImages: (messageId: string, blocked: boolean) => void;
 }) {
   const canReplyAll = expanded && replyEnvelope(message, "replyAll", myEmails).cc.length > 0;
   return (
@@ -269,12 +246,7 @@ export function MailMessageView({
       </MessageHeader>
       {expanded && (
         <div className="mt-3 @lg/reader:ps-11">
-          <MessageBody
-            message={message}
-            showImages={showImages}
-            onBlockedImages={onBlockedImages}
-          />
-          <AttachmentList message={message} myEmail={myEmail} />
+          <MessageBody message={message} myEmail={myEmail} />
           {children}
         </div>
       )}
@@ -284,85 +256,164 @@ export function MailMessageView({
 
 function MessageBody({
   message,
-  showImages,
-  onBlockedImages,
+  myEmail,
 }: {
   readonly message: ParsedMessage;
-  readonly showImages: boolean;
-  readonly onBlockedImages: (messageId: string, blocked: boolean) => void;
+  readonly myEmail: string;
 }) {
   const [loaded, setLoaded] = useState<LoadedParts | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const fetchParts = needsFetch(message, showImages);
+  const fetchParts = message.content.pendingBodies.length > 0 && message.content.html === null;
 
-  const startLoad = useEffectEvent((messageId: string, signal: AbortSignal, images: boolean) => {
+  const startLoad = useEffectEvent((messageId: string, signal: AbortSignal) => {
     if (message.id !== messageId) return;
-    loadParts(message, signal, images, setLoaded).then(setLoaded, (cause: unknown) => {
+    loadBody(message, signal).then(setLoaded, (cause: unknown) => {
       if (!signal.aborted) setFailed(errorMessage(cause));
     });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches large bodies and cid images from Gmail
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches separately stored message text from Gmail
   useEffect(() => {
     if (!fetchParts) return;
     const controller = new AbortController();
-    startLoad(message.id, controller.signal, showImages);
+    startLoad(message.id, controller.signal);
     return () => controller.abort();
-  }, [fetchParts, message.id, showImages]);
+  }, [fetchParts, message.id]);
 
-  const parts =
-    loaded?.messageId === message.id
-      ? loaded
-      : fetchParts &&
-          failed === null &&
-          message.content.html === null &&
-          message.content.text === null
-        ? null
-        : {
-            messageId: message.id,
-            inlineImages: NO_INLINE_IMAGES,
-            text: message.content.text,
-            html: message.content.html,
-          };
-  const prepared =
-    parts?.html != null
-      ? prepareMailHtml(parts.html, {
-          showRemoteImages: showImages,
-          inlineImages: parts.inlineImages,
-          inspectRecords: true,
-        })
-      : null;
-  const blocked =
-    !showImages &&
-    ((prepared?.remoteImageCount ?? 0) > 0 ||
-      message.content.attachments.some(
-        (file) =>
-          file.attachmentId &&
-          !file.data &&
-          file.contentId &&
-          parts?.html?.includes(`cid:${file.contentId}`),
-      ));
-  const reportBlocked = useEffectEvent(onBlockedImages);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the reader shows one Show images control for the whole thread
-  useEffect(() => {
-    reportBlocked(message.id, blocked);
-    return () => reportBlocked(message.id, false);
-  }, [message.id, blocked]);
-
-  if (parts === null) {
+  const parts = loaded?.messageId === message.id ? loaded : message.content;
+  if (fetchParts && failed === null && parts.html === null && parts.text === null) {
     return (
       <p className="text-muted-foreground text-sm" aria-busy="true">
         {message.snippet || "Loading message…"}
       </p>
     );
   }
-  if (prepared !== null)
-    return (
-      <div className="space-y-2">
-        <MessageRecordLinks source="email" records={prepared.records} />
-        <MailHtmlFrame prepared={prepared} />
-      </div>
+  return (
+    <MailContent
+      messageId={message.id}
+      html={parts.html}
+      text={parts.text ?? message.snippet}
+      inspectRecords={parts.text !== null || !!parts.html}
+      images={gmailImages(message)}
+    >
+      {(inline) => <AttachmentList message={message} myEmail={myEmail} inline={inline} />}
+    </MailContent>
+  );
+}
+
+export function MailContent({
+  messageId,
+  html,
+  text,
+  images,
+  inspectRecords,
+  children,
+}: {
+  readonly messageId: string;
+  readonly html: string | null | undefined;
+  readonly text: string;
+  readonly images: ReadonlyMap<string, MailImage>;
+  readonly inspectRecords: boolean;
+  readonly children: (inline: ReadonlySet<string>) => ReactNode;
+}) {
+  const reader = useContext(MailImageContext);
+  const [showHere, setShowHere] = useState(false);
+  const showImages = reader?.showImages ?? showHere;
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+  const resolved = new Map<string, string>();
+  for (const [cid, image] of images) {
+    const src = typeof image === "string" ? image : loaded.get(cid);
+    if (src) resolved.set(cid, src);
+  }
+  const prepared = html?.trim()
+    ? prepareMailHtml(html, {
+        showRemoteImages: showImages,
+        inlineImages: resolved,
+        inspectRecords,
+      })
+    : null;
+  const inline = new Set<string>();
+  const pending: string[] = [];
+  for (const cid of prepared?.contentIds ?? []) {
+    if (!images.has(cid) || loaded.get(cid) === null) continue;
+    inline.add(cid);
+    if (!resolved.has(cid)) pending.push(cid);
+  }
+  const blocked = !showImages && (!!prepared?.remoteImageCount || pending.length > 0);
+  const reportBlocked = useEffectEvent((id: string, value: boolean) =>
+    reader?.reportBlockedImages(id, value),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one image control follows the expanded messages in this reader
+  useEffect(() => {
+    reportBlocked(messageId, blocked);
+    return () => reportBlocked(messageId, false);
+  }, [messageId, blocked]);
+
+  const loadImages = useEffectEvent((signal: AbortSignal) => {
+    const results = new Map<string, string | null>();
+    void mapLimit(pending, 2, async (cid) => {
+      const load = images.get(cid);
+      if (signal.aborted || typeof load !== "function") return;
+      results.set(cid, await load(signal).catch(() => null));
+    }).then(() => {
+      if (!signal.aborted) setLoaded((previous) => new Map([...previous, ...results]));
+    });
+  });
+  const request = showImages && pending.length ? JSON.stringify([messageId, pending]) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load only images referenced by the sanitized document, on request
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    loadImages(controller.signal);
+    return () => controller.abort();
+  }, [request]);
+
+  return (
+    <>
+      {prepared?.hasContent ? (
+        <div className="space-y-2">
+          <MessageRecordLinks source="email" records={prepared.records} />
+          {!reader && blocked && <ShowMailImages onClick={() => setShowHere(true)} />}
+          <MailHtmlFrame prepared={prepared} />
+        </div>
+      ) : text ? (
+        <MailText text={text} inspectRecords={inspectRecords} />
+      ) : (
+        <p className="text-muted-foreground text-sm">No message text</p>
+      )}
+      {children(inline)}
+    </>
+  );
+}
+
+export function LinkedText({ text }: { readonly text: string }) {
+  const { openMailto, dialog } = useMailto();
+  const parts: ReactNode[] = [];
+  let offset = 0;
+  for (const link of mailLinks(text)) {
+    parts.push(
+      text.slice(offset, link.start),
+      <a
+        key={link.start}
+        href={link.href}
+        onClick={(event) => {
+          if (openMailto(link.href)) event.preventDefault();
+        }}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-info-foreground underline underline-offset-2"
+      >
+        {link.value}
+      </a>,
     );
-  return <MailText text={parts.text ?? message.snippet} inspectRecords={parts.text !== null} />;
+    offset = link.end;
+  }
+  parts.push(text.slice(offset));
+  return (
+    <>
+      {parts}
+      {dialog}
+    </>
+  );
 }
 
 export function MailText({
@@ -377,7 +428,9 @@ export function MailText({
   return (
     <div className="space-y-2 whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
       {inspectRecords ? <MessageRecordLinks source="email" text={body} /> : null}
-      <div className="max-w-[72ch]">{body}</div>
+      <div className="max-w-[72ch]">
+        <LinkedText text={body} />
+      </div>
       {quoted ? (
         <>
           <div className="mt-2">
@@ -393,7 +446,9 @@ export function MailText({
             </Button>
           </div>
           {showQuoted ? (
-            <div className="max-w-[72ch] border-s-2 ps-3 text-muted-foreground">{quoted}</div>
+            <div className="max-w-[72ch] border-s-2 ps-3 text-muted-foreground">
+              <LinkedText text={quoted} />
+            </div>
           ) : null}
         </>
       ) : null}
@@ -402,17 +457,18 @@ export function MailText({
 }
 
 function AttachmentList({
+  inline,
   message,
   myEmail,
 }: {
+  readonly inline: ReadonlySet<string>;
   readonly message: ParsedMessage;
   readonly myEmail: string;
 }) {
   const [opened, setOpened] = useState<MailAttachment | null>(null);
   const files = message.content.attachments.filter(
     (attachment) =>
-      !attachment.inline ||
-      !(message.content.html ?? "").includes(`cid:${attachment.contentId ?? ""}`),
+      !attachment.inline || !attachment.contentId || !inline.has(attachment.contentId),
   );
   if (files.length === 0) return null;
   return (

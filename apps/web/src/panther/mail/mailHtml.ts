@@ -1,4 +1,5 @@
 import DOMPurify, { type Config, type DOMPurify as Purifier } from "dompurify";
+import { find } from "linkifyjs";
 
 import { htmlMessageRecords } from "../records/messageRecords";
 import type { RecordLocator } from "../records/recordLinks";
@@ -12,8 +13,10 @@ interface MailHtmlOptions {
 
 export interface PreparedMailHtml {
   readonly srcDoc: string;
+  readonly hasContent: boolean;
   readonly records: ReadonlyArray<RecordLocator>;
   readonly remoteImageCount: number;
+  readonly contentIds: ReadonlySet<string>;
   /** False when the sender set no colors, so the reader can render it in the app's own theme. */
   readonly styled: boolean;
 }
@@ -57,11 +60,69 @@ const QUOTE_SELECTOR = [
 
 let purifier: Purifier | null = null;
 
+function mailHref(raw: string) {
+  const href = raw.startsWith("//") ? "https:" + raw : raw;
+  const url = URL.parse(href);
+  if (!url || url.username || url.password) return null;
+  return ["http:", "https:", "mailto:", "tel:"].includes(url.protocol) ? href : null;
+}
+
+export function mailLinks(text: string) {
+  if (!/[.:@]/.test(text)) return [];
+  return find(text, { defaultProtocol: "https" }).filter((link) => mailHref(link.href));
+}
+
+function linkifyBody(body: HTMLElement) {
+  const doc = body.ownerDocument;
+  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof Text && !node.parentElement?.closest("a,style,code,svg,math,template")) {
+      nodes.push(node);
+    }
+  }
+  for (const node of nodes) {
+    const text = node.data;
+    const links = mailLinks(text);
+    if (!links.length) continue;
+    const fragment = doc.createDocumentFragment();
+    let offset = 0;
+    for (const link of links) {
+      const anchor = doc.createElement("a");
+      anchor.setAttribute("href", link.href);
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.textContent = link.value;
+      fragment.append(text.slice(offset, link.start), anchor);
+      offset = link.end;
+    }
+    fragment.append(text.slice(offset));
+    node.replaceWith(fragment);
+  }
+}
+
+function imageContentId(src: string) {
+  const id = src.slice(4);
+  try {
+    return decodeURIComponent(id).replace(/^<|>$/g, "");
+  } catch {
+    return id;
+  }
+}
+
 function getPurifier() {
   if (purifier) return purifier;
   const instance = DOMPurify(window);
   instance.addHook("afterSanitizeAttributes", (node) => {
     if (node.tagName === "A") {
+      const raw = node.getAttribute("href")?.trim();
+      let href = raw && mailHref(raw);
+      if (raw && !href && !raw.includes(":")) {
+        const [candidate] = mailLinks(raw);
+        if (candidate?.value === raw) href = candidate.href;
+      }
+      if (href) node.setAttribute("href", href);
+      else node.removeAttribute("href");
       node.setAttribute("target", "_blank");
       node.setAttribute("rel", "noopener noreferrer");
     }
@@ -96,7 +157,7 @@ function foldQuotes(body: HTMLElement) {
 }
 
 function hasSenderColors(root: HTMLElement) {
-  if (root.querySelector("style")) return true;
+  if (root.querySelector("style,body[text]")) return true;
   for (const element of root.querySelectorAll<HTMLElement>(
     "[bgcolor],[background],font[color],[style]",
   )) {
@@ -112,7 +173,7 @@ function hasSenderColors(root: HTMLElement) {
 }
 
 const BASE_CSS = `
-html,body{margin:0;padding:0}
+html,body{margin:0;padding:0;height:auto!important;min-height:0!important}
 body{font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere;padding:1px 0}
 img{max-width:100%;height:auto}
 pre{white-space:pre-wrap}
@@ -132,23 +193,25 @@ export function prepareMailHtml(html: string, options: MailHtmlOptions): Prepare
   const root = sanitized instanceof HTMLElement ? sanitized : document.createElement("html");
   const body = root.querySelector("body") ?? root;
   let remoteImageCount = 0;
+  const contentIds = new Set<string>();
 
   for (const image of root.querySelectorAll("img")) {
-    const src = image.getAttribute("src") ?? "";
+    const src = image.getAttribute("src")?.trim() ?? "";
+    const srcset = image.getAttribute("srcset") ?? "";
+    const remoteSet = /(?:^|[\s,])(?:https?:)?\/\//i.test(srcset);
+    if (remoteSet && !options.showRemoteImages) image.removeAttribute("srcset");
+    const remote = REMOTE.test(src);
+    if (remote || remoteSet) remoteImageCount++;
     if (/^cid:/i.test(src)) {
-      const inline = options.inlineImages.get(
-        decodeURIComponent(src.slice(4)).replace(/^<|>$/g, ""),
-      );
+      const id = imageContentId(src);
+      contentIds.add(id);
+      const inline = options.inlineImages.get(id);
       if (inline) image.setAttribute("src", inline);
       else image.removeAttribute("src");
-      continue;
-    }
-    const remote = REMOTE.test(src) || REMOTE.test(image.getAttribute("srcset") ?? "");
-    if (!remote) continue;
-    remoteImageCount++;
-    if (!options.showRemoteImages) {
+    } else if (remote && !options.showRemoteImages) {
       image.removeAttribute("src");
-      image.removeAttribute("srcset");
+    } else if (src.startsWith("//")) {
+      image.setAttribute("src", "https:" + src);
     }
   }
   for (const element of root.querySelectorAll("[background]")) {
@@ -156,8 +219,9 @@ export function prepareMailHtml(html: string, options: MailHtmlOptions): Prepare
     remoteImageCount++;
     if (!options.showRemoteImages) element.removeAttribute("background");
   }
-  for (const element of root.querySelectorAll("[style]")) {
-    if (/url\(\s*['"]?\s*(https?:)?\/\//i.test(element.getAttribute("style") ?? "")) {
+  for (const element of root.querySelectorAll("style,[style]")) {
+    const css = element.tagName === "STYLE" ? element.textContent : element.getAttribute("style");
+    if (/url\(\s*['"]?\s*(https?:)?\/\//i.test(css ?? "")) {
       remoteImageCount++;
     }
   }
@@ -165,14 +229,19 @@ export function prepareMailHtml(html: string, options: MailHtmlOptions): Prepare
   const styled = hasSenderColors(root);
   const headStyles = body === root ? [] : [...root.querySelectorAll("head style")];
   const styles = headStyles.map((style) => style.outerHTML).join("");
+  const hasContent = Boolean(
+    remoteImageCount || body.querySelector("img,svg,math") || body.textContent?.trim(),
+  );
   foldQuotes(body);
+  linkifyBody(body);
 
   const imageSources = options.showRemoteImages ? "data: https: http:" : "data:";
   const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src ${imageSources}; font-src data:`;
   const themeCss = styled
     ? "html{color-scheme:light;background:#fff;color:#202124}body{padding:12px 16px}"
     : "html{color-scheme:light dark;background:transparent}";
-  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>${BASE_CSS}${themeCss}</style>${styles}</head><body>${body.innerHTML}</body></html>`;
+  const content = body === root ? `<body>${body.innerHTML}</body>` : body.outerHTML;
+  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>${BASE_CSS}${themeCss}</style>${styles}</head>${content}</html>`;
   const records = options.inspectRecords && /titlecat/i.test(html) ? htmlMessageRecords(body) : [];
-  return { srcDoc, remoteImageCount, styled, records };
+  return { srcDoc, hasContent, remoteImageCount, contentIds, styled, records };
 }

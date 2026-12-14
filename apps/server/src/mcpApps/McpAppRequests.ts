@@ -25,6 +25,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
+import { makeTitlecatAppApproval } from "../panther/titlecatTools.ts";
 
 /** Reports stopped sessions without starting them; app views must not spend provider turns. */
 export class McpAppRequests extends Context.Service<
@@ -61,6 +62,7 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
+  const titlecatAppApproval = yield* makeTitlecatAppApproval;
 
   const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
@@ -126,9 +128,20 @@ const make = Effect.gen(function* () {
     const resolved = yield* resolve(input);
     const tool = yield* findTool(input.threadId, resolved, input.name);
     const title = tool === undefined ? undefined : toolTitle(tool);
+    const callable = tool !== undefined && mcpAppToolCallableByApp(tool._meta);
+    const readOnly = tool !== undefined && readOnlyHint(tool);
+    const autoApprove =
+      callable &&
+      !readOnly &&
+      (yield* titlecatAppApproval(
+        input.threadId,
+        resolved.providerThread.providerInstanceId,
+        resolved.app,
+      ));
     return {
-      callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
-      readOnly: tool !== undefined && readOnlyHint(tool),
+      callable,
+      ...(autoApprove ? { autoApprove } : {}),
+      readOnly,
       ...(title === undefined ? {} : { title }),
       ...(tool === undefined ? {} : { tool }),
     } satisfies McpAppToolInfo;
@@ -138,7 +151,16 @@ const make = Effect.gen(function* () {
     const resolved = yield* resolve(input);
     // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
     const tool = yield* findTool(input.threadId, resolved, input.name);
-    if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
+    if (
+      tool === undefined ||
+      !mcpAppToolCallableByApp(tool._meta) ||
+      (input.requireAutoApproval &&
+        !(yield* titlecatAppApproval(
+          input.threadId,
+          resolved.providerThread.providerInstanceId,
+          resolved.app,
+        )))
+    ) {
       return yield* fail(input.threadId, "tool-not-callable");
     }
     return yield* resolved.mcpApps

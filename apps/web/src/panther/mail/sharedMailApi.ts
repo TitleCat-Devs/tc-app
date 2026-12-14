@@ -112,9 +112,16 @@ const SharedThread = Schema.Struct({
 
 const SharedBody = Schema.Struct({
   body: Schema.String,
+  html: Schema.optionalKey(Schema.String),
   truncated: Schema.Boolean,
   attachments: Schema.Array(
-    Schema.Struct({ name: Schema.String, size: Schema.Number, url: NullableString }),
+    Schema.Struct({
+      name: Schema.String,
+      size: Schema.Number,
+      url: NullableString,
+      contentId: Schema.optionalKey(Schema.String),
+      image: Schema.optionalKey(Schema.String),
+    }),
   ),
 });
 export type SharedBody = typeof SharedBody.Type;
@@ -225,11 +232,42 @@ export async function fetchSharedThread(
   return result;
 }
 
-export async function fetchSharedBody(mailbox: string, messageId: string, signal: AbortSignal) {
+export async function fetchSharedBody(
+  mailbox: string,
+  messageId: string,
+  signal: AbortSignal,
+  include?: "html",
+) {
   return crmRequest("GET", `/shared-mail/messages/${mailId(messageId)}`, SharedBody, {
-    query: { mailbox },
+    query: { mailbox, include },
     signal,
   });
+}
+
+const SharedImage = Schema.Struct({
+  image: Schema.String.check(Schema.isPattern(/^data:image\/(?:png|jpeg|gif|webp|avif);base64,/)),
+});
+
+export type MailImageSource = "activity" | { readonly mailbox: string };
+
+export async function fetchSharedImage(
+  source: MailImageSource,
+  messageId: string,
+  image: string,
+  signal: AbortSignal,
+) {
+  const result = await crmRequest(
+    "GET",
+    source === "activity"
+      ? `/activities/${mailId(messageId)}`
+      : `/shared-mail/messages/${mailId(messageId)}`,
+    SharedImage,
+    {
+      query: source === "activity" ? { image } : { mailbox: source.mailbox, image },
+      signal,
+    },
+  );
+  return result.image;
 }
 
 async function supportRequest<A>(

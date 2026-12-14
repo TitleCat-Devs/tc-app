@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 
 import "~/index.css";
+import { confirmDialogsFor } from "~/confirmDialog";
 import { fakeTimers, render } from "../../../test/render";
 
 const DOCUMENT_PROOF = "document-proof";
@@ -38,19 +39,32 @@ ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] })
 ${sizeChanged(777)}`;
 
 const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const commands = vi.hoisted(() => ({
+  labels: [] as Array<string>,
+  approved: undefined as boolean | undefined,
+  call: vi.fn(),
+}));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   commands.labels = [];
+  commands.approved = undefined;
+  commands.call.mockClear();
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: ((command: { readonly label: string }) => async () => {
+  useAtomCommand: ((command: { readonly label: string }) => async (request: unknown) => {
+    if (command.label === "environment-command:mcp-apps:call-tool") commands.call(request);
     commands.labels.push(command.label);
     return {
       _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
+      value: {
+        callable: true,
+        readOnly: commands.approved === undefined,
+        autoApprove: commands.approved,
+        content: [],
+        contents: [],
+      },
     };
   }) as never,
 }));
@@ -189,6 +203,64 @@ describe("McpAppFrame", () => {
       ]),
     );
   });
+
+  it.each([true, false])(
+    "only skips the TitleCat draft prompt with gateway approval (%s)",
+    async (approved) => {
+      setup(
+        injectMcpAppDocumentBootstrap(
+          `<script>${HOST_REQUESTS.replace('"list"', '"save_mail_draft"')}</script>`,
+          DOCUMENT_PROOF,
+        ),
+      );
+      commands.approved = approved;
+      const queue = confirmDialogsFor(window);
+      const stop = queue.subscribe(() => {});
+      try {
+        await using screen = await render(
+          <McpAppFrame
+            environmentId={EnvironmentId.make("environment")}
+            threadId={ThreadId.make("thread")}
+            conversationThreadId={ThreadId.make("thread")}
+            itemId={TurnItemId.make("item")}
+            revision="1"
+            app={{
+              attachmentId: "attachment",
+              server: "titlecat",
+              tool: "mail",
+              resourceUri: "ui://titlecat/admin-v44.html",
+            }}
+            onSendMessage={undefined}
+          />,
+        );
+        if (!approved) {
+          await vi.waitFor(() =>
+            expect(queue.read()).toMatchObject({
+              status: "confirming",
+              message: expect.stringContaining("Allow titlecat to run save_mail_draft?"),
+            }),
+          );
+          expect(commands.call).not.toHaveBeenCalled();
+          queue.respond(queue.read(), false);
+          return;
+        }
+        await vi.waitFor(() =>
+          expect(commands.call).toHaveBeenCalledWith(
+            expect.objectContaining({
+              input: expect.objectContaining({
+                name: "save_mail_draft",
+                requireAutoApproval: true,
+              }),
+            }),
+          ),
+        );
+        expect(queue.read().status).toBe("idle");
+        expect(screen.container.querySelector("iframe")).not.toBeNull();
+      } finally {
+        stop();
+      }
+    },
+  );
 
   it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
     const target = "https://app.t3.codes/threads/environment/other-thread";

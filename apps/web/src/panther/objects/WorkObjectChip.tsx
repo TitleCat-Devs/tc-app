@@ -21,7 +21,7 @@ import {
   UserIcon,
 } from "lucide-react";
 import { TeamTranscriptContext } from "../team-sessions/threadAuthor";
-import { Fragment, type ReactNode, use } from "react";
+import { Fragment, type ReactNode, use, useState } from "react";
 
 import {
   ContextChipPopover,
@@ -30,7 +30,9 @@ import {
 } from "~/components/contextChipParts";
 import { Button } from "~/components/ui/button";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { readThreadShell } from "~/state/entities";
+import { toastManager } from "~/components/ui/toast";
+import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
+import { sessionItemGroup } from "../links/sessionItems";
 
 import {
   activityItem,
@@ -41,6 +43,7 @@ import {
 } from "../links/itemRef";
 import {
   linkItemsToSession,
+  readMySessions,
   unlinkItemsFromSession,
   useMySessions,
 } from "../links/itemSessionsStore";
@@ -57,8 +60,15 @@ import {
   SESSION_NOTE_KIND,
   WORK_OBJECT_KIND,
   workObjectRef,
+  workObjectRefs,
   type WorkObject,
 } from "./workObject";
+
+async function verifiedSlackLinks(id: string, epoch: number) {
+  const { resolveWorkspaceReference } = await import("../links/workspaceReference");
+  if (epoch !== titlecatSessionEpoch()) return [];
+  return resolveWorkspaceReference(id, AbortSignal.timeout(15_000));
+}
 
 /**
  * How a sent message shows Panther's context records: a chip for each work item, nothing for the
@@ -177,8 +187,13 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
       : null;
   const activeSession =
     activeThreadRef !== null ? mySessions.get(scopedThreadKey(activeThreadRef)) : undefined;
-  const isLinked =
-    ref !== null && (activeSession?.items.some((item) => item.id === ref.id) ?? false);
+  const [linking, setLinking] = useState(false);
+  const refs = workObjectRefs(object);
+  const matches = activeSession?.items.filter((item) =>
+    refs.some(
+      (source) => source.id === item.id || sessionItemGroup(source) === sessionItemGroup(item),
+    ),
+  );
   const openHref = () => {
     if (href === null) return;
     if (inspectRecordHref(href)) return;
@@ -189,14 +204,32 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
     }
     void navigate({ href });
   };
-  const toggleLink = () => {
-    if (ref === null || activeThreadRef === null) return;
-    if (isLinked) {
-      unlinkItemsFromSession(activeThreadRef, [ref.id]);
-    } else {
-      const title = readThreadShell(activeThreadRef)?.title || object.title || "Thread";
-      linkItemsToSession(activeThreadRef, [ref], { title, status: "idle" });
+  const toggleLink = async () => {
+    if (!ref || !activeThreadRef || linking) return;
+    if (matches?.length) {
+      unlinkItemsFromSession(
+        activeThreadRef,
+        matches.map((item) => item.id),
+      );
+      return;
     }
+    let links: ReadonlyArray<typeof ref> = refs;
+    if (ref.kind === "slack-message") {
+      const epoch = titlecatSessionEpoch();
+      setLinking(true);
+      links = await verifiedSlackLinks(ref.id, epoch).catch(() => []);
+      setLinking(false);
+      if (
+        epoch !== titlecatSessionEpoch() ||
+        readMySessions().get(scopedThreadKey(activeThreadRef)) !== activeSession
+      )
+        return;
+      if (!links.length) {
+        toastManager.add({ type: "error", title: "Couldn’t verify this Slack message" });
+        return;
+      }
+    }
+    linkItemsToSession(activeThreadRef, links, "explicit");
   };
   return (
     <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
@@ -216,9 +249,9 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
           ref !== null &&
           activityItem(ref) &&
           activeThreadRef !== null ? (
-            <Button size="xs" variant="ghost" onClick={toggleLink}>
-              {isLinked ? <Unlink2Icon /> : <Link2Icon />}
-              {isLinked ? "Unlink" : "Show activity"}
+            <Button size="xs" variant="ghost" disabled={linking} onClick={() => void toggleLink()}>
+              {matches?.length ? <Unlink2Icon /> : <Link2Icon />}
+              {matches?.length ? "Unlink" : "Show activity"}
             </Button>
           ) : null}
           {href !== null ? (

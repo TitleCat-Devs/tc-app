@@ -12,7 +12,6 @@ const key = scopedThreadKey(ref);
 const company = { id: "crm-company:1", kind: "crm-company", title: "Company" };
 const contact = { id: "crm-person:2", kind: "crm-person", title: "Person" };
 const agent = { id: "crm-person:3", kind: "crm-person", title: "Linked by MCP" };
-const defaults = { title: "Unreviewed local title", status: "working" as const };
 const live = new Map([[key, "working" as const]]);
 const credentials = "panther:titlecat-auth";
 const refresh = { kind: "change", notice: { source: "presence", items: [] } } as const;
@@ -361,13 +360,13 @@ describe("Panther item session synchronization", () => {
       path === "mine" ? Response.json({ sessions: [session([agent])] }) : receipt([], true),
     );
     store.makeItemSessionPrivate(ref);
-    store.linkItemsToSession(ref, [company], defaults);
+    store.linkItemsToSession(ref, [company], "explicit");
     await vi.advanceTimersByTimeAsync(0);
     await store.loadMySessions();
     store.reportLiveSessions(live);
     store.sendHeartbeats();
     store.forgetSession(key);
-    store.linkItemsToSession(ref, [company], defaults);
+    store.linkItemsToSession(ref, [company], "explicit");
     await vi.advanceTimersByTimeAsync(0);
     expect(store.readMySessions().get(key)).toMatchObject({ private: true, items: [] });
     expect(writes).toEqual([
@@ -398,10 +397,10 @@ describe("Panther item session synchronization", () => {
     store.linkItemsToSession(
       ref,
       [{ ...company, snippet: "Local body", group: "private" }],
-      defaults,
+      "explicit",
     );
     store.unlinkItemsFromSession(ref, [company.id]);
-    store.linkItemsToSession(ref, [contact], defaults);
+    store.linkItemsToSession(ref, [contact], "explicit");
     gate.resolve(receipt([agent, company]));
     await vi.advanceTimersByTimeAsync(0);
     read.resolve(Response.json({ sessions: [session([company])] }));
@@ -421,18 +420,17 @@ describe("Panther item session synchronization", () => {
   it("respects an unlink through a late automatic match, a repeated read and an explicit reattachment", async () => {
     const store = await start();
     const writes = api((_, count) => receipt(count === 2 ? [] : [company]));
-    const automatic = { ...defaults, automatic: true };
-    store.linkItemsToSession(ref, [company], defaults);
+    store.linkItemsToSession(ref, [company], "explicit");
     await vi.advanceTimersByTimeAsync(0);
-    store.linkItemsToSession(ref, [company], automatic);
+    store.linkItemsToSession(ref, [company], "automatic");
     expect(writes).toHaveLength(1);
     store.unlinkItemsFromSession(ref, [company.id]);
-    store.linkItemsToSession(ref, [company], automatic);
+    store.linkItemsToSession(ref, [company], "automatic");
     await vi.advanceTimersByTimeAsync(0);
-    store.linkItemsToSession(ref, [company], automatic);
+    store.linkItemsToSession(ref, [company], "automatic");
     expect(writes).toHaveLength(2);
     expect(store.readMySessions().has(key)).toBe(false);
-    store.linkItemsToSession(ref, [company], defaults);
+    store.linkItemsToSession(ref, [company], "explicit");
     await vi.advanceTimersByTimeAsync(0);
     expect(writes).toHaveLength(3);
     expect(store.readMySessions().get(key)?.items).toEqual([company]);
@@ -444,16 +442,40 @@ describe("Panther item session synchronization", () => {
     const root = { ...mail, id: "email:root@example.test" };
     const reply = { ...mail, id: "email:reply@example.test" };
     const writes = api((_, count) => receipt(count === 1 ? [root, reply] : []));
-    const automatic = { ...defaults, automatic: true };
-    store.linkItemsToSession(ref, [root, reply], automatic);
+    store.linkItemsToSession(ref, [root, reply], "automatic");
     await vi.advanceTimersByTimeAsync(0);
     expect(writes[0]).toMatchObject({ automaticIds: [root.id, reply.id] });
     store.unlinkItemsFromSession(ref, [reply.id]);
     await vi.advanceTimersByTimeAsync(0);
-    store.linkItemsToSession(ref, [{ ...mail, id: "email:late@example.test" }], automatic);
+    store.linkItemsToSession(ref, [{ ...mail, id: "email:late@example.test" }], "automatic");
     expect(writes).toHaveLength(2);
     expect(writes[1]).toMatchObject({ removeIds: [reply.id, root.id] });
     expect(store.readMySessions().has(key)).toBe(false);
+  });
+
+  it("groups a verified Slack reply during repair and keeps an earlier unlink through late resolution", async () => {
+    const store = await start();
+    const root = {
+      kind: "slack-message",
+      title: "Slack message",
+      id: "slack:D2:1712345678.000100",
+    };
+    const exact = { ...root, id: "slack:D2:1712345678.000200" };
+    const reply = { ...exact, slackRootId: root.id };
+    const writes = api((_, count) =>
+      receipt(count === 1 ? [exact] : count === 2 ? [reply, root] : []),
+    );
+    store.linkItemsToSession(ref, [exact], "explicit");
+    await vi.advanceTimersByTimeAsync(0);
+    store.linkItemsToSession(ref, [reply, root], "automatic");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes[1]).toMatchObject({ addItems: [reply, root] });
+    store.unlinkItemsFromSession(ref, [root.id]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes[2]).toMatchObject({ removeIds: [root.id, reply.id] });
+    store.linkItemsToSession(ref, [reply, root], "automatic");
+    expect(store.readMySessions().has(key)).toBe(false);
+    expect(writes).toHaveLength(3);
   });
 
   it("retries removal of the last known link as a delta and never resurrects it on a heartbeat", async () => {
@@ -483,15 +505,14 @@ describe("Panther item session synchronization", () => {
     const gate = Promise.withResolvers<Response>();
     const writes = api((_, index) => (index === 1 ? gate.promise : receipt([], true)));
     store.reportLiveSessions(live);
-    store.linkItemsToSession(ref, [company], defaults);
+    store.linkItemsToSession(ref, [company], "explicit");
     await vi.advanceTimersByTimeAsync(0);
-    store.linkItemsToSession(ref, [], { ...defaults, title: "[private] personal" });
     expect(store.isPrivateItemSession(ref)).toBe(false);
     store.makeItemSessionPrivate(ref);
     await vi.advanceTimersByTimeAsync(0);
     gate.resolve(receipt([agent, company]));
     await vi.advanceTimersByTimeAsync(0);
-    store.linkItemsToSession(ref, [contact], defaults);
+    store.linkItemsToSession(ref, [contact], "explicit");
     store.sendHeartbeats();
     await vi.advanceTimersByTimeAsync(0);
     expect(store.readMySessions().get(key)).toMatchObject({ private: true, items: [] });
@@ -530,7 +551,7 @@ describe("Panther item session synchronization", () => {
     await store.loadMySessions();
     expect(store.readItemSessions(company.id)).toEqual([]);
     store.refreshPresence();
-    store.linkItemsToSession(ref, [contact], defaults);
+    store.linkItemsToSession(ref, [contact], "explicit");
     await vi.advanceTimersByTimeAsync(300);
     expect(store.readItemSessions(company.id)).toEqual([]);
     expect(writes).toEqual([]);
@@ -542,10 +563,10 @@ describe("Panther item session synchronization", () => {
     const gate = Promise.withResolvers<Response>();
     const writes = api((_, index) => (index === 1 ? gate.promise : Response.json({ ok: true })));
     store.reportLiveSessions(live);
-    store.linkItemsToSession(ref, [company], defaults);
+    store.linkItemsToSession(ref, [company], "explicit");
     await vi.advanceTimersByTimeAsync(0);
     store.reportLiveSessions(new Map(), new Set([key]));
-    store.linkItemsToSession(ref, [contact], defaults);
+    store.linkItemsToSession(ref, [contact], "explicit");
     await vi.advanceTimersByTimeAsync(0);
     expect(writes).toHaveLength(1);
     gate.resolve(receipt([company]));
@@ -576,13 +597,13 @@ describe("Panther item session synchronization", () => {
     expect(replies).toHaveBeenCalledTimes(2);
   });
 
-  it("fails closed on an old server without replacing all links or retrying endlessly", async () => {
+  it("fails closed on an incomplete acknowledgement without replacing links or retrying endlessly", async () => {
     const store = await start();
     const writes = api((path) => Response.json(path === "mine" ? { sessions: [] } : { ok: true }));
     store.linkItemsToSession(
       ref,
       [{ id: "crm-issue:1", kind: "crm-issue", staffWide: true, title: "Company issue" }],
-      defaults,
+      "explicit",
     );
     await vi.advanceTimersByTimeAsync(600_000);
     expect(writes).toHaveLength(4);

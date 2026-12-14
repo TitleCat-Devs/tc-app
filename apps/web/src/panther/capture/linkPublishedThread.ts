@@ -16,7 +16,11 @@ import { userAuthored } from "./publicTranscript";
 function attachedItems(transcript: OrchestrationV2ThreadTranscript) {
   const links = new Map<string, ItemRef>();
   const lookups = new Set<string>();
-  for (let i = transcript.items.length - 1; i >= 0 && links.size < MAX_SESSION_ITEMS; i--) {
+  for (
+    let i = transcript.items.length - 1;
+    i >= 0 && links.size + lookups.size < MAX_SESSION_ITEMS;
+    i--
+  ) {
     const { item, sourceThreadId, visibility } = transcript.items[i]!;
     if (
       item.type !== "user_message" ||
@@ -34,9 +38,12 @@ function attachedItems(transcript: OrchestrationV2ThreadTranscript) {
       if (!object) continue;
       for (const ref of workObjectRefs(object)) {
         const link = activityItem(ref);
-        if (!link || links.has(link.id) || links.size >= MAX_SESSION_ITEMS) continue;
+        if (!link || links.has(link.id) || links.size + lookups.size >= MAX_SESSION_ITEMS) continue;
+        if (link.kind === "slack-message") {
+          lookups.add(link.id);
+          continue;
+        }
         links.set(link.id, link);
-        if (link.kind === "slack-message") lookups.add(link.id);
         if (link.kind === "email" && !object.emailIds?.length && link.url) {
           const id = /^\/mail\?thread=([a-f0-9]+)$/i.exec(link.url)?.[1];
           if (id) lookups.add("gmail-thread:" + id);
@@ -67,8 +74,7 @@ export function linkPublishedThread(
     readPublications().get(key)?.id === id &&
     !isPrivateItemSession(ref);
   const link = (items: ReadonlyArray<ItemRef>) => {
-    if (items.length && valid())
-      linkItemsToSession(ref, items, { title: "Linked thread", status: "idle", automatic: true });
+    if (items.length && valid()) linkItemsToSession(ref, items, "automatic");
   };
   const lookup = new Set(reads);
   if (since === undefined) {

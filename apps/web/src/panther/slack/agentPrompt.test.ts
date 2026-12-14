@@ -159,6 +159,7 @@ describe("Slack to draft", () => {
       expect(links).toEqual(
         [reply, root].map(({ ts }) => ({
           id: `slack:${channel.id}:${ts}`,
+          ...(ts === reply.ts ? { slackRootId: `slack:${channel.id}:${root.ts}` } : {}),
           kind: "slack-message",
           title: "Slack message",
         })),

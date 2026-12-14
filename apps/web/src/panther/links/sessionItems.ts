@@ -1,8 +1,8 @@
 import type { ItemRef } from "./itemRef";
 
-// One Gmail conversation can match several message IDs across employee mailboxes.
-// Only the owner's projection contains the local thread URL.
+// Only the owner receives the canonical Gmail path or Slack parent used to group matches.
 export function sessionItemGroup(item: ItemRef) {
+  if (item.kind === "slack-message" && item.slackRootId) return item.slackRootId;
   return item.kind === "email" && item.url && /^\/mail\?thread=[a-f\d]{1,16}$/i.test(item.url)
     ? item.url.toLowerCase()
     : item.id;

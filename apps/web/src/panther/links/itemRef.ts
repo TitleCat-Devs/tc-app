@@ -25,6 +25,8 @@ export interface ItemRef {
   readonly id: string;
   readonly kind: ItemKind;
   readonly staffWide?: boolean;
+  /** Owner-side grouping only. Never use this as evidence of Slack access. */
+  readonly slackRootId?: string;
   readonly title: string;
   /** An http(s) link, or an in-app path for kinds whose page can't be derived from the id. */
   readonly url?: string;
@@ -162,6 +164,17 @@ export function slackMessageRef(
   });
 }
 
+function slackRoot(id: string, root: string | null | undefined) {
+  const reply = SLACK_MESSAGE_ID.exec(id);
+  const parent = root && SLACK_MESSAGE_ID.exec(root);
+  return reply &&
+    parent &&
+    parent[1] === reply[1] &&
+    parent[2]!.padStart(19, "0") < reply[2]!.padStart(19, "0")
+    ? root
+    : undefined;
+}
+
 /** Only the selected message and its Slack-confirmed parent, with no draft metadata. */
 export function slackMessageLinks(
   channel: string,
@@ -171,9 +184,10 @@ export function slackMessageLinks(
 ): ItemRef[] {
   const id = slackMessageId(channel, ts);
   if (!id) return [];
-  const root = threadTs && Number(threadTs) < Number(ts) && slackMessageId(channel, threadTs);
-  return (root ? [id, root] : [id]).map((id) => ({
-    id,
+  const root = slackRoot(id, slackMessageId(channel, threadTs ?? null));
+  return (root ? [id, root] : [id]).map((message) => ({
+    id: message,
+    ...(root && message === id ? { slackRootId: root } : {}),
     kind: "slack-message",
     title: "Slack message",
     ...(staffWide ? { staffWide: true } : {}),
@@ -272,8 +286,10 @@ export function activityItem(item: ItemRef): ItemRef | null {
     return { id, kind, title: "Email conversation", ...ownerMailPath(item) };
   if (kind === "shared-mail" && id.startsWith("shared-mail:"))
     return { id, kind, title: "Shared conversation", ...ownerMailPath(item) };
-  if (kind === "slack-message" && SLACK_MESSAGE_ID.test(id))
-    return { id, kind, title: "Slack message" };
+  if (kind === "slack-message" && SLACK_MESSAGE_ID.test(id)) {
+    const root = slackRoot(id, item.slackRootId);
+    return { id, kind, title: "Slack message", ...(root ? { slackRootId: root } : {}) };
+  }
   return null;
 }
 

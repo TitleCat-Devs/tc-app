@@ -256,8 +256,9 @@ describe("exact workspace references", () => {
       staffWide: true,
     });
     const forged = `${permalink}?thread_ts=1700000000.123456&cid=C123&token=secret`;
-    expect(await resolve(forged)).toEqual([message(reply), message(root)]);
-    expect(await resolve(permalink)).toEqual([message(reply), message(root)]);
+    const linked = [{ ...message(reply), slackRootId: message(root).id }, message(root)];
+    expect(await resolve(forged)).toEqual(linked);
+    expect(await resolve(permalink)).toEqual(linked);
     expect(requests).toEqual(["reactions.get", "reactions.get"]);
     for (const thread_ts of [undefined, reply, "secret", "1712345680.000201"]) {
       fixture(() => Response.json({ ...selected, message: { ...selected.message, thread_ts } }));
@@ -295,6 +296,7 @@ describe("exact workspace references", () => {
       expect(refs).toEqual(
         [reply, root].map((ts) => ({
           id: `slack:${id}:${ts}`,
+          ...(ts === reply ? { slackRootId: `slack:${id}:${root}` } : {}),
           kind: "slack-message",
           title: "Slack message",
         })),

@@ -449,7 +449,8 @@ function sameSession(previous: MySession | undefined, session: MySession | undef
           item.id === next?.id &&
           item.kind === next.kind &&
           item.title === next.title &&
-          item.url === next.url
+          item.url === next.url &&
+          item.slackRootId === next.slackRootId
         );
       }))
   );
@@ -712,34 +713,35 @@ function edit(
 export function linkItemsToSession(
   ref: ScopedThreadRef,
   items: ReadonlyArray<ItemRef>,
-  defaults: {
-    readonly title: string;
-    readonly status: SessionStatus;
-    readonly automatic?: boolean;
-  },
+  source: "automatic" | "explicit",
 ) {
   if (!isTitlecatSignedIn() || isPrivateItemSession(ref)) return;
   const activity = new Map<string, ItemRef>();
   const key = scopedThreadKey(ref);
-  const existing = mine.get(key)?.items ?? [];
-  for (const item of items) {
-    const link = activityItem(item);
-    if (!link || activity.has(link.id) || !/^[!-~]{1,300}$/.test(link.id)) continue;
-    if (
-      defaults.automatic &&
-      (unlinked.get(key)?.has(link.id) ||
-        unlinked.get(key)?.has(sessionItemGroup(link)) ||
-        existing.some(({ id }) => id === link.id) ||
-        existing.length + activity.size >= MAX_SESSION_ITEMS)
-    )
-      continue;
-    if (!defaults.automatic) {
-      unlinked.get(key)?.delete(link.id);
-      unlinked.get(key)?.delete(sessionItemGroup(link));
+  const existing = new Map(mine.get(key)?.items.map((item) => [item.id, item]));
+  const removed = unlinked.get(key);
+  const links = items.map(activityItem).filter((link) => link !== null);
+  const hiddenGroups = new Set(links.filter((link) => removed?.has(link.id)).map(sessionItemGroup));
+  let available = MAX_SESSION_ITEMS - existing.size;
+  for (const link of links) {
+    if (activity.has(link.id) || !/^[!-~]{1,300}$/.test(link.id)) continue;
+    const group = sessionItemGroup(link);
+    if (source === "automatic") {
+      if (removed?.has(group) || hiddenGroups.has(group)) continue;
+      const previous = existing.get(link.id);
+      if (previous) {
+        if ((!link.slackRootId || previous.slackRootId) && (!link.url || previous.url)) continue;
+      } else {
+        if (available < 1) continue;
+        available--;
+      }
+    } else {
+      removed?.delete(link.id);
+      removed?.delete(group);
     }
     activity.set(link.id, link);
   }
-  if (activity.size) edit(ref, activity, undefined, defaults.automatic);
+  if (activity.size) edit(ref, activity, undefined, source === "automatic");
 }
 
 export function unlinkItemsFromSession(ref: ScopedThreadRef, itemIds: ReadonlyArray<string>) {

@@ -514,8 +514,7 @@ export function preparePantherDraftSend(
       }
       if (isPrivateItemSession(ref)) return;
       requestPublication(ref);
-      if (links.length > 0)
-        linkItemsToSession(ref, links, { title: "Linked thread", status: "working" });
+      if (links.length > 0) linkItemsToSession(ref, links, "explicit");
     },
     release() {
       if (!releasable.length || !sameSession()) return;

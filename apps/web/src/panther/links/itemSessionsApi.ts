@@ -10,6 +10,7 @@ const ItemRefSchema = Schema.Struct({
   kind: Schema.String,
   title: Schema.String,
   url: Schema.optionalKey(Schema.String),
+  slackRootId: Schema.optionalKey(Schema.String),
   group: Schema.optionalKey(Schema.String),
   snippet: Schema.optionalKey(Schema.String),
 });
@@ -74,8 +75,7 @@ export async function putItemSession(
   signal: AbortSignal,
   automaticIds: ReadonlyArray<string> = [],
 ) {
-  // A full replacement could erase an agent's concurrent link. Require an explicit delta
-  // acknowledgement even for heartbeats, so an older server can't silently lose an edit.
+  // A full replacement could erase an agent's concurrent link.
   const result = await requestTitlecat<unknown>("/api/item-sessions", {
     method: "PUT",
     body: {
@@ -89,7 +89,8 @@ export async function putItemSession(
       status: report.private ? "idle" : report.status,
       addItems: report.private
         ? []
-        : addItems.map(({ id, kind, title, url }) => ({
+        : addItems.map(({ id, kind, title, url, slackRootId }) => ({
+            ...(slackRootId ? { slackRootId } : {}),
             id,
             kind,
             title,

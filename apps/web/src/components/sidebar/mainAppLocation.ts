@@ -25,6 +25,7 @@ export function isSidebarUtilityPage(pathname: string) {
 // a page to return to. Other paths seen before auth or on a prompt-link landing
 // are still recorded; they are real app URLs, so returning to one is harmless.
 const SHELL_LESS_PATHS = new Set([
+  TITLECAT_CALLBACK_PATH,
   "/pair",
   "/connect",
   "/connect-agent",
@@ -74,12 +75,8 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       if (key) appModalEntryKeys.push(key);
       return;
     }
-    // Panther: preserve the page under Accounts through setup and one-time sign-in callbacks.
-    if (
-      pathname === TITLECAT_CALLBACK_PATH ||
-      (pathname === "/setup" && router.state.location.hash === "accounts")
-    )
-      return;
+    // Panther: preserve the page under Accounts through setup.
+    if (pathname === "/setup" && router.state.location.hash === "accounts") return;
     if (isShellLessPage(pathname)) return;
     appModalEntryKeys = [];
     const href = withoutAssistantCitationHash(router.state.location.href);

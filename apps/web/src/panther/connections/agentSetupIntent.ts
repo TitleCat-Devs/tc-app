@@ -13,7 +13,7 @@ import {
   withdrawPendingAgentConsent,
 } from "../titlecat/titlecatAdmin";
 
-// Only a refusal is remembered on the device. Consent is always bound to a single login.
+// Disconnect survives restarts until the next approved desktop sign-in.
 const OPT_OUT_KEY = "panther:agent-tools-disconnected";
 export function readAutomaticAgentAccess() {
   return !readLocalStorageValue(OPT_OUT_KEY, false, Schema.Boolean);
@@ -46,7 +46,12 @@ if (typeof window !== "undefined") {
   let session = titlecatSessionId();
   subscribeTitlecatAuth((includeTools) => {
     const next = titlecatSessionId();
-    if (includeTools || next !== session) setIntent(includeTools && next ? randomUUID() : null);
+    if (includeTools && next) {
+      setAgentToolsDisconnected(false);
+      setIntent(randomUUID());
+    } else if (next !== session) {
+      setIntent(null);
+    }
     session = next;
   });
 }

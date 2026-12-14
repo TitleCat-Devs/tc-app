@@ -50,7 +50,6 @@ import {
 } from "./crmModel";
 import { crmCompanyObject } from "./crmObject";
 import {
-  CRM_REASON,
   CRM_LINK_CLASS,
   CRM_ROW_CLASS,
   CrmEmpty,
@@ -107,7 +106,7 @@ export function CrmCompanyPage() {
         </>
       }
     >
-      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+      <TitlecatQueryView state={detail}>
         {(data) => (
           <CompanyView key={data.company.id} data={data} search={search} reload={detail.reload} />
         )}
@@ -590,7 +589,7 @@ function SupportCases({
       title="Support activity"
       action={compact ? <CompanyLink id={companyId} tab="work" label="All cases" /> : null}
     >
-      <TitlecatQueryView state={result} reason={CRM_REASON}>
+      <TitlecatQueryView state={result}>
         {(data) => {
           if (!data) return <CrmEmpty>Support activity is unavailable.</CrmEmpty>;
           if (!data.supportEnabled)

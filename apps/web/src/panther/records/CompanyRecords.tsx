@@ -62,10 +62,7 @@ function CompanyFiles({ companyId, compact }: CompanyRecordsProps) {
           </Button>
         </div>
       ) : (
-        <TitlecatQueryView
-          state={page}
-          reason="Sign in to view the files you can access for this company."
-        >
+        <TitlecatQueryView state={page}>
           {({ records, hasMore }) => (
             <RecordList
               records={compact ? records.slice(0, 3) : records}

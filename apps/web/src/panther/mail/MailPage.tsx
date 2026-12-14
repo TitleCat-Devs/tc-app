@@ -106,12 +106,7 @@ function PersonalMail({ accounts }: { readonly accounts: MailAccountsQuery }) {
           onRetry={profile.reload}
         />
       ) : (
-        <TitlecatQueryView
-          state={profile}
-          reason="Mail reads and sends from your own Gmail through your TitleCat connection."
-        >
-          {() => null}
-        </TitlecatQueryView>
+        <TitlecatQueryView state={profile}>{() => null}</TitlecatQueryView>
       )}
     </PantherPage>
   );
@@ -514,18 +509,7 @@ function MailClient({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Gmail's keyboard shortcuts with the shortcut dispatcher
   useEffect(() => registerPageCommands("mail", (command) => onCommand(command)), []);
 
-  if (mailbox.list.status === "error" && isTitlecatSignInRequired(mailbox.list.error)) {
-    return (
-      <PantherPage title="Mail">
-        <TitlecatQueryView
-          state={{ status: "signed-out" }}
-          reason="Mail needs your TitleCat sign-in."
-        >
-          {() => null}
-        </TitlecatQueryView>
-      </PantherPage>
-    );
-  }
+  if (mailbox.list.status === "error" && isTitlecatSignInRequired(mailbox.list.error)) return null;
 
   const standalone = activeCompose?.placement === "standalone" ? activeCompose : null;
   const threadIndex = threadId ? threads.findIndex((thread) => thread.id === threadId) : -1;

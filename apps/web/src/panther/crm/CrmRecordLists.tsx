@@ -16,7 +16,6 @@ import { crmDisplayName } from "./crmModel";
 import { listCompanies, listPeople } from "./crmApi";
 import { reloadCrmLists, useCrmProjects } from "./crmData";
 import {
-  CRM_REASON,
   CRM_ROW_CLASS,
   CrmEmpty,
   CrmList,
@@ -31,7 +30,7 @@ export function CrmProjectsPage() {
   const projects = useCrmProjects();
   return (
     <CrmPage title="Projects" actions={<RefreshButton onClick={reloadCrmLists} />}>
-      <TitlecatQueryView state={projects} reason={CRM_REASON}>
+      <TitlecatQueryView state={projects}>
         {(data) =>
           data.length === 0 ? (
             <CrmEmpty>No projects yet.</CrmEmpty>
@@ -90,7 +89,7 @@ export function CrmCompaniesPage() {
           void navigate({ to: "/crm/companies", search: next ? { q: next } : {} })
         }
       />
-      <TitlecatQueryView state={companies} reason={CRM_REASON}>
+      <TitlecatQueryView state={companies}>
         {(data) => <CompanyResults directory={data} query={q} />}
       </TitlecatQueryView>
     </CrmPage>
@@ -261,7 +260,7 @@ export function CrmPeoplePage() {
         label="Search people"
         onSearch={(next) => void navigate({ to: "/crm/people", search: next ? { q: next } : {} })}
       />
-      <TitlecatQueryView state={people} reason={CRM_REASON}>
+      <TitlecatQueryView state={people}>
         {(data) => (
           <>
             {data.people.length === 0 ? (

@@ -7,7 +7,7 @@ import { PantherLink } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listTasks } from "./crmApi";
-import { CRM_LINK_CLASS, CRM_REASON, CrmPagination, CrmSearchForm, IssueList } from "./CrmParts";
+import { CRM_LINK_CLASS, CrmPagination, CrmSearchForm, IssueList } from "./CrmParts";
 
 const QUEUES = {
   open: "Open",
@@ -85,7 +85,7 @@ export function RecordIssues({
           ),
         )}
       </div>
-      <TitlecatQueryView state={issues} reason={CRM_REASON}>
+      <TitlecatQueryView state={issues}>
         {(data) => (
           <>
             <IssueList

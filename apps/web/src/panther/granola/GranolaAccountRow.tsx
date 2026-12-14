@@ -17,7 +17,6 @@ import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { readLocalApi } from "../../localApi";
-import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import {
   captureGranolaConnection,
   connectGranola,
@@ -237,18 +236,6 @@ function GranolaSettings({ mode }: { readonly mode: "settings" | "setup" }) {
 }
 
 export function GranolaAccountRow({ mode = "settings" }: { readonly mode?: "settings" | "setup" }) {
-  const signedIn = useTitlecatSignedIn();
-  if (!hasGranolaBridge() || !signedIn) {
-    return (
-      <SettingsRow
-        title={granolaTitle}
-        description={
-          hasGranolaBridge()
-            ? "Sign in with TitleCat to connect your personal Granola key."
-            : "Open Panther desktop to connect your personal Granola key on this device."
-        }
-      />
-    );
-  }
+  if (!hasGranolaBridge()) return null;
   return <GranolaSettings mode={mode} />;
 }

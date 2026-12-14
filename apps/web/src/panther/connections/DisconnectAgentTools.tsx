@@ -53,7 +53,7 @@ export function useTitlecatSignOut() {
           type: "warning",
           title: "Signed out on this device",
           description:
-            "Couldn’t confirm remote sign-out. Check your connection and sign out of TitleCat in Settings → Tools.",
+            "Couldn’t confirm sign-out with TitleCat. Check your connection before using this computer again.",
         });
     });
   };

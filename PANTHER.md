@@ -37,8 +37,9 @@ on top of T3 Code and merges upstream every week
   actually contains. Never pass an environment credential or signed asset URL to a teammate. Redact
   credential fields in display text. Keep the saved conversation and generated results available
   when the host is offline. A team link identifies the publication and never grants access by itself.
-- The desktop can approve a distinct, revocable agent grant during workspace sign-in. Only the
-  embedded primary server can use that path. T3 owns the gateway credentials. Never copy a
+- Verify the TitleCat employee before mounting the workspace or its native app views. Keep the
+  sign-in callback outside that boundary. Desktop sign-in requests a distinct, revocable agent
+  grant for the embedded primary server only. T3 owns the gateway credentials. Never copy a
   workspace token into a provider, server setting, URL or prompt. A remote machine needs its
   own authorization. The service checks each read and write, including access to linked issues.
   Visibility of a checkpoint, conversation or company alone grants no access to linked records.

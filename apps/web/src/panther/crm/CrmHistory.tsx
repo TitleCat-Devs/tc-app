@@ -30,7 +30,6 @@ import {
 } from "./crmApi";
 import { addressText, HISTORY_KINDS, timelineFilters, type CrmCompanySearch } from "./crmModel";
 import {
-  CRM_REASON,
   CRM_ROW_CLASS,
   CrmEmpty,
   CrmList,
@@ -204,7 +203,7 @@ function ActivityDetails({
   );
   return (
     <div className="flex max-w-prose flex-col gap-3 px-1 pt-1 pb-5 @lg/list:ps-9">
-      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+      <TitlecatQueryView state={detail}>
         {(activity) => {
           if (activity.visibility === "metadata") {
             return (
@@ -552,9 +551,5 @@ function FilteredHistory({
       };
     },
   );
-  return (
-    <TitlecatQueryView state={result} reason={CRM_REASON}>
-      {children}
-    </TitlecatQueryView>
-  );
+  return <TitlecatQueryView state={result}>{children}</TitlecatQueryView>;
 }

@@ -18,13 +18,7 @@ import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { QUESTIONS_KEY } from "../home/workApi";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
-import {
-  SessionPerson,
-  SessionPager,
-  SessionTime,
-  SIGN_IN_REASON,
-  useSessionPages,
-} from "./SessionParts";
+import { SessionPerson, SessionPager, SessionTime, useSessionPages } from "./SessionParts";
 import { sessionTitle } from "./teamSessions";
 import {
   askSessionOwner,
@@ -126,7 +120,7 @@ export function TeamSessionQuestions({
               {error}
             </p>
           ) : null}
-          <TitlecatQueryView state={query} reason={SIGN_IN_REASON}>
+          <TitlecatQueryView state={query}>
             {({ questions, nextCursor }) => {
               const allowAsk =
                 !questionId &&

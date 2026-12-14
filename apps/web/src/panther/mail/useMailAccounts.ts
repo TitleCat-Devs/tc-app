@@ -14,12 +14,14 @@ import {
   forgetSharedTitlecatQuery,
   prefetchSharedTitlecatQuery,
   reloadSharedTitlecatQueries,
+  useSharedTitlecatData,
   useSharedTitlecatQuery,
 } from "../useTitlecatQuery";
 import { sharedMailbox, SUPPORT_FOLDERS, TEAMMATE_FOLDERS, type SharedMailbox } from "./sharedMail";
 import { fetchSharedAccounts, fetchSharedMail, type SharedAccounts } from "./sharedMailApi";
 
 const ACCOUNTS = "volatile:shared-mail-accounts";
+export const useCachedMailAccounts = () => useSharedTitlecatData<SharedAccounts>(ACCOUNTS);
 const RECHECK_MS = 60_000;
 const PAGE_LIMIT = 24;
 const TEAMMATE_LIMIT = 4;

@@ -57,6 +57,12 @@ vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
   isTitlecatSignedIn: () => true,
   titlecatSessionId: () => "visibility-test",
   requestTitlecat: vi.fn().mockImplementation(async (path: string) => {
+    if (path === "/api/connections")
+      return {
+        employee: "employee@example.test",
+        google: { connected: false },
+        slack: { connected: false },
+      };
     if (path === "/api/item-sessions") return { ok: true, delta: true, private: true, items: [] };
     if (path === "/api/sessions/thread-index")
       return { threads: [], version: 0, privateVersion: "a".repeat(64) };

@@ -20,7 +20,7 @@ import { CrmIssueResults } from "./CrmIssueResults";
 import { addressList, HistoryBrowser } from "./CrmHistory";
 import { addressText, CLOSED_STATE_TYPES, type CrmCompanySearch } from "./crmModel";
 import { crmPersonObject } from "./crmObject";
-import { CRM_LINK_CLASS, CRM_REASON, CrmPage, CrmPagination, Fact, formatDay } from "./CrmParts";
+import { CRM_LINK_CLASS, CrmPage, CrmPagination, Fact, formatDay } from "./CrmParts";
 import { RecordIssues } from "./CrmRecordTasks";
 import { NewIssueButton } from "./NewIssueButton";
 
@@ -53,7 +53,7 @@ export function CrmPersonPage() {
         </>
       }
     >
-      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+      <TitlecatQueryView state={detail}>
         {(data) => <PersonView key={data.person.id} data={data} />}
       </TitlecatQueryView>
     </CrmPage>
@@ -149,7 +149,7 @@ export function CrmProjectPage() {
       title={detail.status === "ready" ? detail.data.project.name : "Project"}
       actions={<RefreshButton onClick={detail.reload} />}
     >
-      <TitlecatQueryView state={detail} reason={CRM_REASON}>
+      <TitlecatQueryView state={detail}>
         {({ project }) => (
           <>
             <div className="flex flex-col gap-3">
@@ -205,7 +205,7 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
   const title = thread.status === "ready" ? thread.data.subject || "Email thread" : "Email thread";
   return (
     <CrmPage title={title} actions={<RefreshButton onClick={thread.reload} />}>
-      <TitlecatQueryView state={thread} reason={CRM_REASON}>
+      <TitlecatQueryView state={thread}>
         {(data) => {
           const staff = data.messages.filter((message) => message.visibility === "staff");
           const paged = data.pagination.hasMore || page > 1;

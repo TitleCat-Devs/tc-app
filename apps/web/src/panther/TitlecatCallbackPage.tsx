@@ -2,52 +2,52 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
-import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
+import { PantherEntry } from "./connections/TitlecatSignIn";
 import { setupNeeded } from "./connections/setupState";
 import { completeTitlecatSignIn } from "./titlecat/titlecatAdmin";
-import { errorMessage } from "./errorMessage";
 
 export function TitlecatCallbackPage() {
   const navigate = useNavigate();
-  // The router's search, not window.location: desktop routes through the URL hash.
+  // Desktop routes through the URL hash, so use the router's search.
   const search = useLocation({ select: (location) => location.searchStr });
-  const returnToSetup = setupNeeded();
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finishes the TitleCat OAuth redirect once, then leaves the callback page
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exchange the single-use browser callback before mounting the workspace
   useEffect(() => {
+    let current = true;
     completeTitlecatSignIn(new URLSearchParams(search))
-      .then((returnTo) => navigate({ href: returnTo, replace: true }))
-      .catch((cause: unknown) => setError(errorMessage(cause)));
+      .then((returnTo) => {
+        if (current) return navigate({ href: returnTo, replace: true });
+      })
+      .catch(() => {
+        if (current) setFailed(search);
+      });
+    return () => {
+      current = false;
+    };
   }, [navigate, search]);
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <Empty className="flex-1">
-        <EmptyHeader className="max-w-md">
-          {error === null ? (
-            <Spinner />
-          ) : (
-            <>
-              <EmptyTitle>TitleCat sign-in failed</EmptyTitle>
-              <EmptyDescription>{error}</EmptyDescription>
-              <div className="mt-5 flex justify-center">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    navigate({ to: returnToSetup ? "/setup" : "/home", replace: true })
-                  }
-                >
-                  {returnToSetup ? "Back to setup" : "Back to Home"}
-                </Button>
-              </div>
-            </>
-          )}
-        </EmptyHeader>
-      </Empty>
-    </SidebarInset>
+    <PantherEntry>
+      {failed === search ? (
+        <>
+          <h1 className="text-xl font-semibold tracking-tight">Sign-in didn’t finish</h1>
+          <p role="alert" className="mt-2 text-pretty text-sm text-muted-foreground">
+            Return to Panther and start sign-in again.
+          </p>
+          <Button
+            className="mt-5"
+            onClick={() => navigate({ to: setupNeeded() ? "/setup" : "/home", replace: true })}
+          >
+            Back to Panther
+          </Button>
+        </>
+      ) : (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner /> Signing in…
+        </p>
+      )}
+    </PantherEntry>
   );
 }

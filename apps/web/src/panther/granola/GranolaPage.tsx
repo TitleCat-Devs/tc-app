@@ -15,7 +15,6 @@ import { useDebouncedValue } from "../../state/queries";
 import { PantherPage, TitlecatQueryView } from "../PantherPage";
 import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
-import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { orderAgendaNotes, useAgendaMeeting, type AgendaMeeting } from "./agendaNotes";
 import {
   hasGranolaBridge,
@@ -372,10 +371,7 @@ function ConnectedLibrary() {
     );
   }
   return (
-    <TitlecatQueryView
-      state={status}
-      reason="Use your TitleCat sign-in to keep your meetings private."
-    >
+    <TitlecatQueryView state={status}>
       {(connected) =>
         connected && status.rejected ? (
           <Empty size="compact">
@@ -406,29 +402,20 @@ function ConnectedLibrary() {
 }
 
 export function GranolaPage() {
-  const signedIn = useTitlecatSignedIn();
   return (
     <PantherPage title="Granola">
       {!hasGranolaBridge() ? (
         <Empty size="compact">
           <EmptyHeader>
-            <EmptyTitle>Open your meetings in Granola</EmptyTitle>
+            <EmptyTitle>Granola meetings</EmptyTitle>
             <EmptyDescription>
-              Search notes and transcripts in Panther desktop. Your key stays encrypted on that
-              device.
+              Use Panther for Mac to search notes and add transcripts to a thread.
             </EmptyDescription>
           </EmptyHeader>
           <Button size="sm" variant="outline" onClick={() => openGranola()}>
             Open Granola <ArrowUpRightIcon />
           </Button>
         </Empty>
-      ) : !signedIn ? (
-        <TitlecatQueryView
-          state={{ status: "signed-out" }}
-          reason="Use your TitleCat sign-in to connect a personal Granola key on this device."
-        >
-          {() => null}
-        </TitlecatQueryView>
       ) : (
         <ConnectedLibrary />
       )}

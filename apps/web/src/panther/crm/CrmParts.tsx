@@ -28,8 +28,6 @@ import type { CrmIssue, CrmIssueState, CrmPerson, CrmTaskDraft } from "./crmApi"
 import { isClosedState, localDate, PRIORITY_NAMES } from "./crmModel";
 import { CrmSectionNav } from "./CrmSectionNav";
 
-export const CRM_REASON = "Issues and CRM records come from TitleCat.";
-
 export const SUBMIT_SHORTCUT =
   typeof navigator !== "undefined" && isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl+↵";
 

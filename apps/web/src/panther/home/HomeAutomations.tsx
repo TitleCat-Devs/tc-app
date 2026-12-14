@@ -173,7 +173,7 @@ export function HomeAutomations({
       {state.status === "error" ? (
         <SourceError state={state} label="Kit’s status" />
       ) : (
-        <TitlecatQueryView state={state} reason="Sign in to see Kit’s support checks.">
+        <TitlecatQueryView state={state}>
           {(data) => {
             if (!data?.supportEnabled) {
               return running ? null : (

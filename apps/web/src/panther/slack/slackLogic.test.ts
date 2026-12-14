@@ -74,7 +74,11 @@ describe("slack route", () => {
       "https://app.slack.com/client/T123/C123/1712345678.000100",
     );
     expect(slackWebUrl("T123", "C123")).toBe("https://app.slack.com/client/T123/C123");
-    expect(slackWebUrl(null, "C123")).toBe("https://titlecat.slack.com/");
+    expect(slackWebUrl(null)).toBe("https://titlecat.slack.com/");
+    expect(slackWebUrl(null, "C123")).toBe("https://titlecat.slack.com/archives/C123");
+    expect(slackWebUrl(null, "C123", slackSearchMessageTs(parsed))).toBe(
+      "https://titlecat.slack.com/archives/C123/p1712345678000100",
+    );
     expect(parseSlackSearch({ c: "bad id", msg: "p1712345678000100" })).toEqual({
       c: undefined,
       at: undefined,

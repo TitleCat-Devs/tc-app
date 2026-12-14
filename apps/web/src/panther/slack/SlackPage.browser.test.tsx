@@ -273,6 +273,18 @@ it("receives only current Slack huddle invites off-page and opens the same guest
 });
 
 it("keeps a single set of Slack controls available when the desktop guest fails and retries", async () => {
+  const local = createMemoryStorage();
+  const key = "panther:titlecat-auth";
+  local.setItem(key, JSON.stringify({ clientId: "desktop-guest", accessToken: "fixture" }));
+  using _storage = stubGlobal("localStorage", local);
+  window.dispatchEvent(new StorageEvent("storage", { key }));
+  using _fetch = stubGlobal("fetch", async () =>
+    Response.json({
+      employee: "employee@example.test",
+      slack: { connected: false },
+      google: { connected: false },
+    }),
+  );
   let blocked = true;
   using _bridge = stubGlobal("desktopBridge", {
     getSlackWebviewConfig: async () => {
@@ -354,8 +366,6 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   local.setItem(auth, JSON.stringify({ clientId: "fixture", accessToken: "fixture" }));
   using _storage = stubGlobal("localStorage", local);
   window.dispatchEvent(new StorageEvent("storage", { key: auth }));
-  const popup = { opener: window, location: { replace: vi.fn() } };
-  using _open = stubGlobal("open", () => popup);
   const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("draft"));
   const attach = vi.fn<PantherPanelHost["attachToThread"]>();
   using toast = vi.spyOn(toastManager, "add");
@@ -404,7 +414,7 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
         throw new Error("Unexpected request");
     }
   });
-  await using screen = await render(
+  const panel = () => (
     <div style={{ width: 320 }} className="flex h-dvh flex-col">
       <PantherPanelHostContext
         value={{
@@ -421,17 +431,16 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
       >
         <SlackPage />
       </PantherPanelHostContext>
-    </div>,
+    </div>
   );
+  await using screen = await render(panel());
   const connect = screen.getByRole("button", { name: "Connect Slack" });
-  await expect.element(connect).toBeVisible();
+  expect(connect.query()).toBeNull();
   expect(screen.getByRole("button", { name: "Reload" }).query()).toBeNull();
   expect(screen.getByRole("link", { name: "Open in browser" }).query()).toBeNull();
   expect(screen.getByRole("link", { name: "Open Slack" }).element().getAttribute("target")).toBe(
     "_blank",
   );
-  await userEvent.click(connect);
-  await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalledWith(consent));
   const getWebAppSignInStatus = async () => ({ google: false, slack: true });
   const connectSlack = vi.fn(getWebAppSignInStatus);
   const openExternal = vi.fn(async () => true);
@@ -442,6 +451,11 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
     connectSlack,
     openExternal,
   });
+  await screen.rerender(panel());
+  await expect.element(connect).toBeVisible();
+  await userEvent.click(connect);
+  await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(consent));
+  openExternal.mockClear();
   granted = true;
   window.dispatchEvent(new Event("focus"));
   await expect.element(connect).not.toBeInTheDocument();
@@ -521,5 +535,5 @@ it("connects Slack in the panel, confirms only attached replies and cancels work
   forgetPantherWebview("slack");
   local.removeItem(auth);
   window.dispatchEvent(new StorageEvent("storage", { key: auth }));
-  await expect.element(screen.getByRole("button", { name: "Sign in with TitleCat" })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Open Slack" })).not.toBeInTheDocument();
 });

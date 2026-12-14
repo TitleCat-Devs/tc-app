@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WelcomeRouteImport } from './routes/welcome'
+import { Route as TitlecatCallbackRouteImport } from './routes/titlecat-callback'
 import { Route as PairRouteImport } from './routes/pair'
 import { Route as GuestRouteImport } from './routes/guest'
 import { Route as ConnectAgentRouteImport } from './routes/connect-agent'
@@ -20,7 +21,6 @@ import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
-import { Route as ChatTitlecatCallbackRouteImport } from './routes/_chat.titlecat-callback'
 import { Route as ChatTitlecatRouteImport } from './routes/_chat.titlecat'
 import { Route as ChatSlackRouteImport } from './routes/_chat.slack'
 import { Route as ChatSetupRouteImport } from './routes/_chat.setup'
@@ -86,6 +86,11 @@ const WelcomeRoute = WelcomeRouteImport.update({
   path: '/welcome',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TitlecatCallbackRoute = TitlecatCallbackRouteImport.update({
+  id: '/titlecat-callback',
+  path: '/titlecat-callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PairRoute = PairRouteImport.update({
   id: '/pair',
   path: '/pair',
@@ -133,11 +138,6 @@ const ChatWorkflowsRoute = ChatWorkflowsRouteImport.update({
 const ChatUsageRoute = ChatUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
-  getParentRoute: () => ChatRoute,
-} as any)
-const ChatTitlecatCallbackRoute = ChatTitlecatCallbackRouteImport.update({
-  id: '/titlecat-callback',
-  path: '/titlecat-callback',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatTitlecatRoute = ChatTitlecatRouteImport.update({
@@ -454,6 +454,7 @@ export interface FileRoutesByFullPath {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/titlecat-callback': typeof TitlecatCallbackRoute
   '/welcome': typeof WelcomeRoute
   '/browser': typeof ChatBrowserRoute
   '/calendar': typeof ChatCalendarRoute
@@ -469,7 +470,6 @@ export interface FileRoutesByFullPath {
   '/setup': typeof ChatSetupRoute
   '/slack': typeof ChatSlackRoute
   '/titlecat': typeof ChatTitlecatRoute
-  '/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -525,6 +525,7 @@ export interface FileRoutesByTo {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/titlecat-callback': typeof TitlecatCallbackRoute
   '/welcome': typeof WelcomeRoute
   '/browser': typeof ChatBrowserRoute
   '/calendar': typeof ChatCalendarRoute
@@ -540,7 +541,6 @@ export interface FileRoutesByTo {
   '/setup': typeof ChatSetupRoute
   '/slack': typeof ChatSlackRoute
   '/titlecat': typeof ChatTitlecatRoute
-  '/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -599,6 +599,7 @@ export interface FileRoutesById {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/titlecat-callback': typeof TitlecatCallbackRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/browser': typeof ChatBrowserRoute
   '/_chat/calendar': typeof ChatCalendarRoute
@@ -614,7 +615,6 @@ export interface FileRoutesById {
   '/_chat/setup': typeof ChatSetupRoute
   '/_chat/slack': typeof ChatSlackRoute
   '/_chat/titlecat': typeof ChatTitlecatRoute
-  '/_chat/titlecat-callback': typeof ChatTitlecatCallbackRoute
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -674,6 +674,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/titlecat-callback'
     | '/welcome'
     | '/browser'
     | '/calendar'
@@ -689,7 +690,6 @@ export interface FileRouteTypes {
     | '/setup'
     | '/slack'
     | '/titlecat'
-    | '/titlecat-callback'
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
@@ -745,6 +745,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/titlecat-callback'
     | '/welcome'
     | '/browser'
     | '/calendar'
@@ -760,7 +761,6 @@ export interface FileRouteTypes {
     | '/setup'
     | '/slack'
     | '/titlecat'
-    | '/titlecat-callback'
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
@@ -818,6 +818,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/titlecat-callback'
     | '/welcome'
     | '/_chat/browser'
     | '/_chat/calendar'
@@ -833,7 +834,6 @@ export interface FileRouteTypes {
     | '/_chat/setup'
     | '/_chat/slack'
     | '/_chat/titlecat'
-    | '/_chat/titlecat-callback'
     | '/_chat/usage'
     | '/_chat/workflows'
     | '/projects/$projectKey'
@@ -892,6 +892,7 @@ export interface RootRouteChildren {
   ConnectAgentRoute: typeof ConnectAgentRoute
   GuestRoute: typeof GuestRoute
   PairRoute: typeof PairRoute
+  TitlecatCallbackRoute: typeof TitlecatCallbackRoute
   WelcomeRoute: typeof WelcomeRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
@@ -904,6 +905,13 @@ declare module '@tanstack/react-router' {
       path: '/welcome'
       fullPath: '/welcome'
       preLoaderRoute: typeof WelcomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/titlecat-callback': {
+      id: '/titlecat-callback'
+      path: '/titlecat-callback'
+      fullPath: '/titlecat-callback'
+      preLoaderRoute: typeof TitlecatCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pair': {
@@ -974,13 +982,6 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof ChatUsageRouteImport
-      parentRoute: typeof ChatRoute
-    }
-    '/_chat/titlecat-callback': {
-      id: '/_chat/titlecat-callback'
-      path: '/titlecat-callback'
-      fullPath: '/titlecat-callback'
-      preLoaderRoute: typeof ChatTitlecatCallbackRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/titlecat': {
@@ -1482,7 +1483,6 @@ interface ChatRouteChildren {
   ChatSetupRoute: typeof ChatSetupRoute
   ChatSlackRoute: typeof ChatSlackRoute
   ChatTitlecatRoute: typeof ChatTitlecatRoute
-  ChatTitlecatCallbackRoute: typeof ChatTitlecatCallbackRoute
   ChatUsageRoute: typeof ChatUsageRoute
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
   ChatIndexRoute: typeof ChatIndexRoute
@@ -1518,7 +1518,6 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatSetupRoute: ChatSetupRoute,
   ChatSlackRoute: ChatSlackRoute,
   ChatTitlecatRoute: ChatTitlecatRoute,
-  ChatTitlecatCallbackRoute: ChatTitlecatCallbackRoute,
   ChatUsageRoute: ChatUsageRoute,
   ChatWorkflowsRoute: ChatWorkflowsRoute,
   ChatIndexRoute: ChatIndexRoute,
@@ -1549,6 +1548,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectAgentRoute: ConnectAgentRoute,
   GuestRoute: GuestRoute,
   PairRoute: PairRoute,
+  TitlecatCallbackRoute: TitlecatCallbackRoute,
   WelcomeRoute: WelcomeRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,

@@ -4,7 +4,6 @@ import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { getActivity, getThread } from "./crmApi";
 import { addressText } from "./crmModel";
-import { CRM_REASON } from "./CrmParts";
 
 async function changedMessages(
   ids: readonly string[],
@@ -59,7 +58,7 @@ export function CrmDraftChanges({
           </Button>
         ) : null}
       </div>
-      <TitlecatQueryView state={messages} reason={CRM_REASON}>
+      <TitlecatQueryView state={messages}>
         {(items) =>
           items ? (
             <>

@@ -14,7 +14,7 @@ import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { addIssueComment, getIssueDetail, listIssueComments, type CrmIssueEvent } from "./crmApi";
 
-import { CRM_REASON, CrmEmpty, formatDay, SUBMIT_SHORTCUT } from "./CrmParts";
+import { CrmEmpty, formatDay, SUBMIT_SHORTCUT } from "./CrmParts";
 import { errorMessage } from "../errorMessage";
 
 const timeFormat = new Intl.DateTimeFormat("en-US", {
@@ -45,7 +45,7 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
   );
   return (
     <HomeSection title="Comments">
-      <TitlecatQueryView state={comments} reason={CRM_REASON}>
+      <TitlecatQueryView state={comments}>
         {(page) => (
           <div className="flex flex-col gap-3">
             {page.pageInfo.hasNextPage || after ? (
@@ -210,7 +210,7 @@ export function IssueActivity({ issueId }: { readonly issueId: string }) {
   );
   return (
     <HomeSection title="Activity">
-      <TitlecatQueryView state={activity} reason={CRM_REASON}>
+      <TitlecatQueryView state={activity}>
         {(events) =>
           events.length === 0 ? (
             <CrmEmpty>No activity yet.</CrmEmpty>

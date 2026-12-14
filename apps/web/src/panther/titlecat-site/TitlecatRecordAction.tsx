@@ -146,13 +146,11 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator | nu
         });
       }
     } catch (error) {
-      if (isCurrent()) {
+      if (isCurrent() && !isTitlecatSignInRequired(error)) {
         toastManager.add({
           type: "error",
           title: "Couldn’t add this record",
-          description: isTitlecatSignInRequired(error)
-            ? "Sign in to TitleCat in Panther and try again."
-            : "Check your access to this file and try again.",
+          description: "Check your access to this file and try again.",
         });
       }
     }

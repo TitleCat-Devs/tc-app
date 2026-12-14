@@ -222,8 +222,8 @@ export function failSlackWebview() {
 }
 
 onTitlecatSessionReset(() => {
-  // Calendar keeps the device login, but a pending redirect belongs to the old employee.
-  pendingUrls.delete("calendar");
+  // Release both guests without clearing the separately managed device logins.
+  forgetPantherWebview("calendar");
   forgetPantherWebview("slack");
 });
 

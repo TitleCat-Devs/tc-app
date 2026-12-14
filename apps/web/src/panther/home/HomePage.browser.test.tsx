@@ -204,12 +204,10 @@ it("keeps decisions browsable without starting sessions, protects stale claims a
   expect(screen.container.textContent).not.toContain("Revised request");
 
   await act(() => session.signOut());
-  const start = screen.getByRole("button", { name: "Start a thread" });
-  await expect.element(start).toBeVisible();
+  expect(screen.getByRole("button", { name: "Start a thread" }).query()).toBeNull();
   expect(screen.container.textContent).not.toContain("Verify address");
   expect(screen.getByRole("searchbox").elements()).toHaveLength(0);
-  await userEvent.click(start);
-  expect(openDraft).toHaveBeenCalledOnce();
+  expect(openDraft).not.toHaveBeenCalled();
 });
 
 it("keeps cases without support-visible mail actionable without opening unavailable messages", async () => {

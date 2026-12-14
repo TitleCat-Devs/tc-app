@@ -23,7 +23,7 @@ import { toastManager } from "../../components/ui/toast";
 import { Spinner } from "../../components/ui/spinner";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { ActivityDisclosure } from "../crm/CrmHistory";
-import { formatDay, CRM_REASON, CrmEmpty, CrmList, CrmPage, StateDot } from "../crm/CrmParts";
+import { formatDay, CrmEmpty, CrmList, CrmPage, StateDot } from "../crm/CrmParts";
 import { ItemPresence } from "../links/ItemPresence";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
@@ -92,7 +92,7 @@ export function TeamFeedPage() {
         </>
       }
     >
-      <TitlecatQueryView state={feed} reason={CRM_REASON}>
+      <TitlecatQueryView state={feed}>
         {(data) => <FeedView key={key} team={team} data={data} filters={filters} />}
       </TitlecatQueryView>
     </CrmPage>

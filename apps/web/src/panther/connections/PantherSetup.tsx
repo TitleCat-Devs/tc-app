@@ -20,11 +20,9 @@ import { expectsPrimaryEnvironment } from "../../state/shell";
 import { PantherWordmark } from "../PantherWordmark";
 import { overlayOwnsKeys } from "../pageShortcuts";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { AccountRows } from "./AccountRows";
 import { AgentRow, useAgentMachine, useAgentReadiness } from "./AgentSettings";
 import { ConnectionGroup, ConnectionRow } from "./ConnectionLayout";
-import { PantherAgentSetup } from "./PantherAgentSetup";
 import { TitlecatAccount } from "./TitlecatAccount";
 import { GatewayRow, useVerifiedGateway } from "./TitlecatMcpRow";
 import { useConnections } from "./connections";
@@ -109,8 +107,7 @@ function RequiredSteps({
         </div>
         {limited && !ready ? (
           <p className="text-pretty text-sm text-muted-foreground">
-            This connection has limited agent access. You can open the workspace after signing in
-            and finish setup on a computer with access.
+            You can open Panther now. Finish agent setup on a computer with access.
           </p>
         ) : null}
       </header>
@@ -130,10 +127,9 @@ function RequiredSteps({
 }
 
 function ConnectedSteps(machine: NonNullable<ReturnType<typeof useAgentMachine>["machine"]>) {
-  const signedIn = useTitlecatSignedIn();
   const { environmentId } = machine;
   const agents = useAgentReadiness(machine);
-  const gateway = useVerifiedGateway(environmentId, signedIn);
+  const gateway = useVerifiedGateway(environmentId);
   const runDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const manageDenied = useEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
   const writeDenied = useEnvironmentScopeDenied(environmentId, AuthSettingsWriteScope);
@@ -146,20 +142,12 @@ function ConnectedSteps(machine: NonNullable<ReturnType<typeof useAgentMachine>[
       toolsReady={gateway.connected}
       limited={limited}
     >
-      {signedIn ? (
-        <GatewayRow
-          mode="setup"
-          environmentId={environmentId}
-          label={machine.label}
-          gateway={gateway}
-        />
-      ) : (
-        <ConnectionRow
-          icon={PlugIcon}
-          title="TitleCat tools for agents"
-          description="Sign in with TitleCat to verify agent access."
-        />
-      )}
+      <GatewayRow
+        mode="setup"
+        environmentId={environmentId}
+        label={machine.label}
+        gateway={gateway}
+      />
       <AgentRow mode="setup" {...machine} agents={agents} />
     </RequiredSteps>
   );
@@ -174,7 +162,6 @@ export function PantherSetup() {
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <PantherAgentSetup />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">

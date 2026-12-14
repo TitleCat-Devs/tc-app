@@ -1,13 +1,14 @@
 import { createRouter, RouterHistory } from "@tanstack/react-router";
 
 import { observeNavigationBlockers } from "./lib/navigationBlockers";
+import type { PantherRouterContext } from "./panther/connections/PantherAccess";
 import { routeTree } from "./routeTree.gen";
 
-export function getRouter(history: RouterHistory) {
+export function getRouter(history: RouterHistory, context: PantherRouterContext = {}) {
   return createRouter({
     routeTree,
     history: observeNavigationBlockers(history),
-    context: {},
+    context,
     defaultPreload: "intent",
   });
 }

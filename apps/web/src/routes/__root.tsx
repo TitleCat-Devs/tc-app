@@ -4,7 +4,7 @@ import {
   Outlet,
   Link,
   redirect,
-  createRootRoute,
+  createRootRouteWithContext,
   type ErrorComponentProps,
   useLocation,
   useNavigate,
@@ -16,6 +16,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { WorkspaceBadges } from "../panther/panel/workspaceBadges";
+import { PantherAccess, type PantherRouterContext } from "../panther/connections/PantherAccess";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -74,7 +75,7 @@ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 // page must stay on its result instead of falling through to the hosted app.
 let hostedPairingPageOpened = false;
 
-export const Route = createRootRoute({
+export const Route = createRootRouteWithContext<PantherRouterContext>()({
   beforeLoad: async ({ location }) => {
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
@@ -238,7 +239,7 @@ function RootRouteBranch() {
   );
 
   return (
-    <>
+    <PantherAccess>
       <ChatGptWelcomeCoordinator />
       {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
           an activation in flight, such as the one that opens a project from Welcome. */}
@@ -264,7 +265,7 @@ function RootRouteBranch() {
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
-    </>
+    </PantherAccess>
   );
 }
 

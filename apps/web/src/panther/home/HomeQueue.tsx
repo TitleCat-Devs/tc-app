@@ -1,5 +1,4 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { MessageSquarePlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -7,9 +6,7 @@ import { cn } from "../../lib/utils";
 import { KitProposalList } from "../crm/KitProposals";
 import { PantherLink } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
-import { TitlecatQueryView, TitlecatSignInButton } from "../PantherPage";
-import { useOpenPantherDraft } from "../sessions/newThread";
-import { useTitlecatSignedIn } from "../useTitlecatQuery";
+import { TitlecatQueryView } from "../PantherPage";
 import { AttentionEntry, AttentionGroups, ResolvedIssues } from "./HomeAttention";
 import {
   reloadHomeAttention,
@@ -124,64 +121,7 @@ function CrmQueueFooter({ queue }: { readonly queue: ReturnType<typeof useCrmQue
 }
 
 export function HomeNeeds({ now, query }: HomeFilter) {
-  const signedIn = useTitlecatSignedIn();
-  const sessions = useHomeSessions("needs", now, query);
-  return signedIn ? (
-    <CompanyNeeds now={now} query={query} requests={sessions} />
-  ) : (
-    <LocalHome now={now} query={query} requests={sessions} />
-  );
-}
-
-type NeedsProps = HomeFilter & { readonly requests: ReturnType<typeof useHomeSessions> };
-
-function LocalHome({ now, query, requests }: NeedsProps) {
-  const openDraft = useOpenPantherDraft();
-  const [opening, setOpening] = useState(false);
-  const pending = new Set(requests.map((row) => scopedThreadKey(row.ref)));
-  const recent = useHomeSessions("activity", now, query).filter(
-    (row) => !pending.has(scopedThreadKey(row.ref)),
-  );
-  return (
-    <>
-      <HomeSessions rows={requests} view="needs" now={now} />
-      <section aria-label="Get started" className="flex flex-col divide-y divide-border">
-        <div className="flex flex-col items-start gap-3 py-4 @xl/home:flex-row @xl/home:items-center">
-          <div className="min-w-0 flex-1">
-            <h3 className="font-semibold text-sm">Work with an agent</h3>
-            <p className="mt-1 text-muted-foreground text-sm">
-              Start a thread to ask a question or work on a project. Requests for your approval
-              appear here.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            disabled={opening}
-            onClick={() => {
-              setOpening(true);
-              void openDraft().finally(() => setOpening(false));
-            }}
-          >
-            <MessageSquarePlusIcon />
-            Start a thread
-          </Button>
-        </div>
-        <div className="flex flex-col items-start gap-3 py-4 @xl/home:flex-row @xl/home:items-center">
-          <div className="min-w-0 flex-1">
-            <h3 className="font-semibold text-sm">Company workspace</h3>
-            <p className="mt-1 text-muted-foreground text-sm">
-              Sign in to review drafts, support cases and handovers from teammates.
-            </p>
-          </div>
-          <TitlecatSignInButton variant="outline" />
-        </div>
-      </section>
-      <HomeSessions rows={recent} view="activity" now={now} />
-    </>
-  );
-}
-
-function CompanyNeeds({ now, query, requests }: NeedsProps) {
+  const requests = useHomeSessions("needs", now, query);
   const { crm, support, groups, linkedSupport, caseProps, hasItems } = usePersonalQueue(
     "needs",
     now,
@@ -376,7 +316,7 @@ export function HomeTasks({
       {crm.state.status === "error" ? (
         <SourceError state={crm.state} label="your tasks" />
       ) : (
-        <TitlecatQueryView state={crm.state} reason="Sign in to see your tasks and drafts.">
+        <TitlecatQueryView state={crm.state}>
           {() => (
             <>
               <AttentionGroups groups={crm.groups} now={now} onReload={crm.onChanged} />
@@ -404,13 +344,7 @@ export function HomeWaiting({ now, query }: HomeFilter) {
     now,
     query,
   );
-  if (crm.state.status === "signed-out") {
-    return (
-      <TitlecatQueryView state={crm.state} reason="Sign in to see your follow-ups.">
-        {() => null}
-      </TitlecatQueryView>
-    );
-  }
+  if (crm.state.status === "signed-out") return null;
   const empty =
     !hasItems &&
     !crm.incomplete &&
@@ -457,22 +391,12 @@ export function HomeActivity({ now, query }: HomeFilter) {
   return (
     <>
       <HomeSessions rows={sessions} view="activity" now={now} />
-      {recent.status === "signed-out" ? (
-        <TitlecatQueryView state={recent} reason="Sign in to see support and CRM activity.">
-          {() => null}
-        </TitlecatQueryView>
-      ) : (
-        <>
-          <ResolvedIssues items={issues} now={now} />
-          <SupportCases view="activity" {...support.props} now={now} />
-          <SourceError state={support.state} label="support activity" />
-          <SourceError state={recent} label="closed issues" />
-          {recent.status === "loading" || support.state.status === "loading" ? (
-            <LoadingHome />
-          ) : null}
-          {empty ? <HomeEmpty query={query}>No recent activity.</HomeEmpty> : null}
-        </>
-      )}
+      <ResolvedIssues items={issues} now={now} />
+      <SupportCases view="activity" {...support.props} now={now} />
+      <SourceError state={support.state} label="support activity" />
+      <SourceError state={recent} label="closed issues" />
+      {recent.status === "loading" || support.state.status === "loading" ? <LoadingHome /> : null}
+      {empty ? <HomeEmpty query={query}>No recent activity.</HomeEmpty> : null}
     </>
   );
 }

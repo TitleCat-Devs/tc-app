@@ -112,7 +112,7 @@ export async function setThreadVisibility(
   draft: boolean,
   visibility: ThreadVisibilityCommand,
 ) {
-  if (!isTitlecatSignedIn()) return warn("Sign in to TitleCat to change thread visibility.");
+  if (!isTitlecatSignedIn()) return;
   if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
     return warn("You don’t have permission to change this thread’s visibility.");
   if (draft) {

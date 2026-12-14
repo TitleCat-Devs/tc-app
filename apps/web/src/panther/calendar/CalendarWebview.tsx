@@ -103,10 +103,7 @@ function listenForCalendarActions(addToThread: AddToThread) {
     const selection = parseEventId(eid);
     if (!selection) return;
     const login = titlecatSessionId();
-    if (!login) {
-      toastManager.add({ type: "info", title: "Sign in with TitleCat to add this invitation." });
-      return;
-    }
+    if (!login) return;
     const controller = new AbortController();
     pending.set(eid, controller);
     const stopAccount = onAccountChange((provider) => {

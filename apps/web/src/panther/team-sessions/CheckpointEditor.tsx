@@ -35,13 +35,7 @@ import { HANDOVERS_KEY, QUESTIONS_KEY } from "../home/workApi";
 import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
 import { usePeople } from "../people/peopleDirectory";
 import { reloadSharedTitlecatQueries, useTitlecatQuery } from "../useTitlecatQuery";
-import {
-  PersonOption,
-  SessionBackLink,
-  SessionPerson,
-  sessionName,
-  SIGN_IN_REASON,
-} from "./SessionParts";
+import { PersonOption, SessionBackLink, SessionPerson, sessionName } from "./SessionParts";
 import {
   handoverSource,
   handoverTemplate,
@@ -103,7 +97,7 @@ function ManualHandover({
   const detail = useQuietThreadProjection(threadRef);
   const [selected, setSelected] = useState<string | null>(null);
   return (
-    <TitlecatQueryView state={connections} reason={SIGN_IN_REASON}>
+    <TitlecatQueryView state={connections}>
       {({ employee }) => {
         const source = detail ? handoverSource(detail.projection, employee) : null;
         return (
@@ -214,7 +208,7 @@ function CurrentCheckpoint({
           <RefreshButton onClick={current.reload} />
         </div>
       ) : null}
-      <TitlecatQueryView state={current} reason={SIGN_IN_REASON}>
+      <TitlecatQueryView state={current}>
         {({ session, checkpoint, viewer }) => (
           <>
             <h2 className="font-semibold text-lg leading-snug tracking-tight @lg/sessions:text-xl wrap-anywhere">

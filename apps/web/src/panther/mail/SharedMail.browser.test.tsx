@@ -2096,15 +2096,21 @@ it("rechecks an open Mail page on Google reconnect and clears it on disconnect w
     </SidebarProvider>,
     { router: "/mail" },
   );
-  const disconnected = screen.getByText("Connect Google first");
+  const disconnected = screen.getByRole("button", { name: "Connect Google" });
   await expect.element(disconnected).toBeVisible();
+  const inbox = screen.getByRole("button", { name: "Inbox", exact: true });
+  expect(inbox.query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Support", exact: true }).query()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "All CRM mail" })).toBeVisible();
   connected = true;
   await act(clearPersonalMailbox);
   await expect.element(screen.getByText(email)).toBeVisible();
+  await expect.element(inbox).toBeVisible();
   connected = false;
   await act(clearPersonalMailbox);
   await expect.element(disconnected).toBeVisible();
   expect(readMailAccount()).toBeUndefined();
+  expect(inbox.query()).toBeNull();
   expect(disconnectedRead).toHaveBeenCalledTimes(2);
 });
 

@@ -20,7 +20,7 @@ import {
   signOutOfTitlecat,
 } from "../titlecat/titlecatAdmin";
 import { PantherAgentSetup } from "./PantherAgentSetup";
-import { TitlecatAccount } from "./TitlecatAccount";
+import { TitlecatSignIn } from "./TitlecatSignIn";
 import { TitlecatMcpRow } from "./TitlecatMcpRow";
 import { TITLECAT_MCP_URL } from "./titlecatMcp";
 
@@ -53,11 +53,11 @@ vi.mock(import("./titlecatMcp"), async (original) => ({
   isLocalAgentHost: () => true,
 }));
 
-it("finishes an approved login after leaving setup, verifies before success and never reconsents after disconnect", async () => {
+it("connects local agents once per new desktop login and respects disconnect until the next sign-in", async () => {
   using _storage = stubGlobal("localStorage", createMemoryStorage());
   using _session = stubGlobal("sessionStorage", createMemoryStorage());
   using environment = new DisposableStack();
-  environment.use(installFakeEnvironment([]));
+  environment.use(installFakeEnvironment([], { signedOutOfTitlecat: true }));
   const state = "z".repeat(22);
   const redirect = "http://127.0.0.1:41234/callback";
   const authorizationUrl = `https://app.titlecat.com/titlecat-admin/authorize?${new URLSearchParams(
@@ -121,7 +121,7 @@ it("finishes an approved login after leaving setup, verifies before success and 
     <StrictMode>
       <AppAtomRegistryProvider>
         <PantherAgentSetup />
-        {section === "login" ? <TitlecatAccount setup /> : null}
+        {section === "login" ? <TitlecatSignIn /> : null}
         {section === "tools" ? (
           <TitlecatMcpRow mode="settings" environmentId={ENVIRONMENT_ID} label="Desktop" />
         ) : null}
@@ -129,7 +129,7 @@ it("finishes an approved login after leaving setup, verifies before success and 
     </StrictMode>
   );
   await using screen = await render(view("login"));
-  const notice = screen.getByText(/Signing in also lets agents/);
+  const notice = screen.getByText(/Signing in lets agents/);
   await expect.element(notice).toBeVisible();
   expect(screen.getByRole("checkbox").query()).toBeNull();
   const openExternal = vi.fn(async (_url: string) => true).mockResolvedValueOnce(false);
@@ -156,7 +156,6 @@ it("finishes an approved login after leaving setup, verifies before success and 
     await completeTitlecatSignIn(new URLSearchParams({ state, code }));
   };
   using _fetch = stubGlobal("fetch", auth);
-  await expect.element(screen.getByText(/When this computer connects/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Sign in with TitleCat" }));
   await expect.element(screen.getByText(/Couldn’t start TitleCat sign-in/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Reopen sign-in" }).query()).toBeNull();
@@ -180,10 +179,12 @@ it("finishes an approved login after leaving setup, verifies before success and 
   using _restoreFetch = stubGlobal("fetch", auth);
   await signOutOfTitlecat();
   await screen.rerender(view("login"));
-  expect(notice.query()).toBeNull();
+  await expect.element(notice).toBeVisible();
+  expect(start).toHaveBeenCalledOnce();
+  disconnected = false;
   await signIn("employee-two");
   await screen.rerender(view("tools"));
-  await expect.element(screen.getByRole("button", { name: "Sign in for agents" })).toBeEnabled();
+  await expect.element(screen.getByText(/Connected to your TitleCat account/)).toBeVisible();
   expect(save).toHaveBeenCalledOnce();
-  expect(start).toHaveBeenCalledOnce();
+  expect(start).toHaveBeenCalledTimes(2);
 });

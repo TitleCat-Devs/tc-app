@@ -1,4 +1,3 @@
-import { useLocation } from "@tanstack/react-router";
 import { PanelLeftIcon } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -13,9 +12,7 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/Work
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { usePantherPanelHost } from "./panel/pantherRouter";
-import { pantherSectionLabel, parsePantherHref } from "./panel/pantherSurface";
-import { useAgentAccessChoice } from "./connections/AgentAccessChoice";
-import { startTitlecatSignIn } from "./titlecat/titlecatAdmin";
+import { pantherSectionLabel } from "./panel/pantherSurface";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
 
 const ClosePageSidebarContext = createContext<() => void>(() => {});
@@ -196,61 +193,14 @@ export function RefreshButton({ onClick }: { readonly onClick: () => void }) {
   );
 }
 
-/**
- * Starts TitleCat sign-in and comes back to the current page. On desktop the sign-in page opens
- * in the system browser, so the button says where to continue.
- */
-export function TitlecatSignInButton({
-  variant = "default",
-}: {
-  readonly variant?: "default" | "outline";
-}) {
-  const routeHref = useLocation({ select: (location) => location.href });
-  const panel = usePantherPanelHost();
-  const returnTo = (panel?.active ? parsePantherHref(panel.href)?.href : undefined) ?? routeHref;
-  const { includeTools, choice } = useAgentAccessChoice();
-  const [status, setStatus] = useState<"idle" | "starting" | "external" | "failed">("idle");
-  return (
-    <div className="flex flex-col items-center gap-2">
-      <Button
-        size="sm"
-        variant={variant}
-        disabled={status === "starting"}
-        onClick={() => {
-          setStatus("starting");
-          startTitlecatSignIn(returnTo, includeTools).then(
-            (result) => setStatus(result === "external" ? "external" : "starting"),
-            () => setStatus("failed"),
-          );
-        }}
-      >
-        {status === "external" ? "Open sign-in again" : "Sign in with TitleCat"}
-      </Button>
-      {choice}
-      {status === "external" ? (
-        <p className="text-muted-foreground text-xs">Finish signing in in your browser.</p>
-      ) : status === "failed" ? (
-        <p className="text-destructive-foreground text-xs">
-          Couldn’t start TitleCat sign-in. Check your browser and connection, then try again.
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * Renders the shared loading, signed-out and error states, or `children` with the data.
- * `reason` explains in the signed-out state why this page needs TitleCat.
- */
 export function TitlecatQueryView<A>({
   state,
-  reason,
   children,
 }: {
   readonly state: TitlecatQueryState<A> & { readonly reload?: () => void };
-  readonly reason: string;
   readonly children: (data: A) => ReactNode;
 }) {
+  if (state.status === "signed-out") return null;
   if (state.status === "ready") return children(state.data);
   if (state.status === "loading") {
     return (
@@ -262,25 +212,13 @@ export function TitlecatQueryView<A>({
   return (
     <Empty className="flex-1">
       <EmptyHeader className="max-w-md">
-        {state.status === "signed-out" ? (
-          <>
-            <EmptyTitle>Sign in with TitleCat</EmptyTitle>
-            <EmptyDescription>{reason}</EmptyDescription>
-            <div className="mt-5 flex justify-center">
-              <TitlecatSignInButton />
-            </div>
-          </>
-        ) : (
-          <>
-            <EmptyTitle>Couldn’t load this view</EmptyTitle>
-            <EmptyDescription role="alert">{state.message}</EmptyDescription>
-            {state.reload ? (
-              <Button variant="outline" size="sm" onClick={state.reload}>
-                Try again
-              </Button>
-            ) : null}
-          </>
-        )}
+        <EmptyTitle>Couldn’t load this view</EmptyTitle>
+        <EmptyDescription role="alert">{state.message}</EmptyDescription>
+        {state.reload ? (
+          <Button variant="outline" size="sm" onClick={state.reload}>
+            Try again
+          </Button>
+        ) : null}
       </EmptyHeader>
     </Empty>
   );

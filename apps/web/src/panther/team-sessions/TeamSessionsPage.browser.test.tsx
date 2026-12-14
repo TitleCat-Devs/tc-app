@@ -31,6 +31,7 @@ import {
 } from "../links/itemSessionsStore";
 import { workObjectRecord } from "../objects/workObject";
 import { PantherPanelHostContext } from "../panel/pantherRouter";
+import { PantherAccess } from "../connections/PantherAccess";
 import { completeTitlecatSignIn } from "../titlecat/titlecatAdmin";
 import { ShareCheckpoint } from "./CheckpointEditor";
 import { estimateFreshTokens, handoverSource, sessionContext } from "./teamSessions";
@@ -59,28 +60,15 @@ vi.mock(import("../capture/usePrivatePantherThread"), async (load) => ({
   canSharePantherThread: () => true,
 }));
 
-it("returns to the linked team conversation after signing in from another thread's panel", async () => {
+it("keeps a team deep link behind the workspace sign-in and returns to it after approval", async () => {
   using _storage = stubGlobal("localStorage", createMemoryStorage());
   using _session = stubGlobal("sessionStorage", createMemoryStorage());
-  const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("private-thread"));
   const href = "/sessions?session=thread%3A" + "b".repeat(32);
   await using screen = await render(
-    <PantherPanelHostContext
-      value={{
-        threadRef,
-        composerDraftTarget: threadRef,
-        section: "sessions",
-        surfaceId: "panther:sessions",
-        active: true,
-        href,
-        navigateHref: vi.fn(),
-        setTitle: vi.fn(),
-        attachToThread: vi.fn(),
-      }}
-    >
+    <PantherAccess>
       <TeamSessionsPage />
-    </PantherPanelHostContext>,
-    { router: "/local/private-thread" },
+    </PantherAccess>,
+    { router: href },
   );
   const openExternal = vi.fn(async (_url: string) => true);
   using _bridge = stubGlobal("desktopBridge", {
@@ -91,7 +79,7 @@ it("returns to the linked team conversation after signing in from another thread
     Response.json(url.endsWith("/register") ? { client_id: "desktop" } : { access_token: "test" }),
   );
   await userEvent.click(screen.getByRole("button", { name: "Sign in with TitleCat" }));
-  await expect.element(screen.getByRole("button", { name: "Open sign-in again" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Reopen sign-in" })).toBeVisible();
   const state = new URL(openExternal.mock.lastCall![0]).searchParams.get("state")!;
   await screen.unmount();
   const target = await completeTitlecatSignIn(new URLSearchParams({ state, code: "ok" }));

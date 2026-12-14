@@ -71,7 +71,9 @@ function notifyAuthChanged(agentTools = false) {
 /** Stable through token rotation. A fresh interactive login invalidates queued work and cached data. */
 export function titlecatSessionId(): string | null {
   const auth = readJson<StoredAuth>(localStorage, STORAGE_KEY);
-  return auth?.accessToken === undefined ? null : (auth.sessionId ?? auth.clientId);
+  if (typeof auth?.accessToken !== "string" || !auth.accessToken.trim()) return null;
+  const session = auth.sessionId ?? auth.clientId;
+  return typeof session === "string" && session.trim() ? session : null;
 }
 
 function checkSession(sessionId: string | null) {
@@ -133,6 +135,7 @@ function randomToken() {
 async function registerClient(redirectUri: string): Promise<StoredAuth> {
   const response = await fetch(`${ADMIN_BASE_URL}/register`, {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_name: "Panther",
@@ -265,6 +268,7 @@ async function requestToken(
 ) {
   const response = await fetch(`${ADMIN_BASE_URL}/token`, {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: auth.clientId, resource: RESOURCE, ...params }),
     redirect: "error",

@@ -132,7 +132,7 @@ it("keeps local palette searches local and removes visible results before anothe
   pending.resolve(Response.json({ companies: [{ id: "new", name: "Northwind Closing" }] }));
   await expect.element(page.getByRole("option", { name: /Northwind Closing/ })).toBeVisible();
   await act(() => account.change());
-  await expect.element(page.getByRole("option", { name: /Sign in to search/ })).toBeVisible();
+  expect(page.getByRole("option", { name: /Sign in to search/ }).query()).toBeNull();
   expect(page.getByRole("option", { name: /Northwind Closing/ }).query()).toBeNull();
   await userEvent.keyboard("{Escape}");
 });

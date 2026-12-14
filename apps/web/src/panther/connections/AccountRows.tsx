@@ -8,7 +8,6 @@ import { GranolaAccountRow } from "../granola/GranolaAccountRow";
 import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { SLACK_WEB_HOME_URL } from "../slack/slackRoute";
 import type { ConnectionProvider, ConnectionStatus } from "../titlecat/workspaceApi";
-import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import { AgentSettings } from "./AgentSettings";
 import { ConnectionGroup, ConnectionRow, ConnectionStatus as Status } from "./ConnectionLayout";
 import { DictationRow } from "./DictationRow";
@@ -299,21 +298,20 @@ function ServiceRows({
 export function AccountRows({ mode }: { readonly mode: Mode }) {
   const connections = useConnections();
   const logins = useDesktopLogins();
-  const signedIn = useTitlecatSignedIn();
-  const services = signedIn ? (
+  const services = (
     <ServiceRows
       key={`services:${logins.epoch}`}
       mode={mode}
       connections={connections}
       logins={logins}
     />
-  ) : null;
+  );
   const webApps = (
     <WebAppSignInRows
       key={`device:${logins.epoch}`}
       mode={mode}
       logins={logins}
-      showSlack={mode === "settings" && (!signedIn || connections.status === "error")}
+      showSlack={mode === "settings" && connections.status === "error"}
     />
   );
   if (mode === "setup") {
@@ -324,25 +322,8 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
           action={<span className="text-xs text-muted-foreground">Connect the ones you use</span>}
         >
           {webApps}
-          {services ?? (
-            <>
-              <ConnectionRow
-                icon={MailIcon}
-                title="Google"
-                description="Sign in with TitleCat to connect mail, contacts and calendar."
-              />
-              <ConnectionRow
-                icon={HashIcon}
-                title="Slack"
-                description={
-                  logins.status?.slack
-                    ? "Login found on this device. Sign in with TitleCat to check workspace access."
-                    : "Sign in with TitleCat to connect messages and huddles."
-                }
-              />
-            </>
-          )}
-          <OnePasswordRow mode={mode} signedIn={signedIn} key={logins.epoch} />
+          {services}
+          <OnePasswordRow mode={mode} key={logins.epoch} />
           <GranolaAccountRow mode={mode} />
         </ConnectionGroup>
         <ConnectionGroup title="Optional">
@@ -368,11 +349,11 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
         {services}
       </ConnectionGroup>
       <ConnectionGroup id="agent-sessions" title="Agent sessions">
-        <AgentSettings signedIn={signedIn} />
+        <AgentSettings />
         <TitlecatProjectRow mode={mode} />
       </ConnectionGroup>
       <ConnectionGroup id="desktop-apps" title="On this device">
-        <OnePasswordRow mode={mode} signedIn={signedIn} key={logins.epoch} />
+        <OnePasswordRow mode={mode} key={logins.epoch} />
         <DictationRow />
         <GranolaAccountRow mode={mode} />
         {webApps}

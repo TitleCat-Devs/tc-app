@@ -18,31 +18,22 @@ const Browser = lazy(async () => ({
   default: (await import("../work-browser/WorkBrowserPage")).WorkBrowserPage,
 }));
 
-export function OnePasswordRow({
-  mode,
-  signedIn,
-}: {
-  readonly mode: "settings" | "setup";
-  readonly signedIn: boolean;
-}) {
+export function OnePasswordRow({ mode }: { readonly mode: "settings" | "setup" }) {
   const [open, setOpen] = useState(false);
-  const [configured] = useOnePasswordSetup(titlecatSessionId());
+  const [ready] = useOnePasswordSetup(titlecatSessionId());
   if (!supportsWorkBrowser()) return null;
-  const ready = signedIn && configured;
   return (
     <ConnectionRow
       icon={KeyRoundIcon}
       title="1Password"
       description={
-        signedIn
-          ? "Fill logins and use saved passkeys in Persistent browser on this Mac."
-          : "Sign in to TitleCat first to set up 1Password for your browser profile."
+        ready ? null : "Fill logins and use saved passkeys in Persistent browser on this Mac."
       }
       status={ready && <ConnectionStatus tone="ok">Ready in Persistent browser</ConnectionStatus>}
       control={
-        <Dialog open={signedIn && open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={setOpen}>
           {!ready && (
-            <DialogTrigger disabled={!signedIn} render={<Button size="sm" variant="outline" />}>
+            <DialogTrigger render={<Button size="sm" variant="outline" />}>
               Set up 1Password
             </DialogTrigger>
           )}

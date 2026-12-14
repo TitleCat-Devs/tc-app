@@ -54,17 +54,13 @@ export function HomeToday({
       {events.status === "error" ? (
         <SourceError state={events} label="your calendar" />
       ) : (
-        <TitlecatQueryView
-          state={events}
-          reason="Today’s agenda uses your work account. You can still open Google Calendar separately."
-        >
+        <TitlecatQueryView state={events}>
           {(calendar) => {
             if (!calendar.connected)
               return (
                 <HomeDetails>
                   <p className="text-muted-foreground text-sm">
-                    Connect Google to see today’s meetings here. Your Calendar window has its own
-                    sign-in.
+                    Connect Google to see today’s meetings.
                   </p>
                   <div className="flex gap-2">
                     <Button
@@ -73,9 +69,6 @@ export function HomeToday({
                       onClick={() => void connectAccount("google", events.reload)}
                     >
                       Connect Google
-                    </Button>
-                    <Button size="sm" variant="ghost-muted" onClick={events.reload}>
-                      Check again
                     </Button>
                   </div>
                 </HomeDetails>

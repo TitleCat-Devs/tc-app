@@ -21,10 +21,9 @@ import {
 } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
-import { PantherPage, TitlecatSignInButton } from "../PantherPage";
+import { PantherPage } from "../PantherPage";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import { useTitlecatSignedIn } from "../useTitlecatQuery";
 import {
   activatePantherWebview,
   pantherWebviewGoBack,
@@ -64,7 +63,6 @@ export function SlackPage() {
   const verifiedTeam = useSlackState(readVerifiedSlackTeam);
   const activeContext = usePantherWebviewStore((state) => state.slackContext);
 
-  const signedIn = useTitlecatSignedIn();
   const connections = useConnections();
   const logins = useDesktopLogins();
   const slack = connections.status === "ready" ? connections.data.slack : null;
@@ -73,7 +71,8 @@ export function SlackPage() {
     !unavailable &&
     ((directory.status === "error" && directory.needsConnection) ||
       (slack !== null && !connectionReady(slack)));
-  const canLoad = signedIn && slack !== null && !unavailable && !needsConnection;
+  const canEmbed = isElectron && window.desktopBridge?.getSlackWebviewConfig !== undefined;
+  const canLoad = canEmbed && slack !== null && !unavailable && !needsConnection;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- OAuth changes reset the directory, including after connecting in another window
   useEffect(() => {
@@ -87,19 +86,17 @@ export function SlackPage() {
   const wrongWorkspace =
     activeContext.teamId && verifiedTeam && activeContext.teamId !== verifiedTeam;
   const needsLogin = canLoad && !wrongWorkspace && logins.status?.slack === false;
-  const notice = !signedIn
-    ? "Sign in with TitleCat to add Slack conversations to your drafts."
-    : unavailable
-      ? "Panther couldn’t check Slack access right now."
-      : needsConnection
-        ? "Connect Slack to add a message and its replies to your draft."
-        : wrongWorkspace
-          ? "Open your connected Slack workspace or connect the one you’re viewing."
-          : needsLogin
-            ? "Slack access is approved. Sign in on this device to open Slack and join huddles."
-            : directory.status === "error"
-              ? "Panther couldn’t load your Slack workspace."
-              : null;
+  const notice = unavailable
+    ? "Panther couldn’t check Slack access right now."
+    : needsConnection
+      ? "Connect Slack to add a message and its replies to your draft."
+      : wrongWorkspace
+        ? "Open your connected Slack workspace or connect the one you’re viewing."
+        : needsLogin
+          ? "Sign in to Slack on this device to join huddles."
+          : directory.status === "error"
+            ? "Panther couldn’t load your Slack workspace."
+            : null;
   const targetChannelId = search.c;
   const targetMessageTs = slackSearchMessageTs(search);
   const externalUrl = slackWebUrl(
@@ -107,7 +104,6 @@ export function SlackPage() {
     targetChannelId ?? activeContext.channelId ?? undefined,
     targetChannelId ? targetMessageTs : null,
   );
-  const canEmbed = isElectron && window.desktopBridge?.getSlackWebviewConfig !== undefined;
 
   const host = usePantherPanelHost();
   const ready = usePantherWebviewStore((state) => state.domReady.slack);
@@ -146,6 +142,8 @@ export function SlackPage() {
     </>
   ) : null;
 
+  if (connections.status === "signed-out") return null;
+
   return (
     <PantherPage title="Slack" actions={controls}>
       {host && controls ? (
@@ -153,12 +151,10 @@ export function SlackPage() {
           {controls}
         </div>
       ) : null}
-      {notice ? (
+      {canEmbed && notice ? (
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
           <span className="min-w-40 flex-1 text-muted-foreground">{notice}</span>
-          {!signedIn ? (
-            <TitlecatSignInButton variant="outline" />
-          ) : !unavailable && (needsConnection || wrongWorkspace || needsLogin) ? (
+          {!unavailable && (needsConnection || wrongWorkspace || needsLogin) ? (
             <SlackSignIn logins={logins} action={needsLogin ? "sign-in" : "connect"} />
           ) : (
             <Button
@@ -192,9 +188,9 @@ export function SlackPage() {
       ) : (
         <Empty className="flex-1">
           <EmptyHeader>
-            <EmptyTitle>Open Slack in your browser</EmptyTitle>
+            <EmptyTitle>Slack opens in a new tab</EmptyTitle>
             <EmptyDescription>
-              In Panther’s desktop app you can add a Slack message and its replies to a draft.
+              Use Panther for Mac to attach messages and join huddles here.
             </EmptyDescription>
           </EmptyHeader>
           <Button size="sm" render={<a href={externalUrl} target="_blank" rel="noreferrer" />}>

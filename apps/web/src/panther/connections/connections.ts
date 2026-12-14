@@ -53,7 +53,9 @@ export function connectionReady(status: ConnectionStatus) {
 
 async function loadConnections(signal: AbortSignal) {
   const active = watch;
-  const connections = await fetchConnections(signal);
+  const connections = await fetchConnections(
+    AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+  );
   if (
     active &&
     active === watch &&

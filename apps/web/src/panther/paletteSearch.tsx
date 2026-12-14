@@ -29,6 +29,7 @@ import {
 import { useRightPanelStore } from "../rightPanelStore";
 import { useCachedCrmViews } from "./crm/crmData";
 import { hasGranolaBridge, useGranolaGeneration } from "./granola/granola";
+import { useCachedMailAccounts } from "./mail/useMailAccounts";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { inspectRecordHref } from "./records/recordInspector";
@@ -76,6 +77,7 @@ function useOpenDestination() {
 export function useWorkspaceDestinations() {
   const open = useOpenDestination();
   const views = useCachedCrmViews();
+  const accounts = useCachedMailAccounts();
   function link(
     title: string,
     href: string,
@@ -92,7 +94,9 @@ export function useWorkspaceDestinations() {
     };
   }
   return [
-    link("Open Support inbox", "/mail?mailbox=support", HeadphonesIcon, "support mail"),
+    ...(accounts?.support === null
+      ? []
+      : [link("Open Support inbox", "/mail?mailbox=support", HeadphonesIcon, "support mail")]),
     link("Open all CRM mail", "/mail?mailbox=crm", MailIcon, "shared mail", "teammate"),
     link("Review handovers", "/sessions?view=handovers", Repeat2Icon, "incoming", "handoffs"),
     link("Open Kit activity", "/home?view=automations", BotIcon, "automation", "triage"),
@@ -166,11 +170,13 @@ function statusGroup(label: string, warning = false): CommandPaletteGroup {
   };
 }
 
-function scopePicker(): CommandPaletteGroup {
+function scopePicker(showSupport: boolean): CommandPaletteGroup {
   return {
     value: PREFIX + "scopes",
     label: "Search TitleCat or choose a source",
     items: Object.keys(SEARCH_SCOPES).flatMap((key) => {
+      if (key === "meetings" && !hasGranolaBridge()) return [];
+      if (key === "support" && !showSupport) return [];
       const scope = searchScope(key);
       return scope && scope !== "titlecat" ? [workspaceSearchMenu(scope)] : [];
     }),
@@ -197,6 +203,7 @@ export function useWorkspaceSearchGroups(input: {
     enabled && scope !== "sessions" && scope !== "archive" ? directWorkspaceResult(text) : null;
   const open = useOpenDestination();
   const signedIn = useTitlecatSignedIn();
+  const accounts = useCachedMailAccounts();
   const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
   const generation = useGranolaGeneration();
   const desktopRequired = scope === "meetings" && !hasGranolaBridge();
@@ -278,22 +285,8 @@ export function useWorkspaceSearchGroups(input: {
     // Keep T3's first local match and its keyboard behavior.
     return [...localGroups.slice(0, 1), invite, ...localGroups.slice(1)];
   }
-  if (!signedIn) {
-    return [
-      {
-        value: PREFIX + "auth",
-        label: "TitleCat",
-        items: [
-          action({
-            scope: "titlecat",
-            title: "Sign in to search TitleCat",
-            href: "/settings/accounts",
-          }),
-        ],
-      },
-    ];
-  }
-  if (!text && scope === "titlecat") return [scopePicker()];
+  if (!signedIn) return [];
+  if (!text && scope === "titlecat") return [scopePicker(accounts?.support !== null)];
   if (!text && scope === "files")
     return [
       statusGroup(

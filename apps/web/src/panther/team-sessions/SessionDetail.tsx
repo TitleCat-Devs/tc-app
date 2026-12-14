@@ -59,7 +59,6 @@ import {
   SessionPager,
   SessionStatus,
   SessionTime,
-  SIGN_IN_REASON,
   useSessionPages,
 } from "./SessionParts";
 import {
@@ -159,7 +158,7 @@ export function SessionDetail({
           <SessionBackLink filters={filters} />
           <RefreshButton onClick={query.reload} />
         </div>
-        <TitlecatQueryView state={query} reason={SIGN_IN_REASON}>
+        <TitlecatQueryView state={query}>
           {(data) => {
             const { session, checkpoint, viewer, messages, nextCursor } = data;
             const transcript = session.source !== "panther";

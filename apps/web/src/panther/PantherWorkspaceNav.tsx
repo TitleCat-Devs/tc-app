@@ -30,7 +30,6 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import { dispatchMenuAction } from "../shortcuts/dispatcher";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
-import { PantherAgentSetup } from "./connections/PantherAgentSetup";
 import { usePrivateArchiveCopies } from "./capture/usePrivateArchiveCopies";
 import { usePublicThreads } from "./capture/usePublicThreads";
 import { usePantherSessionCapture } from "./capture/usePantherSessionCapture";
@@ -294,7 +293,6 @@ export function PantherWorkspaceRail() {
       data-panther-rail=""
       className="@container/rail relative z-20 hidden h-dvh w-(--panther-rail-width) shrink-0 flex-col text-sidebar-foreground select-none md:flex"
     >
-      <PantherAgentSetup />
       {/* Top cap matches the expanded sidebar header or collapsed page header with no right border,
           so macOS traffic lights spanning x=16..68px never cross a vertical divider. Intentionally
           not a drag-region so the fixed sidebar toggle sitting over it in fullscreen stays clickable. */}

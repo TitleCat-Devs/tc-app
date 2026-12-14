@@ -1,8 +1,10 @@
 # Work in Panther
 
-On a new Mac, sign in with TitleCat, check **TitleCat tools for agents** and connect an AI
-agent. Once the required checks pass, choose **Open Panther**. Return to **Settings → Accounts**
-to change a connection or reopen setup.
+Sign in with your TitleCat work account to open Panther. If you followed a link, Panther
+returns you to that page after sign-in. If your session expires, sign in again to continue.
+
+On a new Mac, connect an AI agent and choose **Open Panther** when setup is ready.
+Use **Settings → Accounts** to manage connections or reopen setup.
 
 ## Set up the work you do
 
@@ -15,13 +17,13 @@ to change a connection or reopen setup.
   General, choose **Use default folder**. Your checkout stays where it is. If Git asks, sign in
   to GitHub with an account that can read the repository. Git Credential Manager can save
   that login on the Mac.
-- **For agent help**, desktop sign-in connects company tools and Kit on this computer.
-  Agents can take actions through your connected services. This enables the MCP gateway for
-  HTTP tools. Other tools may ask you to sign in again.
+- **For agent help**, signing in on your Mac automatically connects local agents to
+  TitleCat and Kit when your computer allows it. Agents can act through your connected
+  accounts. Other tools may ask you to sign in again.
 
-Already signed in? Open **Settings → Accounts** and find **TitleCat tools for agents**. You can
-enable, check or disconnect access here. Start a new thread or restart the agent in an existing
-thread to pick up newly enabled tools.
+To stop local agents using TitleCat, open **Settings → Accounts → TitleCat tools for agents**
+and choose **Disconnect**. Access stays off until you reconnect it or sign in to Panther again.
+Start a new thread or restart the agent in an existing thread to pick up newly enabled tools.
 
 Signing out also revokes tool access linked to that login. Browser and remote connections use
 a separate sign-in. Before handing over a shared Mac, check **Settings → Tools** and

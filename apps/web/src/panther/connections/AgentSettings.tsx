@@ -44,7 +44,7 @@ export function useAgentMachine() {
   return { primary, machine };
 }
 
-export function AgentSettings({ signedIn }: { readonly signedIn: boolean }) {
+export function AgentSettings() {
   const { primary, machine } = useAgentMachine();
   return (
     <>
@@ -57,8 +57,7 @@ export function AgentSettings({ signedIn }: { readonly signedIn: boolean }) {
           description="Connect a computer to use an agent for questions and drafts."
         />
       )}
-      {signedIn &&
-      primary?.connection.phase === "connected" &&
+      {primary?.connection.phase === "connected" &&
       machine?.environmentId !== primary.environmentId &&
       isLocalAgentHost(primary) ? (
         <TitlecatMcpRow

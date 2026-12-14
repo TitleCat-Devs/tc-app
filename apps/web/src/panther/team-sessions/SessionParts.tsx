@@ -18,9 +18,6 @@ import type { Person } from "../people/peopleDirectory";
 import { sourceName, type SessionFilters } from "./teamSessions";
 import type { TeamSession } from "./teamSessionsApi";
 
-export const SIGN_IN_REASON =
-  "Sign in to browse TitleCat threads, shared checkpoints and archived sessions.";
-
 export function SessionBackLink({ filters }: { readonly filters: SessionFilters }) {
   return (
     <Button

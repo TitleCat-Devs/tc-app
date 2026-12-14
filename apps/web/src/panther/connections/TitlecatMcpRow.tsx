@@ -10,7 +10,6 @@ import { m } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
-import { GATEWAY_NOTICE } from "./AgentAccessChoice";
 import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
 import { useDisconnectAgentTools } from "./DisconnectAgentTools";
 import { useTitlecatGateway } from "./PantherAgentSetup";
@@ -118,11 +117,9 @@ export function GatewayRow({
     complete: (callbackUrl) => dialogStep(() => signIn.complete(callbackUrl)),
   });
   const description =
-    !canEnable || server === "signed-in" || progress?.busy
+    workspace || !canEnable || server === "signed-in" || progress?.busy
       ? `On ${label}`
-      : workspace
-        ? `Let agents on ${label} ask Kit and use company records as you.`
-        : `Sign in separately to let agents on ${label} ask Kit and use company records.`;
+      : `Sign in separately to let agents on ${label} ask Kit and use company records.`;
 
   const manage = (
     <Button
@@ -159,7 +156,7 @@ export function GatewayRow({
   } else if (plan.kind === "locked") {
     status = (
       <ConnectionStatus tone="warn">
-        Your organization has turned off the gateway or TitleCat tools.
+        Your organization has disabled TitleCat tools for agents.
       </ConnectionStatus>
     );
   } else if (plan.kind === "enable" || server === "signed-out") {
@@ -173,7 +170,7 @@ export function GatewayRow({
       ) : ready ? (
         <ConnectionStatus tone="warn">Agents are signed out of TitleCat.</ConnectionStatus>
       ) : plan.kind === "enable" && plan.patch.mcpGatewayEnabled ? (
-        GATEWAY_NOTICE
+        "You may need to sign in again to other tools on this computer."
       ) : null;
       control = (
         <>
@@ -201,10 +198,10 @@ export function GatewayRow({
         {mode === "settings" ? " Open threads may need an agent restart." : null}
       </ConnectionStatus>
     );
-    if (workspace) {
+    if (workspace && mode === "settings") {
       control = (
         <>
-          {mode === "settings" ? manage : null}
+          {manage}
           <Button size="sm" variant="outline" onClick={() => void disconnect()}>
             Disconnect
           </Button>

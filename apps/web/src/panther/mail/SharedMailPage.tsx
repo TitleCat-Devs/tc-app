@@ -10,7 +10,7 @@ import {
   usePantherNavigate,
   usePantherPanelHost,
 } from "../panel/pantherRouter";
-import { PageSidebarToggleButton, PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PageSidebarToggleButton, PantherPage } from "../PantherPage";
 import { MailListSkeleton, useMailListFocus } from "./MailList";
 import { MailSearch } from "./MailSearch";
 import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
@@ -52,11 +52,7 @@ export function SharedMailPage({ accounts }: { readonly accounts: MailAccountsQu
       </div>
       {accounts.status === "loading" ? (
         <MailPaneSkeleton />
-      ) : accounts.status === "signed-out" ? (
-        <TitlecatQueryView state={accounts} reason="Sign in to see the mail shared with your team.">
-          {() => null}
-        </TitlecatQueryView>
-      ) : (
+      ) : accounts.status === "signed-out" ? null : (
         <SharedMailError
           message={
             accounts.status === "error"
@@ -221,14 +217,7 @@ function SharedMailboxClient({
             <MailListSkeleton />
           ) : list.state.status === "error" ? (
             <SharedMailError message={list.state.message} onRetry={list.state.reload} />
-          ) : list.state.status === "signed-out" ? (
-            <TitlecatQueryView
-              state={list.state}
-              reason="Sign in to see the mail shared with your team."
-            >
-              {() => null}
-            </TitlecatQueryView>
-          ) : rows.length === 0 ? (
+          ) : list.state.status === "signed-out" ? null : rows.length === 0 ? (
             <MailListEmpty
               title={account.search ? "No results" : drafts ? "No drafts" : "No conversations"}
               description={

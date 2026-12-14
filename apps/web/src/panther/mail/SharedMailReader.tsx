@@ -6,7 +6,6 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { registerPageCommands } from "../pageShortcuts";
 import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
-import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { MailContextError, sharedMailObject } from "./agentPrompt";
 import { MailAgentActions } from "./MailAgentActions";
@@ -147,11 +146,7 @@ export function SharedMailReader({
       </ReaderToolbar>
       {thread.state.status === "loading" ? (
         <MailPaneSkeleton />
-      ) : thread.state.status === "signed-out" ? (
-        <TitlecatQueryView state={thread.state} reason="Sign in to see this conversation.">
-          {() => null}
-        </TitlecatQueryView>
-      ) : !newest ? (
+      ) : thread.state.status === "signed-out" ? null : !newest ? (
         <>
           <SharedMailError
             message={

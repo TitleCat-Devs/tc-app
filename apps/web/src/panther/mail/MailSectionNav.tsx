@@ -139,9 +139,10 @@ export function MailSectionNav({
   const personal = !mailbox;
   const supportEmail = accounts.status === "ready" ? accounts.data.support : null;
   const support = mailbox === "support";
-  const checkingSupport = support && !supportEmail;
   const address = personal ? myEmail : supportEmail;
   const crm = !!mailbox && mailbox !== "support";
+  const teammates = crm && accounts.status === "ready" ? accounts.data.accounts : [];
+  const hasChildren = crm ? teammates.length > 0 : Boolean(address);
   const selected =
     support && searchParams.get("supportDraft")
       ? "DRAFT"
@@ -163,13 +164,12 @@ export function MailSectionNav({
 
   const folder = ({ id, name }: { id: string; name: string }) => {
     const Icon = FOLDER_ICONS[id] ?? TagIcon;
-    const active = !checkingSupport && selected === id;
+    const active = selected === id;
     const badge = personal ? unreadBadge(folders?.unread.get(id)) : null;
     return (
       <SidebarMenuItem key={id}>
         <SidebarMenuButton
           isActive={active}
-          disabled={checkingSupport}
           aria-current={active ? "page" : undefined}
           aria-label={badge ? `${name}, ${badge} unread` : undefined}
           onClick={() => open(mailbox, id)}
@@ -188,19 +188,9 @@ export function MailSectionNav({
       </SidebarMenuItem>
     );
   };
-  const account = (
-    route: string | undefined,
-    name: string,
-    Icon: LucideIcon,
-    active: boolean,
-    unavailable?: string,
-  ) => (
+  const account = (route: string | undefined, name: string, Icon: LucideIcon, active: boolean) => (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        disabled={!!unavailable}
-        onClick={() => open(route)}
-        aria-current={active ? "location" : undefined}
-      >
+      <SidebarMenuButton onClick={() => open(route)} aria-current={active ? "location" : undefined}>
         <span
           className={cn(
             "flex min-w-0 flex-1 items-center gap-2 font-semibold",
@@ -209,22 +199,18 @@ export function MailSectionNav({
         >
           <Icon className={cn("size-4 shrink-0", active && "text-info-foreground")} />
           <span className="flex-1 truncate">{name}</span>
-          {unavailable ? (
-            <span className="text-muted-foreground text-xs font-normal">{unavailable}</span>
-          ) : active ? (
-            <ChevronDownIcon className="size-4" />
-          ) : (
+          {!active ? (
             <ChevronRightIcon className="size-4" />
-          )}
+          ) : hasChildren ? (
+            <ChevronDownIcon className="size-4" />
+          ) : null}
         </span>
       </SidebarMenuButton>
-      {active && route !== "crm" ? (
+      {active && route !== "crm" && address ? (
         <div className="h-5 px-(--sidebar-row-content-inset) text-xs text-muted-foreground">
-          {address && (
-            <SharedTooltipTrigger label={address} render={<span className="block truncate" />}>
-              {address}
-            </SharedTooltipTrigger>
-          )}
+          <SharedTooltipTrigger label={address} render={<span className="block truncate" />}>
+            {address}
+          </SharedTooltipTrigger>
         </div>
       ) : null}
     </SidebarMenuItem>
@@ -235,7 +221,7 @@ export function MailSectionNav({
         <SidebarMenu aria-label="Personal mail">
           {account(undefined, "My mail", MailIcon, personal)}
         </SidebarMenu>
-        {personal ? (
+        {personal && myEmail ? (
           <div className="mt-1 ms-3">
             <SidebarMenu aria-label="Mail folders">{SYSTEM_FOLDERS.map(folder)}</SidebarMenu>
           </div>
@@ -245,14 +231,8 @@ export function MailSectionNav({
         <div className="mt-1 mb-2 border-t border-sidebar-border" />
         <SectionNavLabel>Shared mail</SectionNavLabel>
         <SidebarMenu aria-label="Shared mail">
-          {account(
-            "support",
-            "Support",
-            HeadsetIcon,
-            support,
-            supportEmail ? undefined : accounts.status === "loading" ? "Checking…" : "Unavailable",
-          )}
-          {support ? (
+          {supportEmail ? account("support", "Support", HeadsetIcon, support) : null}
+          {support && supportEmail ? (
             <SidebarMenuItem>
               <div className="ms-3">
                 <SidebarMenu aria-label="Mail folders">{SUPPORT_FOLDERS.map(folder)}</SidebarMenu>
@@ -276,8 +256,8 @@ export function MailSectionNav({
           <SidebarMenu aria-label="Labels">{userLabels.map(folder)}</SidebarMenu>
         </SidebarGroup>
       ) : null}
-      {crm && accounts.status === "ready" && accounts.data.accounts.length > 0 ? (
-        <Teammates accounts={accounts.data.accounts} active={mailbox} onSelect={open} />
+      {crm && teammates.length > 0 ? (
+        <Teammates accounts={teammates} active={mailbox} onSelect={open} />
       ) : null}
     </>
   );

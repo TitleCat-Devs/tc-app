@@ -159,7 +159,7 @@ function windowTitleThreadStatus(
  * Names the open thread and its project in the window title, or the app when none is open.
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
-function startDocumentTitle(router: AppRouter): void {
+function startDocumentTitle(router: AppRouter) {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
@@ -226,12 +226,19 @@ function startDocumentTitle(router: AppRouter): void {
     write();
   };
   watchOpenThread();
-  appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
-  appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
-  subscribeClientSettings(write);
-  onCurrentMessagesChange(write);
-  router.subscribe("onResolved", updateOpenThread);
-  useComposerDraftStore.subscribe(updateOpenThread);
+  const stops = [
+    appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true }),
+    appAtomRegistry.subscribe(environmentProjects.projectsAtom, write),
+    subscribeClientSettings(write),
+    onCurrentMessagesChange(write),
+    router.subscribe("onResolved", updateOpenThread),
+    useComposerDraftStore.subscribe(updateOpenThread),
+  ];
+  return () => {
+    unsubscribeOpenThread();
+    for (const stop of stops) stop();
+    if (!readOnGuestPage()) document.title = APP_DISPLAY_NAME;
+  };
 }
 
 /**
@@ -274,6 +281,26 @@ function startThreadOverlayRetention(router: AppRouter): void {
   });
 }
 
+// Panther keeps the router and server connection alive while the employee signs in.
+function startWorkspaceServices(router: AppRouter) {
+  const stops = [
+    startDocumentTitle(router),
+    startAgentOpenedPreviews(),
+    ...(isElectron ? [startElectronBrowserHost()] : []),
+    startPreviewTitleRecording(),
+    startBrowserProfileReporting(),
+    installChatRouteCommands(router),
+    installCommandPaletteCommands(router),
+    registerOpenFavoriteEditorCommand(),
+    startBackgroundThreadAnnouncements(appAtomRegistry, router),
+    startThreadNotifications(appAtomRegistry, router),
+    startGuideRunNotifications(appAtomRegistry, router),
+  ];
+  return () => {
+    for (const stop of stops) stop();
+  };
+}
+
 /**
  * Starts every app-lifetime service once, before the first render, and returns the router.
  * They run for the life of the page, so their disposers are dropped here.
@@ -284,7 +311,9 @@ export function startAppServices(): AppRouter {
 
   landOnHome(isElectron);
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
-  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  const router: AppRouter = getRouter(isElectron ? createHashHistory() : createBrowserHistory(), {
+    startWorkspace: () => startWorkspaceServices(router),
+  });
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
@@ -297,7 +326,6 @@ export function startAppServices(): AppRouter {
 
   startClientAppearance();
   startI18n();
-  startDocumentTitle(router);
   startHostEnvironmentLookup();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,
@@ -308,13 +336,6 @@ export function startAppServices(): AppRouter {
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   startGitHubStarPromptSync();
-  startAgentOpenedPreviews();
-  if (isElectron) startElectronBrowserHost();
-  startPreviewTitleRecording();
-  startBrowserProfileReporting();
-  installChatRouteCommands(router);
-  installCommandPaletteCommands(router);
-  registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
@@ -331,7 +352,6 @@ export function startAppServices(): AppRouter {
   });
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
-  startBackgroundThreadAnnouncements(appAtomRegistry, router);
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
 
@@ -340,8 +360,6 @@ export function startAppServices(): AppRouter {
   startHostFreezeToasts();
   startLegacyThreadMigrationToast();
   startPermissionUpdateNotices(router);
-  startThreadNotifications(appAtomRegistry, router);
-  startGuideRunNotifications(appAtomRegistry, router);
   if (isElectron) startDesktopUpdateLaunchNotice();
 
   return router;

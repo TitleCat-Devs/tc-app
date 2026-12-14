@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/button";
 import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listIssues, type CrmIssueFilters } from "./crmApi";
-import { CRM_REASON, CrmPagination, IssueList } from "./CrmParts";
+import { CrmPagination, IssueList } from "./CrmParts";
 
 export function CrmIssueResults({
   filters,
@@ -21,7 +21,7 @@ export function CrmIssueResults({
   );
   return (
     <>
-      <TitlecatQueryView state={issues} reason={CRM_REASON}>
+      <TitlecatQueryView state={issues}>
         {(page) => {
           const cursor = page.pageInfo.endCursor;
           return (

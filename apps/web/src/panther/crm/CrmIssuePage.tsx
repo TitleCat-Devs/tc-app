@@ -59,7 +59,6 @@ import {
 import { crmIssueItemRef, loadCrmIssueObject } from "./crmObject";
 import {
   CRM_LINK_CLASS,
-  CRM_REASON,
   CRM_ROW_CLASS,
   CrmList,
   CrmPage,
@@ -127,7 +126,7 @@ export function CrmIssuePage() {
         </>
       }
     >
-      <TitlecatQueryView state={bundle} reason={CRM_REASON}>
+      <TitlecatQueryView state={bundle}>
         {(data) => <IssueDetail key={data.issue.id} data={data} reload={bundle.reload} />}
       </TitlecatQueryView>
     </CrmPage>

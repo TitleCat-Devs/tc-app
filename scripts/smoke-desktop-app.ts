@@ -107,20 +107,49 @@ try {
     context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
   try {
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
-    // Panther: a fresh Electron profile opens setup even when the server already has threads.
-    step = "opening the local workspace";
-    const setup = page.getByRole("heading", { name: "Set up Panther", exact: true });
-    await setup.or(thread).first().waitFor({ timeout: STEP_TIMEOUT_MS });
-    if (await setup.isVisible()) {
-      // Open the existing local fixture directly, without completing setup or using a company login.
-      await page.evaluate(() => window.history.replaceState(window.history.state, "", "#/home"));
-      await page.reload({ timeout: STEP_TIMEOUT_MS });
-    }
+    step = "checking that a direct link requires TitleCat";
+    const signIn = page.getByRole("button", { name: "Sign in with TitleCat", exact: true });
+    await signIn.waitFor({ timeout: STEP_TIMEOUT_MS });
+    await page.evaluate(() => window.history.replaceState(window.history.state, "", "#/home"));
+    await page.reload({ timeout: STEP_TIMEOUT_MS });
+    await signIn.waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (await thread.isVisible()) throw new Error("A thread was visible before sign-in.");
+
+    // Keep the release check offline. The packaged app still has to verify its employee.
+    step = "opening the local workspace with a test employee";
+    await page.route("**/titlecat-admin/**", (route) =>
+      new URL(route.request().url()).pathname.endsWith("/api/connections")
+        ? route.fulfill({
+            json: {
+              employee: "employee@example.test",
+              google: { connected: false },
+              slack: { connected: false },
+            },
+          })
+        : route.fulfill({ status: 404, json: {} }),
+    );
+    await page.evaluate(() => {
+      const key = "panther:titlecat-auth";
+      if (localStorage.getItem(key) !== null) throw new Error("Expected an empty test profile.");
+      localStorage.setItem(
+        key,
+        JSON.stringify({ clientId: "launch-test", accessToken: "fixture" }),
+      );
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    step = "checking that sign-out hides the thread";
+    await page.evaluate(() => {
+      const key = "panther:titlecat-auth";
+      localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    await signIn.waitFor({ timeout: STEP_TIMEOUT_MS });
+    await page.getByText(THREAD_MESSAGE).waitFor({ state: "hidden", timeout: STEP_TIMEOUT_MS });
   } catch (error) {
     try {
       NodeFS.mkdirSync(artifactsDir, { recursive: true });

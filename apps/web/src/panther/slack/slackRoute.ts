@@ -39,7 +39,10 @@ export function slackWebUrl(
   channelId?: string,
   messageTs?: string | null,
 ): string {
-  if (!teamId || !channelId) return SLACK_WEB_HOME_URL;
+  if (!channelId) return SLACK_WEB_HOME_URL;
+  if (!teamId) {
+    return `${SLACK_WEB_HOME_URL}archives/${channelId}${messageTs ? `/${tsToParam(messageTs)}` : ""}`;
+  }
   if (messageTs) return `${SLACK_CLIENT_URL}/${teamId}/${channelId}/${messageTs}`;
   return `${SLACK_CLIENT_URL}/${teamId}/${channelId}`;
 }

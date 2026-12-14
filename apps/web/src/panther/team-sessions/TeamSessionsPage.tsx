@@ -39,7 +39,6 @@ import {
   SESSION_LINK,
   SessionRow,
   SessionRowContent,
-  SIGN_IN_REASON,
   useSessionPages,
   type SessionPages,
 } from "./SessionParts";
@@ -254,7 +253,7 @@ function SessionIndex({
             </SessionGroup>
           ) : null}
           {browseThreads && threads.status !== "signed-out" ? (
-            <TitlecatQueryView state={threads} reason={SIGN_IN_REASON}>
+            <TitlecatQueryView state={threads}>
               {(data) =>
                 showPublished ? (
                   <SessionGroup
@@ -287,7 +286,7 @@ function SessionIndex({
               }
             </TitlecatQueryView>
           ) : null}
-          <TitlecatQueryView state={result} reason={SIGN_IN_REASON}>
+          <TitlecatQueryView state={result}>
             {(data) =>
               data.sessions.length > 0 ? (
                 <SessionGroup

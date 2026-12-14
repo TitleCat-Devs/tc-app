@@ -27,7 +27,7 @@ import {
   viewFilters,
   type CrmIssueSearch,
 } from "./crmModel";
-import { CRM_REASON, CrmEmpty, CrmPage, CrmSearchForm } from "./CrmParts";
+import { CrmEmpty, CrmPage, CrmSearchForm } from "./CrmParts";
 import { CrmViewActions } from "./CrmViewActions";
 import { NewIssueButton } from "./NewIssueButton";
 
@@ -63,9 +63,7 @@ export function CrmIssuesPage() {
       }
     >
       {!builtin && views.status !== "ready" ? (
-        <TitlecatQueryView state={views} reason={CRM_REASON}>
-          {() => null}
-        </TitlecatQueryView>
+        <TitlecatQueryView state={views}>{() => null}</TitlecatQueryView>
       ) : !builtin && !saved ? (
         <CrmEmpty>
           This view was removed or isn’t shared with you.{" "}
@@ -74,7 +72,7 @@ export function CrmIssuesPage() {
           </PantherLink>
         </CrmEmpty>
       ) : (
-        <TitlecatQueryView state={staff} reason={CRM_REASON}>
+        <TitlecatQueryView state={staff}>
           {({ viewer, people }) => (
             <IssueBrowser
               key={viewId}

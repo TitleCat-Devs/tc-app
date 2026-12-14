@@ -30,7 +30,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import {
   startMainAppLocationTracking,
   useCloseAppModal,
@@ -52,6 +52,7 @@ import {
 import { AccountsSettings } from "./AccountsSettings";
 import { PantherSetup } from "./PantherSetup";
 import { AccountRows } from "./AccountRows";
+import { reloadConnections } from "./connections";
 import { useDesktopLogins } from "./slackSignIn";
 import { TITLECAT_MCP_URL } from "./titlecatMcp";
 import { completeSetup, setupNeeded } from "./setupState";
@@ -69,6 +70,7 @@ vi.mock(
 );
 
 it("returns Home after revisiting setup and uses the default folder after clearing a project", async () => {
+  await page.viewport(1440, 900);
   using _storage = stubGlobal("localStorage", createMemoryStorage());
   const scratch = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
@@ -88,6 +90,7 @@ it("returns Home after revisiting setup and uses the default folder after cleari
   completeSetup();
   const router = getRouter(createMemoryHistory({ initialEntries: ["/home"] }));
   using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+  using _commands = { [Symbol.dispose]: installChatRouteCommands(router) };
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
@@ -111,7 +114,7 @@ it("returns Home after revisiting setup and uses the default folder after cleari
   expect(readTitlecatProject().ref).toBeNull();
   await userEvent.keyboard("{Escape}");
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
-  await userEvent.click(page.getByRole("button", { name: "Start a thread" }));
+  await userEvent.click(newThreadButton());
   await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toMatch(/^\/draft\//));
   const draftId = DraftId.make(router.state.location.pathname.slice("/draft/".length));
   expect(useComposerDraftStore.getState().getDraftSession(draftId)?.projectId).toBe(scratch);
@@ -137,7 +140,7 @@ it("keeps required setup pending across Escape, settings and a return from Voice
   const open = page.getByRole("button", { name: "Open Panther" });
   await expect.element(open).toBeDisabled();
   expect(page.getByRole("button", { name: "Skip for now" }).query()).toBeNull();
-  for (const app of ["TitleCat tools for agents", "Google", "Slack", "Granola"]) {
+  for (const app of ["TitleCat tools for agents", "Google", "Slack"]) {
     await expect.element(page.getByText(app, { exact: true })).toBeVisible();
   }
   await userEvent.keyboard("{Escape}");
@@ -453,11 +456,86 @@ it("starts a new thread in the active checkout when no default folder is availab
   });
 });
 
+it("keeps a deep link locked until the current employee is verified and locks it again on expiry", async () => {
+  const local = createMemoryStorage();
+  using _storage = stubGlobal("localStorage", local);
+  using _environment = installFakeEnvironment([threadWithHistory("delivery", 1)], {
+    signedOutOfTitlecat: true,
+  });
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  completeSetup();
+  const stop = vi.fn();
+  const startWorkspace = vi.fn(() => stop);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/slack"] }), { startWorkspace });
+  const key = "panther:titlecat-auth";
+  const signIn = (sessionId: string) =>
+    act(() => {
+      local.setItem(key, JSON.stringify({ clientId: "test", sessionId, accessToken: "fixture" }));
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+  const employee = () =>
+    Response.json({
+      employee: "employee@example.test",
+      google: { connected: false },
+      slack: { connected: false },
+    });
+  const pending = Promise.withResolvers<Response>();
+  const check = vi
+    .fn<() => Promise<Response>>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(Response.json({}, { status: 403 }))
+    .mockResolvedValueOnce(employee())
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  const original = window.fetch;
+  using _fetch = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    input instanceof URL && input.pathname.endsWith("/api/connections")
+      ? check()
+      : original(input, init),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const signInButton = page.getByRole("button", { name: "Sign in with TitleCat" });
+  const slack = page.getByRole("link", { name: "Open Slack" });
+  await expect.element(signInButton).toBeVisible();
+  expect(signInButton.elements()).toHaveLength(1);
+  expect(slack.query()).toBeNull();
+  expect(newThreadButton().query()).toBeNull();
+  expect(check).not.toHaveBeenCalled();
+  expect(startWorkspace).not.toHaveBeenCalled();
+  await signIn("first");
+  await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+  expect(slack.query()).toBeNull();
+  await signIn("second");
+  await expect.element(page.getByText("This account can’t open Panther")).toBeVisible();
+  await act(() => pending.resolve(employee()));
+  expect(startWorkspace).not.toHaveBeenCalled();
+  expect(slack.query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Try again" }));
+  await expect.element(slack).toBeVisible();
+  expect(router.state.location.pathname).toBe("/slack");
+  const originalLink = slack.element();
+  await act(reloadConnections);
+  await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(4));
+  expect(slack.element()).toBe(originalLink);
+  expect(startWorkspace).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
+  await act(reloadConnections);
+  await expect.element(signInButton).toBeVisible();
+  expect(check).toHaveBeenCalledTimes(5);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(slack.query()).toBeNull();
+  expect(newThreadButton().query()).toBeNull();
+});
+
 it("verifies the workspace, a usable agent and a separate gateway login before opening Panther", async () => {
   const key = "panther:titlecat-auth";
   const local = createMemoryStorage();
   using _storage = stubGlobal("localStorage", local);
-  using _environment = installFakeEnvironment([], { scratchWorkspaceRoot: "/workspace/render" });
+  using _environment = installFakeEnvironment([], {
+    signedOutOfTitlecat: true,
+    scratchWorkspaceRoot: "/workspace/render",
+  });
   const update = vi.fn(() => Effect.die("Unexpected settings change"));
   const signIn = vi.fn(() => Effect.die("Unexpected sign-in"));
   using _settings = answerRpc(WS_METHODS.serverUpdateSettings, update);
@@ -467,7 +545,8 @@ it("verifies the workspace, a usable agent and a separate gateway login before o
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   const review = page.getByRole("button", { name: "Review agents" });
-  await expect.element(review).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Sign in with TitleCat" })).toBeVisible();
+  expect(review.query()).toBeNull();
   const accounts = async () =>
     Response.json({
       employee: "employee@example.test",
@@ -539,7 +618,7 @@ it("verifies the workspace, a usable agent and a separate gateway login before o
   local.removeItem(key);
   window.dispatchEvent(new StorageEvent("storage", { key }));
   await expect.element(page.getByRole("button", { name: "Sign in with TitleCat" })).toBeVisible();
-  await expect.element(open).toBeDisabled();
+  expect(open.query()).toBeNull();
   expect(update).not.toHaveBeenCalled();
   expect(signIn).not.toHaveBeenCalled();
 });
@@ -915,7 +994,7 @@ it("drops a pending device login and Calendar navigation when employees switch",
   pantherWebviewLoadUrl("calendar", "https://calendar.google.com/calendar/u/0/r");
   account.employee("second");
   expect(usePantherWebviewStore.getState().activated.slack).toBeUndefined();
-  expect(usePantherWebviewStore.getState().activated.calendar).toBeDefined();
+  expect(usePantherWebviewStore.getState().activated.calendar).toBeUndefined();
   notifyPantherWebviewDomReady("calendar");
   expect(loadURL).not.toHaveBeenCalled();
   await expect.element(signIn).toBeEnabled();
@@ -990,13 +1069,13 @@ it("releases the previous employee’s Slack view without signing out the next e
   local.setItem(key, secondSession);
   window.dispatchEvent(new StorageEvent("storage", { key }));
   const switched = usePantherWebviewStore.getState();
-  expect(switched.activated).toEqual({ calendar: {} });
+  expect(switched.activated).toEqual({});
   expect(switched.slackContext).toEqual({ teamId: null, channelId: null });
   expect(switched.slackVisibleKeys).toEqual([]);
   switched.activate("slack", "https://app.slack.com/client/T2/C8");
   switched.setSlackContext({ teamId: "T2", channelId: "C8" });
-  await userEvent.click(page.getByRole("button", { name: "Confirm" }));
   await expect.element(button).toBeEnabled();
+  expect(page.getByRole("button", { name: "Confirm" }).query()).toBeNull();
   expect(signOutWebApp).not.toHaveBeenCalled();
   expect(usePantherWebviewStore.getState().slackContext).toEqual({ teamId: "T2", channelId: "C8" });
   await userEvent.click(button);
@@ -1005,7 +1084,7 @@ it("releases the previous employee’s Slack view without signing out the next e
   await expect.element(page.getByRole("button", { name: "Sign in to Google again" })).toBeVisible();
   expect(signOutWebApp.mock.calls).toEqual([[{ app: "slack", loginId: "local-slack" }]]);
   const state = usePantherWebviewStore.getState();
-  expect(state.activated).toEqual({ calendar: {} });
+  expect(state.activated).toEqual({});
   expect(state.slackContext).toEqual({ teamId: null, channelId: null });
   expect(state.slackVisibleKeys).toEqual([]);
   expect(local.getItem(key)).toBe(secondSession);

@@ -62,20 +62,17 @@ export function MailErrorState({
         </EmptyMedia>
         {needsGmailConnection(error) ? (
           <>
-            <EmptyTitle>Connect Google first</EmptyTitle>
+            <EmptyTitle>Personal mail</EmptyTitle>
             <EmptyDescription>
-              Connect Google to read and send your own mail. You can still open shared mail from the
-              sidebar with your TitleCat sign-in.
+              Connect Google to read and send Gmail. Shared mail works without it.
             </EmptyDescription>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              <Button size="sm" onClick={() => void connectAccount("google")}>
-                Connect Google
-              </Button>
-              <Button size="sm" variant="outline" onClick={onRetry}>
-                <RotateCwIcon />
-                Retry
-              </Button>
-            </div>
+            <Button
+              className="mt-5"
+              size="sm"
+              onClick={() => void connectAccount("google", onRetry)}
+            >
+              Connect Google
+            </Button>
           </>
         ) : (
           <>

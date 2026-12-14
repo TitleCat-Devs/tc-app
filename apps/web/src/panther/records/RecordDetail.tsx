@@ -22,8 +22,6 @@ import { recordItemRef, recordObject } from "./recordObject";
 import { getTitlecatRecord, type TitlecatRecord } from "./recordsApi";
 import { TitlecatChromeButton } from "./TitlecatChromeButton";
 
-const REASON = "TitleCat checks your access before showing any file or related record.";
-
 interface InspectorActions {
   readonly composer: AttachmentTarget | undefined;
   readonly close: () => void;
@@ -56,7 +54,7 @@ export function RecordDetail({
         )}
         <RefreshButton onClick={result.reload} />
       </div>
-      <TitlecatQueryView state={result} reason={REASON}>
+      <TitlecatQueryView state={result}>
         {(record) => <RecordContent record={record} onRelated={onRelated} inspector={inspector} />}
       </TitlecatQueryView>
     </>

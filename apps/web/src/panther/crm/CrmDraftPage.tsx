@@ -49,7 +49,7 @@ import {
   isClosedState,
   type DraftPlaceholder,
 } from "./crmModel";
-import { CRM_REASON, CrmPage } from "./CrmParts";
+import { CrmPage } from "./CrmParts";
 import { errorMessage } from "../errorMessage";
 
 /** `/crm/drafts/$draftId`: review, fill and send an email Kit or a teammate drafted. */
@@ -61,9 +61,7 @@ export function CrmDraftPage() {
   }
   return (
     <CrmPage title="Review draft" actions={<RefreshButton onClick={detail.reload} />}>
-      <TitlecatQueryView state={detail} reason={CRM_REASON}>
-        {() => null}
-      </TitlecatQueryView>
+      <TitlecatQueryView state={detail}>{() => null}</TitlecatQueryView>
     </CrmPage>
   );
 }

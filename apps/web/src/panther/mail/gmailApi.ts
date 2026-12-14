@@ -168,27 +168,64 @@ export async function listLabels(signal?: AbortSignal) {
   return result.labels ?? [];
 }
 
-const UNREAD_PAGE_SIZE = 100;
+const LabelCount = Schema.Struct({ id: Schema.String, threadsUnread: Schema.Number });
 
-/** Unread threads under `labelId`, counted from one page of IDs instead of Gmail's estimate. */
 export async function countUnreadThreads(
   labelId: string,
   signal?: AbortSignal,
 ): Promise<UnreadCount> {
-  const page = await gmail("/threads", ThreadPage, {
+  const result = await gmail(`/labels/${id(labelId)}`, LabelCount, {
     signal,
-    query: {
-      maxResults: UNREAD_PAGE_SIZE,
-      labelIds: [labelId],
-      q: "is:unread",
-      fields: "threads/id,nextPageToken",
-      ...(labelId === "SPAM" ? { includeSpamTrash: true } : {}),
-    },
+    query: { fields: "id,threadsUnread" },
   });
-  return { count: page.threads?.length ?? 0, more: page.nextPageToken !== undefined };
+  if (
+    result.id !== labelId ||
+    !Number.isSafeInteger(result.threadsUnread) ||
+    result.threadsUnread < 0
+  )
+    throw incompleteThread();
+  return { count: result.threadsUnread, more: false };
+}
+
+const HistoryMessage = Schema.Struct({ id: Schema.String, threadId: Schema.String });
+const Membership = Schema.optionalKey(Schema.Array(Schema.Struct({ message: HistoryMessage })));
+const LabelsChanged = Schema.optionalKey(
+  Schema.Array(
+    Schema.Struct({
+      message: HistoryMessage,
+      labelIds: Schema.Array(Schema.String),
+    }),
+  ),
+);
+const HistoryPage = Schema.Struct({
+  historyId: Schema.String,
+  nextPageToken: optionalString,
+  history: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        messagesAdded: Membership,
+        messagesDeleted: Membership,
+        labelsAdded: LabelsChanged,
+        labelsRemoved: LabelsChanged,
+      }),
+    ),
+  ),
+});
+
+export function getMailHistory(
+  startHistoryId: string,
+  pageToken: string | undefined,
+  signal: AbortSignal,
+) {
+  return gmail("/history", HistoryPage, {
+    signal,
+    query: { startHistoryId, ...(pageToken ? { pageToken } : {}) },
+  });
 }
 
 interface ThreadListQuery {
+  readonly maxResults?: number;
   readonly labelIds?: readonly string[];
   readonly q?: string;
   readonly pageToken?: string;
@@ -199,7 +236,8 @@ export function listThreads(query: ThreadListQuery, signal?: AbortSignal) {
   return gmail("/threads", ThreadPage, {
     signal,
     query: {
-      maxResults: 25,
+      maxResults: query.maxResults ?? 25,
+      fields: "threads(id,historyId),nextPageToken",
       ...(query.labelIds && query.labelIds.length > 0 ? { labelIds: query.labelIds } : {}),
       ...(query.q ? { q: query.q } : {}),
       ...(query.pageToken ? { pageToken: query.pageToken } : {}),

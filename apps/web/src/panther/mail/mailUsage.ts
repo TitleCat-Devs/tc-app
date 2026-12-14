@@ -15,6 +15,8 @@ const units = {
   "messages.send": 100,
   "attachments.get": 20,
   "labels.list": 1,
+  "labels.get": 1,
+  "history.list": 2,
   "drafts.create": 10,
   "drafts.update": 15,
   "drafts.delete": 10,
@@ -36,7 +38,8 @@ export function gmailOperation({ path, method = "GET", query }: WorkspaceRequest
   const metadata = query?.format === "metadata" || query?.format === "minimal";
   if (resource === "profile") return "getProfile";
   if (resource === "settings" && id === "sendAs") return "sendAs.list";
-  if (resource === "labels") return "labels.list";
+  if (resource === "labels") return id ? "labels.get" : "labels.list";
+  if (resource === "history") return "history.list";
   if (resource === "threads") {
     if (!id) return "threads.list";
     if (action === "modify" || action === "trash" || action === "untrash")

@@ -11,12 +11,13 @@ import type { GmailMessage, GmailThread } from "./gmailApi";
 import {
   applyUnreadDelta,
   gmailThreadRef,
-  mergeFirstPage,
+  verifiedPage,
   summarizeThread,
   type ThreadSummary,
   unreadBadge,
 } from "./mailModel";
 import {
+  readMailFolders,
   readThreadBody,
   readThreadList,
   removeDraftFromCache,
@@ -28,6 +29,7 @@ import {
   changeThreadLabels,
   clearPersonalMailbox,
   currentMailbox,
+  loadMoreThreads,
   loadThreadBody,
   prefetchMailView,
   refreshDrafts,
@@ -113,10 +115,7 @@ describe("Gmail conversation reads", () => {
     const stop = watchMailView(inbox);
     const counted: string[] = [];
     request.mockImplementation(async (_, options) => {
-      const { path, query } = options!.body as {
-        path: string;
-        query?: { q?: string; labelIds: string[] };
-      };
+      const { path } = options!.body as { path: string };
       if (path.endsWith("/profile")) return { emailAddress: email, historyId: "1" };
       if (path.endsWith("/labels"))
         return {
@@ -126,9 +125,10 @@ describe("Gmail conversation reads", () => {
             type: id === "Invoices" ? "user" : "system",
           })),
         };
-      if (query?.q === "is:unread") {
-        counted.push(query.labelIds[0]!);
-        return { threads: [] };
+      if (path.includes("/labels/")) {
+        const id = path.split("/").at(-1)!;
+        counted.push(id);
+        return { id, threadsUnread: 0 };
       }
       return { threads: [], nextPageToken: "later" };
     });
@@ -137,6 +137,169 @@ describe("Gmail conversation reads", () => {
     await syncMailInBackground("2");
     await syncMailInBackground("3");
     expect(counted.slice(3)).toEqual(["INBOX", "INBOX"]);
+    stop();
+  });
+
+  it("reconciles all loaded pages and badges after a bulk edit without reading each conversation", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const stop = watchMailView(inbox);
+    let changed = false;
+    const ids = Array.from({ length: 100 }, (_, i) => String(i));
+    const sizes: number[] = [];
+    const detail: string[] = [];
+    const cursors: string[] = [];
+    const remaining = ids.filter((id) => id !== "29" && id !== "71");
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as {
+        path: string;
+        query: { maxResults: number; pageToken?: string; startHistoryId?: string };
+      };
+      const id = path.split("/").at(-1)!;
+      if (path.endsWith("/profile"))
+        return { emailAddress: email, historyId: changed ? "5000" : "100" };
+      if (path.endsWith("/labels"))
+        return {
+          labels: ["INBOX", "Sentry", "gone"].map((id) => ({
+            id,
+            name: id,
+            type: id === "INBOX" ? "system" : "user",
+          })),
+        };
+      if (path.includes("/labels/")) {
+        if (id === "gone" && changed) throw new Error("Label deleted during refresh");
+        return { id, threadsUnread: changed ? 0 : id === "INBOX" ? 50 : 153 };
+      }
+      const updated = (id: string) => changed && Number(id) >= 25 && Number(id) < 75;
+      const revision = (id: string) => (updated(id) ? String(200 + Number(id)) : "1");
+      if (path.endsWith("/threads")) {
+        sizes.push(query.maxResults);
+        const first = Number(query.pageToken ?? 0);
+        const last = first + query.maxResults;
+        const threads = (changed ? remaining : ids)
+          .slice(first, last)
+          .map((id) => ({ id, historyId: revision(id) }));
+        return { threads, nextPageToken: String(last) };
+      }
+      if (path.endsWith("/history")) {
+        cursors.push(query.startHistoryId + "-" + (query.pageToken ?? ""));
+        const last = !!query.pageToken;
+        const history = ids.slice(last ? 50 : 25, last ? 75 : 50).map((id) => ({
+          id: String(200 + Number(id)),
+          labelsRemoved: [{ message: { threadId: id, id: "m" + id }, labelIds: ["UNREAD"] }],
+        }));
+        return { history, historyId: "5000", ...(last ? {} : { nextPageToken: "batch2" }) };
+      }
+      detail.push(id);
+      const labelIds =
+        !changed && Number(id) >= 25 && Number(id) < 75 ? ["INBOX", "UNREAD"] : ["INBOX"];
+      return { id, historyId: revision(id), messages: [{ id: "m" + id, threadId: id, labelIds }] };
+    });
+    await refreshMailView(inbox);
+    await loadMoreThreads(email, inbox);
+    await loadMoreThreads(email, inbox);
+    expect(detail).toHaveLength(75);
+    expect(readMailFolders()?.unread.get("Sentry")?.count).toBe(153);
+    changed = true;
+    await expect(syncMailInBackground("5000")).rejects.toThrow("Label deleted during refresh");
+    const page = readThreadList(email, inbox);
+    expect(page?.threads.map((t) => t.id)).toEqual(remaining.slice(0, 75));
+    expect(page?.threads.some((t) => t.labelIds.includes("UNREAD"))).toBe(false);
+    expect(sizes).toEqual([25, 25, 25, 75]);
+    expect(cursors).toEqual(["100-", "100-batch2"]);
+    expect(detail.slice(75)).toEqual(["75", "76"]);
+    expect(readMailFolders()?.unread.get("Sentry")).toEqual({ count: 0, more: false });
+    expect(readMailFolders()?.unread.get("INBOX")?.count).toBe(0);
+    stop();
+  });
+
+  it("limits metadata work when a bulk delete replaces every loaded page", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const stop = watchMailView(inbox);
+    let offset = 0;
+    let reads = 0;
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as {
+        path: string;
+        query: { maxResults: number; pageToken?: string };
+      };
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId: String(1 + offset) };
+      if (path.endsWith("/labels")) return { labels: [] };
+      if (path.endsWith("/threads")) {
+        const first = Number(query.pageToken ?? offset);
+        const threads = Array.from({ length: query.maxResults }, (_, i) => ({
+          id: String(first + i),
+          historyId: String(1 + offset),
+        }));
+        return { threads, nextPageToken: String(first + threads.length) };
+      }
+      reads++;
+      const id = path.split("/").at(-1)!;
+      return {
+        id,
+        historyId: String(1 + offset),
+        messages: [{ id, threadId: id, labelIds: ["INBOX"] }],
+      };
+    });
+    await refreshMailView(inbox);
+    await loadMoreThreads(email, inbox);
+    await loadMoreThreads(email, inbox);
+    offset = 1000;
+    reads = 0;
+    await refreshMailView(inbox, true);
+    expect(reads).toBe(25);
+    expect(readThreadList(email, inbox)?.nextPageToken).toBe("1025");
+    await loadMoreThreads(email, inbox);
+    expect(readThreadList(email, inbox)?.threads.map((row) => row.id)).toEqual(
+      Array.from({ length: 50 }, (_, i) => String(1000 + i)),
+    );
+    stop();
+  });
+
+  it("keeps live replies apart from trash and falls back to Gmail when history expires", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const trash = { kind: "label", labelId: "TRASH" } as const;
+    const stop = watchMailView(inbox);
+    let historyId = "1";
+    let lookups = 0;
+    request.mockImplementation(async (_, options) => {
+      const { path } = options!.body as { path: string };
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId };
+      if (path.endsWith("/labels")) return { labels: [] };
+      if (path.endsWith("/threads"))
+        return { threads: ["a", "b"].map((id) => ({ id, historyId })) };
+      if (path.endsWith("/history")) {
+        lookups++;
+        throw new Error("Missing history");
+      }
+      const id = path.split("/").at(-1)!;
+      return {
+        id,
+        historyId,
+        messages: [
+          { id: "old" + id, threadId: id, labelIds: ["TRASH", "UNREAD"] },
+          {
+            id: "new" + id,
+            threadId: id,
+            labelIds: historyId === "1" ? ["INBOX", "UNREAD"] : ["INBOX"],
+          },
+        ],
+      };
+    });
+    await refreshMailView(inbox);
+    await refreshMailView(trash);
+    expect(readThreadList(email, trash)?.threads.map((row) => row.lastMessageId)).toEqual([
+      "olda",
+      "oldb",
+    ]);
+    historyId = "42";
+    await refreshMailView(inbox);
+    expect(lookups).toBe(1);
+    expect(
+      readThreadList(email, inbox)?.threads.map((row) => [row.lastMessageId, row.labelIds]),
+    ).toEqual([
+      ["newa", ["INBOX"]],
+      ["newb", ["INBOX"]],
+    ]);
     stop();
   });
 
@@ -931,7 +1094,7 @@ describe("summarizeThread", () => {
   });
 });
 
-describe("mergeFirstPage", () => {
+describe("verifiedPage", () => {
   const view = { kind: "label", labelId: "INBOX" } as const;
   const thread = (id: string, date: number): ThreadSummary => ({
     id,
@@ -950,19 +1113,19 @@ describe("mergeFirstPage", () => {
   const [a, b, c, d] = [thread("a", 40), thread("b", 30), thread("c", 20), thread("d", 10)];
   const noon = new Date(2026, 0, 5, 12).getTime();
 
-  it("keeps the same list when the first page hasn't changed", () => {
+  it("keeps the same list when all loaded rows and the cursor match", () => {
     const previous = { view, threads: [a, b, c], nextPageToken: "p2", fetchedAt: noon };
-    const fresh = { view, threads: [a, b], nextPageToken: "other" };
-    expect(mergeFirstPage(previous, fresh, noon + 60_000)).toBe(previous);
+    const fresh = { view, threads: [a, b, c], nextPageToken: "p2" };
+    expect(verifiedPage(previous, fresh, noon + 60_000)).toBe(previous);
   });
 
-  it("puts a new first page ahead of the pages loaded after it", () => {
+  it("discards stale rows and replaces the cursor even if the first page overlaps", () => {
     const previous = { view, threads: [b, c, d], nextPageToken: "p3", fetchedAt: noon };
     const fresh = { view, threads: [a, b], nextPageToken: "p2" };
-    expect(mergeFirstPage(previous, fresh, noon)).toEqual({
+    expect(verifiedPage(previous, fresh, noon)).toEqual({
       view,
-      threads: [a, b, c, d],
-      nextPageToken: "p3",
+      threads: [a, b],
+      nextPageToken: "p2",
       fetchedAt: noon,
     });
   });
@@ -970,9 +1133,9 @@ describe("mergeFirstPage", () => {
   it("restarts from the fresh page when the loaded pages can't continue", () => {
     const previous = { view, threads: [a, b, c, d], nextPageToken: undefined, fetchedAt: noon };
     const fresh = { view, threads: [a, b], nextPageToken: "p2" };
-    expect(mergeFirstPage(previous, fresh, noon)).toEqual({ ...fresh, fetchedAt: noon });
+    expect(verifiedPage(previous, fresh, noon)).toEqual({ ...fresh, fetchedAt: noon });
     const last = { ...fresh, nextPageToken: undefined };
-    expect(mergeFirstPage({ ...previous, nextPageToken: "p3" }, last, noon)).toEqual({
+    expect(verifiedPage({ ...previous, nextPageToken: "p3" }, last, noon)).toEqual({
       ...last,
       fetchedAt: noon,
     });

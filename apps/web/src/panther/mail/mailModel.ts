@@ -9,6 +9,14 @@ import {
   parseAddressList,
 } from "./mime";
 
+export function newerRevision(candidate: string, previous: string) {
+  // Gmail history IDs are decimal uint64 strings, outside Number's exact range.
+  return (
+    candidate.length > previous.length ||
+    (candidate.length === previous.length && candidate > previous)
+  );
+}
+
 export const ALL_MAIL = "ALL";
 
 export const SYSTEM_FOLDERS = [
@@ -47,6 +55,7 @@ export interface ThreadSummary {
   readonly id: string;
   readonly itemIds: readonly string[];
   readonly historyId: string;
+  readonly messageLabels?: readonly { readonly id: string; readonly labelIds: readonly string[] }[];
   readonly subject: string;
   readonly participants: string;
   /** Whose initials the row shows: the latest sender who isn't me, else the latest recipient. */
@@ -84,8 +93,19 @@ export function gmailThreadRef(messages: Parameters<typeof emailItemRef>[0], thr
 }
 
 /** Gmail's list row: senders ("me, Jordan, Priya"), latest snippet and the union of labels. */
-export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSummary {
-  const messages = thread.messages ?? [];
+export function summarizeThread(
+  thread: GmailThread,
+  myEmail: string,
+  folder?: "TRASH" | "SPAM",
+): ThreadSummary {
+  const all = thread.messages ?? [];
+  // One trashed message can share a Gmail thread with a new inbox reply.
+  const selected = all.filter(({ labelIds }) =>
+    folder
+      ? labelIds?.includes(folder)
+      : !labelIds?.includes("TRASH") && !labelIds?.includes("SPAM"),
+  );
+  const messages = selected.length ? selected : all;
   const visible = messages.filter((message) => !message.labelIds?.includes("DRAFT"));
   const last = messages.at(-1);
   const lastVisible = visible.at(-1) ?? last;
@@ -114,6 +134,9 @@ export function summarizeThread(thread: GmailThread, myEmail: string): ThreadSum
     id: thread.id,
     itemIds: emailItemIds(ref, identities),
     historyId: thread.historyId ?? "",
+    ...(messages.length > 1 && messages.length <= 100 && !hasDraft
+      ? { messageLabels: messages.map(({ id, labelIds }) => ({ id, labelIds: labelIds ?? [] })) }
+      : {}),
     subject,
     participants: participants || "(no sender)",
     avatar: avatar ?? parseAddressList(getHeader(lastVisible?.payload, "To"))[0] ?? null,
@@ -134,46 +157,28 @@ export interface ThreadPage {
   readonly view: MailView;
   readonly threads: readonly ThreadSummary[];
   readonly nextPageToken: string | undefined;
+  /** Mailbox revision at which Gmail verified membership of every loaded page. */
+  readonly verifiedHistoryId?: string;
   /** When the first page was read; list dates are relative to it. */
   readonly fetchedAt: number;
 }
 
-/**
- * Puts a freshly read first page in front of the pages loaded after it. Returns `previous` itself
- * when nothing changed, so an idle refresh re-renders nothing.
- */
-export function mergeFirstPage(
+/** Every row and the continuation token must come from the same Gmail listing. */
+export function verifiedPage(
   previous: ThreadPage | undefined,
   fresh: Omit<ThreadPage, "fetchedAt">,
   fetchedAt: number,
 ): ThreadPage {
-  if (previous === undefined) return { ...fresh, fetchedAt };
-  const freshIds = new Set(fresh.threads.map((thread) => thread.id));
-  const oldest = fresh.threads.at(-1)?.date ?? Number.POSITIVE_INFINITY;
-  // Without a token the later pages can't continue, so the fresh page's token takes over.
-  const hadMorePages =
-    fresh.nextPageToken !== undefined &&
-    previous.nextPageToken !== undefined &&
-    previous.threads.length > fresh.threads.length;
-  const threads = hadMorePages
-    ? [
-        ...fresh.threads,
-        ...previous.threads.filter((thread) => !freshIds.has(thread.id) && thread.date < oldest),
-      ]
-    : fresh.threads;
-  const nextPageToken = hadMorePages ? previous.nextPageToken : fresh.nextPageToken;
-  const unchanged =
-    nextPageToken === previous.nextPageToken &&
-    threads.length === previous.threads.length &&
-    threads.every((thread, index) => thread === previous.threads[index]) &&
-    new Date(fetchedAt).toDateString() === new Date(previous.fetchedAt).toDateString();
-  if (unchanged) return previous;
-  return {
-    view: fresh.view,
-    threads,
-    nextPageToken,
-    fetchedAt,
-  };
+  if (
+    previous &&
+    previous.verifiedHistoryId === fresh.verifiedHistoryId &&
+    previous.nextPageToken === fresh.nextPageToken &&
+    previous.threads.length === fresh.threads.length &&
+    fresh.threads.every((thread, index) => thread === previous.threads[index]) &&
+    new Date(fetchedAt).toDateString() === new Date(previous.fetchedAt).toDateString()
+  )
+    return previous;
+  return { ...fresh, fetchedAt };
 }
 
 export interface LabelChange {
@@ -212,10 +217,7 @@ export function unreadCountDelta(before: readonly string[], after: readonly stri
   return delta;
 }
 
-/**
- * Unread threads under a label, counted from listed IDs because Gmail's resultSizeEstimate rounds
- * and caps (it reads "201" for most mailboxes). `more` means there are more than one page.
- */
+/** Exact Gmail thread counts. A partial source may only know a lower bound. */
 export interface UnreadCount {
   readonly count: number;
   readonly more: boolean;

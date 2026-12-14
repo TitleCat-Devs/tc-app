@@ -169,7 +169,7 @@ export function useMailbox({
     setLoadingMore(false);
   };
 
-  /** Re-reads the first page, counts and the open thread without discarding loaded pages. */
+  /** Rechecks all loaded rows, counts and the open thread. */
   const refresh = async () => {
     setListError(null);
     setDetailError(null);

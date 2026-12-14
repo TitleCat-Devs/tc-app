@@ -147,6 +147,27 @@ it("reopens only after a grant check, pulls each delta once, and reads one encry
   expect(await prior.cursor()).toBe("deleted");
 });
 
+it("does not resurrect a removed row when delayed cache pages follow a verified Gmail cleanup", async () => {
+  using request = await mailbox();
+  const prior = await freshStore();
+  await prior.savePage({
+    view: inbox,
+    threads: [],
+    verifiedHistoryId: "150",
+    fetchedAt: now,
+    nextPageToken: undefined,
+  });
+  request.responses.push(
+    grant,
+    { ...page("before", [thread("gone")]), more: true },
+    page("after", [{ ...thread("arrived"), historyId: "155" }]),
+  );
+  await syncMailCache();
+  expect(readThreadList(email, inbox)?.threads.map((row) => row.id)).toEqual(["arrived"]);
+  expect(readThreadList(email, inbox)?.verifiedHistoryId).toBe("150");
+  expect(request.calls.map((call) => call.url)).toEqual(Array(3).fill("/api/mail/sync"));
+});
+
 it("never restores another employee or grant and clears resident and encrypted mail on loss of access", async () => {
   using request = await mailbox();
   const item = thread("first");

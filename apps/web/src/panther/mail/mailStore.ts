@@ -8,6 +8,7 @@ import {
   applyLabelChange,
   belongsInView,
   isUnread,
+  newerRevision,
   type LabelChange,
   type MailView,
   summarizeThread,
@@ -23,6 +24,7 @@ import {
  */
 interface MailFolders {
   readonly email: string;
+  readonly inboxHistoryId?: string;
   readonly labels: ReadonlyMap<string, GmailLabel> | null;
   readonly unread: ReadonlyMap<string, UnreadCount>;
 }
@@ -52,7 +54,7 @@ export function useMailFolders() {
   return signedIn ? (current ?? null) : null;
 }
 
-const readMailFolders = () => readCache<MailFolders>(FOLDERS_KEY);
+export const readMailFolders = () => readCache<MailFolders>(FOLDERS_KEY);
 
 export function updateMailFolders(email: string, update: (current: MailFolders) => MailFolders) {
   if (readMailAccount() !== email) return;
@@ -239,9 +241,18 @@ export function useMailUnread() {
   return useSyncExternalStore(subscribeCache, () => {
     if (!account) return false;
     const inbox = readThreadList(account, INBOX_VIEW);
-    if (inbox?.threads.some((thread) => isUnread(thread.labelIds))) return true;
-    if (inbox && !inbox.nextPageToken) return false;
     const folders = readMailFolders();
-    return folders?.email === account && (folders.unread.get("INBOX")?.count ?? 0) > 0;
+    const count = folders?.email === account ? folders.unread.get("INBOX") : undefined;
+    const revision = folders?.inboxHistoryId;
+    if (count && revision && inbox?.nextPageToken && revision === inbox.verifiedHistoryId) {
+      return (
+        count.count > 0 ||
+        inbox.threads.some(
+          (row) => newerRevision(row.historyId, revision) && isUnread(row.labelIds),
+        )
+      );
+    }
+    if (inbox?.threads.some((thread) => isUnread(thread.labelIds))) return true;
+    return (!inbox || !!inbox.nextPageToken) && (count?.count ?? 0) > 0;
   });
 }

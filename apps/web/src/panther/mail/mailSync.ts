@@ -23,12 +23,15 @@ import {
   modifyThread,
   type ThreadProgress,
 } from "./gmailApi";
-import { type MailDisk, newerRevision, openMailDisk, purgeMailDisk } from "./mailDisk";
+import { type MailDisk, openMailDisk, purgeMailDisk } from "./mailDisk";
+import { changedLabels } from "./mailHistory";
 import { canPrefetchMail, resetMailUsage } from "./mailUsage";
 import {
   belongsInView,
   type MailView,
-  mergeFirstPage,
+  type ThreadPage,
+  newerRevision,
+  verifiedPage,
   summarizeThread,
   type ThreadSummary,
   threadListQuery,
@@ -40,6 +43,7 @@ import {
   forgetBody,
   forgetThreads,
   readMailAccount,
+  readMailFolders,
   readThreadBody,
   readThreadList,
   updateMailFolders,
@@ -182,6 +186,8 @@ export function currentMailbox() {
 }
 
 function rememberSummary(summary: ThreadSummary) {
+  const prior = summaries.get(summary.id);
+  if (prior && newerRevision(prior.historyId, summary.historyId)) return;
   summaries.delete(summary.id);
   summaries.set(summary.id, summary);
   if (summaries.size > KEPT_SUMMARIES) summaries.delete(summaries.keys().next().value!);
@@ -212,9 +218,10 @@ function applyChanges(email: string, page: MailChanges, reset: boolean) {
     clearCacheKeys("mail:thread:");
   }
   discardThreads(email, page.removed);
+  const removed = new Set(page.removed);
   const updated = new Map<string, ThreadSummary>();
   for (const thread of page.threads) {
-    if (page.removed.includes(thread.id)) continue;
+    if (removed.has(thread.id)) continue;
     const known = summaries.get(thread.id);
     if (known && !newerRevision(thread.historyId, known.historyId)) continue;
     const body = readThreadBody(email, thread.id);
@@ -233,6 +240,8 @@ function applyChanges(email: string, page: MailChanges, reset: boolean) {
     for (const [id, row] of updated) {
       const known = rows.get(id);
       if (known && !newerRevision(row.historyId, known.historyId)) continue;
+      if (current?.verifiedHistoryId && !newerRevision(row.historyId, current.verifiedHistoryId))
+        continue;
       if (!known && (view.kind === "search" || row.date < oldest)) continue;
       if (belongsInView(view, row.labelIds)) rows.set(id, row);
       else if (!rows.delete(id)) continue;
@@ -246,6 +255,7 @@ function applyChanges(email: string, page: MailChanges, reset: boolean) {
         ? threads
         : threads.slice(0, Math.max(25, current?.threads.length ?? 0)),
       nextPageToken: current?.nextPageToken,
+      ...(current?.verifiedHistoryId ? { verifiedHistoryId: current.verifiedHistoryId } : {}),
       fetchedAt: current?.fetchedAt ?? Date.now(),
     };
     writeThreadList(email, next);
@@ -283,6 +293,7 @@ async function catchUp(login: string, signal: AbortSignal) {
   let cursor = await store.cursor();
   const visited = new Set<string>();
   let again = true;
+  let reconcile = false;
   while (again) {
     signal.throwIfAborted();
     const page = await mailChanges(cursor, signal);
@@ -298,11 +309,12 @@ async function catchUp(login: string, signal: AbortSignal) {
       await store.apply(page, reset);
       signal.throwIfAborted();
       applyChanges(store.email, page, reset);
-      if (reset) void syncMailInBackground().catch(() => undefined);
+      reconcile ||= reset || (watched.size > 0 && page.removed.length > 0);
     }
     cursor = page.cursor;
     again = page.more;
   }
+  if (reconcile) void syncMailInBackground().catch(() => undefined);
   const expired = await store.trim();
   signal.throwIfAborted();
   for (const id of expired) forgetBody(store.email, id);
@@ -344,22 +356,21 @@ function readSummary(
   email: string,
   thread: { readonly id: string; readonly historyId?: string },
   signal: AbortSignal,
+  folder?: "TRASH" | "SPAM",
 ) {
-  const known = summaries.get(thread.id);
-  if (thread.historyId && known?.historyId === thread.historyId) return known;
-  const key = JSON.stringify([thread.id, thread.historyId, version]);
+  const key = JSON.stringify([thread.id, thread.historyId, version, folder]);
   const pending = metadataReads.get(key);
   if (pending) return pending;
   const started = version;
   const lookup = async () => {
-    const row = await disk?.summary(thread.id).catch(() => undefined);
+    const row = folder ? undefined : await disk?.summary(thread.id).catch(() => undefined);
     signal.throwIfAborted();
     const summary =
       row && thread.historyId && row.historyId === thread.historyId
         ? row
-        : summarizeThread(await getThreadMetadata(thread.id, signal), email);
+        : summarizeThread(await getThreadMetadata(thread.id, signal), email, folder);
     signal.throwIfAborted();
-    if (started === version) rememberSummary(summary);
+    if (!folder && started === version) rememberSummary(summary);
     return summary;
   };
   const read = lookup().finally(() => {
@@ -369,75 +380,160 @@ function readSummary(
   return read;
 }
 
-async function loadPage(email: string, view: MailView, pageToken?: string) {
+function excludedFolder(view: MailView) {
+  return view.kind === "label" && (view.labelId === "TRASH" || view.labelId === "SPAM")
+    ? view.labelId
+    : undefined;
+}
+
+async function loadPage(
+  email: string,
+  view: MailView,
+  pageToken?: string,
+  restart = false,
+): Promise<Omit<ThreadPage, "fetchedAt"> | undefined> {
   const signal = mailboxSignal();
   const started = version;
-  const page = await listThreads(
-    { ...threadListQuery(view), ...(pageToken ? { pageToken } : {}) },
+  const previous = readThreadList(email, view);
+  // Only list IDs across the loaded window. Gmail can change page boundaries even when the
+  // first 25 IDs are identical. Never append a suffix from an older listing.
+  const limit = pageToken || restart ? 25 : Math.max(25, previous?.threads.length ?? 0);
+  const ids = new Map<string, { readonly id: string; readonly historyId?: string }>();
+  const tokens = new Set<string>();
+  let token = pageToken;
+  do {
+    if (token) {
+      if (tokens.has(token)) throw new Error("Repeated Gmail page token");
+      tokens.add(token);
+    }
+    const page = await listThreads(
+      {
+        ...threadListQuery(view),
+        maxResults: Math.min(500, limit - ids.size),
+        ...(token ? { pageToken: token } : {}),
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    if (started !== version) return;
+    for (const row of page.threads ?? []) ids.set(row.id, row);
+    token = page.nextPageToken;
+    if (!page.threads?.length || limit <= 25) break;
+  } while (token && ids.size < limit);
+  const listing = [...ids.values()];
+  const folder = excludedFolder(view);
+  const known = folder ? new Map(previous?.threads.map((row) => [row.id, row])) : summaries;
+  const patched = await changedLabels(
+    pageToken || restart ? undefined : previous?.verifiedHistoryId,
+    listing,
+    known,
     signal,
   );
   signal.throwIfAborted();
   if (started !== version) return;
-  const threads = await mapLimit(page.threads ?? [], 4, async (thread) => {
+  const cached = new Map(patched);
+  for (const { id, historyId } of listing) {
+    const row = known.get(id);
+    if (historyId && historyId === row?.historyId) cached.set(id, row);
+  }
+  // When a cleanup replaces the entire window, start a new page instead of fetching
+  // hundreds of unseen conversations before anything can render.
+  if (limit > 25 && listing.length - cached.size > 25) {
+    return loadPage(email, view, undefined, true);
+  }
+  const threads = await mapLimit(listing, 4, async (thread) => {
     signal.throwIfAborted();
-    return readSummary(email, thread, signal);
+    const row = cached.get(thread.id);
+    if (!row) return readSummary(email, thread, signal, folder);
+    if (!folder && started === version && patched.has(row.id)) rememberSummary(row);
+    return row;
   });
   signal.throwIfAborted();
   return {
     view,
     threads: threads.map(withPending).filter((summary) => belongsInView(view, summary.labelIds)),
-    nextPageToken: page.nextPageToken,
+    nextPageToken: token,
   };
 }
 
-async function refreshList(email: string, view: MailView): Promise<void> {
-  // After a restart the cached list's summaries are the newest known.
-  for (const thread of readThreadList(email, view)?.threads ?? []) {
-    // Older rows lack reply identities or the specific revision needed to discard a draft.
+async function refreshList(email: string, view: MailView, historyId: string): Promise<void> {
+  const previous = readThreadList(email, view);
+  for (const thread of excludedFolder(view) ? [] : (previous?.threads ?? [])) {
     if (thread.itemIds === undefined || summaries.has(thread.id)) continue;
     if (thread.labelIds.includes("DRAFT") && !thread.draftMessageId) continue;
-    summaries.set(thread.id, thread);
+    rememberSummary(thread);
   }
   const started = version;
   const fresh = await loadPage(email, view);
+  const current = readThreadList(email, view);
   if (!fresh || started !== version) {
-    if (
-      !readThreadList(email, view) &&
-      [...watched].some((open) => JSON.stringify(open) === JSON.stringify(view))
-    ) {
-      await refreshList(email, view);
+    if (!current && [...watched].some((open) => JSON.stringify(open) === JSON.stringify(view))) {
+      await refreshList(email, view, historyId);
     }
     return;
   }
-  const previous = readThreadList(email, view);
-  const fetchedAt = Date.now();
-  const next = mergeFirstPage(previous, fresh, fetchedAt);
-  if (next !== previous || previous.fetchedAt < fetchedAt - 86_400_000)
-    void disk?.savePage({ ...fresh, fetchedAt }).catch(() => undefined);
-  if (next !== previous) writeThreadList(email, next);
+  if (current !== previous && current && current.threads.length > (previous?.threads.length ?? 0)) {
+    // The user paged forward or a new message arrived while Gmail was listing IDs.
+    return refreshList(email, view, historyId);
+  }
+  const next = verifiedPage(current, { ...fresh, verifiedHistoryId: historyId }, Date.now());
+  if (next !== current) {
+    writeThreadList(email, next);
+    void disk?.savePage(next).catch(() => undefined);
+  }
+}
+
+async function syncCounts(
+  email: string,
+  historyId: string,
+  counted: readonly string[],
+  signal: AbortSignal,
+) {
+  const started = version;
+  const counts = new Map<string, Awaited<ReturnType<typeof countUnreadThreads>>>();
+  let failure: unknown;
+  await mapLimit(counted, 2, async (id) => {
+    signal.throwIfAborted();
+    if (started !== version) return;
+    if (id !== "INBOX" && !watched.size) throw new DOMException("Mail closed", "AbortError");
+    try {
+      counts.set(id, await countUnreadThreads(id, signal));
+    } catch (error) {
+      if (needsGmailConnection(error)) throw error;
+      failure = error;
+    }
+  });
+  signal.throwIfAborted();
+  if (started !== version) return;
+  // A deleted label or a transient error must not suppress valid counts for the other folders.
+  if (counts.size)
+    updateMailFolders(email, (current) => ({
+      ...current,
+      ...(counts.has("INBOX") ? { inboxHistoryId: historyId } : {}),
+      unread: new Map([...current.unread, ...counts]),
+    }));
+  if (failure) throw failure;
 }
 
 /** Loads labels, then unread counts for Inbox, Spam and user labels. */
-async function syncFolders(email: string) {
+async function syncFolders(email: string, historyId: string) {
   const signal = mailboxSignal();
   const started = version;
   const all = await listLabels(signal);
   signal.throwIfAborted();
+  if (started !== version) return;
   const labels = new Map(all.map((label) => [label.id, label]));
-  updateMailFolders(email, (current) => ({ ...current, labels }));
+  updateMailFolders(email, (current) => ({
+    ...current,
+    labels,
+    unread: new Map([...current.unread].filter(([id]) => labels.has(id))),
+  }));
   const counted = [
     ...["INBOX", "SPAM"].filter((id) => labels.has(id)),
     ...userLabelsForList(all).map((label) => label.id),
   ];
-  const counts = await mapLimit(counted, 2, (labelId) => {
-    if (!watched.size || started !== version) throw new DOMException("Mail changed", "AbortError");
-    return countUnreadThreads(labelId, signal);
-  });
-  signal.throwIfAborted();
-  if (started !== version) return;
-  const unread = new Map(counted.map((labelId, index) => [labelId, counts[index]!]));
-  foldersReadAt = Date.now();
-  updateMailFolders(email, (current) => ({ ...current, unread }));
+  await syncCounts(email, historyId, counted, signal);
+  if (started === version && watched.size) foldersReadAt = Date.now();
 }
 
 /** Runs `run` unless `key` was read at `historyId`; callers at the same moment share one run. */
@@ -447,11 +543,16 @@ async function unlessCurrent(
   force: boolean,
   run: () => Promise<void>,
 ): Promise<void> {
-  if (!force && syncedAt.get(key) === historyId) return;
+  const synced = syncedAt.get(key);
+  if (!force && synced && !newerRevision(historyId, synced)) return;
   const signal = mailboxSignal();
   const running = inFlight.get(key);
   if (running) {
-    if (running.historyId === historyId && running.version === version) return running.result;
+    if (
+      running.version === version &&
+      (running.historyId === historyId || (!force && newerRevision(running.historyId, historyId)))
+    )
+      return running.result;
     await running.result.catch(() => undefined);
     signal.throwIfAborted();
     return unlessCurrent(key, historyId, force, run);
@@ -470,7 +571,7 @@ async function unlessCurrent(
 }
 
 /**
- * Brings a view's first page and the folder counts up to date, skipping what hasn't changed since
+ * Brings a view's loaded pages and the folder counts up to date, skipping what hasn't changed since
  * it was last read unless `force`. Resolves to the account's address.
  */
 export async function refreshMailView(view: MailView, force = false) {
@@ -490,12 +591,12 @@ async function syncView(
     `list:${email}:${JSON.stringify(view)}`,
     historyId,
     force || !readThreadList(email, view),
-    () => refreshList(email, view),
+    () => refreshList(email, view, historyId),
   );
   // Label edits already patch counts. Don't recount every folder on every Gmail push.
   const folders =
     (mode === "visible" || (mode === "background" && refreshBackgroundFolders())) &&
-    unlessCurrent(`folders:${email}`, historyId, force, () => syncFolders(email)).catch(
+    unlessCurrent(`folders:${email}`, historyId, force, () => syncFolders(email, historyId)).catch(
       () => undefined,
     );
   await list;
@@ -566,11 +667,18 @@ export function refreshDrafts() {
 
 export async function loadMoreThreads(email: string, view: MailView) {
   const started = version;
-  const token = readThreadList(email, view)?.nextPageToken;
-  if (token === undefined) return;
+  const initial = readThreadList(email, view);
+  const token = initial?.nextPageToken;
+  if (!token) return;
   const next = await loadPage(email, view, token);
   const latest = readThreadList(email, view);
-  if (!next || started !== version || latest?.nextPageToken !== token) return;
+  if (
+    !next ||
+    started !== version ||
+    latest?.nextPageToken !== token ||
+    latest.verifiedHistoryId !== initial?.verifiedHistoryId
+  )
+    return;
   const seen = new Set(latest.threads.map((thread) => thread.id));
   writeThreadList(email, {
     ...latest,
@@ -784,17 +892,20 @@ export async function syncMailInBackground(historyId?: string) {
   await Promise.all([...views.values()].map((view) => syncView(mailbox, view, "background")));
   signal.throwIfAborted();
   const { email, historyId: revision } = mailbox;
-  // A later page may contain the only unread thread. Don't load every label while Mail is hidden.
-  if (inboxOnly && readThreadList(email, INBOX)?.nextPageToken) {
-    await unlessCurrent("inbox-count:" + email, revision, false, async () => {
-      const started = version;
-      const count = await countUnreadThreads("INBOX", signal);
-      signal.throwIfAborted();
-      if (started !== version) return;
-      updateMailFolders(email, (current) => ({
-        ...current,
-        unread: new Map(current.unread).set("INBOX", count),
-      }));
-    });
+  if (inboxOnly) {
+    const counted = new Set<string>();
+    if (readThreadList(email, INBOX)?.nextPageToken) counted.add("INBOX");
+    const folders = readMailFolders();
+    if (watched.size && folders?.email === email) {
+      // Clear existing user-label badges promptly even if a bulk cleanup touched no inbox rows.
+      for (const [id, value] of folders.unread) {
+        if (value.count > 0 && folders.labels?.get(id)?.type === "user") counted.add(id);
+      }
+    }
+    if (counted.size) {
+      await unlessCurrent("badges:" + email, revision, false, () =>
+        syncCounts(email, revision, [...counted], signal),
+      );
+    }
   }
 }

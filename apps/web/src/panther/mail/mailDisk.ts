@@ -5,7 +5,7 @@ import {
   type MailCacheProfile,
   type MailChanges,
 } from "./gmailApi";
-import { summarizeThread, type ThreadPage, type ThreadSummary } from "./mailModel";
+import { newerRevision, summarizeThread, type ThreadPage, type ThreadSummary } from "./mailModel";
 import { measureMailAttempt } from "./mailUsage";
 
 const WEEK = 7 * 86_400_000;
@@ -104,14 +104,6 @@ function textParts(part: GmailMessagePart): GmailMessagePart {
   if (!file && /^text\/(?:plain|html)$/i.test(part.mimeType ?? "text/plain")) return clean;
   const { data: _, ...body } = part.body;
   return { ...clean, body };
-}
-
-export function newerRevision(candidate: string, previous: string) {
-  // Gmail history IDs are decimal uint64 strings, outside Number's exact range.
-  return (
-    candidate.length > previous.length ||
-    (candidate.length === previous.length && candidate > previous)
-  );
 }
 
 /**

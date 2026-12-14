@@ -1,4 +1,5 @@
 import type { LiveEvent } from "./liveEvents";
+import { newerRevision } from "./mail/mailModel";
 import { titlecatSessionEpoch } from "./titlecat/titlecatSession";
 
 export interface LiveActions {
@@ -73,7 +74,8 @@ export function createLiveRouter(
     actions.syncMail,
     1000,
     10_000,
-    (prior, next) => (prior === null ? null : next),
+    (prior, next) =>
+      prior === null || next === null ? null : newerRevision(next, prior) ? next : prior,
     now,
     login,
   );

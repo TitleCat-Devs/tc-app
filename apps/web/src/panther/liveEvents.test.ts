@@ -104,6 +104,7 @@ describe("createLiveRouter", () => {
     const { actions, route } = setup();
     route({ kind: "change", notice: { source: "gmail", historyId: "10" } });
     route({ kind: "change", notice: { source: "gmail", historyId: "11" } });
+    route({ kind: "change", notice: { source: "gmail", historyId: "9" } });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(actions.syncMail).toHaveBeenCalledExactlyOnceWith("11");
 

@@ -17,6 +17,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode }
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { WorkspaceBadges } from "../panther/panel/workspaceBadges";
 import { PantherAccess, type PantherRouterContext } from "../panther/connections/PantherAccess";
+import { ChromeSidePanelLayout } from "../panther/chrome-extension/ChromeBrowserShare";
 import { ChromeCaptureQueue } from "../panther/chrome-extension/ChromeCaptureQueue";
 import { isChromeSidePanel, isChromeWorkspacePath } from "../panther/chrome-extension/runtime";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -255,7 +256,7 @@ function RootRouteView() {
     return (
       <RootSurface>
         {appHosts}
-        {appShell}
+        <ChromeSidePanelLayout>{appShell}</ChromeSidePanelLayout>
         <ChromeCaptureQueue />
       </RootSurface>
     );

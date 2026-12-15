@@ -4,7 +4,7 @@ import {
   createCdpRelayConnection,
   type CdpRelayConnection,
   type CdpRelayTarget,
-} from "./CdpRelay.ts";
+} from "@t3tools/shared/cdpRelay";
 
 const makeTarget = (
   send: CdpRelayTarget["send"],

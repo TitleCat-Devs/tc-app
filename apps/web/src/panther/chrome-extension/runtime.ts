@@ -13,6 +13,12 @@ interface ChromeExtension {
   readonly windows: {
     getCurrent(): Promise<{ readonly id?: number }>;
   };
+  readonly tabs: {
+    query(query: {
+      readonly windowId: number;
+      readonly active: true;
+    }): Promise<readonly { readonly id?: number }[]>;
+  };
   readonly storage: {
     readonly session: {
       get(key: string): Promise<Record<string, unknown>>;

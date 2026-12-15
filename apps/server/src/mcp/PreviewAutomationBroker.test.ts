@@ -90,6 +90,70 @@ it.effect("atomically registers a connected host and correlates its response", (
   }),
 );
 
+it.effect("uses a Chrome share only for its thread and fences stale actions after revocation", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const chromeTab = PreviewTabId.make("chrome-tab");
+    const previewTab = PreviewTabId.make("embedded-tab");
+    const chromeClientId = PreviewAutomationBroker.chromeShareClientId(scope.thread.threadId);
+    const connected = yield* Deferred.make<void>();
+    const preview = yield* broker.connect(makeHost(), { preferred: true });
+    yield* Stream.runForEach(requestsFrom(preview), (request) =>
+      broker.respond({
+        clientId: "client-1",
+        connectionId: request.connectionId,
+        requestId: request.requestId,
+        ok: true,
+        result: { tabId: previewTab },
+      }),
+    ).pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toEqual({
+      tabId: previewTab,
+    });
+
+    const chrome = yield* broker.connect(makeHost({ clientId: chromeClientId }), {
+      chromeShare: { threadId: scope.thread.threadId, tabId: chromeTab },
+    });
+    const share = yield* Stream.runForEach(chrome, (event) => {
+      if (event.type === "connected") return Deferred.succeed(connected, undefined);
+      expect(event.request.threadId).toBe(scope.thread.threadId);
+      expect(event.request.tabId).toBe(chromeTab);
+      return broker.respond({
+        clientId: chromeClientId,
+        connectionId: event.connectionId,
+        requestId: event.request.requestId,
+        ok: true,
+        result: { tabId: chromeTab },
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(connected);
+
+    expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toEqual({
+      tabId: chromeTab,
+    });
+    const otherScope = {
+      ...scope,
+      thread: { ...scope.thread, threadId: ThreadId.make("thread-2") },
+    };
+    expect(yield* broker.invoke({ scope: otherScope, operation: "status", input: {} })).toEqual({
+      tabId: previewTab,
+    });
+
+    yield* Fiber.interrupt(share);
+    const staleClick = yield* broker
+      .invoke({ scope, operation: "click", input: {} })
+      .pipe(Effect.result);
+    expect(staleClick).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "PreviewAutomationClientDisconnectedError" },
+    });
+    expect(yield* broker.invoke({ scope, operation: "open", input: {} })).toEqual({
+      tabId: previewTab,
+    });
+  }),
+);
+
 it.effect("targets multiple tabs explicitly while retaining a default tab", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;

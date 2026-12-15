@@ -1,5 +1,3 @@
-// Electron allows one debugger per webContents; share the manager's attachment.
-
 export interface CdpRelayTarget {
   readonly send: (
     method: string,
@@ -17,9 +15,11 @@ export interface CdpRelayTarget {
   readonly ackScreencastFrame: (frameId: number) => void;
   /** The page's own CDP target id; Playwright keys the main frame by it. */
   readonly targetId: () => Promise<string>;
+  readonly frameSession?: (frameTargetId: string) => string | undefined;
   readonly url: () => string;
   readonly title: () => string;
   readonly userAgent: () => string;
+  readonly product?: string;
   /** The desktop and its server share a disk; download paths need no translation. */
   readonly setDownloadDirectory: (directory: string | null) => void;
 }
@@ -155,6 +155,7 @@ export function createCdpRelayConnection(
   let downloadEventsEnabled = false;
   /** Relay-created page sessions share one real debugger; child frame sessions retain their own ids. */
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
+  const frameAliases = new Map<string, string>();
   const extraNetworkEnabled = new Set<string>();
   const extraRuntimeEnabled = new Set<string>();
   // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
@@ -208,7 +209,7 @@ export function createCdpRelayConnection(
       case "Browser.getVersion":
         return {
           protocolVersion: "1.3",
-          product: "Electron",
+          product: target.product ?? "Electron",
           revision: "",
           userAgent: target.userAgent(),
           jsVersion: "",
@@ -232,14 +233,18 @@ export function createCdpRelayConnection(
         return { sessionId: newSession("browser") };
       case "Target.attachToTarget": {
         const targetId = command.params?.["targetId"];
-        if (targetId !== (await target.targetId()))
-          throw new Error("Only this preview tab's page can be attached.");
-        return { sessionId: newSession("page") };
+        if (targetId === (await target.targetId())) return { sessionId: newSession("page") };
+        const frame = typeof targetId === "string" ? target.frameSession?.(targetId) : undefined;
+        if (!frame) throw new Error("Only this preview tab's page can be attached.");
+        const sessionId = `t3-preview-frame-${++sessionSequence}`;
+        frameAliases.set(sessionId, frame);
+        return { sessionId };
       }
       case "Target.detachFromTarget": {
         const sessionId = command.params?.["sessionId"];
         if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
           sessions.delete(sessionId);
+          frameAliases.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
           bindingsBySession.delete(sessionId);
@@ -269,7 +274,10 @@ export function createCdpRelayConnection(
   let runtimeReset: Promise<unknown> | undefined;
 
   const pageCommand = (command: CdpCommand, received?: () => void): Promise<unknown> => {
-    const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
+    const child =
+      sessions.get(command.sessionId!) === "page"
+        ? undefined
+        : (frameAliases.get(command.sessionId!) ?? command.sessionId);
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
     if (owner !== undefined) {
@@ -411,13 +419,22 @@ export function createCdpRelayConnection(
     },
     event: (method, params, sessionId) => {
       if (!attached) return;
+      if (frameAliases.size > 0 && method === "Target.detachedFromTarget") {
+        const detached = (params as { sessionId?: string } | null)?.sessionId;
+        for (const [alias, frame] of frameAliases) {
+          if (frame === detached) {
+            frameAliases.delete(alias);
+            send({ method, params: { sessionId: alias } });
+          }
+        }
+      }
       if (method.startsWith("Page.download")) method = method.replace("Page.", "Browser.");
       // Download events are the browser's; Playwright listens on its root session.
       if (method.startsWith("Browser.download")) {
         if (downloadEventsEnabled) send({ method, params });
         return;
       }
-      // Electron reports the page's own events with an empty session id.
+      // The debugger reports the page's own events without a child session id.
       if (sessionId) {
         send({ method, params, sessionId });
         return;

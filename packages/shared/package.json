@@ -426,6 +426,7 @@
       "types": "./src/preview.ts",
       "import": "./src/preview.ts"
     },
+    "./cdpRelay": "./src/cdpRelay.ts",
     "./previewViewport": {
       "types": "./src/previewViewport.ts",
       "import": "./src/previewViewport.ts"

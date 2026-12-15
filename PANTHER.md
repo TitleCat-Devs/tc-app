@@ -67,9 +67,15 @@ permissions. Use Chrome’s context menu to add a page or a selection. On TitleC
 supported record pages, use **Add to thread**, or Shift-click for a fresh draft in the current
 project. The buttons attach a record link. Review the draft and send it when ready.
 
-The company workspace has its own employee sign-in in Panther. For agents that support Chrome
-directly, use the provider’s existing [Codex](docs/user/providers-codex.md) or
-[Claude](docs/user/providers-claude.md) connection.
+Open a saved thread in the side panel, select the webpage in Chrome, then choose
+**Share this tab**. Chrome shows its debugging indicator while the thread can read,
+click, and type in the shared tab. The thread uses its usual browser tools, and it can
+keep working when you switch tabs or close the side panel. Agent browser access must
+be enabled in the Panther project settings. Choose **Stop sharing** in the side panel
+or cancel Chrome’s debugging indicator to end access and keep the tab open.
+For remote instances, use an HTTPS route or a local tunnel.
+
+The company workspace has its own employee sign-in in Panther.
 
 ## Persistent browser extensions on macOS
 

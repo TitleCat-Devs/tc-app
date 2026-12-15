@@ -5,6 +5,7 @@ import {
   titlecatCommitmentRowUrl,
   titlecatRecordCaptureUrl,
 } from "./captureUrl.js";
+import { handleShareMessage, isShareMessage } from "./sharedTab.js";
 
 const storage = chrome.storage.session;
 const pendingWrites = new Map();
@@ -107,6 +108,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
+  if (isShareMessage(message)) {
+    if (!isPanelSender(sender) || !validWindow(message.windowId)) return;
+    void handleShareMessage(message).then(respond);
+    return true;
+  }
   if (message?.type === "pantherCaptureAck") {
     const { windowId, id } = message;
     if (!isPanelSender(sender) || !validWindow(windowId) || typeof id !== "string") return;

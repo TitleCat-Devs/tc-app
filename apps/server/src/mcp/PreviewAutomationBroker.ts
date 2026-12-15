@@ -27,6 +27,7 @@ import {
   type PreviewAutomationHostFocus,
   type PreviewAutomationResponse,
   type PreviewAutomationStreamEvent,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import { withoutPreviewGrants } from "../panther/previewGrants.ts";
@@ -58,7 +59,14 @@ export interface PreviewAutomationInvokeInput {
 
 export interface PreviewAutomationConnectOptions {
   readonly preferred?: boolean;
+  readonly chromeShare?: {
+    readonly threadId: ThreadId;
+    readonly tabId: PreviewTabId;
+  };
 }
+
+// Chrome registrations come only from the authenticated Panther share endpoint.
+export const chromeShareClientId = (threadId: ThreadId) => `chrome-share:${threadId}`;
 
 export class PreviewAutomationBroker extends Context.Service<
   PreviewAutomationBroker,
@@ -84,6 +92,7 @@ interface ClientConnection {
   readonly supportedOperations: ReadonlySet<PreviewAutomationOperation>;
   readonly focused: boolean;
   readonly preferred: boolean;
+  readonly chromeShare?: NonNullable<PreviewAutomationConnectOptions["chromeShare"]>;
   readonly liveTabs: NonNullable<PreviewAutomationHostFocus["liveTabs"]>;
   readonly focusOrder: number;
   readonly queue: Queue.Queue<PreviewAutomationStreamEvent, Cause.Done>;
@@ -102,6 +111,7 @@ interface HostAssignment {
   readonly queue: ClientConnection["queue"];
   readonly tabId?: PreviewTabId;
   readonly tabSequence?: number;
+  readonly chromeShare?: true;
 }
 
 interface PreviewAutomationRequestErrorContext {
@@ -118,6 +128,16 @@ interface PreviewAutomationRequestErrorContext {
   readonly selectorKind?: "locator" | "selector";
   readonly selectorLength?: number;
 }
+
+type InvocationRoute =
+  | {
+      readonly connection: ClientConnection;
+      readonly requestId: string;
+      readonly requestContext: PreviewAutomationRequestErrorContext;
+      readonly requestSequence: number;
+    }
+  | { readonly disconnected: PreviewAutomationClientDisconnectedError }
+  | undefined;
 
 interface BrokerState {
   readonly clients: ReadonlyMap<string, ClientConnection>;
@@ -138,7 +158,8 @@ const removeConnectionFromState = (
   const disconnected: PendingRequest[] = [];
   if (current.clients.get(clientId)?.queue === queue) clients.delete(clientId);
   for (const [assignmentKey, assignment] of assignments) {
-    if (assignment.queue === queue) assignments.delete(assignmentKey);
+    // A turn that used Chrome must open another tab explicitly after its share ends.
+    if (assignment.queue === queue && !assignment.chromeShare) assignments.delete(assignmentKey);
   }
   for (const [requestId, entry] of pending) {
     if (entry.queue !== queue) continue;
@@ -363,7 +384,8 @@ const classifyResponseError = (
       return new PreviewAutomationExecutionError({
         ...context,
         ...remoteDiagnostics,
-        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID ||
+        error._tag === "PreviewAutomationChromeTabActionUnavailable"
           ? { reason: truncateReason(error.message) }
           : {}),
       });
@@ -432,6 +454,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       supportedOperations: new Set(host.supportedOperations ?? PREVIEW_AUTOMATION_V1_OPERATIONS),
       focused: false,
       preferred: options?.preferred ?? false,
+      ...(options?.chromeShare ? { chromeShare: options.chromeShare } : {}),
       liveTabs: [],
       focusOrder: 0,
       queue,
@@ -529,20 +552,54 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
-    const route = yield* SynchronizedRef.modify(state, (current) => {
+    const route = yield* SynchronizedRef.modify<BrokerState, InvocationRoute>(state, (current) => {
       const assignments = new Map(
         Array.from(current.assignments).filter(([, assignment]) => {
           const connection = current.clients.get(assignment.clientId);
           return (
-            connection?.connectionId === assignment.connectionId &&
-            connection.queue === assignment.queue
+            assignment.chromeShare ||
+            (connection?.connectionId === assignment.connectionId &&
+              connection.queue === assignment.queue)
           );
         }),
       );
       const assignmentKey = hostAssignmentKey(input.scope);
       const assigned = assignments.get(assignmentKey);
       const assignedConnection = assigned ? current.clients.get(assigned.clientId) : undefined;
-      const hasLiveAssignment = assignedConnection?.environmentId === input.scope.environmentId;
+      const hasLiveAssignment =
+        assigned !== undefined &&
+        assignedConnection?.queue === assigned.queue &&
+        assignedConnection.environmentId === input.scope.environmentId;
+      const chromeHost = current.clients.get(chromeShareClientId(input.scope.thread.threadId));
+      const chromeShare =
+        chromeHost?.environmentId === input.scope.environmentId &&
+        chromeHost.chromeShare?.threadId === input.scope.thread.threadId
+          ? chromeHost
+          : undefined;
+      if (
+        !chromeShare &&
+        assigned?.chromeShare &&
+        !hasLiveAssignment &&
+        input.operation !== "open"
+      ) {
+        return [
+          {
+            disconnected: new PreviewAutomationClientDisconnectedError({
+              operation: input.operation,
+              environmentId: input.scope.environmentId,
+              threadId: input.scope.thread.threadId,
+              providerSessionId: input.scope.thread.providerSessionId,
+              providerInstanceId: input.scope.thread.providerInstanceId,
+              clientId: assigned.clientId,
+              connectionId: assigned.connectionId,
+              requestId: "chrome-share-ended",
+              tabId: input.tabId ?? assigned.tabId,
+              timeoutMs: input.timeoutMs ?? 15_000,
+            }),
+          },
+          { ...current, assignments },
+        ] as const;
+      }
       // Pin interactions to one desktop runtime so cookie/DOM state cannot jump between hosts.
       const ownsTargetTab = (host: ClientConnection, visibleOnly = false) =>
         host.liveTabs.some(
@@ -552,7 +609,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             (input.tabId === undefined || tab.tabId === input.tabId),
         );
       const connection =
-        hasLiveAssignment && supportsOperation(assignedConnection, input.operation)
+        chromeShare ??
+        (hasLiveAssignment && supportsOperation(assignedConnection, input.operation)
           ? assignedConnection
           : hasLiveAssignment
             ? undefined
@@ -560,6 +618,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                 .filter(
                   (host) =>
                     host.environmentId === input.scope.environmentId &&
+                    host.chromeShare === undefined &&
                     supportsOperation(host, input.operation),
                 )
                 .sort(
@@ -571,7 +630,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                     Number(ownsTargetTab(right)) - Number(ownsTargetTab(left)) ||
                     Number(right.focused) - Number(left.focused) ||
                     right.focusOrder - left.focusOrder,
-                )[0];
+                )[0]);
       if (!connection) {
         if (!hasLiveAssignment) assignments.delete(assignmentKey);
         return [undefined, { ...current, assignments }] as const;
@@ -587,6 +646,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         clientId: connection.clientId,
         connectionId: connection.connectionId,
         queue: connection.queue,
+        ...(connection.chromeShare ? { chromeShare: true as const } : {}),
         ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
         ...(canReuseAssignedTab && assigned.tabSequence !== undefined
           ? { tabSequence: assigned.tabSequence }
@@ -595,7 +655,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
 
       const requestSequence = current.requestSequence;
       const requestId = `preview-${requestSequence}`;
-      const tabId = input.tabId ?? (canReuseAssignedTab ? assigned.tabId : undefined);
+      const tabId =
+        input.tabId ??
+        connection.chromeShare?.tabId ??
+        (canReuseAssignedTab ? assigned.tabId : undefined);
       const selectorDiagnostics = selectorDiagnosticsFromInput(input.input);
       const context: PreviewAutomationRequestErrorContext = {
         operation: input.operation,
@@ -626,6 +689,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         providerInstanceId: input.scope.thread.providerInstanceId,
       });
     }
+    if ("disconnected" in route) return yield* route.disconnected;
     const { connection, requestId, requestContext, requestSequence } = route;
     const { timeoutMs } = requestContext;
     input.onTargetTab?.(requestContext.tabId);

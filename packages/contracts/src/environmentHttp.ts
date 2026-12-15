@@ -95,6 +95,10 @@ import {
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
+  PANTHER_CHROME_SHARE_TICKET_PATH,
+  PantherChromeShareRequest,
+} from "./panther/chromeShare.ts";
+import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
   OrchestrationV2ThreadBoundedSnapshot,
@@ -1263,6 +1267,16 @@ class EnvironmentWebhooksHttpApi extends HttpApiGroup.make("webhooks")
   .annotate(HttpApi.RedactedNames, { params: ["token"] }) {}
 
 export class EnvironmentHttpApi extends HttpApi.make("environment")
+  .add(
+    HttpApiGroup.make("pantherChromeShare").add(
+      HttpApiEndpoint.post("ticket", PANTHER_CHROME_SHARE_TICKET_PATH, {
+        headers: OptionalBearerHeaders,
+        payload: PantherChromeShareRequest,
+        success: AuthWebSocketTicketResult,
+        error: [...EnvironmentScopedOperationErrors, EnvironmentHttpForbiddenError],
+      }).middleware(EnvironmentAuthenticatedAuth),
+    ),
+  )
   .add(
     HttpApiGroup.make("pantherMail").add(
       HttpApiEndpoint.post("write", "/api/panther/mail/write", {

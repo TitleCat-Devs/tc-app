@@ -20,13 +20,13 @@ export function pantherChromeExtension(version: string): Plugin {
             manifest_version: 3,
             name: FORK_APP_NAME,
             version,
-            description: "Open Panther threads and add context from Chrome.",
+            description: "Open Panther threads, add context, and share a tab for browser control.",
             minimum_chrome_version: minimumChromeVersion,
             icons: { 16: "favicon-16x16.png", 32: "favicon-32x32.png", 192: "icon-192x192.png" },
             action: { default_title: `Open ${FORK_APP_NAME}` },
             side_panel: { default_path: chromeSidePanelHtml },
             background: { service_worker: "worker.js", type: "module" },
-            permissions: ["activeTab", "contextMenus", "sidePanel", "storage"],
+            permissions: ["activeTab", "contextMenus", "debugger", "sidePanel", "storage"],
             optional_host_permissions: ["http://*/*", "https://*/*"],
             content_scripts: [
               {

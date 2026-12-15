@@ -22,6 +22,7 @@ import { errorMessage } from "../errorMessage";
 import { reloadHomeAttention } from "../home/homeData";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { usePantherNavigate } from "../panel/pantherRouter";
+import { IconAction } from "../ui/IconAction";
 import { createIssue, type CrmIssueSource } from "./crmApi";
 import { reloadCrmLists, useCrmStaff } from "./crmData";
 import { PropertyMenu } from "./CrmIssueFields";
@@ -43,25 +44,21 @@ export function NewIssueButton(props: IssueContext) {
         if (!saving) setOpen(next);
       }}
     >
-      <SharedTooltipTrigger
-        label="New issue"
-        render={
-          <DialogTrigger
-            render={
-              <Button
-                size="sm"
-                variant={
-                  props.source?.sourceActivityId || props.source?.threadId ? "outline" : "default"
-                }
-                aria-label="New issue"
-              />
-            }
-          >
-            <PlusIcon />
-            <span className="hidden sm:inline @max-sm/crm:hidden">New issue</span>
-          </DialogTrigger>
-        }
-      />
+      {props.source?.sourceActivityId || props.source?.threadId ? (
+        <DialogTrigger render={<IconAction label="New issue" />}>
+          <PlusIcon />
+        </DialogTrigger>
+      ) : (
+        <SharedTooltipTrigger
+          label="New issue"
+          render={
+            <DialogTrigger render={<Button aria-label="New issue" />}>
+              <PlusIcon />
+              <span className="hidden sm:inline @max-sm/crm:hidden">New issue</span>
+            </DialogTrigger>
+          }
+        />
+      )}
       <DialogPopup showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle>New issue</DialogTitle>

@@ -1,10 +1,11 @@
 import { CheckIcon, CopyIcon, MailIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Button, InlineButton } from "../../components/ui/button";
+import { InlineButton } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { NewMailDialog, SINGLE_ADDRESS } from "../mail/NewMailDialog";
+import { IconAction } from "../ui/IconAction";
 
 export function ContactEmail({
   email,
@@ -18,38 +19,34 @@ export function ContactEmail({
     onError: () => toastManager.add({ type: "error", title: "Couldn’t copy the email address" }),
   });
   const write = {
-    "aria-label": `Email ${email}`,
     "aria-haspopup": "dialog" as const,
-    title: `Write to ${email}`,
     onClick: () => setOpen(true),
   };
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1 pointer-coarse:gap-3">
       {!SINGLE_ADDRESS.test(email) ? (
         compact ? null : (
           <span className="wrap-anywhere">{email}</span>
         )
       ) : compact ? (
-        <Button size="icon-sm" variant="ghost-muted" {...write}>
+        <IconAction label={`Email ${email}`} tooltip={`Write to ${email}`} {...write}>
           <MailIcon />
-        </Button>
+        </IconAction>
       ) : (
         <div className="min-w-0 wrap-anywhere [--inline-button-text-align:start] [--inline-button-white-space:normal]">
-          <InlineButton {...write}>
+          <InlineButton {...write} aria-label={`Email ${email}`} title={`Write to ${email}`}>
             <MailIcon aria-hidden className="me-1 size-4 shrink-0" />
             {email}
           </InlineButton>
         </div>
       )}
-      <Button
-        size="icon-sm"
-        variant="ghost-muted"
-        aria-label={isCopied ? "Address copied" : `Copy ${email}`}
-        title={isCopied ? "Address copied" : "Copy email address"}
+      <IconAction
+        label={isCopied ? "Address copied" : `Copy ${email}`}
+        tooltip={isCopied ? "Address copied" : "Copy email address"}
         onClick={() => copyToClipboard(email)}
       >
         {isCopied ? <CheckIcon /> : <CopyIcon />}
-      </Button>
+      </IconAction>
       {open ? <NewMailDialog email={email} onClose={() => setOpen(false)} /> : null}
     </div>
   );

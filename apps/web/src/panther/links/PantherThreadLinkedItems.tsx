@@ -1,12 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Link2Icon } from "lucide-react";
-import { useId, useState } from "react";
+import { CloudOffIcon, EllipsisIcon, Link2Icon } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
 
 import { ThreadDetailsSection } from "../../components/chat/ThreadDetailsSection";
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { IconAction } from "../ui/IconAction";
 import { LinkedItemRow } from "./ItemPresence";
 import { unlinkItemsFromSession, useMySessions } from "./itemSessionsStore";
 import type { ItemRef } from "./itemRef";
@@ -23,7 +24,7 @@ function LinkedItems({
   readonly onOpen?: () => void;
 }) {
   return (
-    <ul className="flex max-h-[45vh] flex-col gap-0.5 overflow-y-auto">
+    <ul className="flex max-h-[45dvh] flex-col gap-0.5 overflow-y-auto overscroll-contain">
       {items.map((item) => (
         <LinkedItemRow
           key={item.id}
@@ -37,37 +38,70 @@ function LinkedItems({
   );
 }
 
-export function LinkedItemsButton({ threadRef }: ThreadProps) {
+export function LinkedItemsButton({
+  threadRef,
+  children,
+  warning,
+}: ThreadProps & { readonly children?: ReactNode; readonly warning?: string | undefined }) {
   const [open, setOpen] = useState(false);
   const items = distinctSessionItems(useMySessions().get(scopedThreadKey(threadRef))?.items ?? []);
-  if (!items.length) return null;
+  if (!items.length && !children) return null;
   const label = items.length === 1 ? "1 linked item" : items.length + " linked items";
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <SharedTooltipTrigger
-        label={label}
-        render={
-          <PopoverTrigger
-            render={
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                className="[-webkit-app-region:no-drag]"
-                aria-label={label}
-              />
-            }
-          >
-            <Link2Icon /> {items.length}
-          </PopoverTrigger>
-        }
-      />
-      <PopoverPopup align="end" width="md">
-        <PopoverTitle>Linked items</PopoverTitle>
-        <p className="mt-1 mb-3 text-muted-foreground text-xs leading-relaxed">
-          Teammates who can access an item can find this thread there. Unlinking keeps the
-          conversation intact.
-        </p>
-        <LinkedItems threadRef={threadRef} items={items} onOpen={() => setOpen(false)} />
+      {children ? (
+        <PopoverTrigger
+          render={
+            <IconAction
+              toolbar
+              label="Thread links and sharing"
+              aria-description={warning}
+              tooltip={warning}
+            />
+          }
+        >
+          {warning ? <CloudOffIcon /> : <EllipsisIcon />}
+        </PopoverTrigger>
+      ) : (
+        <SharedTooltipTrigger
+          label={label}
+          render={
+            <PopoverTrigger
+              render={
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  className="[-webkit-app-region:no-drag]"
+                  aria-label={label}
+                />
+              }
+            >
+              <Link2Icon /> <span className="tabular-nums">{items.length}</span>
+            </PopoverTrigger>
+          }
+        />
+      )}
+      <PopoverPopup align="end" width="md" touchBackdrop>
+        <div className="flex items-center gap-1 pointer-coarse:gap-3">
+          <PopoverTitle className="me-auto">
+            {children ? "Thread links and sharing" : "Linked items"}
+          </PopoverTitle>
+          {children}
+        </div>
+        {warning && (
+          <p role="status" className="mt-1 text-warning-foreground text-xs leading-relaxed">
+            {warning}
+          </p>
+        )}
+        {items.length > 0 && (
+          <>
+            <p className="mt-1 mb-3 text-muted-foreground text-xs leading-relaxed">
+              Teammates with access can find this thread from each item. Unlinking keeps the
+              conversation intact.
+            </p>
+            <LinkedItems threadRef={threadRef} items={items} onOpen={() => setOpen(false)} />
+          </>
+        )}
       </PopoverPopup>
     </Popover>
   );

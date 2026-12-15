@@ -1,7 +1,6 @@
-import { ActivityIcon, Building2Icon } from "lucide-react";
+import { ActivityIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Input } from "../../components/ui/input";
 import {
   SidebarGroup,
   SidebarMenu,
@@ -11,6 +10,7 @@ import {
 import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { SectionNavLabel } from "../PantherNavParts";
 import { useClosePageSidebar } from "../PantherPage";
+import { SearchField } from "../ui/SearchField";
 import { useCrmTeams } from "./teamData";
 
 export function TeamSectionNav() {
@@ -49,19 +49,16 @@ function CustomerFeeds() {
   const teams = useCrmTeams();
   const [query, setQuery] = useState("");
   if (teams.status !== "ready" || !teams.data.length) return null;
-  const matches = teams.data.filter((team) =>
-    team.name.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const search = query.trim().toLowerCase();
+  const matches = teams.data.filter((team) => team.name.toLowerCase().includes(search));
   return (
     <>
       <div className="my-2 px-1">
-        <Input
-          size="sm"
-          type="search"
-          aria-label="Filter customers"
+        <SearchField
+          label="Filter customers"
+          clearLabel="Clear customer filter"
           value={query}
-          placeholder="Filter customers"
-          onChange={(event) => setQuery(event.target.value)}
+          onValueChange={setQuery}
         />
       </div>
       <SidebarMenu aria-label="Customer feeds">
@@ -72,12 +69,12 @@ function CustomerFeeds() {
               <SidebarMenuButton
                 isActive={active}
                 aria-current={active ? "page" : undefined}
+                title={name}
                 onClick={() => {
                   closePageSidebar();
                   void navigate({ to: "/crm/teams/$companyId", params: { companyId } });
                 }}
               >
-                <Building2Icon />
                 <span className="min-w-0 flex-1 truncate">{name}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -85,7 +82,9 @@ function CustomerFeeds() {
         })}
       </SidebarMenu>
       {!matches.length ? (
-        <span className="px-2 text-xs text-muted-foreground">No matching customers.</span>
+        <span role="status" className="px-2 text-xs text-muted-foreground">
+          No matching customers.
+        </span>
       ) : null}
     </>
   );

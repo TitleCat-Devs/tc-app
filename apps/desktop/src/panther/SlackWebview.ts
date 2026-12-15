@@ -22,6 +22,7 @@ import { openWorkspaceLink, workspaceUrl } from "./WorkspaceLinks.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
 import { attachSlackHuddleWindow } from "./SlackHuddleWindow.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
+import { installWebAppShortcuts } from "./WebAppShortcuts.ts";
 import {
   isTrustedSlackMediaOrigin,
   prepareWebAppPermissions,
@@ -113,6 +114,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
     };
 
     if (contents.getType() === "webview") {
+      installWebAppShortcuts(contents, platform);
       registerScreenSharingView(contents, SLACK_APP_ORIGIN);
       contents.on("did-create-window", (popup) => {
         if (contents.mainFrame.origin === SLACK_APP_ORIGIN) {

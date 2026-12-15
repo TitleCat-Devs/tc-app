@@ -1,11 +1,5 @@
-import {
-  ArrowLeftIcon,
-  BookmarkIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CircleCheckIcon,
-} from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { ArrowLeftIcon, BookmarkIcon, CircleCheckIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -20,11 +14,7 @@ import type { TeamSession } from "./teamSessionsApi";
 
 export function SessionBackLink({ filters }: { readonly filters: SessionFilters }) {
   return (
-    <Button
-      variant="ghost-muted"
-      size="sm"
-      render={<PantherLink to="/sessions" search={{ ...filters }} />}
-    >
+    <Button variant="ghost-muted" render={<PantherLink to="/sessions" search={{ ...filters }} />}>
       <ArrowLeftIcon /> Team sessions
     </Button>
   );
@@ -169,11 +159,11 @@ export function SessionRow({
   return (
     <li className="@container/entry flex min-w-0 items-center hover:bg-accent has-aria-[current=page]:bg-accent">
       {children}
-      <div className="flex w-28 shrink-0 flex-col items-end text-xs text-muted-foreground sm:w-32">
+      <div className="flex w-28 min-w-max shrink-0 flex-col items-end justify-between self-stretch pt-2.5 pb-1.5 ps-1 text-xs text-muted-foreground @lg/entry:w-32">
         <span className="flex h-5 items-center pe-2">
           <SessionTime value={updatedAt} />
         </span>
-        <span className="flex h-6 items-center">{trailing}</span>
+        <span className="flex h-7 items-center pointer-coarse:h-9">{trailing}</span>
       </div>
     </li>
   );
@@ -203,7 +193,10 @@ export function SessionRowContent({
           <SharedTooltipTrigger
             label={title}
             render={
-              <span dir="auto" className="truncate text-sm font-medium">
+              <span
+                dir="auto"
+                className="text-sm font-medium @max-lg/entry:line-clamp-2 @max-lg/entry:wrap-anywhere @lg/entry:truncate"
+              >
                 {title}
               </span>
             }
@@ -221,49 +214,5 @@ export function SessionRowContent({
         </div>
       </div>
     </div>
-  );
-}
-
-export function useSessionPages() {
-  const [history, setHistory] = useState<ReadonlyArray<number>>([0]);
-  return {
-    cursor: history.at(-1) ?? 0,
-    page: history.length,
-    previous: () =>
-      setHistory((previous) => (previous.length > 1 ? previous.slice(0, -1) : previous)),
-    next: (cursor: number) =>
-      setHistory((previous) => (previous.includes(cursor) ? previous : [...previous, cursor])),
-  };
-}
-
-export type SessionPages = ReturnType<typeof useSessionPages>;
-
-export function SessionPager({
-  pages,
-  next,
-  label,
-}: {
-  readonly pages: SessionPages;
-  readonly next: number | null;
-  readonly label: string;
-}) {
-  if (pages.page === 1 && next === null) return null;
-  return (
-    <nav aria-label={label} className="flex items-center justify-between gap-1 border-t py-2">
-      <Button variant="ghost" size="sm" disabled={pages.page === 1} onClick={pages.previous}>
-        <ChevronLeftIcon /> Previous
-      </Button>
-      <span className="text-muted-foreground text-xs tabular-nums">Page {pages.page}</span>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={next === null || next === pages.cursor}
-        onClick={() => {
-          if (next !== null) pages.next(next);
-        }}
-      >
-        Next <ChevronRightIcon />
-      </Button>
-    </nav>
   );
 }

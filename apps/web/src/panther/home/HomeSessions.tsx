@@ -1,3 +1,4 @@
+import { LIST_ROW_LINK } from "../ui/ListRow";
 import {
   scopedProjectKey,
   scopedThreadKey,
@@ -151,7 +152,7 @@ export function SessionRow({
             revealPantherThread(row.ref);
           });
         }}
-        className="group flex min-h-14 items-center gap-2.5 rounded-md px-1 py-2.5 outline-ring transition-[background-color] hover:bg-accent/60 focus-visible:-outline-offset-2 focus-visible:outline-2"
+        className={LIST_ROW_LINK}
       >
         <Icon
           aria-hidden

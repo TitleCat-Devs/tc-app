@@ -1,14 +1,15 @@
+import { Toolbar, ToolbarLink } from "@ui-sdk/react/toolbar";
 import { useState } from "react";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
-  Building2Icon,
   ChevronLeftIcon,
   MailIcon,
   MessagesSquareIcon,
   NotebookTextIcon,
 } from "lucide-react";
 
+import { PageControls } from "../ui/PageControls";
 import { Button } from "../../components/ui/button";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -29,8 +30,8 @@ import {
   usePantherPanelHost,
   usePantherPathParam,
 } from "../panel/pantherRouter";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
-import { CompanyRecords } from "../records/CompanyRecords";
+import { PageRefreshButton, TitlecatQueryView } from "../PantherPage";
+import { CompanyRecords, reloadCompanyFiles } from "../records/CompanyRecords";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   getCompanyTimeline,
@@ -55,7 +56,6 @@ import {
   CrmEmpty,
   CrmList,
   CrmPage,
-  CrmPagination,
   CrmSearchForm,
   Fact,
   formatDay,
@@ -102,7 +102,15 @@ export function CrmCompanyPage() {
           {company ? (
             <NewIssueButton source={{ companyId: company.id }} linkedTo={company.name} />
           ) : null}
-          <RefreshButton onClick={detail.reload} />
+          {company && search.tab === "files" ? null : (
+            <PageRefreshButton
+              onClick={() => {
+                if (company && (!search.tab || search.tab === "overview"))
+                  reloadCompanyFiles(company.id);
+                detail.reload();
+              }}
+            />
+          )}
         </>
       }
     >
@@ -136,30 +144,21 @@ function CompanyView({
   const last = formatDay(company.lastActivityAt);
   return (
     <>
-      <div className="flex min-w-0 flex-col gap-2 @xl/crm:gap-4">
+      <div className="flex min-w-0 flex-col gap-2 @xl/crm:gap-3">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-col gap-1">
             {!embedded ? (
-              <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-accent text-info-foreground">
-                <Building2Icon aria-hidden className="size-5" />
-              </span>
+              <h2 className="wrap-anywhere text-xl font-semibold tracking-tight">{company.name}</h2>
             ) : null}
-            <div className="min-w-0">
-              {!embedded ? (
-                <h2 className="wrap-anywhere text-xl font-semibold tracking-tight">
-                  {company.name}
-                </h2>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground text-xs @lg/crm:text-sm">
+              {company.stage ? (
+                <span className="font-medium text-foreground first-letter:uppercase">
+                  {crmDisplayName(company.stage)}
+                </span>
               ) : null}
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground text-xs @lg/crm:text-sm">
-                {company.stage ? (
-                  <span className="font-medium text-info-foreground">
-                    {crmDisplayName(company.stage)}
-                  </span>
-                ) : null}
-                {company.domains?.[0] ? <span>{company.domains[0]}</span> : null}
-                {company.ownerId ? <span>Owner · {company.ownerId}</span> : null}
-                {last ? <span>Last activity {last}</span> : null}
-              </div>
+              {company.domains?.[0] ? <span>{company.domains[0]}</span> : null}
+              {company.ownerId ? <span>Owner {company.ownerId}</span> : null}
+              {last ? <span>Last activity {last}</span> : null}
             </div>
           </div>
           <ItemAsk
@@ -168,44 +167,50 @@ function CompanyView({
             loadObjects={() => Promise.resolve([crmCompanyObject(company, { people, activities })])}
           />
         </div>
-        <nav
-          aria-label="Company sections"
-          className="-mx-1.5 flex flex-wrap items-center gap-x-0.5 border-b pb-2 @2xl/crm:mx-0 @2xl/crm:gap-x-5 @2xl/crm:pb-0"
-        >
-          {sectionGroups.map((group) => (
-            <div
-              key={group[0]}
-              className="flex flex-wrap gap-x-0.5 @max-lg/crm:w-full @2xl/crm:contents"
-            >
-              {group.map((key) => (
-                <PantherLink
-                  key={key}
-                  to="/crm/companies/$companyId"
-                  params={params}
-                  search={key === "overview" ? {} : { tab: key }}
-                  aria-current={tab === key ? "page" : undefined}
-                  className={cn(
-                    "flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 font-medium text-sm outline-ring hover:bg-accent/70 focus-visible:-outline-offset-2 focus-visible:outline-2 @2xl/crm:min-h-10 @2xl/crm:rounded-none @2xl/crm:border-b-2 @2xl/crm:px-0 @2xl/crm:hover:bg-transparent",
-                    tab === key
-                      ? "border-primary bg-accent text-info-foreground @2xl/crm:bg-transparent"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {COMPANY_TABS[key]}
-                  {key === "investigations" && sessions.length ? (
-                    <span className="text-muted-foreground text-xs tabular-nums">
-                      {sessions.length}
-                    </span>
-                  ) : null}
-                  {key === "people" && people.length ? (
-                    <span className="hidden text-muted-foreground text-xs tabular-nums @2xl/crm:inline">
-                      {people.length}
-                    </span>
-                  ) : null}
-                </PantherLink>
-              ))}
-            </div>
-          ))}
+        <nav aria-label="Company sections">
+          <Toolbar
+            aria-label="Company sections"
+            className="flex flex-wrap items-center gap-x-0.5 border-b pb-2 @2xl/crm:gap-x-5 @2xl/crm:pb-0"
+          >
+            {sectionGroups.map((group) => (
+              <div
+                key={group[0]}
+                className="flex flex-wrap gap-x-0.5 @max-lg/crm:w-full @2xl/crm:contents"
+              >
+                {group.map((key) => (
+                  <ToolbarLink
+                    key={key}
+                    render={
+                      <PantherLink
+                        to="/crm/companies/$companyId"
+                        params={params}
+                        search={key === "overview" ? {} : { tab: key }}
+                      />
+                    }
+                    aria-current={tab === key ? "page" : undefined}
+                    className={cn(
+                      "flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 font-medium text-sm outline-ring hover:bg-accent/70 focus-visible:-outline-offset-2 focus-visible:outline-2 pointer-coarse:min-h-11 @2xl/crm:min-h-10 @2xl/crm:rounded-none @2xl/crm:border-b-2 @2xl/crm:px-0 @2xl/crm:hover:bg-transparent",
+                      tab === key
+                        ? "border-primary bg-accent text-info-foreground @2xl/crm:bg-transparent"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {COMPANY_TABS[key]}
+                    {key === "investigations" && sessions.length ? (
+                      <span className="text-muted-foreground text-xs tabular-nums">
+                        {sessions.length}
+                      </span>
+                    ) : null}
+                    {key === "people" && people.length ? (
+                      <span className="hidden text-muted-foreground text-xs tabular-nums @2xl/crm:inline">
+                        {people.length}
+                      </span>
+                    ) : null}
+                  </ToolbarLink>
+                ))}
+              </div>
+            ))}
+          </Toolbar>
         </nav>
       </div>
       {tab === "overview" ? <Overview data={data} sessions={sessions} reload={reload} /> : null}
@@ -335,7 +340,7 @@ function CustomerSummary({ company }: { readonly company: CrmCompany }) {
       }
     >
       {summary ? (
-        <div className="max-w-prose">
+        <div className="min-w-0">
           <p
             className={cn(
               "whitespace-pre-line wrap-anywhere text-pretty text-sm leading-relaxed",
@@ -612,7 +617,7 @@ function SupportCases({
                 <CrmEmpty>No support cases for this company.</CrmEmpty>
               )}
               {compact ? null : (
-                <CrmPagination page={data.page} hasMore={data.hasMore} onPage={setPage} />
+                <PageControls page={data.page} hasMore={data.hasMore} onPage={setPage} />
               )}
             </>
           );

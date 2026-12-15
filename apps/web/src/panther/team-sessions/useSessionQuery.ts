@@ -75,9 +75,10 @@ export function useSessionQuery<A>(
     readonly request: string;
     readonly state: TitlecatQueryState<A>;
   }>();
-  // An owner can withdraw a transcript while the panel or app is hidden. Retire that
-  // result before the next visible render, even when reauthorization takes a while.
-  if (!active && revalidateOnReturn && result) setResult(undefined);
+  // An owner can withdraw a transcript while we show another view or hide the panel.
+  // Returning to the same request must wait for a fresh access check.
+  if (result && (result.request !== request || (!active && revalidateOnReturn)))
+    setResult(undefined);
   const loadLatest = useEffectEvent(load);
   const paused = mode === "paused" && result?.request === request;
 

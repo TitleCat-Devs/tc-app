@@ -15,6 +15,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import "../theme.css";
 import { act, render, stubGlobal } from "../../../test/render";
+import { ConfirmDialogHost } from "../../components/ConfirmDialogHost";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
   clearPantherDraftContexts,
@@ -525,6 +526,44 @@ const sessionLink = `/sessions?session=${encodeURIComponent(shared.id)}`;
 const questionLink = `${sessionLink}&question=${encodeURIComponent(queued.id)}`;
 const encodeSnapshot = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2ThreadStreamItem));
 const encodeHistory = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+
+it("rechecks withdrawn conversations before showing them again after browsing handovers", async () => {
+  const storage = createMemoryStorage();
+  storage.setItem(
+    "panther:titlecat-auth",
+    JSON.stringify({ clientId: "test", accessToken: "test" }),
+  );
+  using _storage = stubGlobal("localStorage", storage);
+  const conversation: TeamSession = {
+    ...shared,
+    source: "thread",
+    id: "thread:" + "6".repeat(32),
+    tool: "panther",
+    offeredTo: null,
+    completed: true,
+    omitted: 0,
+  };
+  const empty = { sessions: [], viewer: sender, owners: [recipient], nextCursor: null, total: 0 };
+  const pending = Promise.withResolvers<Response>();
+  let withdrawn = false;
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    if (!url.pathname.endsWith("/api/sessions/search")) return new Response(null, { status: 404 });
+    if (JSON.parse(String(init?.body)).source !== "thread") return Response.json(empty);
+    if (withdrawn) return pending.promise;
+    return Response.json({ ...empty, sessions: [conversation], total: 1 });
+  });
+  await using screen = await render(<TeamSessionsPage />, { router: "/sessions" });
+  const title = screen.getByText(conversation.title);
+  await expect.element(title).toBeVisible();
+  await userEvent.click(screen.getByRole("radio", { name: "Handovers" }));
+  await expect.element(screen.getByText("No matching sessions")).toBeVisible();
+  withdrawn = true;
+  await userEvent.click(screen.getByRole("radio", { name: "All", exact: true }));
+  await expect.element(screen.getByRole("radio", { name: "All", exact: true })).toBeChecked();
+  expect(title.query()).toBeNull();
+  pending.resolve(Response.json(empty));
+  await expect.element(screen.getByText("No threads yet")).toBeVisible();
+});
 
 it("replays the native timeline offline, follows a returning owner and drops saved files on withdrawal", async () => {
   const storage = createMemoryStorage();
@@ -1264,10 +1303,13 @@ it("keeps a continuation shareable and updates its original handover without cop
     return Response.json({}, { status: 404 });
   });
   await using screen = await render(
-    <ShareCheckpoint
-      threadRef={threadRef}
-      filters={{ source: "panther", owner: "", q: "", view: "all" }}
-    />,
+    <>
+      <ConfirmDialogHost />
+      <ShareCheckpoint
+        threadRef={threadRef}
+        filters={{ source: "panther", owner: "", q: "", view: "all" }}
+      />
+    </>,
   );
   const share = screen.getByRole("button", { name: "Share a checkpoint for this thread" });
   await expect.element(share).toBeVisible();
@@ -1283,6 +1325,12 @@ it("keeps a continuation shareable and updates its original handover without cop
   await expect.element(body).toHaveValue("Shared status.");
   expect(screen.getByRole("button", { name: "Choose a reply" }).query()).toBeNull();
   await userEvent.fill(body, "Verified the queued order.");
+  await userEvent.keyboard("{ControlOrMeta>}r{/ControlOrMeta}");
+  await expect
+    .element(page.getByText("Discard your unsaved changes and reload the checkpoint?"))
+    .toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.element(body).toHaveValue("Verified the queued order.");
   await userEvent.click(screen.getByRole("checkbox", { name: /I reviewed/ }));
   await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await vi.waitFor(() =>

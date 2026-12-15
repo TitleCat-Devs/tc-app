@@ -119,7 +119,7 @@ export function GatewayRow({
   const description =
     workspace || !canEnable || server === "signed-in" || progress?.busy
       ? `On ${label}`
-      : `Sign in separately to let agents on ${label} ask Kit and use company records.`;
+      : `Sign in separately to let agents on ${label} use Kit and company records.`;
 
   const manage = (
     <Button
@@ -170,13 +170,13 @@ export function GatewayRow({
       ) : ready ? (
         <ConnectionStatus tone="warn">Agents are signed out of TitleCat.</ConnectionStatus>
       ) : plan.kind === "enable" && plan.patch.mcpGatewayEnabled ? (
-        "You may need to sign in again to other tools on this computer."
+        "Other tools may ask you to sign in again."
       ) : null;
       control = (
         <>
           <Button
             size="sm"
-            variant="outline"
+            variant={mode === "setup" ? "default" : "outline"}
             onClick={workspace ? () => activate() : () => void begin()}
           >
             {progress?.error ? "Try again" : ready ? "Sign in for agents" : "Enable tools"}

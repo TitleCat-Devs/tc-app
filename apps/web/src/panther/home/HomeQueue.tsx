@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 
+import { PageControls, useCursorPage } from "../ui/PageControls";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { KitProposalList } from "../crm/KitProposals";
@@ -25,15 +26,7 @@ import {
 import { AgendaPreview } from "./HomeNextUp";
 import { HomeSection } from "./HomeSection";
 import { issuePriority, supportPriority, PRIORITY } from "./inbox";
-import {
-  HomeEmpty,
-  LoadingHome,
-  PageControls,
-  QueueRows,
-  RetryNotice,
-  SourceError,
-  useCursorPage,
-} from "./HomeParts";
+import { HomeEmpty, LoadingHome, QueueRows, RetryNotice, SourceError } from "./HomeParts";
 import { HomeSessions, SessionRow, useHomeSessions } from "./HomeSessions";
 import { SupportCaseRow, SupportCases } from "./HomeSupport";
 import { Handovers, SessionQuestionRow, useTeamRequests } from "./HomeTeamRequests";
@@ -115,7 +108,7 @@ function CrmQueueFooter({ queue }: { readonly queue: ReturnType<typeof useCrmQue
       {queue.incomplete ? (
         <RetryNotice label="Some CRM items couldn’t be loaded." reload={queue.state.reload} />
       ) : null}
-      <PageControls {...queue.pagination} />
+      <PageControls showLabel {...queue.pagination} />
     </>
   );
 }
@@ -248,12 +241,13 @@ export function HomeNeeds({ now, query }: HomeFilter) {
           <p className="text-muted-foreground text-sm">No matching cases on this page.</p>
         ) : null}
         <PageControls
+          showLabel
           label="Support"
           page={caseProps.page}
           hasMore={caseProps.hasMore}
           onPage={caseProps.onPage}
         />
-        <PageControls {...team.pagination} />
+        <PageControls showLabel {...team.pagination} />
         {kit.status === "ready" && proposals.length ? (
           <KitProposalList proposals={proposals} showCompany onDecided={reloadHomeProposals} />
         ) : null}

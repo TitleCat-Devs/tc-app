@@ -1,9 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
+import { use, useEffectEvent, useLayoutEffect, type RefObject } from "react";
 
+import { HiddenThreadContext } from "../components/chat/backgroundThread";
 import { isContextMenuOpen } from "../contextMenuFallback";
 import { shortcutLabelForCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
   type CommandHandler,
@@ -11,6 +14,7 @@ import {
   registerCommands,
 } from "../shortcuts/dispatcher";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { usePantherPanelHost } from "./panel/pantherRouter";
 
 const PAGE_CONTEXTS = {
   mail: "mailPageOpen",
@@ -43,13 +47,16 @@ const KEYBOARD_OWNERS = [
   "[data-server-browser-surface]",
 ].join(",");
 
-function ownsWorkspaceKeys(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (isEditableFocused(target) || target.closest(KEYBOARD_OWNERS)) return true;
+function insidePopup(target: Element, owner?: HTMLElement): boolean {
   // On narrow layouts the entire tab strip lives inside a sheet. Nested popups still own their keys.
   const overlay = target.closest(OVERLAY_SELECTOR);
-  if (!overlay) return false;
+  if (!overlay || (owner && overlay.contains(owner))) return false;
   return !overlay.matches('[data-slot="sheet-popup"]:has([data-preview-panel-mode="sheet"])');
+}
+
+function ownsWorkspaceKeys(target: EventTarget | null): boolean {
+  if (!isElementOfAnyWindow(target)) return false;
+  return isEditableFocused(target) || !!target.closest(KEYBOARD_OWNERS) || insidePopup(target);
 }
 
 /** Custom bindings can drop their default focus conditions, including midway through a jump. */
@@ -60,6 +67,49 @@ export function workspaceShortcutBlocked(event: KeyboardEvent, emptyPrompt = fal
     (emptyPrompt ? overlayOwnsKeys(event) : ownsWorkspaceKeys(event.target)) ||
     (event.target !== document.activeElement && ownsWorkspaceKeys(document.activeElement))
   );
+}
+
+/** Use the same command as a browser tab, but revalidate only the active view's data. */
+export function usePageRefresh(
+  refresh: (() => void) | null | undefined,
+  scope?: RefObject<HTMLElement | null>,
+) {
+  const view = useOwnerWindow();
+  const panel = usePantherPanelHost();
+  const hidden = use(HiddenThreadContext);
+  const enabled = !!refresh && !hidden && panel?.active !== false;
+  const reload = useEffectEvent(() => refresh?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe the visible page to the owning window's shortcut dispatcher
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    return registerCommands(
+      {
+        "preview.refresh": (event) => {
+          const { target } = event;
+          if (scope && (!isElementOfAnyWindow(target) || !scope.current?.contains(target)))
+            return false;
+          if (
+            isElementOfAnyWindow(target) &&
+            target.closest(
+              '[data-terminal-owner], [data-preview-viewport], [data-workspace-area="composer"]',
+            )
+          )
+            return false;
+          // Even when a dialog owns focus, don't let the browser reload the app behind it.
+          event.preventDefault();
+          if (event.repeat || isContextMenuOpen() || isModelPickerOpen()) return;
+          if (isElementOfAnyWindow(target) && insidePopup(target, scope?.current ?? undefined))
+            return;
+          reload();
+        },
+      },
+      {
+        capture: true,
+        view,
+        context: () => ({ previewFocus: true }),
+      },
+    );
+  }, [enabled, view, scope]);
 }
 
 /**

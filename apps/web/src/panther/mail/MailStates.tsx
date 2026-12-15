@@ -11,6 +11,7 @@ import {
 import { Skeleton } from "../../components/ui/skeleton";
 import { connectAccount } from "../connections/connections";
 import { errorMessage } from "../errorMessage";
+import { PANTHER_PAGE_CONTENT } from "../PantherPage";
 import { needsGmailConnection } from "./mailSync";
 
 export function MailListEmpty({
@@ -56,7 +57,7 @@ export function MailErrorState({
 }) {
   return (
     <Empty className="flex-1">
-      <EmptyHeader className="w-full max-w-md">
+      <EmptyHeader className="w-full">
         <EmptyMedia variant="icon">
           <MailIcon />
         </EmptyMedia>
@@ -93,7 +94,7 @@ export function MailErrorState({
 
 export function MailPaneSkeleton() {
   return (
-    <div className="flex flex-1 flex-col gap-4 p-6" aria-busy="true">
+    <div className={`${PANTHER_PAGE_CONTENT} flex flex-1 flex-col gap-4 py-6`} aria-busy="true">
       <Skeleton className="h-5 w-1/3" />
       <Skeleton className="h-4 w-2/3" />
       <Skeleton className="h-4 w-1/2" />

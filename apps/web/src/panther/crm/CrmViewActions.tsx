@@ -15,7 +15,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { IconAction } from "../ui/IconAction";
 import { toastManager } from "../../components/ui/toast";
 import { errorMessage } from "../errorMessage";
 import { usePantherNavigate } from "../panel/pantherRouter";
@@ -80,17 +80,9 @@ export function CrmViewActions({
     <>
       {editable ? (
         <Menu>
-          <SharedTooltipTrigger
-            label="Manage personal view"
-            render={
-              <MenuTrigger
-                render={<Button size="sm" variant="ghost" aria-label="Manage personal view" />}
-              >
-                <EllipsisIcon />
-                <span className="@max-sm/crm:sr-only">View</span>
-              </MenuTrigger>
-            }
-          />
+          <MenuTrigger render={<IconAction label="Manage personal view" />}>
+            <EllipsisIcon />
+          </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem disabled={!dirty} onClick={() => open("update")}>
               Update view
@@ -104,15 +96,9 @@ export function CrmViewActions({
           </MenuPopup>
         </Menu>
       ) : (
-        <SharedTooltipTrigger
-          label={saved ? "Save a copy" : "Save view"}
-          render={
-            <Button size="sm" variant="ghost" onClick={() => open("create")}>
-              <BookmarkIcon />
-              <span className="@max-sm/crm:sr-only">{saved ? "Save a copy" : "Save view"}</span>
-            </Button>
-          }
-        />
+        <IconAction label={saved ? "Save a copy" : "Save view"} onClick={() => open("create")}>
+          <BookmarkIcon />
+        </IconAction>
       )}
       <Dialog
         open={dialog !== null}

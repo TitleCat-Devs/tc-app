@@ -12,6 +12,7 @@ import { installGranolaCompanion } from "./GranolaCompanion.ts";
 import { openWorkspaceLink } from "./WorkspaceLinks.ts";
 import { installWebAppEditMenu } from "./OnePassword.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
+import { installWebAppShortcuts } from "./WebAppShortcuts.ts";
 import {
   isTrustedMeetMediaOrigin,
   prepareWebAppPermissions,
@@ -295,6 +296,7 @@ export const installMeetingWebviewLinks = Effect.fn("panther.installMeetingWebvi
     yield* electronApp.on("web-contents-created", (_event, contents: Electron.WebContents) => {
       if (contents.isDestroyed() || contents.getType() !== "webview") return;
       if (contents.session !== meetingSession) return;
+      installWebAppShortcuts(contents, environment.platform);
       attachMeetingWebview(contents, openMeet, openExternal, environment.platform);
     });
   },

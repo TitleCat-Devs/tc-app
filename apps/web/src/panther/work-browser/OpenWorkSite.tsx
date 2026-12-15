@@ -1,7 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { PuzzleIcon } from "lucide-react";
-import { Button } from "../../components/ui/button";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { IconAction } from "../ui/IconAction";
 import { visitWorkSite } from "../panel/openWorkspaceTab";
 import { supportsWorkBrowser } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
@@ -15,19 +14,8 @@ export function OpenWorkSite({ url, threadRef }: { url: string; threadRef: Scope
   const ref = isWorkspaceOwner(threadRef) && thread ? thread : threadRef;
   const label = "Open " + new URL(site).host + " in Persistent browser with 1Password";
   return (
-    <SharedTooltipTrigger
-      label={label}
-      render={
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost-muted"
-          aria-label={label}
-          onClick={() => visitWorkSite(ref, site)}
-        />
-      }
-    >
+    <IconAction toolbar label={label} onClick={() => visitWorkSite(ref, site)}>
       <PuzzleIcon />
-    </SharedTooltipTrigger>
+    </IconAction>
   );
 }

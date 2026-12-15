@@ -44,6 +44,26 @@ on top of T3 Code and merges upstream every week
   own authorization. The service checks each read and write, including access to linked issues.
   Visibility of a checkpoint, conversation or company alone grants no access to linked records.
 
+## Panther UI
+
+- Start with `apps/web/src/panther/ui`. Use `SearchField` for searches and `SegmentedControl`
+  for one choice among peers. For new interactions, consult the installed UI SDK guide in
+  `apps/web/node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md` and the matching component docs
+  under `@ui-sdk/react/docs`. Give controls accessible names and let the primitive own focus
+  and keyboard behavior. Keep agent access opt-in. Test actions with synthetic data.
+- Lists, headers and open records fill the same pane. Use `PANTHER_PAGE_CONTENT` for the
+  responsive gutters once per pane. Constrain sidebars and dialogs separately. Check the
+  split pane as well as a wide window. A row with one link uses `LIST_ROW_LINK`. For a link
+  plus Claim or another action, put `LIST_ROW_TARGET` and the button side by side in
+  `ActionRow` so one element owns both edges of the hover and focus area.
+- Put repeated actions like Claim, Add to thread and More in `IconAction`. Supply a
+  descriptive accessible name and use a short tooltip when the name includes a subject.
+  Let the button size the icon and spinner. Keep the primary action, such as Compose
+  or Save, labeled. Reserve borders for controls that need a visible boundary.
+- Wire the primary refresh through `PageRefreshButton` or `usePageRefresh` when the view has
+  no visible button. Keep section-only actions on `RefreshButton`. Refresh the open object
+  without losing unsaved edits, replaying writes, or reloading the application.
+
 ## Chrome side panel
 
 Run `vp run --filter @t3tools/web build:chrome-extension`. In Chrome 126 or newer, open

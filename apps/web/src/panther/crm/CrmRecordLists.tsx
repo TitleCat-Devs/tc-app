@@ -1,15 +1,11 @@
-import {
-  ArrowDownWideNarrowIcon,
-  Building2Icon,
-  CircleUserIcon,
-  FolderKanbanIcon,
-  LayersIcon,
-} from "lucide-react";
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
+import { ArrowDownWideNarrowIcon, CircleUserIcon, LayersIcon } from "lucide-react";
 import { useState } from "react";
 
+import { PageControls } from "../ui/PageControls";
 import { Button } from "../../components/ui/button";
 import { PantherLink, usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { PageRefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { PropertyMenu } from "./CrmIssueFields";
 import { crmDisplayName } from "./crmModel";
@@ -21,15 +17,23 @@ import {
   CrmList,
   CrmPage,
   CrmSearchForm,
-  CrmPagination,
   formatDay,
   PersonRow,
 } from "./CrmParts";
 
+function RecordLabel({ name, details }: { readonly name: string; readonly details: string }) {
+  return (
+    <span className="grid min-w-0 flex-1 items-center gap-y-0.5 @4xl/list:grid-cols-2 @4xl/list:gap-x-4">
+      <span className="line-clamp-2 wrap-anywhere font-medium text-sm">{name}</span>
+      <span className="truncate text-muted-foreground text-xs">{details}</span>
+    </span>
+  );
+}
+
 export function CrmProjectsPage() {
   const projects = useCrmProjects();
   return (
-    <CrmPage title="Projects" actions={<RefreshButton onClick={reloadCrmLists} />}>
+    <CrmPage title="Projects" actions={<PageRefreshButton onClick={reloadCrmLists} />}>
       <TitlecatQueryView state={projects}>
         {(data) =>
           data.length === 0 ? (
@@ -45,24 +49,26 @@ export function CrmProjectsPage() {
                       params={{ projectId: project.id }}
                       className={CRM_ROW_CLASS}
                     >
-                      <FolderKanbanIcon
-                        aria-hidden
-                        className="size-4 shrink-0 text-muted-foreground"
+                      <RecordLabel
+                        name={project.name}
+                        details={[project.status?.name, project.lead?.name]
+                          .filter(Boolean)
+                          .join(" · ")}
                       />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium text-sm">{project.name}</span>
-                        <span className="block truncate text-muted-foreground text-xs">
-                          {[project.status?.name, project.lead?.name].filter(Boolean).join(" · ")}
+                      <span className="flex shrink-0 flex-col items-end gap-0.5 text-end text-muted-foreground text-xs tabular-nums @lg/list:flex-row @lg/list:gap-4">
+                        <span>
+                          {project.progress.completed}/{project.progress.total}
+                          <span className="sr-only"> issues complete</span>
+                        </span>
+                        <span className="@lg/list:w-24">
+                          {target ? (
+                            <>
+                              <span className="sr-only">Target </span>
+                              {target}
+                            </>
+                          ) : null}
                         </span>
                       </span>
-                      <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                        {project.progress.completed}/{project.progress.total}
-                      </span>
-                      {target ? (
-                        <span className="w-16 shrink-0 text-end text-muted-foreground text-xs tabular-nums">
-                          {target}
-                        </span>
-                      ) : null}
                     </PantherLink>
                   </li>
                 );
@@ -81,7 +87,7 @@ export function CrmCompaniesPage() {
   const q = searchParams.get("q") ?? "";
   const companies = useTitlecatQuery(`crm-companies:${q}`, (signal) => listCompanies(q, signal));
   return (
-    <CrmPage title="Companies" actions={<RefreshButton onClick={companies.reload} />}>
+    <CrmPage title="Companies" actions={<PageRefreshButton onClick={companies.reload} />}>
       <CrmSearchForm
         initial={q}
         label="Search companies"
@@ -130,24 +136,22 @@ function CompanyResults({
             (a.lastActivityAt ? Date.parse(a.lastActivityAt) : 0),
         )
       : matches;
-  const stageLabel = stages.find((item) => item.value === stage)?.label;
+  const stageLabels = new Map(stages.map(({ value, label }) => [value, label]));
+  const stageLabel = stageLabels.get(stage) ?? crmDisplayName(stage);
   const sortLabel = COMPANY_SORTS.find((item) => item.value === sort)?.label;
   return (
     <>
-      <div
-        role="group"
-        aria-label="Company filters"
-        className="-mx-2 flex flex-wrap items-center gap-y-1 @lg/crm:gap-x-1"
-      >
+      <Toolbar aria-label="Company filters" className="flex flex-wrap items-center gap-1">
         {stages.length > 1 ? (
           <PropertyMenu
+            toolbar
             disabled={false}
             active={Boolean(stage)}
             label={`Stage · ${stageLabel}`}
             trigger={
               <>
-                <LayersIcon />
-                <span className="max-w-40 truncate">{stageLabel}</span>
+                {stage ? <LayersIcon aria-hidden /> : null}
+                <span className="max-w-40 truncate">{stage ? stageLabel : "Stage"}</span>
               </>
             }
             options={stages}
@@ -158,39 +162,42 @@ function CompanyResults({
             }}
           />
         ) : null}
-        <PropertyMenu
-          disabled={false}
-          label={`Sort by · ${sortLabel}`}
-          trigger={
-            <>
-              <ArrowDownWideNarrowIcon />
-              {sortLabel}
-            </>
-          }
-          options={COMPANY_SORTS}
-          value={sort}
-          onSelect={setSort}
-        />
         {directory.viewerId ? (
-          <Button
-            size="sm"
-            variant={mine ? "secondary" : "ghost-muted"}
+          <ToolbarButton
+            render={<Button size="sm" variant={mine ? "secondary" : "ghost-muted"} />}
+            aria-label="My companies"
             aria-pressed={mine}
             onClick={() => {
               setMine(!mine);
               setLimit(COMPANY_PAGE_SIZE);
             }}
           >
-            <CircleUserIcon /> My companies
-          </Button>
+            <CircleUserIcon aria-hidden className="hidden @sm/crm:block" />
+            <span className="@sm/crm:hidden">Mine</span>
+            <span className="hidden @sm/crm:inline">My companies</span>
+          </ToolbarButton>
         ) : null}
+        <PropertyMenu
+          toolbar
+          disabled={false}
+          label={`Sort by · ${sortLabel}`}
+          trigger={
+            <>
+              <ArrowDownWideNarrowIcon aria-hidden />
+              <span className="@max-lg/crm:sr-only">{sortLabel}</span>
+            </>
+          }
+          options={COMPANY_SORTS}
+          value={sort}
+          onSelect={setSort}
+        />
         <span
           className="ms-auto pe-2 text-muted-foreground text-xs tabular-nums"
           aria-live="polite"
         >
           {matches.length.toLocaleString()} {matches.length === 1 ? "company" : "companies"}
         </span>
-      </div>
+      </Toolbar>
       {sorted.length ? (
         <CrmList>
           {sorted.slice(0, limit).map((company) => (
@@ -200,22 +207,24 @@ function CompanyResults({
                 params={{ companyId: company.id }}
                 className={CRM_ROW_CLASS}
               >
-                <Building2Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1">
-                  <span className="line-clamp-2 wrap-anywhere font-medium text-sm">
-                    {company.name}
-                  </span>
-                  <span className="mt-0.5 block truncate text-muted-foreground text-xs">
-                    {[company.stage && crmDisplayName(company.stage), company.domains?.[0]]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
+                <RecordLabel
+                  name={company.name}
+                  details={[
+                    company.stage &&
+                      (stageLabels.get(company.stage) ?? crmDisplayName(company.stage)),
+                    company.domains?.[0],
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
+                <span className="hidden w-44 truncate text-muted-foreground text-xs @xl/list:block @4xl/list:w-1/4">
+                  {company.ownerId ? (
+                    <>
+                      <span className="sr-only">Owner </span>
+                      {company.ownerId}
+                    </>
+                  ) : null}
                 </span>
-                {company.ownerId ? (
-                  <span className="hidden w-44 truncate text-muted-foreground text-xs @xl/list:block">
-                    {company.ownerId}
-                  </span>
-                ) : null}
                 <span className="shrink-0 text-end text-muted-foreground text-xs tabular-nums @xl/list:w-24">
                   <span className="sr-only">Last activity </span>
                   {formatDay(company.lastActivityAt)}
@@ -254,7 +263,7 @@ export function CrmPeoplePage() {
     listPeople(q, current, signal),
   );
   return (
-    <CrmPage title="People" actions={<RefreshButton onClick={people.reload} />}>
+    <CrmPage title="People" actions={<PageRefreshButton onClick={people.reload} />}>
       <CrmSearchForm
         initial={q}
         label="Search people"
@@ -272,7 +281,7 @@ export function CrmPeoplePage() {
                 ))}
               </CrmList>
             )}
-            <CrmPagination
+            <PageControls
               page={current}
               hasMore={data.peoplePagination.hasMore}
               onPage={(next) => setPage({ q, page: next })}

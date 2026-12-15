@@ -1,13 +1,15 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type DesktopPreviewBridge, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { acquireBrowserSurface } from "../../browser/browserSurfaceStore";
+import { SidebarProvider } from "../../components/ui/sidebar";
 import { toastManager, ToastProvider } from "../../components/ui/toast";
 import { createMemoryStorage } from "../../lib/storage";
+import { CalendarPage } from "../calendar/CalendarPage";
 import { workObjectRecord } from "../objects/workObject";
 import { PantherPanelHostContext, type PantherPanelHost } from "../panel/pantherRouter";
 import { planWorkItemFiles } from "../panel/workItemFiles";
@@ -17,6 +19,7 @@ import {
   attachPantherWebviewElement,
   forgetPantherWebview,
   handleSlackWebviewIpcMessage,
+  pantherWebviewReload,
   pantherWebviewTabId,
   type PantherWebviewElement,
   usePantherWebviewStore,
@@ -24,6 +27,10 @@ import {
 import { SlackPage } from "./SlackPage";
 import { readSlackDirectory } from "./slackStore";
 
+const getPreviewConfig = vi.hoisted(() => vi.fn<DesktopPreviewBridge["getPreviewConfig"]>());
+vi.mock("../../components/preview/previewBridge", () => ({
+  previewBridge: { getPreviewConfig },
+}));
 vi.mock(import("../../env"), () => ({ isElectron: true }));
 vi.mock(import("../sessions/newThread"), async (load) => ({
   ...(await load()),
@@ -181,7 +188,7 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   await screen.router!.navigate({ to: "/calendar" });
   expect(invite()?.teamId).toBe("T1");
   expect(screen.container.querySelector(selector)).toBe(guest);
-  expect(usePantherWebviewStore.getState().domReady.slack).toBe(true);
+  expect(usePantherWebviewStore.getState().ready.slack).toBeDefined();
   await expect.element(unread).toBeInTheDocument();
   const sidebarBadge = (value: boolean, teamId = team) =>
     guest.dispatchEvent(
@@ -268,7 +275,7 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   await screen.rerender(surface("tc-app"));
   expect(screen.container.querySelector(selector)).toBe(guest);
   expect(guest.loadURL).toHaveBeenCalledTimes(1);
-  expect(usePantherWebviewStore.getState().domReady.slack).toBe(true);
+  expect(usePantherWebviewStore.getState().ready.slack).toBeDefined();
   await screen.rerender(surface());
 
   focus.mockReturnValue(false);
@@ -288,87 +295,115 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   expect(invite()).toBeNull();
 });
 
-it("keeps a single set of Slack controls available when the desktop guest fails and retries", async () => {
-  const local = createMemoryStorage();
-  const key = "panther:titlecat-auth";
-  local.setItem(key, JSON.stringify({ clientId: "desktop-guest", accessToken: "fixture" }));
-  using _storage = stubGlobal("localStorage", local);
-  window.dispatchEvent(new StorageEvent("storage", { key }));
-  using _fetch = stubGlobal("fetch", async () =>
-    Response.json({
-      employee: "employee@example.test",
-      slack: { connected: false },
-      google: { connected: false },
-    }),
-  );
-  let blocked = true;
-  using _bridge = stubGlobal("desktopBridge", {
-    getSlackWebviewConfig: async () => {
+it.each(["slack", "calendar"] as const)(
+  "recovers %s after desktop guest failures and follows its history",
+  async (app) => {
+    const local = createMemoryStorage();
+    const key = "panther:titlecat-auth";
+    local.setItem(key, JSON.stringify({ clientId: "desktop-guest", accessToken: "fixture" }));
+    using _storage = stubGlobal("localStorage", local);
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+    using _fetch = stubGlobal("fetch", async () =>
+      Response.json({
+        employee: "employee@example.test",
+        slack: { connected: false },
+        google: { connected: false },
+      }),
+    );
+    let blocked = true;
+    const config = async () => {
       if (blocked) throw new Error("Missing session");
-      return { partition: "fixture", webPreferences: "" };
-    },
-  });
-  using _reset = { [Symbol.dispose]: () => forgetPantherWebview("slack") };
-  const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("draft"));
-  await using screen = await render(
-    <div style={{ width: 320 }} className="flex h-dvh flex-col">
-      <PantherWebviewHost />
-      <PantherPanelHostContext
-        value={{
-          section: "slack",
-          href: "/slack",
-          surfaceId: "test",
-          active: true,
-          threadRef: thread,
-          composerDraftTarget: thread,
-          navigateHref: vi.fn(),
-          setTitle: vi.fn(),
-          attachToThread: vi.fn(),
-        }}
-      >
-        <SlackPage />
-      </PantherPanelHostContext>
-    </div>,
-    { router: "/slack" },
-  );
-  const error = screen.getByText("Slack couldn’t load in Panther");
-  const back = screen.getByRole("button", { name: "Back", exact: true });
-  const reload = screen.getByRole("button", { name: "Reload" });
-  const external = screen.getByRole("link", { name: "Open in browser" });
-  await expect.element(error).toBeVisible();
-  await expect.element(back).toBeDisabled();
-  await expect.element(external).toHaveAttribute("target", "_blank");
-  blocked = false;
-  await userEvent.click(reload);
-  await expect.element(error).not.toBeInTheDocument();
-  const selector = '[data-panther-webview-host="slack"] webview';
-  await vi.waitFor(() => expect(screen.container.querySelector(selector)).not.toBeNull());
-  const guest = Object.assign(screen.container.querySelector(selector)!, {
-    canGoBack: () => true,
-    goBack: vi.fn(),
-    reload: vi.fn(),
-  });
-  guest.dispatchEvent(new Event("dom-ready"));
-  await userEvent.click(back);
-  await userEvent.click(reload);
-  expect(guest.goBack).toHaveBeenCalledOnce();
-  expect(guest.reload).toHaveBeenCalledOnce();
-  const failed = (isMainFrame: boolean, errorCode: number) =>
-    guest.dispatchEvent(Object.assign(new Event("did-fail-load"), { isMainFrame, errorCode }));
-  failed(false, -105);
-  failed(true, -3);
-  expect(guest.isConnected).toBe(true);
-  failed(true, -105);
-  await expect.element(error).toBeVisible();
-  expect(guest.isConnected).toBe(false);
-  using _timers = fakeTimers();
-  await act(() => (reload.element() as HTMLButtonElement).click());
-  expect(screen.container.querySelector(selector)).not.toBeNull();
-  await act(() => vi.advanceTimersByTimeAsync(30_000));
-  await expect.element(error).toBeVisible();
-  await expect.element(reload).toBeEnabled();
-  await expect.element(external).toBeVisible();
-});
+      return { partition: "fixture", webPreferences: "", preloadUrl: null };
+    };
+    getPreviewConfig.mockImplementation(config);
+    using _bridge = stubGlobal("desktopBridge", { getSlackWebviewConfig: config });
+    using _reset = { [Symbol.dispose]: () => forgetPantherWebview(app) };
+    const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("draft"));
+    const pane = app === "slack" ? <SlackPage /> : <CalendarPage />;
+    const view = (embedded: boolean) => (
+      <div style={{ width: 320 }} className="flex h-dvh flex-col">
+        <PantherWebviewHost />
+        {embedded ? (
+          <PantherPanelHostContext
+            value={{
+              section: app,
+              href: `/${app}`,
+              surfaceId: "test",
+              active: true,
+              threadRef: thread,
+              composerDraftTarget: thread,
+              navigateHref: vi.fn(),
+              setTitle: vi.fn(),
+              attachToThread: vi.fn(),
+            }}
+          >
+            {pane}
+          </PantherPanelHostContext>
+        ) : (
+          <SidebarProvider>{pane}</SidebarProvider>
+        )}
+      </div>
+    );
+    await using screen = await render(view(true), { router: `/${app}` });
+    const error = screen.getByRole("alert");
+    const back = screen.getByRole("button", { name: "Back", exact: true });
+    const forward = screen.getByRole("button", { name: "Forward" });
+    const reload = screen.getByRole("button", { name: "Reload" });
+    const external = screen.getByRole("link", { name: "Open in browser" });
+    await expect.element(error).toBeVisible();
+    expect(reload.query()).toBeNull();
+    blocked = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await expect.element(error).not.toBeInTheDocument();
+    expect(screen.getByRole("toolbar").query()).toBeNull();
+    const selector = `[data-panther-webview-host="${app}"] webview`;
+    await vi.waitFor(() => expect(screen.container.querySelector(selector)).not.toBeNull());
+    let atLatest = true;
+    const guest = Object.assign(screen.container.querySelector(selector)!, {
+      canGoBack: () => atLatest,
+      canGoForward: () => !atLatest,
+      goBack: vi.fn(),
+      getURL: () =>
+        app === "calendar" ? "https://calendar.google.com/calendar/u/0/r" : "https://app.slack.com",
+      send: vi.fn(),
+      reload: vi.fn(),
+    });
+    pantherWebviewReload(app);
+    expect(guest.reload).not.toHaveBeenCalled();
+    await screen.rerender(view(false));
+    await expect.element(back).toBeDisabled();
+    await expect.element(external).toHaveAttribute("target", "_blank");
+    guest.dispatchEvent(new Event("dom-ready"));
+    await expect.element(forward).toBeDisabled();
+    await userEvent.click(back);
+    atLatest = false;
+    guest.dispatchEvent(Object.assign(new Event("did-navigate-in-page"), { isMainFrame: true }));
+    await expect.element(back).toBeDisabled();
+    await expect.element(forward).toBeEnabled();
+    await userEvent.click(reload);
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(forward).toHaveFocus();
+    expect(guest.goBack).toHaveBeenCalledOnce();
+    expect(guest.reload).toHaveBeenCalledOnce();
+    await userEvent.keyboard("{ControlOrMeta>}r{/ControlOrMeta}");
+    expect(guest.reload).toHaveBeenCalledTimes(2);
+    const failed = (isMainFrame: boolean, errorCode: number) =>
+      guest.dispatchEvent(Object.assign(new Event("did-fail-load"), { isMainFrame, errorCode }));
+    failed(false, -105);
+    failed(true, -3);
+    expect(guest.isConnected).toBe(true);
+    failed(true, -105);
+    await expect.element(error).toBeVisible();
+    expect(guest.isConnected).toBe(false);
+    using _timers = fakeTimers();
+    await act(() => (reload.element() as HTMLButtonElement).click());
+    expect(screen.container.querySelector(selector)).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await expect.element(error).toBeVisible();
+    await expect.element(reload).toBeEnabled();
+    await expect.element(external).toBeVisible();
+  },
+);
 
 it("connects Slack in the panel, confirms only attached replies and cancels work on account change", async () => {
   const consent = `https://slack.com/oauth/v2/authorize?${new URLSearchParams({

@@ -71,6 +71,7 @@ export function CrmDraftBody({
             </p>
           ) : null}
           <Textarea
+            autoFocus
             aria-label="Body"
             rows={14}
             value={body}
@@ -138,7 +139,7 @@ function DraftPreview({
     );
   }
   return (
-    <div className="max-w-prose whitespace-pre-wrap wrap-anywhere border-t border-border/70 pt-4 text-sm leading-relaxed">
+    <div className="min-w-0 whitespace-pre-wrap wrap-anywhere border-t border-border/70 pt-4 text-sm leading-relaxed">
       {parts.map((part, index) =>
         part.placeholder ? (
           // oxlint-disable-next-line react/no-array-index-key -- parts are positional and rebuilt from the text

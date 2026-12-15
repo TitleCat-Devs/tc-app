@@ -1,10 +1,11 @@
 import { useState } from "react";
 
+import { PageControls } from "../ui/PageControls";
 import { Button } from "../../components/ui/button";
 import { TitlecatQueryView } from "../PantherPage";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listIssues, type CrmIssueFilters } from "./crmApi";
-import { CrmPagination, IssueList } from "./CrmParts";
+import { IssueList } from "./CrmParts";
 
 export function CrmIssueResults({
   filters,
@@ -27,7 +28,7 @@ export function CrmIssueResults({
           return (
             <>
               <IssueList issues={page.nodes} empty={empty} />
-              <CrmPagination
+              <PageControls
                 page={history.length + 1}
                 hasMore={Boolean(page.pageInfo.hasNextPage && cursor)}
                 onPage={(next) => {
@@ -39,15 +40,10 @@ export function CrmIssueResults({
           );
         }}
       </TitlecatQueryView>
-      {issues.status === "error" ? (
-        <div className="flex items-center justify-center gap-2">
-          {history.length ? (
-            <Button size="sm" variant="outline" onClick={() => setHistory([])}>
-              First page
-            </Button>
-          ) : null}
-          <Button size="sm" variant="outline" onClick={issues.reload}>
-            Retry
+      {issues.status === "error" && history.length > 0 ? (
+        <div className="flex justify-center">
+          <Button size="sm" variant="outline" onClick={() => setHistory([])}>
+            First page
           </Button>
         </div>
       ) : null}

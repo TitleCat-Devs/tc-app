@@ -1,28 +1,22 @@
 import {
-  ArrowRightIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   CircleAlertIcon,
   FilePenLineIcon,
   HourglassIcon,
   MinusIcon,
-  SearchIcon,
   SignalHighIcon,
   SignalLowIcon,
   SignalMediumIcon,
-  XIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 
-import { Button } from "../../components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { ItemPresence } from "../links/ItemPresence";
 import { PantherLink, usePantherLocation, usePantherPanelHost } from "../panel/pantherRouter";
-import { PageSidebarToggleButton, PantherPage } from "../PantherPage";
+import { PANTHER_PAGE_CONTENT, PageSidebarToggleButton, PantherPage } from "../PantherPage";
+import { SearchField } from "../ui/SearchField";
 import { ContactEmail } from "./ContactEmail";
 import type { CrmIssue, CrmIssueState, CrmPerson, CrmTaskDraft } from "./crmApi";
 import { isClosedState, localDate, PRIORITY_NAMES } from "./crmModel";
@@ -70,7 +64,12 @@ export function CrmPage({
         key={pathname}
         className="@container/crm min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
       >
-        <div className="mx-auto flex w-full max-w-[74rem] flex-col gap-4 px-3 pt-3 pb-12 @sm/crm:px-4 @lg/crm:px-6 @lg/crm:pt-5 @3xl/crm:gap-5 @3xl/crm:px-8">
+        <div
+          className={cn(
+            PANTHER_PAGE_CONTENT,
+            "flex flex-col gap-4 pt-3 pb-12 @lg/crm:pt-5 @3xl/crm:gap-5",
+          )}
+        >
           {embedded ? (
             <div className="flex items-center gap-2">
               <PageSidebarToggleButton />
@@ -139,10 +138,10 @@ export function PriorityIcon({
 }
 
 export const CRM_ROW_CLASS =
-  "flex min-h-11 items-center gap-2.5 rounded-md px-1 py-2.5 outline-ring hover:bg-accent/70 focus-visible:-outline-offset-2 focus-visible:outline-2 @lg/list:px-2";
+  "flex min-h-11 items-center gap-2.5 rounded-md px-2 py-2.5 outline-ring hover:bg-accent/70 focus-visible:-outline-offset-2 focus-visible:outline-2";
 
 export const CRM_LINK_CLASS =
-  "inline-flex min-h-7 items-center gap-1 rounded-sm text-sm font-medium text-info-foreground underline-offset-2 outline-ring hover:underline focus-visible:outline-2";
+  "inline-flex min-h-7 min-w-0 items-center gap-1 rounded-sm wrap-anywhere text-sm font-medium text-info-foreground underline-offset-2 outline-ring hover:underline focus-visible:outline-2";
 
 export function CrmList({
   children,
@@ -191,20 +190,20 @@ function IssueRow({
   const checkBack = waiting && formatDay(issue.checkpointAt);
   const draft = drafts?.length === 1 ? drafts[0] : undefined;
   return (
-    <li className="col-span-full flex min-w-0 items-center hover:bg-accent/70 @3xl/list:grid @3xl/list:grid-cols-subgrid">
+    <li className="col-span-full flex min-w-0 items-center hover:bg-accent/70 @4xl/list:grid @4xl/list:grid-cols-subgrid">
       <PantherLink
         to="/crm/issues/$issueId"
         params={{ issueId: issue.id }}
-        className="flex min-h-14 min-w-0 flex-1 items-start gap-2 rounded-md px-1 py-2.5 text-muted-foreground text-xs outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2 @lg/list:px-2 @3xl/list:items-center @3xl/list:gap-4"
+        className="flex min-h-14 min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2.5 text-muted-foreground text-xs outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2 @4xl/list:items-center @4xl/list:gap-4"
       >
-        <PriorityIcon priority={issue.priority} className="mt-0.5 @3xl/list:mt-0" />
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 @3xl/list:flex-nowrap @3xl/list:gap-4">
-          <span className="contents @3xl/list:flex @3xl/list:min-w-0 @3xl/list:flex-1 @3xl/list:flex-col @3xl/list:gap-1">
-            <span className="line-clamp-2 w-full wrap-anywhere font-medium text-foreground text-sm">
+        <PriorityIcon priority={issue.priority} className="mt-0.5 @4xl/list:mt-0" />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 @4xl/list:flex-nowrap @4xl/list:gap-4">
+          <span className="contents @4xl/list:flex @4xl/list:min-w-0 @4xl/list:flex-1 @4xl/list:flex-col @4xl/list:gap-1">
+            <span className="line-clamp-3 w-full wrap-anywhere font-medium text-foreground text-sm @sm/list:line-clamp-2">
               {issue.title}
             </span>
-            <span className="flex min-w-0 max-w-full items-center gap-2">
-              <span className="truncate tabular-nums">{issue.identifier}</span>
+            <span className="flex min-w-0 max-w-full items-center gap-2 @max-sm/list:w-full">
+              <span className="max-w-28 shrink-0 truncate tabular-nums">{issue.identifier}</span>
               {context ? <span className="truncate">{context}</span> : null}
               {drafts?.length && !draft?.id ? (
                 <span className="shrink-0 text-info-foreground">
@@ -227,15 +226,15 @@ function IssueRow({
               </span>
             ) : null}
           </span>
-          <span className="inline-flex min-w-0 items-center gap-1.5 @3xl/list:w-28 @3xl/list:shrink-0">
+          <span className="inline-flex min-w-0 items-center gap-1.5 @4xl/list:w-1/6 @4xl/list:shrink-0">
             <StateDot state={issue.state} />
             <span className="truncate">{issue.state.name ?? "No status"}</span>
           </span>
-          <span className="truncate @3xl/list:w-28 @3xl/list:shrink-0">{assignee}</span>
+          <span className="truncate @4xl/list:w-1/6 @4xl/list:shrink-0">{assignee}</span>
           <span
             className={cn(
-              "text-end tabular-nums @3xl/list:w-32 @3xl/list:shrink-0",
-              !due && "hidden @3xl/list:block",
+              "text-end tabular-nums @4xl/list:w-32 @4xl/list:shrink-0",
+              !due && "hidden @4xl/list:block",
               overdue && "font-medium text-warning-foreground",
             )}
           >
@@ -256,11 +255,11 @@ function IssueRow({
               to="/crm/drafts/$draftId"
               params={{ draftId: draft.id }}
               aria-label={`Review draft · ${draft.subject || issue.title}`}
-              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2 font-medium text-info-foreground text-xs outline-ring hover:bg-accent focus-visible:outline-2"
+              className="me-1 inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2 font-medium text-info-foreground text-xs outline-ring hover:bg-accent focus-visible:-outline-offset-2 focus-visible:outline-2 pointer-coarse:min-h-11"
             />
           }
         >
-          <FilePenLineIcon aria-hidden className="size-4" />
+          <FilePenLineIcon aria-hidden className="hidden size-4 @sm/list:block" />
           <span className="hidden @sm/list:inline">Review draft</span>
           <span className="@sm/list:hidden">Draft</span>
         </SharedTooltipTrigger>
@@ -297,13 +296,13 @@ export function IssueList({
 export function PersonRow({ person }: { readonly person: CrmPerson }) {
   const email = person.email.trim() || person.emails?.find((value) => value.trim())?.trim();
   return (
-    <li className="flex items-center">
+    <li className="flex items-center gap-1 pe-1">
       <PantherLink
         to="/crm/people/$personId"
         params={{ personId: person.id }}
         className={cn(CRM_ROW_CLASS, "min-w-0 flex-1")}
       >
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="grid min-w-0 flex-1 items-center gap-y-0.5 @4xl/list:grid-cols-2 @4xl/list:gap-x-4">
           <span className="flex flex-wrap items-baseline gap-x-2">
             <span className="wrap-anywhere font-medium text-sm">
               {person.name || email || "Unnamed contact"}
@@ -324,18 +323,26 @@ export function PersonRow({ person }: { readonly person: CrmPerson }) {
 
 /** Searches on submit, so typing doesn't send a request per keystroke. */
 export function CrmSearchForm({
+  ref,
   initial,
   label,
   placeholder = label,
   maxLength = 160,
   onSearch,
 }: {
+  readonly ref?: Ref<HTMLInputElement>;
   readonly initial: string;
   readonly label: string;
   readonly placeholder?: string;
   readonly maxLength?: number;
   readonly onSearch: (query: string) => void;
 }) {
+  const [submitted, setSubmitted] = useState(initial);
+  const [draft, setDraft] = useState(initial);
+  if (submitted !== initial) {
+    setSubmitted(initial);
+    setDraft(initial);
+  }
   return (
     <form
       role="search"
@@ -343,67 +350,24 @@ export function CrmSearchForm({
       className="min-w-0 flex-1"
       onSubmit={(event) => {
         event.preventDefault();
-        onSearch(new FormData(event.currentTarget).get("q")?.toString().trim() ?? "");
+        onSearch(draft.trim());
       }}
     >
-      <InputGroup size="lg">
-        <InputGroupAddon>
-          <SearchIcon />
-        </InputGroupAddon>
-        <InputGroupInput
-          key={initial}
-          name="q"
-          type="search"
-          maxLength={maxLength}
-          defaultValue={initial}
-          placeholder={placeholder}
-          aria-label={label}
-        />
-        <InputGroupAddon align="inline-end">
-          {initial ? (
-            <Button
-              size="icon-sm"
-              type="button"
-              variant="ghost-muted"
-              aria-label="Clear search"
-              onClick={() => onSearch("")}
-            >
-              <XIcon />
-            </Button>
-          ) : null}
-          <Button size="icon-sm" type="submit" variant="ghost-muted" aria-label="Search">
-            <ArrowRightIcon />
-          </Button>
-        </InputGroupAddon>
-      </InputGroup>
+      <SearchField
+        ref={ref}
+        label={label}
+        name="q"
+        maxLength={maxLength}
+        placeholder={placeholder}
+        submitLabel={label}
+        value={draft}
+        hasQuery={Boolean(initial)}
+        onValueChange={setDraft}
+        onClear={() => {
+          if (initial) onSearch("");
+        }}
+      />
     </form>
-  );
-}
-
-export function CrmPagination({
-  page,
-  hasMore,
-  onPage,
-}: {
-  readonly page: number;
-  readonly hasMore: boolean;
-  readonly onPage: (page: number) => void;
-}) {
-  if (!hasMore && page === 1) return null;
-  return (
-    <nav aria-label="Pages" className="flex items-center justify-center gap-3">
-      <Button size="sm" variant="ghost" disabled={page === 1} onClick={() => onPage(page - 1)}>
-        <ChevronLeftIcon />
-        Previous
-      </Button>
-      <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
-        Page {page}
-      </span>
-      <Button size="sm" variant="ghost" disabled={!hasMore} onClick={() => onPage(page + 1)}>
-        Next
-        <ChevronRightIcon />
-      </Button>
-    </nav>
   );
 }
 

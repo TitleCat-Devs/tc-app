@@ -79,23 +79,24 @@ export function pantherWebviewTabId(id: PantherWebviewId): string {
 
 interface PantherWebviewStoreState {
   readonly activated: Partial<Record<PantherWebviewId, { readonly initialUrl?: string }>>;
-  readonly domReady: Partial<Record<PantherWebviewId, boolean>>;
-  readonly slackLoadFailed: boolean;
+  readonly ready: Partial<
+    Record<PantherWebviewId, { readonly back: boolean; readonly forward: boolean }>
+  >;
+  readonly loadFailed: Partial<Record<PantherWebviewId, boolean>>;
   readonly slackContext: SlackWebviewContext;
   readonly unreadSlackTeam: string | null;
   readonly slackHuddle: SlackHuddle | null;
   readonly showSlackSessions: boolean;
   readonly slackVisibleKeys: ReadonlyArray<string>;
   readonly activate: (id: PantherWebviewId, initialUrl?: string) => void;
-  readonly markDomReady: (id: PantherWebviewId, ready: boolean) => void;
   readonly setSlackContext: (context: SlackWebviewContext) => void;
   readonly setSlackVisibleKeys: (keys: ReadonlyArray<string>) => void;
 }
 
 export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) => ({
   activated: {},
-  domReady: {},
-  slackLoadFailed: false,
+  ready: {},
+  loadFailed: {},
   slackContext: { teamId: null, channelId: null },
   unreadSlackTeam: null,
   slackHuddle: null,
@@ -111,10 +112,6 @@ export const usePantherWebviewStore = create<PantherWebviewStoreState>()((set) =
         },
       };
     }),
-  markDomReady: (id, ready) =>
-    set((state) =>
-      state.domReady[id] === ready ? state : { domReady: { ...state.domReady, [id]: ready } },
-    ),
   setSlackContext: (slackContext) =>
     set((state) =>
       state.slackContext.teamId === slackContext.teamId &&
@@ -188,7 +185,12 @@ export function attachPantherWebviewElement(
   if (element === null) {
     elements.delete(id);
     if (id === "slack") resetSlackDocument();
-    usePantherWebviewStore.getState().markDomReady(id, false);
+    usePantherWebviewStore.setState((state) => {
+      if (!state.ready[id]) return state;
+      const ready = { ...state.ready };
+      delete ready[id];
+      return { ready };
+    });
     return;
   }
   elements.set(id, element);
@@ -198,10 +200,25 @@ export function getCalendarWebview() {
   return elements.get("calendar");
 }
 
+function readGuestNavigation(id: PantherWebviewId, webview: PantherWebviewElement) {
+  const back = webview.canGoBack?.() ?? false;
+  const forward = webview.canGoForward?.() ?? false;
+  usePantherWebviewStore.setState((state) => {
+    const previous = state.ready[id];
+    if (previous?.back === back && previous.forward === forward) return state;
+    return { ready: { ...state.ready, [id]: { back, forward } } };
+  });
+}
+
+export function updatePantherWebviewHistory(id: PantherWebviewId) {
+  const webview = elements.get(id);
+  if (webview && usePantherWebviewStore.getState().ready[id]) readGuestNavigation(id, webview);
+}
+
 export function notifyPantherWebviewDomReady(id: PantherWebviewId): void {
-  usePantherWebviewStore.getState().markDomReady(id, true);
   const webview = elements.get(id);
   if (!webview) return;
+  readGuestNavigation(id, webview);
 
   if (id === "slack" && webview.getTitle) updateSlackNotifications(webview.getTitle());
   const queuedUrl = pendingUrls.get(id);
@@ -218,9 +235,12 @@ export function resetSlackDocument() {
   usePantherWebviewStore.setState({ unreadSlackTeam: null, slackHuddle: null });
 }
 
-export function failSlackWebview() {
-  if (!usePantherWebviewStore.getState().activated.slack) return;
-  usePantherWebviewStore.setState({ slackLoadFailed: true });
+export function failPantherWebview(id: PantherWebviewId) {
+  usePantherWebviewStore.setState((state) =>
+    !state.activated[id] || state.loadFailed[id]
+      ? state
+      : { loadFailed: { ...state.loadFailed, [id]: true } },
+  );
 }
 
 onTitlecatSessionReset(() => {
@@ -324,9 +344,9 @@ function presenceBadge(
 
 export function pushSlackPresence(people: ReadonlyMap<string, Person> | undefined): void {
   const webview = elements.get("slack");
-  const { domReady, slackContext, showSlackSessions, slackVisibleKeys } =
+  const { ready, slackContext, showSlackSessions, slackVisibleKeys } =
     usePantherWebviewStore.getState();
-  if (!webview || !domReady.slack) return;
+  if (!webview || !ready.slack) return;
   const context = slackClientContext(webview);
   if (
     !context ||
@@ -498,15 +518,17 @@ export function forgetPantherWebview(id: PantherWebviewId): void {
   }
   usePantherWebviewStore.setState((state) => {
     const activated = { ...state.activated };
-    const domReady = { ...state.domReady };
+    const ready = { ...state.ready };
+    const loadFailed = { ...state.loadFailed };
     delete activated[id];
-    delete domReady[id];
+    delete ready[id];
+    delete loadFailed[id];
     return {
       activated,
-      domReady,
+      ready,
+      loadFailed,
       ...(id === "slack"
         ? {
-            slackLoadFailed: false,
             slackContext: { teamId: null, channelId: null },
             slackVisibleKeys: [],
             unreadSlackTeam: null,
@@ -518,26 +540,31 @@ export function forgetPantherWebview(id: PantherWebviewId): void {
 }
 
 export function pantherWebviewGoBack(id: PantherWebviewId): void {
+  if (!usePantherWebviewStore.getState().ready[id]) return;
   const webview = elements.get(id);
   if (webview?.canGoBack()) webview.goBack();
 }
 
 export function pantherWebviewGoForward(id: PantherWebviewId): void {
+  if (!usePantherWebviewStore.getState().ready[id]) return;
   const webview = elements.get(id);
   if (webview?.canGoForward()) webview.goForward();
 }
 
 export function pantherWebviewReload(id: PantherWebviewId): void {
-  if (id === "slack" && usePantherWebviewStore.getState().slackLoadFailed) {
-    usePantherWebviewStore.setState({ slackLoadFailed: false });
+  const { loadFailed, ready } = usePantherWebviewStore.getState();
+  if (loadFailed[id]) {
+    usePantherWebviewStore.setState((state) => ({
+      loadFailed: { ...state.loadFailed, [id]: false },
+    }));
     return;
   }
-  elements.get(id)?.reload();
+  if (ready[id]) elements.get(id)?.reload();
 }
 
 export function pantherWebviewLoadUrl(id: PantherWebviewId, url: string): void {
   const webview = elements.get(id);
-  if (webview && usePantherWebviewStore.getState().domReady[id]) {
+  if (webview && usePantherWebviewStore.getState().ready[id]) {
     pendingUrls.delete(id);
     void webview.loadURL(url).catch(() => undefined);
     return;

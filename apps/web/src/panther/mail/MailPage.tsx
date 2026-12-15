@@ -1,20 +1,23 @@
-import { ArrowLeftIcon } from "lucide-react";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
-import { Button } from "../../components/ui/button";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
 import { workObjectRefs } from "../objects/workObject";
-import { registerPageCommands } from "../pageShortcuts";
+import { registerPageCommands, usePageRefresh } from "../pageShortcuts";
 import {
   usePantherLocation,
   usePantherNavigate,
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
-import { PageSidebarToggleButton, PantherPage, TitlecatQueryView } from "../PantherPage";
+import {
+  PageSidebarToggleButton,
+  PANTHER_PAGE_CONTENT,
+  PantherPage,
+  TitlecatQueryView,
+} from "../PantherPage";
 import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { mailThreadObject } from "./agentPrompt";
@@ -82,6 +85,9 @@ function PersonalMail({ accounts }: { readonly accounts: MailAccountsQuery }) {
         throw error;
       },
     ),
+  );
+  usePageRefresh(
+    !account && (profile.status === "ready" || profile.status === "error") ? profile.reload : null,
   );
   // The cached account is cleared synchronously on Google disconnect, even with a loaded profile.
   if (account && profile.status !== "signed-out")
@@ -456,11 +462,13 @@ function MailClient({
   };
 
   const refresh = async () => {
+    if (refreshing) return;
     editor.current?.refresh();
     setRefreshing(true);
     await mailbox.refresh();
     setRefreshing(false);
   };
+  usePageRefresh(refresh);
 
   const onComposerSaved = (draft: { readonly message?: { readonly id: string } }) => {
     hideDrafts(activeCompose?.draftMessageId, draft.message?.id);
@@ -532,7 +540,7 @@ function MailClient({
         hasMore={hasMore}
         refreshing={refreshing}
         onRefresh={() => void refresh()}
-        onCompose={newMessage}
+        onCompose={standalone ? undefined : newMessage}
         search={
           <PersonalMailSearch
             query={search.q ?? ""}
@@ -548,30 +556,18 @@ function MailClient({
       />
 
       {standalone ? (
-        <section aria-label="Compose" className="flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Back to list"
-              onClick={() => editor.current?.close()}
-            >
-              <ArrowLeftIcon />
-            </Button>
-            <h2 className="truncate font-medium text-sm">{standalone.title}</h2>
-          </div>
-          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4">
-            <div className="mx-auto max-w-4xl">
-              <MailComposer
-                key={standalone.key}
-                request={standalone}
-                editorRef={editor}
-                onClose={closeComposer}
-                onSaved={onComposerSaved}
-                onSent={onSent}
-              />
-            </div>
-          </div>
+        <section
+          aria-label="Compose"
+          className={`${PANTHER_PAGE_CONTENT} min-h-0 flex-1 overflow-y-auto py-3 @lg:py-4`}
+        >
+          <MailComposer
+            key={standalone.key}
+            request={standalone}
+            editorRef={editor}
+            onClose={closeComposer}
+            onSaved={onComposerSaved}
+            onSent={onSent}
+          />
         </section>
       ) : threadId !== undefined ? (
         <section aria-label="Reading pane" className="flex min-h-0 flex-1 flex-col">

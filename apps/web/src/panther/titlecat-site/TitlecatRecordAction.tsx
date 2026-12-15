@@ -9,8 +9,7 @@ import { FileSearchIcon } from "lucide-react";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 
 import "./TitlecatRecordAction.css";
-import { Button } from "../../components/ui/button";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { IconAction } from "../ui/IconAction";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -171,51 +170,27 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator | nu
   return (
     <div
       data-titlecat-record-actions
-      className={
-        compact
-          ? "flex shrink-0 items-center gap-0.5"
-          : "@container flex min-w-40 max-w-56 flex-1 items-center gap-1 has-[[aria-haspopup=menu]]:min-w-48"
-      }
+      className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3"
     >
-      <SharedTooltipTrigger
-        label={inspectLabel}
-        render={
-          <Button
-            type="button"
-            size={compact ? "icon-sm" : "xs"}
-            variant={compact ? "ghost" : "secondary"}
-            aria-label={inspectLabel}
-            onClick={() => inspectRecord(record)}
-          />
-        }
-      >
+      <IconAction toolbar label={inspectLabel} onClick={() => inspectRecord(record)}>
         <FileSearchIcon />
-        {!compact && (
-          <span className="hidden @min-[16rem]:inline sm:@min-[14rem]:inline">Inspect</span>
-        )}
-      </SharedTooltipTrigger>
+      </IconAction>
       {standalone || canOperate ? (
-        <SharedTooltipTrigger
-          label={ADD_TO_THREAD_TOOLTIP}
-          render={
-            <Button
-              type="button"
-              size={compact ? "icon-sm" : "xs"}
-              disabled={busy}
-              variant={compact ? "ghost" : "default"}
-              aria-label={addLabel}
-              onClick={(event) => void attach(record, event.shiftKey)}
-            />
-          }
+        <IconAction
+          toolbar
+          label={addLabel}
+          tooltip={ADD_TO_THREAD_TOOLTIP}
+          disabled={busy}
+          aria-busy={busy}
+          onClick={(event) => void attach(record, event.shiftKey)}
         >
-          {busy ? <Spinner size="sm" /> : <AddToThreadIcon />}
-          {!compact && "Add to thread"}
-        </SharedTooltipTrigger>
+          {busy ? <Spinner /> : <AddToThreadIcon />}
+        </IconAction>
       ) : null}
       {compact && <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />}
       {!compact && (
         <TitlecatChromeButton
-          compact
+          toolbar
           record={record}
           isCurrent={() => visibleTab(props, composer) !== null}
         />

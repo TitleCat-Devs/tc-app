@@ -27,7 +27,7 @@ import {
 type Mode = "setup" | "settings";
 
 const PROVIDER_USES: Readonly<Record<ConnectionProvider, string>> = {
-  google: "Read and send your own mail, find contacts and see your calendar.",
+  google: "Read and send mail, find contacts and view your calendar.",
   slack: "Search conversations and send messages as you.",
 };
 
@@ -317,16 +317,13 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
   if (mode === "setup") {
     return (
       <>
-        <ConnectionGroup
-          title="Work apps"
-          action={<span className="text-xs text-muted-foreground">Connect the ones you use</span>}
-        >
+        <ConnectionGroup title="Work apps">
           {webApps}
           {services}
           <OnePasswordRow mode={mode} key={logins.epoch} />
           <GranolaAccountRow mode={mode} />
         </ConnectionGroup>
-        <ConnectionGroup title="Optional">
+        <ConnectionGroup title="Preferences">
           <TitlecatProjectRow mode={mode} />
           <DictationRow />
         </ConnectionGroup>

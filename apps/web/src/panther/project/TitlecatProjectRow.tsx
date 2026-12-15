@@ -30,7 +30,7 @@ import {
 import { Fragment, type ReactNode, useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
-import { SettingsRow } from "../../components/settings/settingsLayout";
+import { ConnectionRow } from "../connections/ConnectionLayout";
 import { Button } from "../../components/ui/button";
 import {
   Menu,
@@ -279,30 +279,20 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
     );
 
   return (
-    <SettingsRow
+    <ConnectionRow
       id="code-checkout"
-      title={
-        <span className="inline-flex items-center gap-2">
-          <FolderGit2Icon className="size-4 text-muted-foreground" />
-          {promote
-            ? "TitleCat project"
-            : ref === null && !projectRequired
-              ? "Working with code?"
-              : "Project for new sessions"}
-        </span>
-      }
+      icon={FolderGit2Icon}
+      title={promote ? "TitleCat project" : "Project for new sessions"}
       description={
         ref === null
           ? projectRequired
             ? undefined
-            : promote
-              ? "Recommended for code. Choose a checkout or keep General for everyday work."
-              : "Threads start in General with their own folder. Choose a project if your agent needs its files and instructions."
-          : "New sessions start in this folder. Changing the selection leaves your files in place."
+            : "Keep General for everyday work or choose a project to use its files and instructions."
+          : "New sessions start in this folder. Changing it won’t move your files."
       }
       status={status}
       control={
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <>
           {busy ? <Spinner /> : null}
           {cloneFailed && canRetry ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={retry}>
@@ -364,7 +354,7 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
               {projectRequired ? "Clear choice" : "Use default folder"}
             </Button>
           ) : null}
-        </div>
+        </>
       }
     />
   );

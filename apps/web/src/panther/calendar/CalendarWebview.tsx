@@ -162,7 +162,7 @@ export function CalendarWebview() {
   const panelHost = usePantherPanelHost();
   const hiddenThread = use(HiddenThreadContext);
   const visible = !hiddenThread && (panelHost === null || panelHost.active);
-  const domReady = usePantherWebviewStore((state) => Boolean(state.domReady.calendar));
+  const domReady = usePantherWebviewStore((state) => Boolean(state.ready.calendar));
   const addToThread = useAddItemsToThread();
   const target = panelHost?.composerDraftTarget && composerTargetKey(panelHost.composerDraftTarget);
   const addInvitation = useEffectEvent((owner: typeof target, input: Parameters<AddToThread>[0]) =>

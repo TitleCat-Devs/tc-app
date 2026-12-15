@@ -2,6 +2,7 @@ import { CalendarIcon, ExternalLinkIcon, NotebookPenIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { connectAccount } from "../connections/connections";
+import { usePageRefresh } from "../pageShortcuts";
 import { PantherLink } from "../panel/pantherRouter";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { useHomeCalendarEvents } from "./homeData";
@@ -20,6 +21,7 @@ export function HomeToday({
   readonly externalCalendarUrl?: string;
 }) {
   const events = useHomeCalendarEvents();
+  usePageRefresh(externalCalendarUrl ? events.reload : null);
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

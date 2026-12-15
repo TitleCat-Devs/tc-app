@@ -5,7 +5,8 @@ import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { usePageShortcutLabel } from "../pageShortcuts";
-import { PageSidebarToggleButton } from "../PantherPage";
+import { PageSidebarToggleButton, PANTHER_PAGE_CONTENT } from "../PantherPage";
+import { IconAction } from "../ui/IconAction";
 
 export function MailToolbar({
   title,
@@ -34,13 +35,12 @@ export function MailToolbar({
 }) {
   const shortcut = usePageShortcutLabel("mail", "panther.mail.compose");
   const noun = drafts ? "draft" : "conversation";
-  // The pane decides whether the sidebar fits. Only the toolbar contents follow the remaining width.
   return (
-    <div className="@container/mailbar shrink-0 border-b bg-card @2xl:[--mail-drawer:none]">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 @2xl/mailbar:flex-nowrap @2xl/mailbar:gap-3 @2xl/mailbar:px-5 @2xl/mailbar:py-3">
-        <div className="empty:hidden [display:var(--mail-drawer,flex)]">
-          <PageSidebarToggleButton />
-        </div>
+    <div className="@container/mailbar shrink-0 border-b bg-card">
+      <div
+        className={`${PANTHER_PAGE_CONTENT} flex flex-wrap items-center gap-2 py-2.5 @2xl/mailbar:flex-nowrap @2xl/mailbar:gap-3 @2xl/mailbar:py-3`}
+      >
+        <PageSidebarToggleButton />
         <div className="min-w-0 flex-1">
           <SharedTooltipTrigger
             label={title}
@@ -65,21 +65,9 @@ export function MailToolbar({
             {search}
           </div>
         ) : null}
-        <SharedTooltipTrigger
-          side="bottom"
-          label="Refresh"
-          render={
-            <Button
-              size="icon"
-              variant="ghost-muted"
-              aria-label="Refresh"
-              disabled={refreshing}
-              onClick={onRefresh}
-            >
-              {refreshing ? <Spinner size="sm" /> : <RotateCwIcon />}
-            </Button>
-          }
-        />
+        <IconAction label="Refresh" disabled={refreshing} onClick={onRefresh}>
+          {refreshing ? <Spinner size="sm" /> : <RotateCwIcon />}
+        </IconAction>
         {onCompose ? (
           <SharedTooltipTrigger
             side="bottom"

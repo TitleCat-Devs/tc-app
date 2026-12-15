@@ -1,5 +1,5 @@
-import { EllipsisIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { EllipsisIcon, EyeIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { useId, useState } from "react";
 
 import {
   AlertDialog,
@@ -12,6 +12,7 @@ import {
 } from "../../components/ui/alert-dialog";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { IconAction } from "../ui/IconAction";
 import { Input } from "../../components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import {
@@ -28,7 +29,7 @@ import { connectAccount, reloadConnections, useConnections } from "../connection
 import { reloadHomeAttention } from "../home/homeData";
 import { HomeSection } from "../home/HomeSection";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { PageRefreshButton, TitlecatQueryView } from "../PantherPage";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { useTitlecatQuery } from "../useTitlecatQuery";
@@ -49,7 +50,7 @@ import {
   isClosedState,
   type DraftPlaceholder,
 } from "./crmModel";
-import { CrmPage } from "./CrmParts";
+import { CRM_LINK_CLASS, CrmPage } from "./CrmParts";
 import { errorMessage } from "../errorMessage";
 
 /** `/crm/drafts/$draftId`: review, fill and send an email Kit or a teammate drafted. */
@@ -60,7 +61,7 @@ export function CrmDraftPage() {
     return <DraftReview key={detail.data.draft.id} initial={detail.data} reload={detail.reload} />;
   }
   return (
-    <CrmPage title="Review draft" actions={<RefreshButton onClick={detail.reload} />}>
+    <CrmPage title="Review draft" actions={<PageRefreshButton onClick={detail.reload} />}>
       <TitlecatQueryView state={detail}>{() => null}</TitlecatQueryView>
     </CrmPage>
   );
@@ -162,6 +163,7 @@ function DraftReview({
         : "Choose an available sending account.";
   }
   const canSend = canEdit && !blocked && !sendBlocker;
+  const blockerId = useId();
   const adopt = (latest: CrmDraft, keepEdits = false) => {
     setDraft(latest);
     if (!keepEdits || !subjectChanged) setSubject(latest.subject ?? "");
@@ -387,18 +389,20 @@ function DraftReview({
   return (
     <CrmPage
       title="Review draft"
-      actions={!busy ? <RefreshButton onClick={() => void refresh()} /> : null}
+      actions={<PageRefreshButton disabled={busy} onClick={() => void refresh()} />}
     >
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
-          <Badge variant={draft.canEdit ? "info" : "secondary"}>
-            {draft.canEdit ? "Draft" : draft.status}
-          </Badge>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm empty:hidden">
+          {!canEdit ? (
+            <Badge variant="secondary">
+              {draft.status === "draft" ? "Read only" : draft.status}
+            </Badge>
+          ) : null}
           {company ? (
             <PantherLink
               to="/crm/companies/$companyId"
               params={{ companyId: company.id }}
-              className="wrap-anywhere font-medium underline-offset-2 hover:underline"
+              className={CRM_LINK_CLASS}
             >
               {company.name}
             </PantherLink>
@@ -407,7 +411,7 @@ function DraftReview({
             <PantherLink
               to="/crm/issues/$issueId"
               params={{ issueId: issue.id }}
-              className="wrap-anywhere text-muted-foreground underline-offset-2 hover:underline"
+              className={CRM_LINK_CLASS}
             >
               {issue.identifier} {issue.title}
             </PantherLink>
@@ -418,7 +422,7 @@ function DraftReview({
           <dd>
             {canEdit ? (
               <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 flex-1 max-w-md">
+                <div className="min-w-0 flex-1">
                   <Select
                     modal={false}
                     disabled={blocked}
@@ -428,8 +432,8 @@ function DraftReview({
                       if (typeof next === "string") setFromEmail(next);
                     }}
                   >
-                    <SelectTrigger size="sm" aria-label="Send from">
-                      <SelectValue />
+                    <SelectTrigger size="sm" aria-label="Send from" title={fromEmail}>
+                      <SelectValue>{fromEmail}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="start" alignItemWithTrigger={false}>
                       {senders.map((sender) => (
@@ -486,7 +490,6 @@ function DraftReview({
               <Input
                 size="sm"
                 aria-label="Subject"
-                placeholder="Subject"
                 value={subject}
                 disabled={blocked}
                 maxLength={998}
@@ -559,10 +562,7 @@ function DraftReview({
         </section>
       ) : null}
       {placeholders.length > 0 && canEdit && !blocked ? (
-        <HomeSection
-          title="Needs your input"
-          description="Sending stays blocked until these are filled"
-        >
+        <HomeSection title="Needs your input">
           <div className="flex flex-col gap-3 border-t border-border/70 pt-3">
             {placeholders.map((placeholder) => (
               <PlaceholderField key={placeholder.marker} placeholder={placeholder} onFill={fill} />
@@ -581,19 +581,15 @@ function DraftReview({
 
       {canEdit ? (
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          <Button
-            size="sm"
-            variant="ghost"
+          <IconAction
+            label={editing ? "Preview" : "Edit text"}
             disabled={busy}
             onClick={() => setEditing((value) => !value)}
           >
-            <PencilIcon />
-            {editing ? "Preview" : "Edit text"}
-          </Button>
+            {editing ? <EyeIcon /> : <PencilIcon />}
+          </IconAction>
           <Menu>
-            <MenuTrigger
-              render={<Button size="icon-sm" variant="ghost" aria-label="More draft actions" />}
-            >
+            <MenuTrigger render={<IconAction label="More draft actions" />}>
               <EllipsisIcon />
             </MenuTrigger>
             <MenuPopup align="start">
@@ -609,6 +605,7 @@ function DraftReview({
           </Menu>
           {sendBlocker ? (
             <span
+              id={blockerId}
               role="status"
               className="order-last w-full text-muted-foreground text-xs @2xl/crm:order-none @2xl/crm:w-auto @2xl/crm:flex-1 @2xl/crm:text-end"
             >
@@ -624,8 +621,13 @@ function DraftReview({
             >
               Save
             </Button>
-            <Button size="sm" disabled={!canSend} onClick={() => setConfirm("send")}>
-              <SendIcon />
+            <Button
+              size="sm"
+              disabled={!canSend}
+              aria-describedby={sendBlocker ? blockerId : undefined}
+              onClick={() => setConfirm("send")}
+            >
+              <SendIcon aria-hidden className="hidden @sm/crm:block" />
               {dryRun ? "Test send…" : "Send…"}
             </Button>
           </div>

@@ -1,3 +1,4 @@
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import {
   ChevronDownIcon,
   DownloadIcon,
@@ -16,11 +17,11 @@ import { PersonAvatar } from "../people/PersonAvatar";
 import { usePerson } from "../people/peopleDirectory";
 import { MessageRecordLinks } from "../records/MessageRecordLinks";
 
+import { StartTruncatedPath } from "../../components/StartTruncatedPath";
 import { Button } from "../../components/ui/button";
-import { Group, GroupSeparator } from "../../components/ui/group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
+import { IconAction } from "../ui/IconAction";
 import { formatMailDate, replyEnvelope, type ReplyMode } from "./compose";
 import { getAttachment } from "./gmailApi";
 import { AddMailFile, downloadAttachment, MailAttachmentViewer } from "./MailAttachmentViewer";
@@ -28,6 +29,7 @@ import { mailLinks, prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 import { MailImageContext, ShowMailImages } from "./MailReaderLayout";
 import { useMailto } from "./NewMailDialog";
+import { QuotedText } from "./QuotedText";
 
 import {
   base64UrlToBase64,
@@ -92,7 +94,7 @@ async function loadBody(message: ParsedMessage, signal: AbortSignal): Promise<Lo
 
 const briefDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-export function MessageHeader({
+export function MessageDisclosure({
   sender,
   fallback,
   date,
@@ -101,6 +103,7 @@ export function MessageHeader({
   sources,
   expanded,
   onToggle,
+  actions,
   children,
 }: {
   readonly sender: MailAddress | null;
@@ -111,64 +114,68 @@ export function MessageHeader({
   readonly sources?: readonly string[] | undefined;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly children?: ReactNode;
+  readonly actions?: ReactNode;
+  readonly children: ReactNode;
 }) {
   const name = sender ? displayName(sender) : fallback || "Unknown sender";
   const timestamp = formatMailDate(date);
   return (
-    <header className="flex items-start gap-1">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className="group/message flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-1.5 @sm/reader:gap-2.5 rounded-md text-start outline-ring hover:bg-accent/40 focus-visible:outline-2 @lg/reader:gap-3"
-      >
-        <span className="pt-0.5">
-          <SenderAvatar address={sender} />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex flex-wrap items-baseline gap-x-1.5">
-            <span className={cn("text-sm font-semibold", expanded ? "wrap-anywhere" : "truncate")}>
-              {name}
-            </span>
-            {expanded && sender?.name && (
-              <span className="text-muted-foreground text-xs wrap-anywhere">{sender.email}</span>
-            )}
+    <Collapsible
+      render={<article />}
+      open={expanded}
+      onOpenChange={onToggle}
+      className="py-3 @lg/reader:py-4"
+    >
+      <header className="flex items-start gap-1 pointer-coarse:gap-2">
+        <CollapsibleTrigger className="group/message grid min-h-11 min-w-0 flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-start gap-x-1.5 gap-y-0.5 rounded-md text-start outline-ring hover:bg-accent/40 focus-visible:outline-2 @sm/reader:gap-x-2.5 @lg/reader:gap-x-3">
+          <span className="pt-0.5">
+            <SenderAvatar address={sender} />
           </span>
-          {expanded ? (
-            recipients && (
-              <span className="text-muted-foreground text-xs wrap-anywhere">{recipients}</span>
-            )
-          ) : (
-            <span className="truncate text-muted-foreground text-xs">{snippet}</span>
-          )}
-          {sources?.length ? (
-            <span className="text-muted-foreground text-xs wrap-anywhere">
-              Shared by {sources.join(", ")}
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex flex-wrap items-baseline gap-x-1.5">
+              <span
+                className={cn("text-sm font-semibold", expanded ? "wrap-anywhere" : "truncate")}
+              >
+                {name}
+              </span>
+              {expanded && sender?.name && (
+                <span className="text-muted-foreground text-xs wrap-anywhere">{sender.email}</span>
+              )}
             </span>
-          ) : null}
-          {expanded && (
-            <span className="text-balance text-muted-foreground text-xs tabular-nums @xl/reader:hidden">
-              {timestamp}
-            </span>
-          )}
-        </span>
-        <span
-          className={cn(
-            "shrink-0 pt-0.5 text-muted-foreground text-xs tabular-nums",
-            expanded && "hidden @xl/reader:block",
-          )}
-        >
-          <span className="hidden @xl/reader:inline">{timestamp}</span>
-          <span className="@xl/reader:hidden">{briefDate.format(date)}</span>
-        </span>
-        <ChevronDownIcon
-          aria-hidden
-          className="mt-0.5 size-4 shrink-0 text-muted-foreground group-aria-expanded/message:rotate-180 group-hover/message:text-foreground"
-        />
-      </button>
-      {children}
-    </header>
+            {expanded ? (
+              recipients && (
+                <span className="text-muted-foreground text-xs wrap-anywhere">{recipients}</span>
+              )
+            ) : (
+              <span className="truncate text-muted-foreground text-xs">{snippet}</span>
+            )}
+            {sources?.length ? (
+              <span className="text-muted-foreground text-xs wrap-anywhere">
+                Shared by {sources.join(", ")}
+              </span>
+            ) : null}
+          </span>
+          <time
+            dateTime={date.toISOString()}
+            aria-label={timestamp}
+            className={cn(
+              "text-muted-foreground text-xs tabular-nums",
+              expanded
+                ? "col-start-2 col-end-4 row-start-2 @xl/reader:col-start-3 @xl/reader:row-start-1 @xl/reader:pt-0.5"
+                : "pt-0.5",
+            )}
+          >
+            {expanded ? timestamp : briefDate.format(date)}
+          </time>
+          <ChevronDownIcon
+            aria-hidden
+            className="col-start-4 row-start-1 mt-0.5 size-4 text-muted-foreground group-aria-expanded/message:rotate-180 group-hover/message:text-foreground"
+          />
+        </CollapsibleTrigger>
+        {actions}
+      </header>
+      <CollapsiblePanel className="mt-3">{children}</CollapsiblePanel>
+    </Collapsible>
   );
 }
 
@@ -187,47 +194,40 @@ export function MailMessageView({
   readonly myEmails: readonly string[];
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly onReply: (mode: ReplyMode) => void;
+  readonly onReply?: ((mode: ReplyMode) => void) | undefined;
 }) {
-  const canReplyAll = expanded && replyEnvelope(message, "replyAll", myEmails).cc.length > 0;
+  const canReplyAll =
+    onReply && expanded && replyEnvelope(message, "replyAll", myEmails).cc.length > 0;
   return (
-    <article className="py-3 @lg/reader:py-4">
-      <MessageHeader
-        sender={message.from}
-        date={message.date}
-        recipients={recipientLine(message, myEmail)}
-        snippet={message.snippet}
-        expanded={expanded}
-        onToggle={onToggle}
-      >
-        {expanded && (
-          <div className="-mt-1 flex items-center">
-            <SharedTooltipTrigger
-              label="Reply to this message"
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost-muted"
-                  aria-label="Reply"
-                  onClick={() => onReply("reply")}
-                />
-              }
+    <MessageDisclosure
+      sender={message.from}
+      date={message.date}
+      recipients={recipientLine(message, myEmail)}
+      snippet={message.snippet}
+      expanded={expanded}
+      onToggle={onToggle}
+      actions={
+        onReply &&
+        expanded && (
+          <div className="-mt-1 flex items-center gap-1 pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+            <IconAction
+              label="Reply"
+              tooltip="Reply to this message"
+              onClick={() => onReply("reply")}
             >
               <ReplyIcon />
-            </SharedTooltipTrigger>
+            </IconAction>
             <Menu>
-              <SharedTooltipTrigger
-                label={canReplyAll ? "Reply all or forward" : "Forward"}
+              <MenuTrigger
                 render={
-                  <MenuTrigger
-                    render={
-                      <Button size="icon-sm" variant="ghost-muted" aria-label="More actions" />
-                    }
+                  <IconAction
+                    label="More actions"
+                    tooltip={canReplyAll ? "Reply all or forward" : "Forward"}
                   />
                 }
               >
                 <EllipsisIcon />
-              </SharedTooltipTrigger>
+              </MenuTrigger>
               <MenuPopup align="end">
                 {canReplyAll && (
                   <MenuItem onClick={() => onReply("replyAll")}>
@@ -242,15 +242,12 @@ export function MailMessageView({
               </MenuPopup>
             </Menu>
           </div>
-        )}
-      </MessageHeader>
-      {expanded && (
-        <div className="mt-3 @lg/reader:ps-11">
-          <MessageBody message={message} myEmail={myEmail} />
-          {children}
-        </div>
-      )}
-    </article>
+        )
+      }
+    >
+      <MessageBody message={message} myEmail={myEmail} />
+      {children}
+    </MessageDisclosure>
   );
 }
 
@@ -423,35 +420,14 @@ export function MailText({
   readonly text: string;
   readonly inspectRecords?: boolean;
 }) {
-  const [showQuoted, setShowQuoted] = useState(false);
   const { body, quoted } = splitQuotedText(text);
   return (
     <div className="space-y-2 whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
       {inspectRecords ? <MessageRecordLinks source="email" text={body} /> : null}
-      <div className="max-w-[72ch]">
+      <div>
         <LinkedText text={body} />
       </div>
-      {quoted ? (
-        <>
-          <div className="mt-2">
-            <Button
-              size="compact"
-              variant="ghost-muted"
-              aria-expanded={showQuoted}
-              aria-label={showQuoted ? "Hide quoted text" : "Show quoted text"}
-              onClick={() => setShowQuoted((value) => !value)}
-            >
-              <EllipsisIcon className="size-4" />
-              {showQuoted ? "Hide quoted text" : "Show quoted text"}
-            </Button>
-          </div>
-          {showQuoted ? (
-            <div className="max-w-[72ch] border-s-2 ps-3 text-muted-foreground">
-              <LinkedText text={quoted} />
-            </div>
-          ) : null}
-        </>
-      ) : null}
+      {quoted ? <QuotedText>{() => <LinkedText text={quoted} />}</QuotedText> : null}
     </div>
   );
 }
@@ -475,32 +451,30 @@ function AttachmentList({
     <>
       <ul className="mt-4 flex flex-wrap gap-2" aria-label="Attachments">
         {files.map((attachment) => (
-          <Group key={`${attachment.partId}:${attachment.filename}`} role="listitem">
-            <SharedTooltipTrigger
-              label={`Open ${attachment.filename}`}
-              render={<Button size="sm" variant="outline" onClick={() => setOpened(attachment)} />}
+          <li
+            key={`${attachment.partId}:${attachment.filename}`}
+            className="flex min-w-0 items-center gap-1 pointer-coarse:gap-2 sm:pointer-coarse:gap-3"
+          >
+            <Button
+              className="min-w-0 shrink"
+              variant="ghost"
+              aria-label={`Open ${attachment.filename} (${formatBytes(attachment.size)})`}
+              onClick={() => setOpened(attachment)}
             >
               <PaperclipIcon />
-              <span className="max-w-[min(14rem,35cqi)] truncate">{attachment.filename}</span>
-              <span className="text-muted-foreground text-xs">{formatBytes(attachment.size)}</span>
-            </SharedTooltipTrigger>
-            <GroupSeparator />
+              <StartTruncatedPath path={attachment.filename} />
+              <span className="shrink-0 text-muted-foreground text-xs">
+                {formatBytes(attachment.size)}
+              </span>
+            </Button>
             <AddMailFile message={message} attachment={attachment} />
-            <GroupSeparator />
-            <SharedTooltipTrigger
+            <IconAction
               label={`Download ${attachment.filename}`}
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label={`Download ${attachment.filename}`}
-                  onClick={() => void downloadAttachment(message.id, attachment)}
-                />
-              }
+              onClick={() => void downloadAttachment(message.id, attachment)}
             >
               <DownloadIcon />
-            </SharedTooltipTrigger>
-          </Group>
+            </IconAction>
+          </li>
         ))}
       </ul>
       {opened === null ? null : (

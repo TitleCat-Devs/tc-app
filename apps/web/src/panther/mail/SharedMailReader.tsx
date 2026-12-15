@@ -3,12 +3,13 @@ import { ReplyAllIcon, ReplyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { IconAction } from "../ui/IconAction";
 import { registerPageCommands } from "../pageShortcuts";
 import { PantherLink, usePantherPanelHost } from "../panel/pantherRouter";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { MailContextError, sharedMailObject } from "./agentPrompt";
 import { MailAgentActions } from "./MailAgentActions";
-import { MessageHeader } from "./MailMessageView";
+import { MessageDisclosure } from "./MailMessageView";
 import { ReaderContent, ReaderToolbar } from "./MailReaderLayout";
 import { MailPaneSkeleton, SharedMailError, SharedMailMore } from "./MailStates";
 import { parseAddressList } from "./mime";
@@ -249,73 +250,38 @@ export function SharedMailReader({
   );
 }
 
-function SharedMessageView({
-  account,
-  threadId,
-  message,
-  offerSingle,
-  newest,
-  replyState,
-  onReply,
-}: {
+interface SharedMessageProps {
   readonly account: SharedMailbox;
   readonly threadId: string;
   readonly message: SharedMessage;
   readonly offerSingle: boolean;
-  readonly newest: boolean;
   readonly replyState: ReturnType<typeof supportReplyState>;
   readonly onReply: (mode: SupportReply["mode"]) => void;
-}) {
+}
+
+function SharedMessageView({
+  newest,
+  ...props
+}: SharedMessageProps & { readonly newest: boolean }) {
+  const { account, message } = props;
   const [expanded, setExpanded] = useState(newest);
   const sender = parseAddressList(message.from)[0] ?? null;
   const sources = account.route === "crm" ? message.mailboxes : undefined;
   return (
-    <article className="py-3 @lg/reader:py-4">
-      <MessageHeader
-        sender={sender}
-        fallback={message.from}
-        date={new Date(message.date)}
-        recipients={[message.to && `To ${message.to}`, message.cc && `Cc ${message.cc}`]
-          .filter(Boolean)
-          .join(" · ")}
-        snippet={message.snippet}
-        sources={sources}
-        expanded={expanded}
-        onToggle={() => setExpanded(!expanded)}
-      />
-      {expanded ? (
-        <div className="mt-3 space-y-3 @lg/reader:ps-11">
-          <ExpandedMail
-            account={account}
-            threadId={threadId}
-            message={message}
-            offerSingle={offerSingle}
-          />
-          {replyState === "available" ? (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button size="sm" variant="outline" onClick={() => onReply("reply")}>
-                <ReplyIcon className="text-info-foreground" />
-                Reply
-              </Button>
-              {supportReplyEnvelope(account.mailbox, message, "replyAll").cc.length ? (
-                <Button size="sm" variant="ghost" onClick={() => onReply("replyAll")}>
-                  <ReplyAllIcon />
-                  Reply all
-                </Button>
-              ) : null}
-            </div>
-          ) : replyState === "reserved" ? (
-            <p className="text-muted-foreground text-xs">
-              A reply is already in progress. Check{" "}
-              <PantherLink className="underline" to="/home">
-                Home
-              </PantherLink>{" "}
-              or ask your team before replying.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </article>
+    <MessageDisclosure
+      sender={sender}
+      fallback={message.from}
+      date={new Date(message.date)}
+      recipients={[message.to && `To ${message.to}`, message.cc && `Cc ${message.cc}`]
+        .filter(Boolean)
+        .join(" · ")}
+      snippet={message.snippet}
+      sources={sources}
+      expanded={expanded}
+      onToggle={() => setExpanded(!expanded)}
+    >
+      <ExpandedMail {...props} />
+    </MessageDisclosure>
   );
 }
 
@@ -324,40 +290,64 @@ function ExpandedMail({
   threadId,
   message,
   offerSingle,
-}: {
-  readonly account: SharedMailbox;
-  readonly threadId: string;
-  readonly message: SharedMessage;
-  readonly offerSingle: boolean;
-}) {
+  replyState,
+  onReply,
+}: SharedMessageProps) {
   const body = useTitlecatQuery(`shared-mail:${account.mailbox}:${message.id}`, (signal) =>
     fetchSharedBody(account.mailbox, message.id, signal, "html"),
   );
-  const ref = sharedThreadRef(account, threadId);
-  if (body.status === "error")
-    return <SharedMailError message={body.message} onRetry={body.reload} />;
-  if (body.status !== "ready")
-    return <p className="text-muted-foreground text-xs">Loading message…</p>;
+  const canAttach = offerSingle && body.status === "ready";
   return (
-    <>
-      <SharedBodyContent
-        content={body.data}
-        messageId={message.id}
-        source={{ mailbox: account.mailbox }}
-      />
-      {offerSingle && (
-        <MailAgentActions
-          links={[ref]}
-          single
-          load={(signal, progress) =>
-            sharedMailObject(
-              { account, threadId, selected: [message], single: true },
-              signal,
-              progress,
-            )
-          }
+    <div className="space-y-3">
+      {body.status === "error" ? (
+        <SharedMailError message={body.message} onRetry={body.reload} />
+      ) : body.status !== "ready" ? (
+        <p className="text-muted-foreground text-xs">Loading message…</p>
+      ) : (
+        <SharedBodyContent
+          content={body.data}
+          messageId={message.id}
+          source={{ mailbox: account.mailbox }}
         />
       )}
-    </>
+      {canAttach || replyState === "available" ? (
+        <div className="flex flex-wrap items-center gap-1 pt-1 pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+          {replyState === "available" ? (
+            <>
+              <IconAction label="Reply" onClick={() => onReply("reply")}>
+                <ReplyIcon />
+              </IconAction>
+              {supportReplyEnvelope(account.mailbox, message, "replyAll").cc.length ? (
+                <IconAction label="Reply all" onClick={() => onReply("replyAll")}>
+                  <ReplyAllIcon />
+                </IconAction>
+              ) : null}
+            </>
+          ) : null}
+          {canAttach && (
+            <MailAgentActions
+              links={[sharedThreadRef(account, threadId)]}
+              single
+              load={(signal, progress) =>
+                sharedMailObject(
+                  { account, threadId, selected: [message], single: true },
+                  signal,
+                  progress,
+                )
+              }
+            />
+          )}
+        </div>
+      ) : null}
+      {replyState === "reserved" ? (
+        <p className="text-muted-foreground text-xs">
+          A reply is already in progress. Check{" "}
+          <PantherLink className="underline" to="/home">
+            Home
+          </PantherLink>{" "}
+          or ask your team before replying.
+        </p>
+      ) : null}
+    </div>
   );
 }

@@ -93,6 +93,11 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
   };
 }
 
+// Attaching the current owner asks Electron for a fresh snapshot without navigating its tab.
+function snapshotRequest(login: string | null, setup: boolean): WorkBrowserAction {
+  return { type: "attach", login, ...(setup && { setup: true }) };
+}
+
 export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, setup: boolean) {
   const host = usePantherPanelHost();
   const active = host?.active ?? true;
@@ -104,6 +109,8 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
   const [resumeSetup, setResumeSetup] = useState(false);
   const commands = useRef(0);
   const viewport = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const closingTab = useRef<number | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const started = useRef(false);
   const rowAction = useRef<((request: WorkBrowserCommitment) => void) | null>(null);
@@ -152,6 +159,13 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
 
   const send = useStableCallback((action: WorkBrowserAction) => {
     if (!active || titlecatSessionId() !== login) return;
+    if (
+      action.type === "close" &&
+      state &&
+      state.tabs.length > 1 &&
+      tabs.current?.matches(":focus-within")
+    )
+      closingTab.current = action.tab;
     const command = ++commands.current;
     setResumeSetup(false);
     void bridge.send(id, action).then(
@@ -176,7 +190,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
     let unplace: (() => void) | undefined;
     let unsubscribe: (() => void) | undefined;
     void bridge
-      .send(id, { type: "attach", login, ...(setup && { setup: true }) })
+      .send(id, snapshotRequest(login, setup))
       .then((ok) => {
         if (!current) return;
         if (ok !== true) {
@@ -208,6 +222,15 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       unplace?.();
     };
   }, [active, bridge, id, login, settings, environment, setup, send]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Electron chooses the next tab asynchronously when the focused tab closes
+  useLayoutEffect(() => {
+    if (closingTab.current === null || state?.tabs.some((tab) => tab.id === closingTab.current))
+      return;
+    closingTab.current = null;
+    const strip = tabs.current;
+    if (active && strip && strip.ownerDocument.activeElement === strip.ownerDocument.body)
+      strip.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+  }, [active, state?.tabs]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the address bar when a blank tab first becomes visible
   useLayoutEffect(() => {
     if (
@@ -217,6 +240,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       state?.active &&
       state.address === "" &&
       !state.popup &&
+      !tabs.current?.querySelector(":focus-visible") &&
       !input.current?.closest("[inert]")
     )
       focus();
@@ -254,9 +278,11 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
     send,
     input,
     focus,
+    tabs,
     viewport,
     rowAction,
     settings,
+    refreshSettings: () => send(snapshotRequest(login, setup)),
     setSettings,
   };
 }

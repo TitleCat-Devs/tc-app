@@ -1,13 +1,10 @@
+import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import {
-  ArchiveIcon,
   ArrowRightLeftIcon,
   CheckIcon,
   ChevronDownIcon,
-  MessagesSquareIcon,
   NotebookPenIcon,
-  SearchIcon,
   UsersRoundIcon,
-  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -21,7 +18,6 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../../components/ui/combobox";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import {
   Menu,
   MenuPopup,
@@ -29,10 +25,13 @@ import {
   MenuRadioItem,
   MenuTrigger,
 } from "../../components/ui/menu";
-import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
-import { RefreshButton } from "../PantherPage";
+import { PageRefreshButton } from "../PantherPage";
 import { PantherLink } from "../panel/pantherRouter";
 import { usePeople } from "../people/peopleDirectory";
+import { IconAction } from "../ui/IconAction";
+import { SearchField } from "../ui/SearchField";
+import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
+import type { TitlecatQueryState } from "../useTitlecatQuery";
 import { PersonOption, sessionName } from "./SessionParts";
 import {
   archiveTools,
@@ -68,6 +67,7 @@ function OwnerPicker({
   return (
     <Combobox
       items={items}
+      disabled={!selected && owners.size === 0}
       value={current ?? null}
       itemToStringLabel={(item) => item.name + " " + item.email}
       onValueChange={(item) => {
@@ -78,7 +78,7 @@ function OwnerPicker({
       <ComboboxTrigger
         render={<Button variant="outline" aria-label={`Filter by owner, ${label}`} />}
       >
-        <UsersRoundIcon className="hidden @sm/sessions:block" />
+        <UsersRoundIcon aria-hidden className="hidden @sm/sessions:block" />
         <span className="max-w-20 truncate @md/sessions:max-w-36">{label}</span>
         <ChevronDownIcon />
       </ComboboxTrigger>
@@ -113,7 +113,7 @@ export function SessionToolbar({
   owners,
   viewer,
   canShare,
-  canOffer,
+  status,
   change,
   refresh,
 }: {
@@ -122,23 +122,25 @@ export function SessionToolbar({
   readonly owners: ReadonlySet<string>;
   readonly viewer: string | undefined;
   readonly canShare: boolean;
-  readonly canOffer: boolean;
+  readonly status: TitlecatQueryState<unknown>["status"];
   readonly change: (patch: Partial<SessionFilters>) => void;
   readonly refresh: () => void;
 }) {
-  const [query, setQuery] = useState(search);
+  const [draft, setDraft] = useState({ search, query: search });
+  if (draft.search !== search) setDraft({ search, query: search });
   const archive = filters.source !== "panther";
+  const showOffer = !archive && (status === "ready" || status === "loading");
   const views: ReadonlyArray<SessionView> = archive
     ? ["all", "mine", "following"]
     : ["all", "live", "mine", "following", "handovers"];
   return (
-    <div className="flex flex-col gap-2 @2xl/sessions:gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ToggleGroup
+    <div className="flex flex-col gap-2.5 @2xl/sessions:gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
           aria-label="Session source"
-          value={[archive ? "archive" : "panther"]}
-          onValueChange={([next]) => {
-            if (next !== "archive" && next !== "panther") return;
+          value={archive ? "archive" : "panther"}
+          onValueChange={(next) => {
+            if (!next) return;
             change({
               source: next,
               owner: "",
@@ -146,40 +148,37 @@ export function SessionToolbar({
             });
           }}
         >
-          <Toggle value="panther">
-            <MessagesSquareIcon />
+          <SegmentedControlItem value="panther">
             <span>
-              Threads<span className="hidden @md/sessions:inline"> &amp; checkpoints</span>
+              Threads<span className="hidden @xl/sessions:inline"> &amp; checkpoints</span>
             </span>
-          </Toggle>
-          <Toggle value="archive">
-            <ArchiveIcon />
-            Tool archive
-          </Toggle>
-        </ToggleGroup>
-        <RefreshButton onClick={refresh} />
-        {canShare || canOffer ? (
-          <div className="flex basis-full flex-wrap items-center gap-2 @2xl/sessions:ms-auto @2xl/sessions:basis-auto">
-            {canOffer ? (
-              <Button
-                size="sm"
-                render={<PantherLink to="/sessions" search={{ ...filters, share: "handover" }} />}
-              >
-                <ArrowRightLeftIcon className="hidden sm:block" /> New handover
-              </Button>
-            ) : null}
-            {canShare ? (
-              <Button
-                size="sm"
-                variant="outline"
-                render={<PantherLink to="/sessions" search={{ ...filters, share: "1" }} />}
-              >
-                <NotebookPenIcon className="hidden @sm/sessions:block" />
-                Share checkpoint
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+          </SegmentedControlItem>
+          <SegmentedControlItem value="archive">Tool archive</SegmentedControlItem>
+        </SegmentedControl>
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-1 @max-md/sessions:grow">
+          {showOffer ? (
+            <Button
+              className="@max-md/sessions:me-auto"
+              disabled={status === "loading"}
+              render={
+                status === "ready" ? (
+                  <PantherLink to="/sessions" search={{ ...filters, share: "handover" }} />
+                ) : undefined
+              }
+            >
+              <ArrowRightLeftIcon /> New handover
+            </Button>
+          ) : null}
+          {canShare ? (
+            <IconAction
+              label="Share checkpoint"
+              render={<PantherLink to="/sessions" search={{ ...filters, share: "1" }} />}
+            >
+              <NotebookPenIcon />
+            </IconAction>
+          ) : null}
+          <PageRefreshButton onClick={refresh} />
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <form
@@ -189,44 +188,24 @@ export function SessionToolbar({
           }
           onSubmit={(event) => {
             event.preventDefault();
-            if (search === query.trim()) refresh();
-            else change({ q: query.trim() });
+            if (search === draft.query.trim()) refresh();
+            else change({ q: draft.query.trim() });
           }}
         >
-          <InputGroup>
-            <InputGroupAddon>
-              <Button type="submit" variant="ghost-muted" size="icon-sm" aria-label="Search">
-                <SearchIcon />
-              </Button>
-            </InputGroupAddon>
-            <InputGroupInput
-              nativeInput
-              type="search"
-              aria-label="Search sessions"
-              placeholder={archive ? "Search archive" : "Search"}
-              autoComplete="off"
-              maxLength={MAX_QUERY}
-              value={query}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-            />
-            {query || search ? (
-              <InputGroupAddon align="inline-end">
-                <Button
-                  size="icon-sm"
-                  variant="ghost-muted"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setQuery("");
-                    if (search) change({ q: "" });
-                  }}
-                >
-                  <XIcon />
-                </Button>
-              </InputGroupAddon>
-            ) : null}
-          </InputGroup>
+          <SearchField
+            label="Search sessions"
+            placeholder={archive ? "Search archive" : "Search"}
+            submitLabel="Search"
+            maxLength={MAX_QUERY}
+            hasQuery={!!search}
+            value={draft.query}
+            onValueChange={(query) => setDraft({ search, query })}
+            onClear={() => {
+              if (search) change({ q: "" });
+            }}
+          />
         </form>
-        {owners.size > 0 || filters.owner ? (
+        {owners.size > 0 || filters.owner || status === "loading" ? (
           <OwnerPicker
             owners={owners}
             selected={filters.view === "mine" ? (viewer ?? "") : filters.owner}
@@ -260,23 +239,24 @@ export function SessionToolbar({
           </Menu>
         ) : null}
       </div>
-      <div
-        className="flex flex-wrap items-center justify-between gap-x-3 border-b border-border @sm/sessions:justify-start @sm/sessions:gap-x-5"
-        role="group"
+      <RadioGroup
+        className="flex flex-wrap items-center border-b @xs/sessions:gap-x-1 @sm/sessions:gap-x-3"
         aria-label="Filter sessions"
+        value={filters.view}
+        onValueChange={(view) => {
+          if (view) change({ view, owner: view === "mine" ? "" : filters.owner });
+        }}
       >
         {views.map((view) => (
-          <button
+          <Radio
             key={view}
-            type="button"
-            aria-pressed={filters.view === view}
-            className="relative -mb-px flex min-h-10 cursor-pointer before:absolute before:-inset-x-1.5 before:inset-y-0 items-center border-b-2 border-transparent text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:border-info-foreground aria-pressed:text-info-foreground @sm/sessions:text-sm"
-            onClick={() => change({ view, owner: view === "mine" ? "" : filters.owner })}
+            value={view}
+            className="-mb-px min-h-10 min-w-10 cursor-pointer border-b-2 border-transparent px-1.5 text-xs font-medium text-muted-foreground outline-ring hover:text-foreground focus-visible:-outline-offset-2 focus-visible:outline-2 data-checked:border-primary data-checked:text-foreground pointer-coarse:min-h-11 @sm/sessions:px-2 @sm/sessions:text-sm"
           >
             {sessionViews[view]}
-          </button>
+          </Radio>
         ))}
-      </div>
+      </RadioGroup>
       {archive ? (
         <p className="text-muted-foreground text-xs">Read-only archive. Tool calls are excluded.</p>
       ) : null}

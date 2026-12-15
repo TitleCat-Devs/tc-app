@@ -1,9 +1,11 @@
+import { LIST_ROW_LINK } from "../ui/ListRow";
 import { ChevronRightIcon, MessageCircleQuestionMarkIcon } from "lucide-react";
 
+import { useCursorPage } from "../ui/PageControls";
 import { PantherLink } from "../panel/pantherRouter";
 import { sessionName, SessionPerson, SessionAvatar } from "../team-sessions/SessionParts";
 import { matchesFilter } from "./homeLogic";
-import { HomeList, useCursorPage } from "./HomeParts";
+import { HomeList } from "./HomeParts";
 import { HomeSection } from "./HomeSection";
 import { workTime } from "./workLogic";
 import { useHomeHandovers, useHomeQuestions } from "./workData";
@@ -45,9 +47,6 @@ export function useTeamRequests(query: string) {
 
 type TeamRequests = ReturnType<typeof useTeamRequests>;
 
-const rowClass =
-  "flex min-h-14 items-center gap-2.5 rounded-md px-1 py-2.5 text-sm outline-ring transition-[background-color] hover:bg-accent/60 focus-visible:-outline-offset-2 focus-visible:outline-2";
-
 export function SessionQuestionRow({
   item,
   now,
@@ -63,7 +62,7 @@ export function SessionQuestionRow({
         search={{ session: sessionId, question: id }}
         data-home-row=""
         aria-label={`${action} · ${title || "Shared session"} · ${colleague}`}
-        className={rowClass}
+        className={LIST_ROW_LINK}
       >
         <MessageCircleQuestionMarkIcon
           aria-hidden
@@ -91,6 +90,20 @@ export function Handovers({ team, now }: { readonly team: TeamRequests; readonly
   const { incoming, offers } = team;
   if (!incoming && !offers.length) return null;
   const count = incoming || offers.length;
+  const label = count === 1 ? "Review a session handover" : `Review ${count} session handovers`;
+  if (!offers.length) {
+    return (
+      <PantherLink
+        to="/sessions"
+        search={{ view: "handovers" }}
+        data-home-row=""
+        className={LIST_ROW_LINK}
+      >
+        <span className="min-w-0 flex-1 font-medium wrap-anywhere">{label}</span>
+        <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      </PantherLink>
+    );
+  }
   return (
     <HomeSection
       title="Handovers"
@@ -101,9 +114,7 @@ export function Handovers({ team, now }: { readonly team: TeamRequests; readonly
             to="/sessions"
             search={{ view: "handovers" }}
             data-home-row=""
-            aria-label={
-              incoming === 1 ? "Review a session handover" : `Review ${incoming} session handovers`
-            }
+            aria-label={label}
             className="flex min-h-9 items-center rounded-sm text-info-foreground text-xs outline-ring hover:underline focus-visible:outline-2"
           >
             View all
@@ -111,33 +122,31 @@ export function Handovers({ team, now }: { readonly team: TeamRequests; readonly
         ) : null
       }
     >
-      {offers.length ? (
-        <HomeList>
-          {offers.map(({ id, title, owner, updatedAt }) => (
-            <li key={id}>
-              <PantherLink
-                to="/sessions"
-                search={{ view: "handovers", session: id }}
-                data-home-row=""
-                aria-label={`Review handover · ${title} · ${owner}`}
-                className={rowClass}
-              >
-                <SessionAvatar name={sessionName(owner)} />
-                <span className="min-w-0 flex-1">
-                  <span className="line-clamp-2 font-medium wrap-anywhere">{title}</span>
-                  <span className="mt-0.5 flex items-center gap-2 text-muted-foreground text-xs">
-                    <SessionPerson email={owner} />
-                    <time className="shrink-0 tabular-nums" dateTime={updatedAt}>
-                      {workTime(updatedAt, now)}
-                    </time>
-                  </span>
+      <HomeList>
+        {offers.map(({ id, title, owner, updatedAt }) => (
+          <li key={id}>
+            <PantherLink
+              to="/sessions"
+              search={{ view: "handovers", session: id }}
+              data-home-row=""
+              aria-label={`Review handover · ${title} · ${owner}`}
+              className={LIST_ROW_LINK}
+            >
+              <SessionAvatar name={sessionName(owner)} />
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 font-medium wrap-anywhere">{title}</span>
+                <span className="mt-0.5 flex items-center gap-2 text-muted-foreground text-xs">
+                  <SessionPerson email={owner} />
+                  <time className="shrink-0 tabular-nums" dateTime={updatedAt}>
+                    {workTime(updatedAt, now)}
+                  </time>
                 </span>
-                <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              </PantherLink>
-            </li>
-          ))}
-        </HomeList>
-      ) : null}
+              </span>
+              <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            </PantherLink>
+          </li>
+        ))}
+      </HomeList>
     </HomeSection>
   );
 }

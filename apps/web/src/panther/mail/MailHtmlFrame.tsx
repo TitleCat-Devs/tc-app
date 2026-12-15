@@ -1,8 +1,11 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
+import { resolveShortcutCommand } from "../../keybindings";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import type { PreparedMailHtml } from "./mailHtml";
 import { useMailto } from "./NewMailDialog";
 
@@ -36,6 +39,22 @@ export function MailHtmlFrame({ prepared }: { readonly prepared: PreparedMailHtm
       detach?.();
       const onClick = (event: MouseEvent) => onLink(event);
       document.addEventListener("click", onClick);
+      // Keyboard events do not bubble out of the sandbox. Forward only the page refresh binding.
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.isComposing) return;
+        const command = resolveShortcutCommand(
+          event,
+          appAtomRegistry.get(primaryServerKeybindingsAtom),
+          {
+            matchCommand: (candidate) => candidate === "preview.refresh",
+            context: { previewFocus: true },
+          },
+        );
+        if (command && !iframe.dispatchEvent(new KeyboardEvent("keydown", event))) {
+          event.preventDefault();
+        }
+      };
+      document.addEventListener("keydown", onKeyDown);
       // The root's scrollHeight includes the previous frame height even after a quote closes.
       const body = document.body;
       const measure = () => {
@@ -51,6 +70,7 @@ export function MailHtmlFrame({ prepared }: { readonly prepared: PreparedMailHtm
       });
       detach = () => {
         document.removeEventListener("click", onClick);
+        document.removeEventListener("keydown", onKeyDown);
         stop();
         cancelAnimationFrame(queued);
       };

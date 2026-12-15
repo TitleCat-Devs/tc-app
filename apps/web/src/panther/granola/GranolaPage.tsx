@@ -1,20 +1,19 @@
 import type { GranolaNoteRow } from "@t3tools/contracts";
-import { ArrowUpRightIcon, RotateCwIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../../components/ui/select";
+import { RefreshIcon } from "../../components/ui/refresh-icon";
+import { cn } from "../../lib/utils";
 import { useDebouncedValue } from "../../state/queries";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PANTHER_PAGE_CONTENT, PantherPage, TitlecatQueryView } from "../PantherPage";
+import { usePageRefresh } from "../pageShortcuts";
 import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { IconAction } from "../ui/IconAction";
+import { SearchField } from "../ui/SearchField";
+import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { orderAgendaNotes, useAgendaMeeting, type AgendaMeeting } from "./agendaNotes";
 import {
   hasGranolaBridge,
@@ -35,7 +34,7 @@ import {
 } from "./GranolaFilters";
 import { GranolaPages } from "./GranolaQuery";
 import { GranolaReader, type MeetingSelection } from "./GranolaReader";
-import { GranolaSearch, PassageMatches, SearchMatch } from "./GranolaSearch";
+import { PassageMatches, SearchMatch } from "./GranolaSearch";
 
 function groupMeetings(notes: readonly GranolaNoteRow[]) {
   const today = new Date();
@@ -89,20 +88,23 @@ function MeetingRow({
     show({ id: note.id, tab: query.transcripts ? "transcript" : "summary", at });
   return (
     <li>
-      <div className="-mx-2 flex items-center gap-1">
+      <div className="-mx-2 flex items-center gap-1 rounded-md pe-2 hover:bg-accent/70 has-aria-current:bg-accent">
         <button
           type="button"
           aria-current={selected ? "true" : undefined}
           onClick={() => open(utcTime(note.passages[0]?.start))}
-          className="grid min-h-12 min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-lg px-2 py-2.5 text-left text-muted-foreground text-xs -outline-offset-2 transition-colors hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:bg-primary/10 @xl/list:grid-cols-[minmax(0,1fr)_9rem_4rem] @xl/list:items-center"
+          className="grid min-h-12 min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-md px-2 py-2.5 text-start text-muted-foreground text-xs -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring @xl/list:grid-cols-[minmax(0,1fr)_9rem_4rem] @xl/list:items-center"
         >
-          <span className="line-clamp-2 wrap-anywhere font-medium text-foreground text-sm">
+          <span
+            dir="auto"
+            className="line-clamp-2 wrap-anywhere font-medium text-foreground text-sm"
+          >
             <SearchMatch text={note.title} term={query.search ?? ""} />
           </span>
           <span className="col-span-2 row-start-2 truncate @xl/list:col-span-1 @xl/list:row-start-auto">
             {note.owner}
           </span>
-          <time className="text-right tabular-nums" dateTime={note.meetingAt}>
+          <time className="text-end tabular-nums" dateTime={note.meetingAt}>
             {meetingTime(note.meetingAt)}
           </time>
         </button>
@@ -133,7 +135,7 @@ function Results({
   const add = useAddItemsToThread();
   const filtered = Object.keys(query).length > 1;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 @xl/list:px-7">
+    <div className={cn(PANTHER_PAGE_CONTENT, "min-h-0 flex-1 overflow-y-auto pb-6")}>
       {query.transcripts && !query.search ? (
         <Empty size="compact">
           <EmptyHeader>
@@ -163,7 +165,7 @@ function Results({
                     </EmptyHeader>
                     {filtered ? (
                       <Button variant="outline" size="sm" onClick={reset}>
-                        Clear search
+                        Clear search and filters
                       </Button>
                     ) : (
                       <ConnectGranolaButton compact replace />
@@ -174,10 +176,13 @@ function Results({
                     {groupMeetings(orderAgendaNotes(Array.from(notes.values()), meeting)).map(
                       ({ label, rows }) => (
                         <li key={rows[0].id}>
-                          <h3 className="mb-1 font-semibold text-muted-foreground text-xs">
+                          <h3 className="mb-1 font-medium text-muted-foreground text-xs">
                             {label}
                           </h3>
-                          <ul aria-label={label} className="divide-y divide-border/70">
+                          <ul
+                            aria-label={label}
+                            className="divide-y divide-border/70 border-t border-border/70"
+                          >
                             {rows.map((note) => (
                               <MeetingRow
                                 key={note.id}
@@ -235,6 +240,8 @@ function Library({ initial }: { readonly initial: Seed }) {
   const meeting =
     agenda && filters.after === agenda.after && filters.before === agenda.before ? agenda : null;
   const [refresh, setRefresh] = useState(0);
+  const refreshMeetings = () => setRefresh((n) => n + 1);
+  usePageRefresh(refreshMeetings);
   const debounced = useDebouncedValue(input.trim(), 350);
   const search = input.trim() ? debounced : "";
   const query = notesQuery(search, transcripts, filters);
@@ -267,42 +274,41 @@ function Library({ initial }: { readonly initial: Seed }) {
         className={`@container/list min-h-0 min-w-0 flex-col ${
           id
             ? "hidden @3xl/library:flex @3xl/library:w-80 @3xl/library:shrink-0 @3xl/library:border-r @5xl/library:w-96"
-            : "mx-auto flex w-full max-w-4xl"
+            : "flex w-full"
         }`}
       >
-        <header className="flex shrink-0 flex-col gap-2 px-4 pt-3 pb-2 @xl/list:px-7 @xl/list:pt-5">
-          <div className="flex items-center gap-1">
-            <h2 className="mr-auto font-semibold text-lg tracking-tight">Meetings</h2>
-            <GranolaFilters value={activeFilters} transcripts={transcripts} onChange={filter} />
-            <Button
-              size="icon"
-              variant="ghost-muted"
-              aria-label="Refresh meetings"
-              title="Refresh meetings"
-              onClick={() => setRefresh((n) => n + 1)}
-            >
-              <RotateCwIcon />
-            </Button>
-          </div>
-          <GranolaSearch value={input} onChange={setInput} transcripts={transcripts}>
-            <Select
+        <header
+          className={cn(
+            PANTHER_PAGE_CONTENT,
+            "flex shrink-0 flex-col gap-2 pt-3 pb-1 @xl/list:pt-5",
+          )}
+        >
+          <h2 className="sr-only">Meetings</h2>
+          <div className="flex flex-wrap items-center gap-1">
+            <div className="min-w-0 basis-full pb-1 @xl/list:me-2 @xl/list:flex-1 @xl/list:pb-0">
+              <SearchField
+                label="Search Granola"
+                placeholder={transcripts ? "Search transcripts" : "Search meetings"}
+                clearLabel="Clear search text"
+                value={input}
+                onValueChange={setInput}
+                maxLength={transcripts ? 100 : 200}
+              />
+            </div>
+            <SegmentedControl
+              aria-label="Search in"
+              className="me-auto"
               value={transcripts ? "transcripts" : "notes"}
               onValueChange={(next) => setTranscripts(next === "transcripts")}
             >
-              <SelectTrigger
-                aria-label="Search in"
-                title="Search notes or transcripts"
-                variant="ghost"
-                size="compact"
-              >
-                <SelectValue>{transcripts ? "Transcripts" : "Notes"}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="notes">Notes</SelectItem>
-                <SelectItem value="transcripts">Transcripts</SelectItem>
-              </SelectPopup>
-            </Select>
-          </GranolaSearch>
+              <SegmentedControlItem value="notes">Notes</SegmentedControlItem>
+              <SegmentedControlItem value="transcripts">Transcripts</SegmentedControlItem>
+            </SegmentedControl>
+            <GranolaFilters value={activeFilters} transcripts={transcripts} onChange={filter} />
+            <IconAction label="Refresh meetings" onClick={refreshMeetings}>
+              <RefreshIcon />
+            </IconAction>
+          </div>
           {meeting ? (
             <div className="flex w-full min-w-0 items-center gap-2">
               <div className="min-w-0 flex-1 text-xs">
@@ -329,7 +335,10 @@ function Library({ initial }: { readonly initial: Seed }) {
           )}
         </header>
         {transcripts && search.length > 100 ? (
-          <p role="alert" className="p-4 text-muted-foreground text-sm">
+          <p
+            role="alert"
+            className={cn(PANTHER_PAGE_CONTENT, "py-4 text-muted-foreground text-sm")}
+          >
             Use up to 100 characters to search transcripts.
           </p>
         ) : (
@@ -350,6 +359,11 @@ function Library({ initial }: { readonly initial: Seed }) {
 
 function ConnectedLibrary() {
   const status = useGranolaConnection();
+  usePageRefresh(
+    status.status === "error" || (status.status === "ready" && (!status.data || status.rejected))
+      ? status.reload
+      : null,
+  );
   const { searchParams } = usePantherLocation();
   const initial = {
     agenda: searchParams.get("agenda")?.slice(0, 36) ?? "",

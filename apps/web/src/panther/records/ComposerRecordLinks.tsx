@@ -29,17 +29,17 @@ function RecordActions({
   if (!visible.length) return null;
   return (
     <ComposerBanner.Attachment>
-      <ComposerBanner.Root>
+      <ComposerBanner.Root density="comfortable">
         {visible.map(({ locator, hasUrl }) => {
           const label = recordLabel(locator);
           const id = recordId(locator);
           return (
-            <ComposerBanner.Row key={id}>
+            <ComposerBanner.Row key={id} layout="wrap-actions">
               <ComposerBanner.Icon>
                 <FileSearchIcon />
               </ComposerBanner.Icon>
               <ComposerBanner.Content>
-                <span className="truncate">{label}</span>
+                <span className="wrap-anywhere">{label}</span>
               </ComposerBanner.Content>
               <ComposerBanner.Actions>
                 {hasUrl ? (

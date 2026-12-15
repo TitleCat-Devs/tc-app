@@ -100,6 +100,7 @@ it("inspects an email link only on demand and returns to the same report after a
   await expect.element(screen.getByRole("heading", { name: "File 912" })).toBeVisible();
   await userEvent.click(screen.getByRole("link", { name: /Deed/ }));
   await expect.element(screen.getByText(/This record is unavailable/)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Back to email" })).toHaveFocus();
   expect(screen.container.textContent).not.toContain("Sensitive message");
   await userEvent.click(screen.getByRole("button", { name: "Back to email" }));
   await expect.element(trigger).toHaveFocus();
@@ -370,10 +371,16 @@ it("keeps the company filter when moving from recent files to a recording search
   expect(screen.router?.state.location.href).toBe(`/crm/companies/${companyId}?tab=files`);
   await screen.rerender(<CompanyRecords companyId={companyId} />);
   await expect.element(screen.getByText("File 34")).toBeVisible();
-  await userEvent.fill(screen.getByRole("searchbox"), "rec:54789");
-  await userEvent.click(screen.getByRole("button", { name: "Search", exact: true }));
+  const search = screen.getByRole("searchbox", { name: "Search company files" });
+  await userEvent.fill(search, "rec:54789");
+  await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Mortgage")).toBeVisible();
+  await expect.element(search).toHaveFocus();
   expect(searches).toEqual([{ company: companyId }, { company: companyId, query: "rec:54789" }]);
+  await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  await expect.element(screen.getByText("File 34")).toBeVisible();
+  await expect.element(search).toHaveFocus();
+  await expect.element(search).toHaveValue("");
 });
 
 it("inspects recordings from Find, attaches only the chosen fields and closes on account change", async () => {

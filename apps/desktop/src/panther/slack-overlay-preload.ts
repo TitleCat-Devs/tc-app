@@ -277,7 +277,7 @@ function ensureStyles(): void {
   border-color: color-mix(in srgb, currentColor 24%, transparent);
 }
 [${OVERLAY_ATTR}="session-pill"]:focus-visible {
-  outline: 2px solid #38bdf8;
+  outline: 2px solid currentColor;
   outline-offset: 1px;
 }
 [${OVERLAY_ATTR}="session-pill"][data-status="working"] {
@@ -376,8 +376,11 @@ function ensureStyles(): void {
 [${OVERLAY_ATTR}="popover"] {
   position: fixed;
   z-index: 99999;
-  width: 300px;
-  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(348px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
   padding: 8px;
   border: 1px solid rgba(var(--sk_foreground_low, 209, 210, 211), 0.16);
   border-radius: 12px;
@@ -391,9 +394,9 @@ function ensureStyles(): void {
 [${OVERLAY_ATTR}="popover-heading"] {
   margin: 0 0 6px;
   padding: 2px 4px 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  opacity: 0.6;
+  opacity: 0.8;
 }
 [${OVERLAY_ATTR}="popover-list"] {
   display: flex;
@@ -401,12 +404,15 @@ function ensureStyles(): void {
   gap: 4px;
   max-height: 240px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
 }
 [${OVERLAY_ATTR}="popover-row"] {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  padding: 6px 7px;
+  padding: 6px 8px;
   border-radius: 8px;
   background: color-mix(in srgb, currentColor 5%, transparent);
 }
@@ -420,9 +426,11 @@ function ensureStyles(): void {
 [${OVERLAY_ATTR}="popover-title"] {
   font-size: 12px;
   font-weight: 500;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 [${OVERLAY_ATTR}="popover-actions"] {
   display: inline-flex;
@@ -434,13 +442,13 @@ function ensureStyles(): void {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
   border-radius: 7px;
   background: color-mix(in srgb, currentColor 5%, transparent);
   color: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -449,13 +457,23 @@ function ensureStyles(): void {
 [${OVERLAY_ATTR}="popover-btn"]:hover {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
+[${OVERLAY_ATTR}="popover-btn"]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
 [${OVERLAY_ATTR}="popover-btn"][data-tone="danger"] {
-  color: #f87171;
+  color: color-mix(in srgb, currentColor 42%, #dc2626);
   border-color: rgba(248, 113, 113, 0.28);
   background: rgba(239, 68, 68, 0.1);
 }
 [${OVERLAY_ATTR}="popover-btn"][data-tone="danger"]:hover {
   background: rgba(239, 68, 68, 0.2);
+}
+@media (max-width: 319px) {
+  [${OVERLAY_ATTR}="popover-row"] > [${OVERLAY_ATTR}="avatar"] { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [${OVERLAY_ATTR}="popover-btn"], [${OVERLAY_ATTR}="session-pill"] { transition: none; }
 }
 `;
   target.appendChild(style);
@@ -622,12 +640,17 @@ function install(): void {
     sendToHost(channel, { type: channel, itemId: key, badgeId: badge.badgeId });
   };
 
+  const signatures = new WeakMap<Element, string>();
   const populatePopover = (
     popover: HTMLDivElement,
     anchor: Element,
     key: string,
     badges: ReadonlyArray<PresenceBadge>,
   ) => {
+    // Unrelated presence updates must not replace the focused button.
+    const signature = JSON.stringify(badges);
+    if (signatures.get(popover) === signature) return;
+    signatures.set(popover, signature);
     popover.replaceChildren();
     const heading = document.createElement("p");
     heading.setAttribute(OVERLAY_ATTR, "popover-heading");
@@ -698,7 +721,19 @@ function install(): void {
     popover.setAttribute(OVERLAY_ATTR, "popover");
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-label", "Linked threads");
+    popover.tabIndex = -1;
     popover.addEventListener("click", (event) => event.stopPropagation());
+    popover.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePopover();
+      if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+    });
+    popover.addEventListener("focusout", (event) => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && !popover.contains(next) && !anchor.contains(next)) closePopover();
+    });
     anchor.setAttribute("aria-expanded", "true");
     populatePopover(popover, anchor, key, badges);
     document.body.appendChild(popover);
@@ -722,7 +757,6 @@ function install(): void {
     positionPopover(openPopover.element, openPopover.anchor);
   };
 
-  const signatures = new WeakMap<Element, string>();
   const renderPresenceInto = (
     container: Element,
     key: string,
@@ -1056,13 +1090,6 @@ function install(): void {
         const target = event.target;
         if (target instanceof Node && openPopover.element.contains(target)) return;
         closePopover();
-      });
-      window.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && openPopover) {
-          const { anchor } = openPopover;
-          closePopover();
-          if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
-        }
       });
       const nav = (window as unknown as { navigation?: EventTarget }).navigation;
       nav?.addEventListener("navigatesuccess", scheduleScan);

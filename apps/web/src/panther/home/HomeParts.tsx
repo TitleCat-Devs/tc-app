@@ -1,11 +1,11 @@
-import { ChevronLeftIcon, ChevronRightIcon, CircleAlertIcon, ListFilterIcon } from "lucide-react";
+import { CircleAlertIcon, ListFilterIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
 import { AddToThreadIcon } from "../AddToThreadIcon";
+import { IconAction } from "../ui/IconAction";
 import type { TitlecatQueryState } from "../useTitlecatQuery";
 
 export function HomeList({ children }: { readonly children: ReactNode }) {
@@ -27,71 +27,23 @@ export function QueueRows<T>({
 }) {
   const [expanded, setExpanded] = useState(false);
   const rows = expanded || limit === undefined ? items : items.slice(0, limit);
-  const remaining = items.length - rows.length;
+  const remaining = limit === undefined ? 0 : items.length - limit;
   return (
     <HomeList>
       {rows.map(renderRow)}
       {remaining > 0 ? (
         <li className="flex min-h-11 items-center">
-          <Button size="sm" variant="ghost-muted" onClick={() => setExpanded(true)}>
-            Show {remaining} more
+          <Button
+            size="sm-touch"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "Show fewer" : `Show ${remaining} more`}
           </Button>
         </li>
       ) : null}
     </HomeList>
-  );
-}
-
-export function useCursorPage() {
-  const [history, setHistory] = useState([0]);
-  const page = history.length;
-  return {
-    cursor: history[page - 1]!,
-    controls(label: string, next: number | null | undefined) {
-      const hasMore = next != null && !history.includes(next);
-      const onPage = (target: number) => {
-        if (target < page) setHistory(history.slice(0, target));
-        else if (hasMore) setHistory([...history, next]);
-      };
-      return { label, page, hasMore, onPage };
-    },
-  };
-}
-
-export function PageControls({
-  label,
-  page,
-  hasMore,
-  onPage,
-}: {
-  readonly label: string;
-  readonly page: number;
-  readonly hasMore: boolean;
-  readonly onPage: (page: number) => void;
-}) {
-  if (!hasMore && page === 1) return null;
-  return (
-    <nav
-      aria-label={label}
-      className="flex items-center justify-between gap-2 text-muted-foreground text-xs"
-    >
-      <Button
-        size="sm"
-        variant="ghost-muted"
-        disabled={page === 1}
-        onClick={() => onPage(page - 1)}
-      >
-        <ChevronLeftIcon />
-        Previous
-      </Button>
-      <span className="text-center tabular-nums">
-        {label} · Page {page}
-      </span>
-      <Button size="sm" variant="ghost-muted" disabled={!hasMore} onClick={() => onPage(page + 1)}>
-        Next
-        <ChevronRightIcon />
-      </Button>
-    </nav>
   );
 }
 
@@ -165,18 +117,12 @@ export function AddToThreadButton({
   readonly onClick: (newThread: boolean) => void;
 }) {
   return (
-    <SharedTooltipTrigger
-      label={ADD_TO_THREAD_TOOLTIP}
-      render={
-        <Button
-          size="icon"
-          variant="ghost-muted"
-          aria-label={`Add ${title} to thread`}
-          onClick={(event) => onClick(event.shiftKey)}
-        >
-          <AddToThreadIcon />
-        </Button>
-      }
-    />
+    <IconAction
+      label={`Add ${title} to thread`}
+      tooltip={ADD_TO_THREAD_TOOLTIP}
+      onClick={(event) => onClick(event.shiftKey)}
+    >
+      <AddToThreadIcon />
+    </IconAction>
   );
 }

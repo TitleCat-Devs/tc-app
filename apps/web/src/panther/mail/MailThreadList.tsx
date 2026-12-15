@@ -9,14 +9,14 @@ import {
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
+import { IconAction } from "../ui/IconAction";
 import type { GmailLabel, ThreadProgress } from "./gmailApi";
-import { MailList, MailListRow, MailRowAction } from "./MailList";
+import { MailList, MailListRow } from "./MailList";
 import { isUnread, type MailView, shortLabelName, type ThreadSummary } from "./mailModel";
 import { MailListEmpty } from "./MailStates";
 import { useMailAccount } from "./mailStore";
@@ -205,9 +205,9 @@ function ThreadRow({
 
   const starLabel = starred ? "Unstar" : "Star";
   const star = (
-    <MailRowAction label={starLabel} pressed={starred} onClick={() => onToggleStar(thread)}>
+    <IconAction label={starLabel} aria-pressed={starred} onClick={() => onToggleStar(thread)}>
       <StarIcon className={cn(starred && "fill-warning text-warning")} />
-    </MailRowAction>
+    </IconAction>
   );
   const secondary = [
     inInbox && { label: "Archive", Icon: ArchiveIcon, run: () => onArchive(thread) },
@@ -258,9 +258,7 @@ function ThreadRow({
           <>
             {star}
             <Menu>
-              <MenuTrigger
-                render={<Button size="icon-sm" variant="ghost-muted" aria-label="More actions" />}
-              >
+              <MenuTrigger render={<IconAction label="More actions" />}>
                 <EllipsisIcon />
               </MenuTrigger>
               <MenuPopup align="end">
@@ -281,9 +279,9 @@ function ThreadRow({
         ) : (
           <>
             {secondary.map(({ label, Icon, run, destructive }) => (
-              <MailRowAction key={label} label={label} destructive={!!destructive} onClick={run}>
+              <IconAction key={label} label={label} destructive={!!destructive} onClick={run}>
                 <Icon />
-              </MailRowAction>
+              </IconAction>
             ))}
             {star}
           </>

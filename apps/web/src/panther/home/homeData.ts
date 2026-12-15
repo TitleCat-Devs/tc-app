@@ -10,6 +10,7 @@ import { fetchAttention, workspaceRequest, type AttentionPage } from "../titleca
 import {
   prefetchSharedTitlecatQuery,
   refreshSharedTitlecatQuery,
+  reloadSharedTitlecatGroup,
   reloadSharedTitlecatQueries,
   useSharedTitlecatData,
   useSharedTitlecatQuery,
@@ -82,7 +83,7 @@ type HomeQueue = Awaited<ReturnType<typeof fetchAttentionGroups>>;
 
 export function useHomeAttention(waiting: boolean, cursor: number) {
   const filterBy = waiting ? "waiting" : "all";
-  const key = cursor === 0 ? ATTENTION_KEY : `volatile:${ATTENTION_KEY}:${filterBy}:${cursor}`;
+  const key = cursor === 0 ? ATTENTION_KEY : `volatile:home:queue:${filterBy}:${cursor}`;
   return useSharedTitlecatQuery(key, async (signal) => {
     if (cursor === 0) return fetchAttentionGroups(signal);
     const page = await fetchAttention({ limit: ATTENTION_PAGE_SIZE, filterBy, cursor }, signal);
@@ -219,5 +220,5 @@ export function reloadHomeProposals() {
 }
 
 export function reloadHome() {
-  reloadSharedTitlecatQueries(ATTENTION_KEY, ACTIVITY_KEY, CALENDAR_KEY, KIT_KEY);
+  reloadSharedTitlecatGroup("volatile:home:", ATTENTION_KEY);
 }

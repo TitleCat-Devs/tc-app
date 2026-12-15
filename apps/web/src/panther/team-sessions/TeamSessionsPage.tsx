@@ -4,20 +4,18 @@ import {
   ArchiveIcon,
   ArrowRightLeftIcon,
   ChevronDownIcon,
-  MessagesSquareIcon,
-  MonitorIcon,
-  NotebookPenIcon,
   NotebookTextIcon,
   UsersRoundIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { PageControls, useCursorPage } from "../ui/PageControls";
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
+import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { PantherPage, TitlecatQueryView } from "../PantherPage";
+import { PANTHER_PAGE_CONTENT, PantherPage, TitlecatQueryView } from "../PantherPage";
 import {
   PantherLink,
   usePantherLocation,
@@ -34,13 +32,10 @@ import {
   SessionAvatar,
   SessionPerson,
   sessionName,
-  SessionPager,
   SessionStatus,
   SESSION_LINK,
   SessionRow,
   SessionRowContent,
-  useSessionPages,
-  type SessionPages,
 } from "./SessionParts";
 import {
   canAcceptHandover,
@@ -67,7 +62,6 @@ function SessionWorkspace() {
     <PantherPage title="Team sessions">
       <div className="@container/sessions flex min-h-0 min-w-0 flex-1 flex-col">
         <SessionBrowser
-          key={JSON.stringify([query, filters])}
           filters={filters}
           query={query}
           onSearch={setLastQuery}
@@ -103,14 +97,16 @@ function SessionBrowser({
     AuthOrchestrationOperateScope,
   );
   const shareable = thread && canOperate ? threadRef : null;
-  const pages = useSessionPages();
+  // Changing a filter resets the cursors without taking focus away from the toolbar.
+  const scope = JSON.stringify([query, filters]);
+  const pages = useCursorPage(scope);
   if (share === "1" || share === "handover") {
     return (
       <ShareCheckpoint
         key={
           share === "handover"
-            ? share
-            : JSON.stringify([share, threadRef?.environmentId, threadRef?.threadId])
+            ? scope
+            : JSON.stringify([scope, threadRef?.environmentId, threadRef?.threadId])
         }
         threadRef={share === "handover" ? null : shareable}
         filters={filters}
@@ -120,7 +116,7 @@ function SessionBrowser({
   if (id !== null)
     return (
       <SessionDetail
-        key={JSON.stringify([id, questionId, filters.view])}
+        key={JSON.stringify([id, questionId, scope])}
         id={id}
         questionId={questionId}
         filters={filters}
@@ -129,6 +125,7 @@ function SessionBrowser({
   return (
     <SessionIndex
       filters={filters}
+      scope={scope}
       search={query}
       onSearch={onSearch}
       pages={pages}
@@ -139,20 +136,22 @@ function SessionBrowser({
 
 function SessionIndex({
   filters,
+  scope,
   search,
   onSearch,
   pages,
   canShare,
 }: {
   readonly filters: SessionFilters;
+  readonly scope: string;
   readonly search: string;
   readonly onSearch: (text: string) => void;
-  readonly pages: SessionPages;
+  readonly pages: ReturnType<typeof useCursorPage>;
   readonly canShare: boolean;
 }) {
   const navigate = usePantherNavigate();
   const archive = filters.source !== "panther";
-  const threadPages = useSessionPages();
+  const threadPages = useCursorPage(scope);
   const { notes: request, threads: threadRequest } = sessionQueries(
     { ...filters, q: search },
     pages.cursor,
@@ -170,6 +169,9 @@ function SessionIndex({
     browseThreads ? "live" : "off",
     browseThreads,
   );
+  const sharedStatus =
+    (result.status === "loading" && threads.status === "loading") ||
+    (result.status === "error" && threads.status === "error" && result.message === threads.message);
   const viewer =
     result.status === "ready"
       ? result.data.viewer
@@ -230,21 +232,26 @@ function SessionIndex({
   const emptyMine = browseThreads && filters.view === "mine" && !search;
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3 px-2 pt-3 pb-10 @sm/sessions:gap-4 @sm/sessions:px-3 @2xl/sessions:px-6 @2xl/sessions:pt-5 @5xl/sessions:px-8">
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        className={cn(
+          PANTHER_PAGE_CONTENT,
+          "flex flex-col gap-3 pt-3 pb-10 @sm/sessions:gap-4 @2xl/sessions:pt-5",
+        )}
+      >
         <SessionToolbar
           filters={filters}
           search={search}
           owners={owners}
           viewer={viewer}
           canShare={canShare}
-          canOffer={!archive && result.status === "ready"}
+          status={result.status}
           change={change}
           refresh={refresh}
         />
-        <div className="grid min-w-0 grid-cols-1 gap-5">
+        <div key={scope} className="grid min-w-0 grid-cols-1 gap-5">
           {mine.length ? (
-            <SessionGroup label="Your threads" icon={MonitorIcon} total={mine.length}>
+            <SessionGroup label="Your threads" total={mine.length}>
               <MyThreads
                 rows={mine}
                 viewer={viewer}
@@ -252,7 +259,7 @@ function SessionIndex({
               />
             </SessionGroup>
           ) : null}
-          {browseThreads && threads.status !== "signed-out" ? (
+          {browseThreads && !sharedStatus ? (
             <TitlecatQueryView state={threads}>
               {(data) =>
                 showPublished ? (
@@ -262,7 +269,6 @@ function SessionIndex({
                         ? "Your published conversations"
                         : "Team conversations"
                     }
-                    icon={MessagesSquareIcon}
                     total={
                       threadPages.page === 1 && data.nextCursor === null
                         ? conversations.length
@@ -276,17 +282,15 @@ function SessionIndex({
                         No other conversations on this page.
                       </p>
                     )}
-                    <SessionPager
-                      pages={threadPages}
-                      next={data.nextCursor}
-                      label="Conversation pages"
+                    <PageControls
+                      {...threadPages.controls("Conversation pages", data.nextCursor)}
                     />
                   </SessionGroup>
                 ) : null
               }
             </TitlecatQueryView>
           ) : null}
-          <TitlecatQueryView state={result}>
+          <TitlecatQueryView state={sharedStatus ? { ...result, reload: refresh } : result}>
             {(data) =>
               data.sessions.length > 0 ? (
                 <SessionGroup
@@ -297,17 +301,10 @@ function SessionIndex({
                         ? "Handover offers"
                         : "Shared checkpoints"
                   }
-                  icon={
-                    archive
-                      ? ArchiveIcon
-                      : filters.view === "handovers"
-                        ? ArrowRightLeftIcon
-                        : NotebookPenIcon
-                  }
                   total={data.total}
                 >
                   <SessionRows data={data} filters={filters} />
-                  <SessionPager label="Session pages" pages={pages} next={data.nextCursor} />
+                  <PageControls {...pages.controls("Session pages", data.nextCursor)} />
                 </SessionGroup>
               ) : showEmptyState ? (
                 <div>
@@ -359,7 +356,7 @@ function SessionIndex({
                       </Button>
                     ) : null}
                   </Empty>
-                  <SessionPager label="Session pages" pages={pages} next={data.nextCursor} />
+                  <PageControls {...pages.controls("Session pages", data.nextCursor)} />
                 </div>
               ) : null
             }
@@ -373,23 +370,23 @@ function SessionIndex({
 function SessionGroup({
   label,
   total,
-  icon: Icon,
   children,
 }: {
   readonly label: string;
   readonly total?: number | undefined;
-  readonly icon: LucideIcon;
   readonly children: ReactNode;
 }) {
   return (
     <details open className="group/list min-w-0" aria-label={label}>
-      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-        <Icon aria-hidden className="size-4 shrink-0" />
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        <ChevronDownIcon
+          aria-hidden
+          className="size-4 shrink-0 -rotate-90 group-open/list:rotate-0"
+        />
         <h2 className="text-sm font-semibold text-foreground">{label}</h2>
         {total !== undefined ? (
           <span className="text-xs tabular-nums">{total.toLocaleString()}</span>
         ) : null}
-        <ChevronDownIcon className="ms-auto size-4 shrink-0 -rotate-90 group-open/list:rotate-0" />
       </summary>
       {children}
     </details>
@@ -413,7 +410,7 @@ function SessionRows({
 }) {
   const people = usePeople();
   return (
-    <ul className="divide-y divide-border border-t border-border">
+    <ul className="divide-y divide-border/70 border-t border-border/70">
       {data.sessions.map((session) => {
         const name = sessionName(session.owner, people);
         return (
@@ -422,8 +419,8 @@ function SessionRows({
             updatedAt={session.updatedAt}
             trailing={
               session.source === "thread" ? (
-                <span className="inline-flex items-center gap-1 pe-6 font-medium sm:text-sm">
-                  <UsersRoundIcon aria-hidden className="size-3.5 sm:size-4" /> Public
+                <span className="inline-flex items-center gap-1 pe-2">
+                  <UsersRoundIcon aria-hidden className="size-3.5" /> Public
                 </span>
               ) : (
                 <span className="pe-2">

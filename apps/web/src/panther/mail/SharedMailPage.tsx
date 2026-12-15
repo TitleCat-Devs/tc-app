@@ -1,16 +1,16 @@
 import type { KeybindingCommand } from "@t3tools/contracts";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { reloadWork } from "../home/workApi";
-import { registerPageCommands } from "../pageShortcuts";
+import { registerPageCommands, usePageRefresh } from "../pageShortcuts";
 import {
   usePantherLocation,
   usePantherNavigate,
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { PageSidebarToggleButton, PantherPage } from "../PantherPage";
+import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { MailListSkeleton, useMailListFocus } from "./MailList";
 import { MailSearch } from "./MailSearch";
 import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
@@ -29,13 +29,21 @@ import { useSharedMailList } from "./useSharedMailPages";
 
 export function SharedMailPage({ accounts }: { readonly accounts: MailAccountsQuery }) {
   const { searchParams } = usePantherLocation();
+  // Clearing a submitted query remounts the mailbox and its search field.
+  const searchInput = useRef<HTMLInputElement>(null);
   const account = accounts.status === "ready" ? sharedMailbox(accounts.data, searchParams) : null;
+  usePageRefresh(
+    !account && (accounts.status === "ready" || accounts.status === "error")
+      ? accounts.reload
+      : null,
+  );
   if (account) {
     return (
       <SharedMailboxClient
         key={JSON.stringify([account.mailbox, account.search, account.support && account.folder])}
         accounts={accounts}
         account={account}
+        searchInput={searchInput}
       />
     );
   }
@@ -69,14 +77,15 @@ export function SharedMailPage({ accounts }: { readonly accounts: MailAccountsQu
 function SharedMailboxClient({
   accounts,
   account,
+  searchInput,
 }: {
   readonly accounts: MailAccountsQuery;
   readonly account: SharedMailbox;
+  readonly searchInput: RefObject<HTMLInputElement | null>;
 }) {
   const { searchParams } = usePantherLocation();
   const navigate = usePantherNavigate();
   const panel = usePantherPanelHost();
-  const searchInput = useRef<HTMLInputElement>(null);
   const [selection, setComposer] = useState<
     "new" | SupportReply | { threadId: string; draftId: string } | null
   >(null);
@@ -116,6 +125,7 @@ function SharedMailboxClient({
     list.state.reload();
     setGeneration((n) => n + 1);
   };
+  usePageRefresh(refresh);
   const compose =
     account.support && list.data?.account.can_compose ? () => setComposer("new") : undefined;
   const onCommand = useEffectEvent((command: KeybindingCommand) => {
@@ -166,10 +176,11 @@ function SharedMailboxClient({
           composeLabel="Write as Support"
           filters={
             !account.support && account.route !== "crm" ? (
-              <ToggleGroup
+              <SegmentedControl
                 aria-label="Teammate CRM mail"
-                value={[account.folder]}
-                onValueChange={([next]) => {
+                className="@max-md/mailbar:w-full"
+                value={account.folder}
+                onValueChange={(next) => {
                   const filter = TEAMMATE_FOLDERS.find(({ folder }) => folder === next);
                   if (!filter) return;
                   void navigate({
@@ -183,11 +194,15 @@ function SharedMailboxClient({
                 }}
               >
                 {TEAMMATE_FOLDERS.map(({ folder, name }) => (
-                  <Toggle key={folder} value={folder}>
+                  <SegmentedControlItem
+                    key={folder}
+                    value={folder}
+                    className="@max-md/mailbar:flex-1"
+                  >
                     {name}
-                  </Toggle>
+                  </SegmentedControlItem>
                 ))}
-              </ToggleGroup>
+              </SegmentedControl>
             ) : null
           }
           search={
@@ -201,7 +216,11 @@ function SharedMailboxClient({
                     ? `Search ${account.title.replace(" · ", " ")}`
                     : "Search CRM mail"
                 }
-                onSearch={(q) => void navigate({ to: "/mail", search: { ...route, q } })}
+                onSearch={(q) => {
+                  void navigate({ to: "/mail", search: { ...route, q } }).then(() => {
+                    if (!q) searchInput.current?.focus();
+                  });
+                }}
               />
             )
           }

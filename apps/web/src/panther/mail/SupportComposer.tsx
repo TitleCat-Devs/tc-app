@@ -16,6 +16,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Textarea } from "../../components/ui/textarea";
 import { randomUUID } from "../../lib/utils";
 import { errorMessage } from "../errorMessage";
+import { IconAction } from "../ui/IconAction";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useWorkspaceCloseGuard } from "../panel/workspaceClose";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
@@ -23,7 +24,7 @@ import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { ComposerRecipients } from "./ComposerRecipients";
 import { MailHelpWrite } from "./MailHelpWrite";
-import { ComposerAttachment, ComposerField, ComposerIconButton } from "./MailComposerFields";
+import { ComposerAttachment, ComposerField } from "./MailComposerFields";
 import { SharedMailError } from "./MailStates";
 import { recipientError } from "./recipients";
 import { supportRecipients, type SupportReply } from "./sharedMail";
@@ -328,9 +329,11 @@ function SupportEditor({
       <DialogPopup className="sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            From <span className="wrap-anywhere">{sender}</span>
-          </DialogDescription>
+          {!(saved && (readOnly || mode === "review")) && (
+            <DialogDescription>
+              From <span className="wrap-anywhere">{sender}</span>
+            </DialogDescription>
+          )}
           {error ? (
             <p role="alert" className="text-destructive-foreground text-sm wrap-anywhere">
               {error}
@@ -384,12 +387,22 @@ function SupportEditor({
                 Keep editing
               </Button>
               {mode === "discard" ? (
-                <Button variant="destructive" disabled={busy} onClick={() => void discard()}>
+                <Button
+                  variant="destructive"
+                  disabled={busy}
+                  data-agent-confirm="Discards this Support draft and its attachments"
+                  onClick={() => void discard()}
+                >
                   Discard draft
                 </Button>
               ) : (
                 <>
-                  <Button variant="ghost" disabled={busy} onClick={() => onClose("refresh")}>
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    data-agent-confirm="Closes the draft without saving your changes"
+                    onClick={() => onClose("refresh")}
+                  >
                     Close without saving
                   </Button>
                   <Button disabled={busy} onClick={() => void persist(false)}>
@@ -483,6 +496,7 @@ function SupportEditor({
               </ul>
               <input
                 type="file"
+                aria-label="Choose attachments"
                 hidden
                 multiple
                 ref={fileInput}
@@ -493,33 +507,34 @@ function SupportEditor({
               />
             </DialogPanel>
             <DialogFooter>
-              <div className="me-auto flex items-center gap-1">
-                <ComposerIconButton
-                  label="Attach files"
-                  variant="ghost"
-                  disabled={locked}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <PaperclipIcon />
-                </ComposerIconButton>
-                {saved ? (
-                  <ComposerIconButton
-                    label="Discard draft"
-                    variant="ghost-destructive"
+              <div className="flex items-center gap-2 sm:flex-1">
+                <div className="me-auto flex items-center gap-1 pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+                  <IconAction
+                    label="Attach files"
                     disabled={locked}
-                    onClick={() => setMode("discard")}
+                    onClick={() => fileInput.current?.click()}
                   >
-                    <Trash2Icon />
-                  </ComposerIconButton>
-                ) : null}
+                    <PaperclipIcon />
+                  </IconAction>
+                  {saved ? (
+                    <IconAction
+                      label="Discard draft"
+                      destructive
+                      disabled={locked}
+                      onClick={() => setMode("discard")}
+                    >
+                      <Trash2Icon />
+                    </IconAction>
+                  ) : null}
+                </div>
+                <Button
+                  variant="outline"
+                  disabled={busy || (!dirty && !saved)}
+                  onClick={() => void persist(false)}
+                >
+                  {retry ? "Retry save" : saved && !dirty ? "Close" : "Save and close"}
+                </Button>
               </div>
-              <Button
-                variant="outline"
-                disabled={busy || (!dirty && !saved)}
-                onClick={() => void persist(false)}
-              >
-                {retry ? "Retry save" : saved && !dirty ? "Close" : "Save and close"}
-              </Button>
               <SharedTooltipTrigger
                 label="Save this draft and review it before sending. In the message, press ⌘ Enter or Ctrl Enter."
                 render={<Button disabled={locked} onClick={() => void persist(true)} />}

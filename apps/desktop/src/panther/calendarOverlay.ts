@@ -38,8 +38,14 @@ function addButton(dialog: HTMLElement, eid: string, onAdd: AddInvitation) {
   button.style.cssText = `
     display:inline-flex; align-items:center; justify-content:center; flex:none;
     width:36px; height:36px; padding:0; border:0; border-radius:50%;
-    cursor:pointer; color:inherit; background:transparent;
+    cursor:pointer; color:inherit; background:transparent; outline-offset:-2px;
   `;
+  button.addEventListener("focus", () => {
+    if (button.matches(":focus-visible")) button.style.outline = "2px solid currentColor";
+  });
+  button.addEventListener("blur", () => {
+    button.style.outline = "";
+  });
   button.addEventListener("mouseenter", () => {
     button.style.background = "color-mix(in srgb, currentColor 10%, transparent)";
   });

@@ -20,6 +20,7 @@ import { cn } from "../../lib/utils";
 import { readPrimaryEnvironmentId } from "../../state/environments";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { errorMessage } from "../errorMessage";
+import { IconAction } from "../ui/IconAction";
 import { parseHrefParts, usePantherPanelHost } from "../panel/pantherRouter";
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useWorkspaceCloseGuard } from "../panel/workspaceClose";
@@ -29,7 +30,7 @@ import { ComposerRecipients } from "./ComposerRecipients";
 import type { SavedDraft } from "./gmailApi";
 import { writingText } from "./mailBody";
 import { MailBodyEditor } from "./MailBodyEditor";
-import { ComposerAttachment, ComposerField, ComposerIconButton } from "./MailComposerFields";
+import { ComposerAttachment, ComposerField } from "./MailComposerFields";
 import { MailHelpWrite } from "./MailHelpWrite";
 import { sameMailLocation } from "./mailModel";
 import { refreshDrafts } from "./mailSync";
@@ -489,6 +490,7 @@ export function MailComposer({
       render={
         <Button
           ref={sendButton}
+          data-agent-confirm="Sends this email from your Gmail account"
           disabled={busy || editing || needsReply}
           onClick={() => void send()}
         />
@@ -506,14 +508,9 @@ export function MailComposer({
   const files = fields.attachments.filter((file) => !file.contentId);
   const remote = conflict?.remote;
   const discardButton = (
-    <ComposerIconButton
-      label="Discard draft"
-      variant="ghost-destructive"
-      disabled={busy}
-      onClick={() => void discard()}
-    >
+    <IconAction label="Discard draft" destructive disabled={busy} onClick={() => void discard()}>
       <Trash2Icon />
-    </ComposerIconButton>
+    </IconAction>
   );
 
   return (
@@ -521,7 +518,7 @@ export function MailComposer({
       ref={request.placement === "inline" && !inDialog ? revealInlineReply : undefined}
       aria-label={request.title}
       className={cn(
-        "flex min-w-0 scroll-my-3 flex-col rounded-xl border bg-card text-card-foreground focus-within:border-ring/50",
+        "@container/composer flex min-w-0 scroll-my-3 flex-col rounded-xl border bg-card text-card-foreground",
         request.placement === "standalone" && "min-h-0 flex-1",
       )}
       onKeyDown={(event) => {
@@ -536,18 +533,18 @@ export function MailComposer({
         }
       }}
     >
-      <header className="flex min-h-11 items-center gap-2 border-b ps-4 pe-2 text-muted-foreground text-xs">
-        <span className="min-w-0 flex-1 truncate font-medium text-card-foreground text-sm">
-          {fields.from
-            ? `From ${fields.from}`
-            : request.placement === "standalone"
-              ? "Autosaves to Gmail"
-              : request.title}
+      <header className="flex min-h-11 items-center gap-2 border-b py-1.5 ps-3 pe-2 text-muted-foreground text-xs @lg/reader:ps-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate font-semibold text-card-foreground text-sm">{request.title}</h2>
+          {fields.from && <p className="wrap-anywhere">From {fields.from}</p>}
+        </div>
+        <span aria-live="polite">
+          {statusLabels[status] ??
+            (status === "idle" && request.placement === "standalone" ? "Autosaves to Gmail" : null)}
         </span>
-        <span aria-live="polite">{statusLabels[status]}</span>
-        <ComposerIconButton label="Close" disabled={pending} onClick={() => void close()}>
+        <IconAction label="Close" disabled={pending} onClick={() => void close()}>
           <XIcon />
-        </ComposerIconButton>
+        </IconAction>
       </header>
       {conflict ? (
         <div className="space-y-2 border-b bg-muted/40 px-4 py-3 text-sm">
@@ -711,7 +708,7 @@ export function MailComposer({
                     {error}
                   </p>
                 )}
-                <footer className="flex min-h-14 flex-wrap items-center gap-1.5 border-t px-3 py-2 @lg/reader:px-4">
+                <footer className="flex min-h-14 flex-wrap items-center gap-1.5 border-t px-3 py-2 @lg/reader:px-4 pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
                   {sendButtonControl(editing)}
                   {tools}
                   {status === "failed" && (

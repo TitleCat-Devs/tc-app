@@ -1,10 +1,10 @@
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { ToolbarButton } from "@ui-sdk/react/toolbar";
 import { PaperclipIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { Button, type ButtonVariant } from "../../components/ui/button";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Input, type InputProps } from "../../components/ui/input";
+import { IconAction } from "../ui/IconAction";
 
 export function ComposerField({
   label,
@@ -38,36 +38,31 @@ export function ComposerField({
   );
 }
 
-export function ComposerIconButton({
+export function WritingTool({
   label,
-  hint = label,
-  variant = "ghost-muted",
+  tooltip,
+  pressed,
   disabled,
   onClick,
   children,
 }: {
   readonly label: string;
-  readonly hint?: string;
-  readonly variant?: ButtonVariant;
+  readonly tooltip?: string;
+  readonly pressed?: boolean;
   readonly disabled: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }) {
   return (
-    <SharedTooltipTrigger
-      label={hint}
-      render={
-        <Button
-          size="icon-sm"
-          variant={variant}
-          aria-label={label}
-          disabled={disabled}
-          onClick={onClick}
-        />
-      }
+    <ToolbarButton
+      aria-pressed={pressed}
+      disabled={disabled}
+      focusableWhenDisabled={false}
+      onClick={onClick}
+      render={<IconAction label={label} tooltip={tooltip} />}
     >
       {children}
-    </SharedTooltipTrigger>
+    </ToolbarButton>
   );
 }
 
@@ -89,9 +84,14 @@ export function ComposerAttachment({
       {size !== null ? (
         <span className="shrink-0 text-muted-foreground text-xs">{formatBytes(size)}</span>
       ) : null}
-      <ComposerIconButton label={`Remove ${name}`} disabled={disabled} onClick={onRemove}>
+      <IconAction
+        label={`Remove ${name}`}
+        tooltip="Remove attachment"
+        disabled={disabled}
+        onClick={onRemove}
+      >
         <XIcon />
-      </ComposerIconButton>
+      </IconAction>
     </li>
   );
 }

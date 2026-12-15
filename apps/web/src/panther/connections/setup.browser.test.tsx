@@ -347,6 +347,20 @@ it("opens TitleCat from the rail in one persistent browser, even with no agent b
   expect(JSON.stringify(useRightPanelStore.getState().byThreadKey)).not.toContain(
     "app.titlecat.com",
   );
+  await userEvent.click(address);
+  const reload = () => userEvent.keyboard(`{${modifier}>}r{/${modifier}}`);
+  await reload();
+  const commands = (type: string) => browser.send.mock.calls.filter(([, a]) => a.type === type);
+  expect(commands("reload")).toHaveLength(1);
+  browser.update({ address: "https://app.titlecat.com/tc/123" });
+  await userEvent.click(page.getByRole("button", { name: "Browser settings" }));
+  const settings = page.getByRole("heading", { name: "Browser settings" });
+  await expect.element(settings).toBeVisible();
+  const reads = commands("attach").length;
+  await reload();
+  expect(commands("reload")).toHaveLength(1);
+  expect(commands("attach")).toHaveLength(reads + 1);
+  await expect.element(settings).toBeVisible();
 });
 
 it("keeps persistent browsers across projects and closes the TitleCat split without reopening the composer", async () => {

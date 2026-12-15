@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { Input } from "../../components/ui/input";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import {
   SidebarGroup,
@@ -31,6 +30,7 @@ import { usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
 import { SectionNavLabel, SectionNavCount } from "../PantherNavParts";
 import { useClosePageSidebar } from "../PantherPage";
 import { usePeople } from "../people/peopleDirectory";
+import { SearchField } from "../ui/SearchField";
 import type { TitlecatQueryState } from "../useTitlecatQuery";
 import {
   ALL_MAIL,
@@ -82,12 +82,11 @@ function Teammates({
       <SectionNavLabel>CRM by teammate</SectionNavLabel>
       {accounts.length > 6 ? (
         <div className="mb-1.5">
-          <Input
-            type="search"
-            aria-label="Find a teammate"
-            placeholder="Find a teammate"
+          <SearchField
+            label="Find a teammate"
+            clearLabel="Clear teammate search"
             value={filter}
-            onChange={(event) => setFilter(event.target.value)}
+            onValueChange={setFilter}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               if (event.key === "Enter" && matches[0]) onSelect(matches[0].email);

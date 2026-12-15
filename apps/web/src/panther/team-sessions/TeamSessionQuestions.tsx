@@ -1,5 +1,7 @@
+import { MailCheckIcon, MailXIcon, ReplyIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
+import { PageControls, useCursorPage } from "../ui/PageControls";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
@@ -17,8 +19,9 @@ import { randomUUID } from "../../lib/utils";
 import { RefreshButton, TitlecatQueryView } from "../PantherPage";
 import { QUESTIONS_KEY } from "../home/workApi";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
+import { IconAction } from "../ui/IconAction";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
-import { SessionPerson, SessionPager, SessionTime, useSessionPages } from "./SessionParts";
+import { SessionPerson, SessionTime } from "./SessionParts";
 import { sessionTitle } from "./teamSessions";
 import {
   askSessionOwner,
@@ -46,7 +49,7 @@ export function TeamSessionQuestions({
   readonly onStale: () => void;
 }) {
   const { session, checkpoint, viewer } = data;
-  const pages = useSessionPages();
+  const pages = useCursorPage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const query = useSessionQuery(
@@ -162,7 +165,7 @@ export function TeamSessionQuestions({
                     />
                   ))}
                   {!busy ? (
-                    <SessionPager pages={pages} next={nextCursor} label="Private questions" />
+                    <PageControls {...pages.controls("Private questions", nextCursor)} />
                   ) : null}
                 </>
               );
@@ -243,42 +246,42 @@ function QuestionEntry({
           onSubmit={(answer) => onRespond({ action: "reply", reviewed: true, answer })}
         />
       ) : item.status === "open" || item.unread ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           {item.status === "open" && incoming ? (
             <>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => setReply(true)}>
-                Reply
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost-muted"
+              <IconAction label="Reply" disabled={busy} onClick={() => setReply(true)}>
+                <ReplyIcon />
+              </IconAction>
+              <IconAction
+                label="Decline"
+                tooltip="Decline question"
+                destructive
                 disabled={busy}
                 onClick={() => onRespond({ action: "decline" })}
               >
-                Decline
-              </Button>
+                <MailXIcon />
+              </IconAction>
             </>
           ) : item.status === "open" ? (
             <>
-              <Button
-                size="sm"
-                variant="outline"
+              <IconAction
+                label="Cancel question"
+                destructive
                 disabled={busy}
                 onClick={() => onRespond({ action: "cancel" })}
               >
-                Cancel question
-              </Button>
+                <XIcon />
+              </IconAction>
               {!busy ? <RefreshButton onClick={onRefresh} /> : null}
             </>
           ) : item.unread && !incoming ? (
-            <Button
-              size="sm"
-              variant="outline"
+            <IconAction
+              label="Mark as read"
               disabled={busy}
               onClick={() => onRespond({ action: "acknowledge" })}
             >
-              Mark as read
-            </Button>
+              <MailCheckIcon />
+            </IconAction>
           ) : null}
         </div>
       ) : null}
@@ -361,18 +364,12 @@ function PrivateNote({
       <div className="flex items-center justify-between gap-2">
         <div>
           {onDecline && !text.trim() ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost-muted"
-              disabled={busy}
-              onClick={onDecline}
-            >
+            <Button type="button" variant="ghost-muted" disabled={busy} onClick={onDecline}>
               Decline
             </Button>
           ) : null}
         </div>
-        <Button type="submit" size="sm" disabled={!ready}>
+        <Button type="submit" disabled={!ready}>
           {mode === "ask" ? "Send question" : "Send reply"}
         </Button>
       </div>

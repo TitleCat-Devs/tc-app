@@ -1,16 +1,11 @@
 import { minuteTick } from "@t3tools/client-runtime/clock";
-import {
-  CalendarIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ListChecksIcon,
-  ListFilterIcon,
-  XIcon,
-} from "lucide-react";
-import { useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Toolbar, ToolbarButton, ToolbarLink } from "@ui-sdk/react/toolbar";
+import { CalendarIcon, CheckIcon, ChevronDownIcon, ListFilterIcon } from "lucide-react";
+import { useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { Button } from "../../components/ui/button";
-import { Input } from "../../components/ui/input";
+import { SearchField } from "../ui/SearchField";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
@@ -23,14 +18,12 @@ import {
 } from "../panel/pantherRouter";
 import { searchText } from "../panel/searchText";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
-import { PantherPage, RefreshButton } from "../PantherPage";
+import { PANTHER_PAGE_CONTENT, PantherPage, PageRefreshButton } from "../PantherPage";
 import { HomeAutomations } from "./HomeAutomations";
 import { reloadHome } from "./homeData";
 import { GROUP_TITLES, HOME_VIEWS, isHomeView, type HomeView } from "./homeLogic";
 import { HomeActivity, HomeNeeds, HomeTasks, HomeWaiting } from "./HomeQueue";
 import { HomeToday } from "./HomeToday";
-import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
-import { HANDOVERS_KEY, QUESTIONS_KEY, reloadWork } from "./workApi";
 
 const paused = () => () => {};
 
@@ -46,11 +39,7 @@ export function HomePage() {
   const initialQuery = searchText(searchParams.get("q"), 200) ?? "";
   return (
     <PantherPage title="Home">
-      <HomeWorkspace
-        key={`${account}:${view}:${initialQuery}`}
-        view={view}
-        initialQuery={initialQuery}
-      />
+      <HomeWorkspace key={account} view={view} initialQuery={initialQuery} />
     </PantherPage>
   );
 }
@@ -73,83 +62,68 @@ function HomeWorkspace({
     minuteTick.getSnapshot,
   );
   const now = new Date(`${minute}Z`);
-  const [query, setQuery] = useState(initialQuery);
-  const [filtering, setFiltering] = useState(Boolean(initialQuery));
-  const [revision, setRevision] = useState(0);
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const route = `${view}:${initialQuery}`;
+  const [filter, setFilter] = useState({ route, value: initialQuery || null });
+  if (filter.route !== route) setFilter({ route, value: initialQuery || null });
+  const filtering = filter.value !== null;
+  const query = filter.value ?? "";
   const navigate = usePantherNavigate();
   const label = view === "decision" || view === "replies" ? GROUP_TITLES[view] : HOME_VIEWS[view];
-  const clearFilter = () => {
-    setFiltering(false);
-    setQuery("");
-    if (initialQuery) void navigate({ to: "/home", search: { view }, replace: true });
-  };
-  const refresh = () => {
-    reloadHome();
-    reloadWork();
-    reloadSharedTitlecatQueries(HANDOVERS_KEY, QUESTIONS_KEY);
-    setRevision((value) => value + 1);
+  const toggleFilter = (open: boolean) => {
+    setFilter({ route, value: open ? "" : null });
+    if (!open && initialQuery) void navigate({ to: "/home", search: { view }, replace: true });
   };
 
   return (
-    <div className="@container/home flex min-h-0 flex-1 flex-col" onKeyDown={moveFocus}>
-      <div className="shrink-0 border-b bg-background">
-        <div className="mx-auto flex w-full max-w-[74rem] flex-col px-3 @sm/home:px-4 @2xl/home:px-6 @4xl/home:px-8">
-          <div className="flex min-h-12 items-center gap-1.5">
+    <div className="@container/home flex min-h-0 flex-1 flex-col" onKeyDown={moveRowFocus}>
+      <Collapsible className="shrink-0 border-b" open={filtering} onOpenChange={toggleFilter}>
+        <div className={cn(PANTHER_PAGE_CONTENT, "flex flex-col")}>
+          <div className="flex min-h-12 items-center gap-1">
             <HomeNavigation view={view} />
             <SharedTooltipTrigger
-              label="Filter this view"
+              label={filtering ? "Close filter" : "Filter this view"}
               side="bottom"
               render={
-                <Button
-                  size="icon"
-                  variant={filtering ? "secondary" : "ghost-muted"}
-                  aria-label={`Filter ${label}`}
-                  aria-expanded={filtering}
-                  onClick={filtering ? clearFilter : () => setFiltering(true)}
+                <CollapsibleTrigger
+                  ref={filterButton}
+                  aria-label={filtering ? "Close filter" : `Filter ${label}`}
+                  render={<Button size="icon" variant={filtering ? "secondary" : "ghost-muted"} />}
                 >
-                  <ListFilterIcon />
-                </Button>
+                  <ListFilterIcon aria-hidden />
+                </CollapsibleTrigger>
               }
             />
-            <RefreshButton onClick={refresh} />
+            <PageRefreshButton onClick={reloadHome} />
           </div>
-          {filtering ? (
-            <div className="mb-3 flex items-center gap-1">
-              <Input
-                type="search"
-                size="sm"
-                nativeInput
+          <CollapsiblePanel>
+            <div className="pb-3">
+              <SearchField
                 autoFocus
-                aria-label="Filter this page"
+                label="Filter this page"
                 placeholder="Filter this page"
+                clearLabel="Clear filter"
                 maxLength={200}
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onValueChange={(value) => setFilter({ route, value })}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    clearFilter();
-                  }
+                  if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                  event.stopPropagation();
+                  if (query) return;
+                  event.preventDefault();
+                  toggleFilter(false);
+                  filterButton.current?.focus();
                 }}
               />
-              <Button
-                size="icon"
-                variant="ghost-muted"
-                aria-label="Clear filter"
-                onClick={clearFilter}
-              >
-                <XIcon />
-              </Button>
             </div>
-          ) : null}
+          </CollapsiblePanel>
         </div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both @max-4xl/home:has-data-imminent:scroll-pb-28">
-        <div
-          key={revision}
-          className="mx-auto flex w-full max-w-[74rem] flex-col gap-5 px-2 pt-3 pb-12 @sm/home:px-2.5 @2xl/home:px-5 @2xl/home:pt-5 @4xl/home:px-8"
-        >
+      </Collapsible>
+      <div
+        key={route}
+        className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both @max-4xl/home:has-data-imminent:scroll-pb-28"
+      >
+        <div className={cn(PANTHER_PAGE_CONTENT, "flex flex-col gap-5 pt-3 pb-12 @2xl/home:pt-5")}>
           <h2 className="sr-only">{label}</h2>
           {view === "needs" ? (
             <HomeNeeds now={now} query={query} />
@@ -172,41 +146,41 @@ function HomeWorkspace({
 
 function HomeNavigation({ view }: { readonly view: HomeView }) {
   const active = view === "decision" || view === "replies" ? "needs" : view;
+  const link = (id: keyof typeof HOME_VIEWS) => (
+    <PantherLink to="/home" search={{ view: id === "needs" ? undefined : id }} />
+  );
   const item = (id: keyof typeof HOME_VIEWS) => (
-    <PantherLink
+    <ToolbarLink
       key={id}
-      to="/home"
-      search={{ view: id === "needs" ? undefined : id }}
-      data-home-view=""
+      render={link(id)}
       aria-current={id === active ? "page" : undefined}
       className={cn(
-        "flex h-12 items-center gap-1.5 border-b-2 font-medium text-sm whitespace-nowrap outline-ring transition-colors focus-visible:-outline-offset-2 focus-visible:outline-2",
+        "flex h-12 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground outline-ring hover:text-foreground focus-visible:-outline-offset-2 focus-visible:outline-2 aria-[current=page]:border-primary aria-[current=page]:text-info-foreground",
         id === "today" && "ms-auto",
-        id === active
-          ? "border-primary text-info-foreground"
-          : "border-transparent text-muted-foreground hover:text-foreground",
       )}
     >
       {id === "today" ? <CalendarIcon aria-hidden className="size-4" /> : null}
       {HOME_VIEWS[id]}
-    </PantherLink>
+    </ToolbarLink>
   );
 
   const dropdown = (ids: typeof VIEWS) => (
     <Menu>
       <MenuTrigger
-        data-home-view=""
-        render={<Button size="sm" variant={ids.includes(active) ? "ghost" : "ghost-muted"} />}
+        render={
+          <ToolbarButton
+            render={
+              <Button size="sm-touch" variant={ids.includes(active) ? "ghost" : "ghost-muted"} />
+            }
+          />
+        }
       >
         {ids.includes(active) ? HOME_VIEWS[active] : "More"}
         <ChevronDownIcon />
       </MenuTrigger>
       <MenuPopup align="start">
         {ids.map((id) => (
-          <MenuItem
-            key={id}
-            render={<PantherLink to="/home" search={{ view: id === "needs" ? undefined : id }} />}
-          >
+          <MenuItem key={id} render={link(id)}>
             {HOME_VIEWS[id]}
             {active === id ? <CheckIcon /> : null}
           </MenuItem>
@@ -216,39 +190,47 @@ function HomeNavigation({ view }: { readonly view: HomeView }) {
   );
 
   return (
-    <nav aria-label="Home views" className="min-w-0 flex-1">
-      <div className="hidden items-center gap-5 @xl/home:flex">
+    <nav aria-label="Home views" className="-ms-2 min-w-0 flex-1">
+      <Toolbar aria-label="Home views" loop className="hidden items-center gap-0.5 @3xl/home:flex">
+        {PRIMARY.map(item)}
+        {MORE.map(item)}
+        {item("today")}
+      </Toolbar>
+      <Toolbar
+        aria-label="Home views"
+        loop
+        className="hidden items-center @xl/home:flex @3xl/home:hidden"
+      >
         {PRIMARY.map(item)}
         {dropdown(MORE)}
         {item("today")}
-      </div>
-      <div className="-ms-2 flex items-center gap-1.5 @xl/home:hidden">
-        <div className="me-auto">{dropdown(VIEWS)}</div>
-        {(["tasks", "today"] as const).map((id) =>
-          active === id ? null : (
-            <SharedTooltipTrigger
-              key={id}
-              label={HOME_VIEWS[id]}
-              side="bottom"
-              render={
-                <Button
-                  size="icon"
-                  variant="ghost-muted"
-                  aria-label={HOME_VIEWS[id]}
-                  render={<PantherLink to="/home" data-home-view="" search={{ view: id }} />}
-                >
-                  {id === "tasks" ? <ListChecksIcon /> : <CalendarIcon />}
-                </Button>
-              }
-            />
-          ),
+      </Toolbar>
+      <Toolbar
+        aria-label="Home views"
+        loop
+        className="flex items-center justify-between @xl/home:hidden"
+      >
+        {dropdown(VIEWS)}
+        {active === "today" ? null : (
+          <SharedTooltipTrigger
+            label="Today"
+            side="bottom"
+            render={
+              <ToolbarLink
+                aria-label="Today"
+                render={<Button size="icon" variant="ghost-muted" render={link("today")} />}
+              >
+                <CalendarIcon aria-hidden />
+              </ToolbarLink>
+            }
+          />
         )}
-      </div>
+      </Toolbar>
     </nav>
   );
 }
 
-function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
+function moveRowFocus(event: KeyboardEvent<HTMLDivElement>) {
   if (
     event.defaultPrevented ||
     event.ctrlKey ||
@@ -258,18 +240,13 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
     !(event.target instanceof HTMLElement)
   )
     return;
-  const nav = event.target.hasAttribute("data-home-view");
   const search = event.target.matches("input[type=search]");
-  if (!nav && !event.target.hasAttribute("data-home-row") && !search) return;
-  const next = nav
-    ? event.key === "ArrowRight"
-    : event.key === "ArrowDown" || (!search && event.key === "j");
-  const previous = nav
-    ? event.key === "ArrowLeft"
-    : event.key === "ArrowUp" || (!search && event.key === "k");
+  if (!event.target.hasAttribute("data-home-row") && !search) return;
+  const next = event.key === "ArrowDown" || (!search && event.key === "j");
+  const previous = event.key === "ArrowUp" || (!search && event.key === "k");
   if (!next && !previous) return;
   const targets = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>(nav ? "[data-home-view]" : "[data-home-row]"),
+    event.currentTarget.querySelectorAll<HTMLElement>("[data-home-row]"),
   ).filter((element) => element.getClientRects().length > 0);
   const index = targets.indexOf(event.target);
   const target = search && previous ? undefined : targets[search ? 0 : index + (next ? 1 : -1)];

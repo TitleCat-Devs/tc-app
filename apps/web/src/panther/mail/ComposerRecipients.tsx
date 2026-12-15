@@ -192,7 +192,7 @@ function RecipientRow({
               </span>
             );
           })}
-          <div className="min-w-0 flex-1 basis-20 pointer-coarse:[&_input]:text-base">
+          <div className="min-w-0 flex-1 basis-10 pointer-coarse:[&_input]:text-base">
             <Combobox<MailAddress>
               items={matches}
               filter={null}

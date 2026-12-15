@@ -198,8 +198,13 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   expect(firstPills()).toHaveLength(0);
   publish({ [firstId]: [mine], [itemId]: [mine] });
   expect(firstPills()).toHaveLength(0);
-  click(first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!);
-  click(document.querySelector<HTMLButtonElement>('[aria-label="Unlink your thread"]')!);
+  const options = first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
+  click(options);
+  const unlink = document.querySelector<HTMLButtonElement>('[aria-label="Unlink your thread"]')!;
+  unlink.focus();
+  publish({ [firstId]: [mine], [itemId]: [mine] });
+  expect(document.activeElement).toBe(unlink);
+  click(unlink);
   expect(sendToHost).toHaveBeenCalledWith(PANTHER_SLACK_UNLINK_SESSION_CHANNEL, {
     type: PANTHER_SLACK_UNLINK_SESSION_CHANNEL,
     itemId: firstId,
@@ -213,7 +218,14 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   expect(firstPills()[0]?.getAttribute("data-status")).toBe("working");
   publish({ [firstId]: [employee], [itemId]: [employee] });
   expect(firstPills()).toHaveLength(0);
-  click(first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!);
+  const details = first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
+  click(details);
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  expect(document.activeElement).toBe(details);
+  expect(details.getAttribute("aria-expanded")).toBe("false");
+  click(details);
   expect(document.querySelector('[data-tone="danger"]')).toBeNull();
   click(document.querySelector<HTMLButtonElement>('[data-panther-slack-overlay="popover-btn"]')!);
   const pill = document.querySelector<HTMLButtonElement>(

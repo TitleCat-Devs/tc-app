@@ -2,7 +2,10 @@ import {
   Building2Icon,
   ChevronDownIcon,
   CircleDotIcon,
+  EllipsisIcon,
   FilePenLineIcon,
+  RotateCwIcon,
+  UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -10,6 +13,7 @@ import { useState } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
+import { Spinner } from "../../components/ui/spinner";
 import { errorMessage } from "../errorMessage";
 import {
   type AutomationResponse,
@@ -31,6 +35,7 @@ import {
 import { PantherLink } from "../panel/pantherRouter";
 import { usePerson } from "../people/peopleDirectory";
 import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { IconAction } from "../ui/IconAction";
 import { useSharedTitlecatData } from "../useTitlecatQuery";
 import type { ReplyDraft, SupportCase } from "./sharedMailApi";
 
@@ -70,7 +75,6 @@ function ReplyDrafts({
         const updated = workTime(draft.updatedAt, now);
         return (
           <div className="flex min-h-14 flex-wrap items-center gap-2 py-2" key={draft.id}>
-            <FilePenLineIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-24 flex-1 text-sm">
               <p className="font-medium wrap-anywhere">
                 {draft.pending ? "Delivery unconfirmed" : "Your draft reply"}
@@ -84,9 +88,12 @@ function ReplyDrafts({
                 </p>
               ) : null}
             </div>
-            <Button size="sm" variant="outline" onClick={() => onResume(draft.id)}>
-              {draft.pending ? "Check delivery" : "Resume draft"}
-            </Button>
+            <IconAction
+              label={draft.pending ? "Check delivery" : "Resume draft"}
+              onClick={() => onResume(draft.id)}
+            >
+              {draft.pending ? <RotateCwIcon /> : <FilePenLineIcon />}
+            </IconAction>
           </div>
         );
       })}
@@ -112,7 +119,6 @@ function CaseControls({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const actions = supportActions(current);
-  const only = actions.length === 1 ? actions[0] : undefined;
   const [now] = useState(() => new Date());
   const due = current.status === "resolved" ? null : workTime(current.nextActionDue, now);
   const pending = drafts?.some((draft) => draft.pending);
@@ -157,18 +163,23 @@ function CaseControls({
           </span>
           {due ? <span>Follow up {due}</span> : null}
         </div>
-        {only ? (
-          <Button size="sm" disabled={busy} onClick={() => apply(only)}>
-            {supportActionLabel(current, only)}
-          </Button>
+        {actions.includes("claim") ? (
+          <IconAction
+            label="Claim"
+            tooltip="Claim this case"
+            disabled={busy}
+            onClick={() => apply("claim")}
+          >
+            {busy && !error ? <Spinner size="sm" /> : <UserPlusIcon />}
+          </IconAction>
         ) : actions.length > 0 ? (
           <Menu>
-            <MenuTrigger render={<Button size="sm" variant="outline" disabled={busy} />}>
-              Update case <ChevronDownIcon />
+            <MenuTrigger disabled={busy} render={<IconAction label="Update case" />}>
+              {busy && !error ? <Spinner size="sm" /> : <EllipsisIcon />}
             </MenuTrigger>
             <MenuPopup align="end">
               {actions.map((action) => (
-                <MenuItem key={action} onClick={() => apply(action)}>
+                <MenuItem key={action} density="touch" onClick={() => apply(action)}>
                   {supportActionLabel(current, action)}
                 </MenuItem>
               ))}
@@ -189,7 +200,7 @@ function CaseControls({
         <p>
           {current.ownerId
             ? "Only the owner can reply. Ask them to release this case so you can claim it."
-            : "Claim this case to reply. Each person keeps their own private drafts."}
+            : "Claim this case to reply. Drafts are private."}
         </p>
       ) : null}
       {error ? (
@@ -200,7 +211,7 @@ function CaseControls({
           </Button>
         </div>
       ) : null}
-      <div className="-ms-2 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+      <div className="-ms-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 pointer-coarse:gap-x-2 pointer-coarse:gap-y-3">
         <CaseLinks item={current} />
         <Button
           size="compact"
@@ -239,7 +250,7 @@ function KitReplyNote({ item }: { readonly item: SupportCase }) {
           Saved as a case note on {new Date(note.createdAt).toLocaleString()}.
           {earlier ? " The case has changed since then. Check the latest messages first." : ""}
         </p>
-        <p className="max-h-64 max-w-[72ch] overflow-y-auto whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
+        <p className="max-h-64 overflow-y-auto whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
           {note.body}
         </p>
       </div>
@@ -254,6 +265,7 @@ function CaseLinks({ item }: { readonly item: SupportCase }) {
     <>
       {item.companyId ? (
         <Button
+          className="min-w-0 max-w-full"
           size="compact"
           variant="ghost"
           render={
@@ -261,18 +273,19 @@ function CaseLinks({ item }: { readonly item: SupportCase }) {
           }
         >
           <Building2Icon className="size-4" />
-          <span className="max-w-40 truncate">{item.companyName || "Open company"}</span>
+          <span className="truncate">{item.companyName || "Open company"}</span>
         </Button>
       ) : null}
       {issues.map(({ id, identifier, title }, i) => (
         <Button
           key={id}
+          className="min-w-0 max-w-full"
           size="compact"
           variant="ghost"
           render={<PantherLink to="/crm/issues/$issueId" params={{ issueId: id }} />}
         >
           <CircleDotIcon className="size-4" />
-          <span className="max-w-48 truncate">
+          <span className="truncate">
             {[identifier, title].filter(Boolean).join(" · ") ||
               (issues.length === 1 ? "Open linked issue" : `Open linked issue ${i + 1}`)}
           </span>

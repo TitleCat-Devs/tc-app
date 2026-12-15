@@ -30,14 +30,21 @@ function formatTime(value: string | null) {
 
 type CommentPosted = (previousVersion: number | undefined, nextVersion: number | undefined) => void;
 
+// Own the unsent text and its retry key above the query's loading boundary.
+export function useIssueComment() {
+  const [body, setBody] = useState("");
+  const [commentId, setCommentId] = useState(randomUUID);
+  const [saving, setSaving] = useState(false);
+  return { body, setBody, commentId, setCommentId, saving, setSaving };
+}
+
 interface CommentEditorProps {
   readonly issueId: string;
   readonly onPosted: CommentPosted;
-  readonly saving: boolean;
-  readonly setSaving: (value: boolean) => void;
+  readonly editor: ReturnType<typeof useIssueComment>;
 }
 
-export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentEditorProps) {
+export function IssueComments({ issueId, onPosted, editor }: CommentEditorProps) {
   const [history, setHistory] = useState<string[]>([]);
   const after = history.at(-1);
   const comments = useTitlecatQuery(`crm-issue-comments:${issueId}:${after ?? ""}`, (signal) =>
@@ -47,7 +54,7 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
     <HomeSection title="Comments">
       <TitlecatQueryView state={comments}>
         {(page) => (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3 empty:hidden">
             {page.pageInfo.hasNextPage || after ? (
               <div className="flex items-center gap-2">
                 <Button
@@ -72,7 +79,9 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
               </div>
             ) : null}
             {page.nodes.length === 0 ? (
-              <p className="text-muted-foreground text-sm">No comments yet.</p>
+              page.canComment === false ? (
+                <p className="text-muted-foreground text-sm">No comments yet.</p>
+              ) : null
             ) : (
               <ol className="divide-y divide-border/70 border-t border-border/70">
                 {/* The CRM lists a staff member's comments newest first. */}
@@ -93,18 +102,10 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
           </div>
         )}
       </TitlecatQueryView>
-      {comments.status === "error" ? (
-        <div>
-          <Button size="sm" variant="outline" onClick={comments.reload}>
-            Retry
-          </Button>
-        </div>
-      ) : null}
       <CommentComposer
         issueId={issueId}
         visible={comments.status === "ready" && comments.data.canComment !== false}
-        saving={saving}
-        setSaving={setSaving}
+        editor={editor}
         onPosted={(previous, next) => {
           onPosted(previous, next);
           if (after) setHistory([]);
@@ -118,13 +119,10 @@ export function IssueComments({ issueId, onPosted, saving, setSaving }: CommentE
 function CommentComposer({
   issueId,
   onPosted,
-  saving,
-  setSaving,
+  editor,
   visible,
 }: CommentEditorProps & { readonly visible: boolean }) {
-  const [body, setBody] = useState("");
-  // Kept across a failed post so retrying can't add the comment twice.
-  const [commentId, setCommentId] = useState(() => randomUUID());
+  const { body, setBody, commentId, setCommentId, saving, setSaving } = editor;
   const [posting, setPosting] = useState(false);
 
   const post = async () => {
@@ -183,7 +181,12 @@ function CommentComposer({
         <span className="hidden text-muted-foreground text-xs @lg/crm:inline">
           <Kbd>{SUBMIT_SHORTCUT}</Kbd>
         </span>
-        <Button type="submit" size="sm" disabled={saving || body.trim().length === 0}>
+        <Button
+          type="submit"
+          size="sm"
+          variant="outline"
+          disabled={saving || body.trim().length === 0}
+        >
           {posting ? <Spinner size="sm" /> : null}
           Post comment
         </Button>

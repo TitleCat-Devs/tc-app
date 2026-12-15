@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Unlink2Icon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -10,6 +10,7 @@ import { cn } from "../../lib/utils";
 import { toastManager } from "../../components/ui/toast";
 import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
 import { AddToThreadIcon } from "../AddToThreadIcon";
+import { IconAction } from "../ui/IconAction";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { ItemPresence } from "../links/ItemPresence";
 import { activityItem, type ItemRef } from "../links/itemRef";
@@ -27,7 +28,7 @@ export function ItemAsk({
   links = [],
   loadObjects,
   disabled = false,
-  primary = false,
+  presentation = "action",
   composer,
   onAdded,
   className,
@@ -38,7 +39,7 @@ export function ItemAsk({
   readonly links?: ReadonlyArray<ItemRef>;
   readonly loadObjects: (signal: AbortSignal) => Promise<ReadonlyArray<WorkObject>>;
   readonly disabled?: boolean;
-  readonly primary?: boolean;
+  readonly presentation?: "action" | "choice" | "primary";
   readonly className?: string;
 }) {
   const panelHost = usePantherPanelHost();
@@ -96,31 +97,44 @@ export function ItemAsk({
     setBusy(false);
   };
 
+  const label = `Add ${noun} to thread`;
+  const props = {
+    disabled: disabled || busy,
+    "aria-busy": busy,
+    "aria-description": description,
+    onClick: (event: MouseEvent) => void attach(event.shiftKey),
+  };
+  const icon = busy ? <Spinner /> : <AddToThreadIcon />;
   return (
-    <div className={cn("flex flex-wrap items-center gap-2", className)}>
-      <SharedTooltipTrigger
-        label={ADD_TO_THREAD_TOOLTIP}
-        render={
-          <Button
-            size={primary ? "default" : "xs"}
-            variant={primary ? "default" : "outline"}
-            disabled={disabled || busy}
-            onClick={(event) => void attach(event.shiftKey)}
-            aria-description={description}
-          />
-        }
-      >
-        {busy ? <Spinner size="sm" tone="muted" /> : <AddToThreadIcon />}
-        Add {noun} to thread
-      </SharedTooltipTrigger>
+    <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-2", className)}>
+      {presentation === "action" ? (
+        <IconAction {...props} label={label} tooltip={ADD_TO_THREAD_TOOLTIP}>
+          {icon}
+        </IconAction>
+      ) : (
+        <SharedTooltipTrigger
+          label={ADD_TO_THREAD_TOOLTIP}
+          render={
+            <Button
+              {...props}
+              size="multiline"
+              variant={presentation === "primary" ? "default" : "ghost-muted"}
+              className="max-w-full"
+            />
+          }
+        >
+          {icon}
+          {label}
+        </SharedTooltipTrigger>
+      )}
       {thread && isLinkedToThread ? (
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <Badge variant="secondary" size="sm">
             Linked to thread
           </Badge>
-          <Button
-            size="xs"
-            variant="ghost-muted"
+          <IconAction
+            label="Unlink"
+            tooltip="Unlink from thread"
             onClick={() =>
               unlinkItemsFromSession(
                 thread,
@@ -129,8 +143,7 @@ export function ItemAsk({
             }
           >
             <Unlink2Icon />
-            Unlink
-          </Button>
+          </IconAction>
         </div>
       ) : null}
       {visibleLinks.map((link) => (

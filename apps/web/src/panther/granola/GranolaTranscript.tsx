@@ -3,11 +3,12 @@ import { useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { useDebouncedValue } from "../../state/queries";
+import { SearchField } from "../ui/SearchField";
 import { listNotes, meetingTime, readTranscript, utcTime } from "./granola";
 import type { TranscriptSource } from "./GranolaActions";
 import { speakerName } from "./granolaExcerpt";
 import { GranolaPages } from "./GranolaQuery";
-import { GranolaSearch, PassageMatches } from "./GranolaSearch";
+import { PassageMatches } from "./GranolaSearch";
 
 interface TranscriptProps {
   readonly note: GranolaNote;
@@ -86,7 +87,14 @@ function TranscriptRows({
   return (
     <>
       <div className="sticky top-0 z-10 flex min-h-14 items-center bg-background py-2">
-        <GranolaSearch value={search} onChange={setSearch} transcripts />
+        <SearchField
+          label="Search this transcript"
+          placeholder="Find in transcript"
+          clearLabel="Clear transcript search"
+          maxLength={100}
+          value={search}
+          onValueChange={setSearch}
+        />
       </div>
       {term ? (
         <TranscriptMatches

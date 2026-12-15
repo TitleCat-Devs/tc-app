@@ -15,6 +15,8 @@ import { useState } from "react";
 
 import { ConnectedTeamThread } from "./ConnectedTeamThread";
 import { ReadOnlyThreadTimeline } from "../../components/chat/ReadOnlyThreadTimeline";
+import { cn } from "../../lib/utils";
+import { PANTHER_PAGE_CONTENT } from "../PantherPage";
 import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import {
   groupCursorLines,
@@ -213,13 +215,22 @@ export function TeamThreadTimeline({
   readonly onChanged: () => void;
 }) {
   const copy = <SavedThread data={data} onChanged={onChanged} />;
-  return data.session.source === "thread" &&
-    (data.session.nativeRead || data.session.archiveVersion !== undefined) ? (
-    <ConnectedTeamThread key={data.session.id} session={data.session} onChanged={onChanged}>
-      {copy}
-    </ConnectedTeamThread>
-  ) : (
-    copy
+  return (
+    <div
+      className={cn(
+        PANTHER_PAGE_CONTENT,
+        "flex min-h-0 flex-1 flex-col [--chat-content-max-width:100%]",
+      )}
+    >
+      {data.session.source === "thread" &&
+      (data.session.nativeRead || data.session.archiveVersion !== undefined) ? (
+        <ConnectedTeamThread key={data.session.id} session={data.session} onChanged={onChanged}>
+          {copy}
+        </ConnectedTeamThread>
+      ) : (
+        copy
+      )}
+    </div>
   );
 }
 
@@ -277,67 +288,58 @@ function SavedThread({
       }
     }
   }
-  return (
-    <div
-      data-chat-canvas
-      className="flex min-h-0 min-w-0 flex-1 flex-col [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
+  return messages.length === 0 && nextCursor === null ? (
+    <p className="m-auto p-4 text-muted-foreground text-sm">No visible messages in this session.</p>
+  ) : (
+    <TeamTranscriptContext
+      value={{
+        sessionId: session.id,
+        visualRevision: session.source === "thread" ? session.visualRevision : undefined,
+        ready: new Set(session.source === "thread" ? session.readyOutputs : []),
+        images: new Set(
+          messages.flatMap(
+            (message) =>
+              message.view?.items.flatMap((item) =>
+                item.type === "image" ? [item.attachmentId] : [],
+              ) ?? [],
+          ),
+        ),
+        author: session.mine ? null : session.author || session.owner,
+        untimed: new Set(
+          messages
+            .filter((message) => !message.timestamp)
+            .map((message) => projection.thread.id + "-" + message.id),
+        ),
+      }}
     >
-      {messages.length === 0 && nextCursor === null ? (
-        <p className="m-auto p-4 text-muted-foreground text-sm">
-          No visible messages in this session.
-        </p>
-      ) : (
-        <TeamTranscriptContext
-          value={{
-            sessionId: session.id,
-            visualRevision: session.source === "thread" ? session.visualRevision : undefined,
-            ready: new Set(session.source === "thread" ? session.readyOutputs : []),
-            images: new Set(
-              messages.flatMap(
-                (message) =>
-                  message.view?.items.flatMap((item) =>
-                    item.type === "image" ? [item.attachmentId] : [],
-                  ) ?? [],
-              ),
-            ),
-            author: session.mine ? null : session.author || session.owner,
-            untimed: new Set(
-              messages
-                .filter((message) => !message.timestamp)
-                .map((message) => projection.thread.id + "-" + message.id),
-            ),
-          }}
-        >
-          <ReadOnlyThreadTimeline
-            threadKey={projection.thread.id}
-            projection={projection}
-            historyControls={
-              nextCursor === null
-                ? undefined
-                : {
-                    hasMoreHistory: true,
-                    loading,
-                    error,
-                    onLoadEarlier: () => void loadEarlier().finally(() => setLoading(false)),
-                  }
-            }
-            turnItemSource={turnItemSource}
-            attachmentUrls={attachmentUrls}
-            onImageExpand={ignore}
-            onFileOpen={ignore}
-            renderHtmlRender={({ htmlRender }) => (
-              <TeamVisual
-                key={htmlRender.attachmentId}
-                attachmentId={htmlRender.attachmentId}
-                reference={htmlRender}
-              />
-            )}
-            renderFooter={() => <ThreadProgress session={session} />}
-          >
-            {ignore}
-          </ReadOnlyThreadTimeline>
-        </TeamTranscriptContext>
-      )}
-    </div>
+      <ReadOnlyThreadTimeline
+        threadKey={projection.thread.id}
+        projection={projection}
+        historyControls={
+          nextCursor === null
+            ? undefined
+            : {
+                hasMoreHistory: true,
+                loading,
+                error,
+                onLoadEarlier: () => void loadEarlier().finally(() => setLoading(false)),
+              }
+        }
+        turnItemSource={turnItemSource}
+        attachmentUrls={attachmentUrls}
+        onImageExpand={ignore}
+        onFileOpen={ignore}
+        renderHtmlRender={({ htmlRender }) => (
+          <TeamVisual
+            key={htmlRender.attachmentId}
+            attachmentId={htmlRender.attachmentId}
+            reference={htmlRender}
+          />
+        )}
+        renderFooter={() => <ThreadProgress session={session} />}
+      >
+        {ignore}
+      </ReadOnlyThreadTimeline>
+    </TeamTranscriptContext>
   );
 }

@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import {
   Select,
   SelectItem,
@@ -119,20 +120,21 @@ export function GranolaFilters({
   };
   return (
     <>
-      <Button
-        size="sm"
-        variant={active ? "secondary" : "ghost-muted"}
-        onClick={() => changeOpen(true)}
+      <SharedTooltipTrigger
+        label="Filter meetings"
+        render={
+          <Button variant={active ? "secondary" : "ghost-muted"} onClick={() => changeOpen(true)} />
+        }
       >
-        <SlidersHorizontalIcon /> Filters {active || ""}
-      </Button>
+        <SlidersHorizontalIcon aria-hidden />
+        <span className="@max-[22rem]/list:sr-only">Filters</span>
+        {active ? <span className="tabular-nums">{active}</span> : null}
+      </SharedTooltipTrigger>
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogPopup>
           <DialogHeader>
             <DialogTitle>Filter meetings</DialogTitle>
-            <DialogDescription>
-              Use a name, email or company domain to find people on the invite.
-            </DialogDescription>
+            <DialogDescription>Filter by who was invited or when you met.</DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <form

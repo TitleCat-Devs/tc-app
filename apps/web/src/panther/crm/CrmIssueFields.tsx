@@ -1,3 +1,4 @@
+import { ToolbarButton } from "@ui-sdk/react/toolbar";
 import { CalendarIcon, ChevronDownIcon, HourglassIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -9,6 +10,7 @@ import {
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuRadioItemIndicator,
   MenuTrigger,
 } from "../../components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
@@ -27,6 +29,7 @@ export function PropertyMenu({
   options,
   disabled,
   active = false,
+  toolbar = false,
   onSelect,
 }: {
   readonly label: string;
@@ -35,8 +38,16 @@ export function PropertyMenu({
   readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
   readonly disabled: boolean;
   readonly active?: boolean;
+  readonly toolbar?: boolean;
   readonly onSelect: (value: string) => void;
 }) {
+  const button = (
+    <Button
+      size="sm"
+      variant={active ? "secondary" : toolbar ? "ghost-muted" : "ghost"}
+      aria-label={label}
+    />
+  );
   return (
     <Menu>
       <SharedTooltipTrigger
@@ -45,9 +56,7 @@ export function PropertyMenu({
         render={
           <MenuTrigger
             disabled={disabled}
-            render={
-              <Button size="sm" variant={active ? "secondary" : "ghost"} aria-label={label} />
-            }
+            render={toolbar ? <ToolbarButton render={button} /> : button}
           >
             {trigger}
             <ChevronDownIcon aria-hidden />
@@ -62,8 +71,11 @@ export function PropertyMenu({
           }}
         >
           {options.map((option) => (
-            <MenuRadioItem key={option.value || "none"} value={option.value} closeOnClick>
-              {option.label}
+            <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+              <span className="flex items-center justify-between gap-3 wrap-anywhere">
+                {option.label}
+                <MenuRadioItemIndicator />
+              </span>
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
@@ -81,7 +93,6 @@ function useToday() {
   return localDate(0, new Date(`${nowMinute}Z`));
 }
 
-/** "Set due date", or "Due Dec 12" in the warning tone once it has passed. */
 export function DueDateButton({
   dueDate,
   closed,
@@ -96,14 +107,14 @@ export function DueDateButton({
   const [open, setOpen] = useState(false);
   const today = useToday();
   const overdue = dueDate !== null && !closed && dueDate < today;
-  const label = dueDate ? `Due ${formatDay(dueDate)}` : "Set due date";
+  const label = dueDate ? `${overdue ? "Overdue" : "Due"} ${formatDay(dueDate)}` : "Set due date";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         disabled={disabled}
         render={<Button size="sm" variant="ghost" aria-label={dueDate ? label : undefined} />}
       >
-        <CalendarIcon />
+        <CalendarIcon aria-hidden className="@max-sm/crm:hidden" />
         {overdue ? <span className="text-warning-foreground">{label}</span> : label}
       </PopoverTrigger>
       <PopoverPopup align="start" padding="compact" aria-label="Choose a due date">

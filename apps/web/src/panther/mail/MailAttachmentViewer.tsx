@@ -1,15 +1,16 @@
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { DownloadIcon, ExternalLinkIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { AttachmentFilePreview } from "../../components/files/AttachmentFilePreview";
 import { FileSurfaceAction, FileSurfaceLoading } from "../../components/files/fileSurfaceChrome";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { errorMessage } from "../errorMessage";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { IconAction } from "../ui/IconAction";
 import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
 import { AddToThreadIcon } from "../AddToThreadIcon";
 import { emailItemIds, emailItemRef } from "../links/itemRef";
@@ -179,20 +180,25 @@ export function AddMailFile({
   const label = busy
     ? "Cancel adding " + attachment.filename
     : "Add " + attachment.filename + " to thread";
+  const tooltip = busy ? label : ADD_TO_THREAD_TOOLTIP;
+  const Icon = busy ? XIcon : AddToThreadIcon;
+  const onClick = (event: MouseEvent<HTMLButtonElement>) =>
+    busy ? cancel() : void attach(event.shiftKey);
+  if (preview) {
+    // FileSurfaceAction omits the Shift modifier needed to add to a new thread.
+    return (
+      <SharedTooltipTrigger
+        label={tooltip}
+        render={<Button aria-label={label} size="icon-sm" variant="ghost" onClick={onClick} />}
+      >
+        <Icon className="size-3.5" />
+      </SharedTooltipTrigger>
+    );
+  }
   return (
-    <SharedTooltipTrigger
-      label={busy ? label : ADD_TO_THREAD_TOOLTIP}
-      render={
-        <Button
-          size="icon-sm"
-          variant={preview ? "ghost" : "outline"}
-          aria-label={label}
-          onClick={(event) => (busy ? cancel() : void attach(event.shiftKey))}
-        />
-      }
-    >
-      {busy ? <XIcon /> : <AddToThreadIcon />}
-    </SharedTooltipTrigger>
+    <IconAction label={label} tooltip={tooltip} onClick={onClick}>
+      <Icon />
+    </IconAction>
   );
 }
 
@@ -295,7 +301,7 @@ export function MailAttachmentViewer({
             <p className="max-w-sm text-muted-foreground text-xs leading-relaxed">
               {source.message}
             </p>
-            <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
               {refused ? null : (
                 <Button
                   size="sm"

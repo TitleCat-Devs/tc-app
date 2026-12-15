@@ -4,6 +4,7 @@ import type { ComposerContextRecord } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import {
+  ArrowUpRightIcon,
   BugIcon,
   Building2Icon,
   CalendarIcon,
@@ -28,7 +29,7 @@ import {
   ContextChipShell,
   UnresolvedChip,
 } from "~/components/contextChipParts";
-import { Button } from "~/components/ui/button";
+import { IconAction } from "../ui/IconAction";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { toastManager } from "~/components/ui/toast";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
@@ -232,7 +233,10 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
     linkItemsToSession(activeThreadRef, links, "explicit");
   };
   return (
-    <div className="flex max-h-[min(30rem,70vh)] min-w-0 flex-col gap-2">
+    <div
+      className="@container/item flex max-h-[min(30rem,70dvh)] min-w-0 flex-col gap-2"
+      data-agent-hidden=""
+    >
       {preview ? (
         <p className="text-xs tabular-nums text-muted-foreground">
           {preview.file
@@ -240,48 +244,50 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
             : `About ${preview.tokens.toLocaleString()} fresh input tokens if included inline.`}
         </p>
       ) : null}
-      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
         <WorkObjectIcon kind={object.kind} className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate">{object.source}</span>
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <span className="min-w-0 flex-1 basis-16 truncate">{object.source}</span>
+        <div className="ms-auto flex min-w-0 flex-wrap items-center gap-1 empty:hidden pointer-coarse:gap-3">
           {!draft &&
           !activeSession?.private &&
           ref !== null &&
           activityItem(ref) &&
           activeThreadRef !== null ? (
-            <Button size="xs" variant="ghost" disabled={linking} onClick={() => void toggleLink()}>
+            <IconAction
+              label={matches?.length ? "Unlink" : "Show activity"}
+              disabled={linking}
+              aria-busy={linking}
+              onClick={() => void toggleLink()}
+            >
               {matches?.length ? <Unlink2Icon /> : <Link2Icon />}
-              {matches?.length ? "Unlink" : "Show activity"}
-            </Button>
+            </IconAction>
           ) : null}
           {href !== null ? (
-            <Button size="xs" variant="ghost" onClick={openHref}>
-              Open
-            </Button>
+            <IconAction label="Open" tooltip="Open in Panther" onClick={openHref}>
+              <ArrowUpRightIcon />
+            </IconAction>
           ) : null}
           {external !== null ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Open in its app"
+            <IconAction
+              label="Open in its app"
               render={<a href={external} target="_blank" rel="noreferrer" />}
             >
               <ExternalLinkIcon />
-            </Button>
+            </IconAction>
           ) : null}
         </div>
       </div>
-      {object.kind === "slack-message" ? null : (
-        <p className="font-medium text-sm leading-snug">{object.title}</p>
-      )}
-      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain wrap-anywhere">
+        {object.kind === "slack-message" ? null : (
+          <p className="font-medium text-sm leading-snug">{object.title}</p>
+        )}
         {object.fields && object.fields.length > 0 ? (
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+          <dl className="grid gap-x-3 gap-y-2 text-xs @xs/item:grid-cols-[fit-content(36%)_minmax(0,1fr)]">
             {object.fields.map((field) => (
-              <Fragment key={field.label}>
+              <div key={field.label} className="grid min-w-0 gap-0.5 @xs/item:contents">
                 <dt className="text-muted-foreground">{field.label}</dt>
-                <dd className="min-w-0 break-words">{field.value}</dd>
-              </Fragment>
+                <dd className="min-w-0 whitespace-pre-wrap">{field.value}</dd>
+              </div>
             ))}
           </dl>
         ) : null}
@@ -342,14 +348,18 @@ function Entry({ entry }: { entry: Pick<WorkObject, "author" | "avatarUrl" | "at
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         {entry.author !== undefined || time !== null ? (
-          <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
+          <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs">
             {entry.author !== undefined ? (
-              <span className="truncate font-semibold text-foreground">{entry.author}</span>
+              <span className="font-semibold text-foreground wrap-anywhere">{entry.author}</span>
             ) : null}
-            {time !== null ? <span className="shrink-0 text-muted-foreground">{time}</span> : null}
+            {time !== null ? (
+              <time className="text-muted-foreground tabular-nums" dateTime={entry.at}>
+                {time}
+              </time>
+            ) : null}
           </p>
         ) : null}
-        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+        <p className="whitespace-pre-wrap text-sm leading-relaxed">
           <Linkified text={entry.body} />
         </p>
       </div>
@@ -373,7 +383,7 @@ function Linkified({ text }: { text: string }) {
         href={part.text}
         target="_blank"
         rel="noreferrer"
-        className="text-primary underline-offset-2 hover:underline"
+        className="text-info-foreground underline underline-offset-2"
       >
         {part.text}
       </a>

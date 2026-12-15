@@ -1,5 +1,12 @@
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { ArrowRightLeftIcon, ListPlusIcon, ShieldCheckIcon, UsersRoundIcon } from "lucide-react";
+import {
+  ArrowRightLeftIcon,
+  ListMinusIcon,
+  ListPlusIcon,
+  ShieldCheckIcon,
+  UnlinkIcon,
+  UsersRoundIcon,
+} from "lucide-react";
 import { useId, useState } from "react";
 
 import {
@@ -23,17 +30,20 @@ import { Checkbox } from "../../components/ui/checkbox";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { toastManager } from "../../components/ui/toast";
-import { randomUUID } from "../../lib/utils";
+import { requestConfirmDialog } from "../../confirmDialog";
+import { cn, randomUUID } from "../../lib/utils";
 import { useQuietThreadProjection } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { usePageRefresh } from "../pageShortcuts";
+import { PANTHER_PAGE_CONTENT, TitlecatQueryView } from "../PantherPage";
 import { CheckpointExcerpts } from "../capture/CheckpointExcerpts";
 import { refreshPantherSessionCapture } from "../capture/usePantherSessionCapture";
 import { canSharePantherThread, usePrivatePantherThread } from "../capture/usePrivatePantherThread";
-import { useConnections } from "../connections/connections";
+import { reloadConnections, useConnections } from "../connections/connections";
 import { HANDOVERS_KEY, QUESTIONS_KEY } from "../home/workApi";
 import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
 import { usePeople } from "../people/peopleDirectory";
+import { IconAction } from "../ui/IconAction";
 import { reloadSharedTitlecatQueries, useTitlecatQuery } from "../useTitlecatQuery";
 import { PersonOption, SessionBackLink, SessionPerson, sessionName } from "./SessionParts";
 import {
@@ -66,8 +76,8 @@ export function ShareCheckpoint({
   const privateThread = usePrivatePantherThread(threadRef);
   const detail = useQuietThreadProjection(threadRef);
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-      <div className="mx-auto flex max-w-2xl flex-col gap-3 px-2 pt-3 pb-8 @sm/sessions:px-3 @lg/sessions:gap-4 @lg/sessions:px-6">
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={cn(PANTHER_PAGE_CONTENT, "flex flex-col gap-3 pt-3 pb-8 @lg/sessions:gap-4")}>
         <div>
           <SessionBackLink filters={filters} />
         </div>
@@ -96,6 +106,7 @@ function ManualHandover({
   const connections = useConnections();
   const detail = useQuietThreadProjection(threadRef);
   const [selected, setSelected] = useState<string | null>(null);
+  usePageRefresh(selected ? null : reloadConnections);
   return (
     <TitlecatQueryView state={connections}>
       {({ employee }) => {
@@ -183,74 +194,75 @@ function CurrentCheckpoint({
   );
   const close = () => void navigate({ to: "/sessions", search: { ...filters } });
 
-  if (!selected && threadRef && detail && current.status === "ready") {
-    const source = handoverSource(detail.projection, current.data.viewer);
-    if (source && source !== current.data.session?.id) {
-      return (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setSelected(source)}>
-            Update handover
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setSelected(threadRef)}>
-            {current.data.session
-              ? "Update this thread’s checkpoint"
-              : "Share a checkpoint for this thread"}
-          </Button>
-        </div>
-      );
-    }
+  const source =
+    !selected && threadRef && detail && current.status === "ready"
+      ? handoverSource(detail.projection, current.data.viewer)
+      : null;
+  const chooseSource = source && current.status === "ready" && source !== current.data.session?.id;
+  const existing = current.status === "ready" ? current.data.session : null;
+  const readOnly =
+    current.status === "ready" &&
+    existing &&
+    (!existing.mine || existing.owner !== current.data.viewer);
+  usePageRefresh(chooseSource || readOnly || current.status === "error" ? current.reload : null);
+  if (chooseSource && threadRef && current.status === "ready") {
+    return (
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => setSelected(source)}>
+          Update handover
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setSelected(threadRef)}>
+          {current.data.session
+            ? "Update this thread’s checkpoint"
+            : "Share a checkpoint for this thread"}
+        </Button>
+      </div>
+    );
   }
 
   return (
-    <>
-      {current.status === "error" ? (
-        <div>
-          <RefreshButton onClick={current.reload} />
-        </div>
-      ) : null}
-      <TitlecatQueryView state={current}>
-        {({ session, checkpoint, viewer }) => (
-          <>
-            <h2 className="font-semibold text-lg leading-snug tracking-tight @lg/sessions:text-xl wrap-anywhere">
-              {session ? sessionTitle(session) : "Share a checkpoint"}
-            </h2>
-            {session && (!session.mine || session.owner !== viewer) ? (
-              <p className="text-sm text-muted-foreground wrap-anywhere">
-                <SessionPerson email={session.owner} /> now owns this session. Only the current
-                owner can update it.
-              </p>
-            ) : (
-              <CheckpointEditor
-                threadRef={threadRef}
-                session={session}
-                checkpoint={checkpoint}
-                viewer={viewer}
-                onCancel={close}
-                onSaved={(saved) =>
-                  void navigate({
-                    to: "/sessions",
-                    search: { source: "panther", session: saved.id },
-                    replace: true,
-                  })
-                }
-              />
-            )}
-            {session ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  render={<PantherLink to="/sessions" search={{ session: session.id }} />}
-                >
-                  View shared session
-                </Button>
-                {session.canRevoke ? <StopSharing session={session} onRevoked={close} /> : null}
-              </div>
-            ) : null}
-          </>
-        )}
-      </TitlecatQueryView>
-    </>
+    <TitlecatQueryView state={current}>
+      {({ session, checkpoint, viewer }) => (
+        <>
+          <h2 className="font-semibold text-lg leading-snug tracking-tight @lg/sessions:text-xl wrap-anywhere">
+            {session ? sessionTitle(session) : "Share a checkpoint"}
+          </h2>
+          {readOnly && session ? (
+            <p className="text-sm text-muted-foreground wrap-anywhere">
+              <SessionPerson email={session.owner} /> now owns this session. Only the current owner
+              can update it.
+            </p>
+          ) : (
+            <CheckpointEditor
+              threadRef={threadRef}
+              session={session}
+              checkpoint={checkpoint}
+              viewer={viewer}
+              onCancel={close}
+              onRefresh={current.reload}
+              onSaved={(saved) =>
+                void navigate({
+                  to: "/sessions",
+                  search: { source: "panther", session: saved.id },
+                  replace: true,
+                })
+              }
+            />
+          )}
+          {session ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+              <Button
+                variant="ghost"
+                render={<PantherLink to="/sessions" search={{ session: session.id }} />}
+              >
+                View shared session
+              </Button>
+              {session.canRevoke ? <StopSharing session={session} onRevoked={close} /> : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </TitlecatQueryView>
   );
 }
 
@@ -262,6 +274,7 @@ interface EditorProps {
   readonly onCancel: () => void;
   readonly onSaved: (session: TeamSession) => void;
   readonly onBusyChange?: (busy: boolean) => void;
+  readonly onRefresh?: () => void;
 }
 
 export function CheckpointEditor({
@@ -272,6 +285,7 @@ export function CheckpointEditor({
   onCancel,
   onSaved,
   onBusyChange,
+  onRefresh,
 }: EditorProps) {
   const separate = !threadRef && !session;
   const [title, setTitle] = useState(session?.title ?? "");
@@ -291,6 +305,28 @@ export function CheckpointEditor({
   const privateText = sensitiveCheckpoint(title, body);
   const samePerson = offerTo === viewer.toLowerCase();
   const changed = !session || body.trim() !== checkpoint || offerTo !== session.offeredTo;
+  usePageRefresh(
+    onRefresh
+      ? async () => {
+          if (busy) return;
+          const edited =
+            title !== (session?.title ?? "") ||
+            body !== (checkpoint ?? "") ||
+            offer !== !!session?.offeredTo ||
+            recipient !== (session?.offeredTo ?? "") ||
+            reviewed;
+          if (
+            edited &&
+            !(await requestConfirmDialog(
+              "Discard your unsaved changes and reload the checkpoint?",
+              { variant: "destructive", initialFocus: "cancel" },
+            ))
+          )
+            return;
+          onRefresh();
+        }
+      : null,
+  );
   const withdrawing = !!session?.offeredTo && !offer;
   const saveLabel = withdrawing
     ? body.trim() === checkpoint
@@ -420,7 +456,6 @@ export function CheckpointEditor({
         />
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            size="xs"
             type="button"
             variant="ghost-muted"
             disabled={
@@ -438,7 +473,8 @@ export function CheckpointEditor({
               }
             }}
           >
-            <ListPlusIcon /> {beforeTemplate === null ? "Add handover template" : "Remove template"}
+            {beforeTemplate === null ? <ListPlusIcon /> : <ListMinusIcon />}
+            {beforeTemplate === null ? "Add handover template" : "Remove template"}
           </Button>
           {blankTemplate ? (
             <span className="text-xs text-muted-foreground">
@@ -519,10 +555,10 @@ export function CheckpointEditor({
         </p>
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+        <Button variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        <Button size="sm" type="submit" disabled={!canSubmit}>
+        <Button type="submit" disabled={!canSubmit}>
           {offer ? <ArrowRightLeftIcon /> : <ShieldCheckIcon />}
           {busy ? "Saving…" : saveLabel}
         </Button>
@@ -631,16 +667,16 @@ export function StopSharing({
   };
   return (
     <>
-      <Button
-        variant="ghost-destructive"
-        size="sm"
+      <IconAction
+        label="Stop sharing"
+        destructive
         onClick={() => {
           setError(null);
           setPending(session);
         }}
       >
-        Stop sharing
-      </Button>
+        <UnlinkIcon />
+      </IconAction>
       <AlertDialog
         open={pending !== null}
         onOpenChange={(next) => {

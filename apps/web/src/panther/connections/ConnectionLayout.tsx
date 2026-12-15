@@ -30,36 +30,36 @@ export function ConnectionGroup({
 }
 
 export function ConnectionRow({
+  id,
   icon: Icon,
   title,
   description,
   status,
   control,
 }: {
+  readonly id?: string;
   readonly icon: LucideIcon;
   readonly title: string;
   readonly description?: ReactNode;
   readonly status?: ReactNode;
   readonly control?: ReactNode;
 }) {
+  const target = useSettingsSearchTarget<HTMLDivElement>(id);
   return (
-    <div className="flex min-h-14 flex-col items-start justify-center gap-x-4 gap-y-2 px-3 py-2.5 sm:px-4 @min-[34rem]/connections:flex-row @min-[34rem]/connections:items-center">
-      <div className="min-w-0 max-w-full space-y-0.5 wrap-anywhere @min-[34rem]/connections:flex-1">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          {title}
-        </h3>
-        {description ? (
-          <div className="text-pretty text-xs leading-normal text-muted-foreground">
-            {description}
-          </div>
-        ) : null}
-        {status ? (
-          <div className="text-xs leading-normal text-muted-foreground">{status}</div>
-        ) : null}
+    <div
+      id={id}
+      ref={target}
+      tabIndex={id ? -1 : undefined}
+      className="grid min-w-0 grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 px-3 py-3 @sm/connections:grid-cols-[1rem_minmax(0,1fr)_auto] @sm/connections:px-4"
+    >
+      <Icon className="mt-0.5 size-4 self-start text-muted-foreground" aria-hidden />
+      <div className="min-w-0 space-y-0.5 text-xs leading-normal text-muted-foreground wrap-anywhere">
+        <h3 className="text-sm font-medium text-foreground">{title}</h3>
+        {description ? <div className="text-pretty">{description}</div> : null}
+        {status ? <div>{status}</div> : null}
       </div>
       {control ? (
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-2 @min-[34rem]/connections:max-w-64 @min-[34rem]/connections:justify-end pointer-coarse:gap-y-4">
+        <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-2 @sm/connections:col-start-3 @sm/connections:max-w-52 @sm/connections:justify-end @2xl/connections:max-w-72">
           {control}
         </div>
       ) : null}
@@ -81,7 +81,7 @@ export function ConnectionStatus({
         className={tone === "ok" ? "size-4 shrink-0 text-success" : "size-4 shrink-0 text-warning"}
         aria-hidden
       />
-      <span>{children}</span>
+      <span className="min-w-0">{children}</span>
     </span>
   );
 }

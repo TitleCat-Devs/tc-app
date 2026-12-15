@@ -1,4 +1,5 @@
-import { EllipsisIcon, ImageIcon, Link2Icon, PaperclipIcon, QuoteIcon } from "lucide-react";
+import { Toolbar } from "@ui-sdk/react/toolbar";
+import { ImageIcon, Link2Icon, PaperclipIcon, QuoteIcon } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -20,7 +21,8 @@ import {
   textFragment,
   writingText,
 } from "./mailBody";
-import { ComposerIconButton } from "./MailComposerFields";
+import { WritingTool } from "./MailComposerFields";
+import { QuotedText } from "./QuotedText";
 import { MailDriveButton, MailSignatureButton } from "./MailWritingActions";
 import {
   type ComposeAttachment,
@@ -190,7 +192,6 @@ export function MailBodyEditor({
         contentId && source?.attachmentId && !source.data && PHOTO_TYPES.includes(mimeType),
     );
   const [removedQuote, setRemovedQuote] = useState(false);
-  const [showQuote, setShowQuote] = useState(false);
   const plain = useRef<HTMLTextAreaElement>(null);
   const rich = useRef<HTMLDivElement>(null);
   const quotePreview = useRef<HTMLDivElement>(null);
@@ -483,28 +484,21 @@ export function MailBodyEditor({
           )}
         </div>
         {plainQuote || richQuote ? (
-          <div className="space-y-1 px-3 @lg/reader:px-4">
-            <Button
-              size="compact"
-              variant="ghost-muted"
-              aria-expanded={showQuote}
-              onClick={() => setShowQuote((shown) => !shown)}
-            >
-              <EllipsisIcon />
-              {showQuote ? "Hide quoted text" : "Show quoted text"}
-            </Button>
-            {showQuote ? (
-              <div
-                className="max-h-48 overflow-auto border-s-2 ps-3 whitespace-pre-wrap text-muted-foreground wrap-anywhere [&_a]:text-primary [&_a]:underline [&_img]:max-w-full"
-                ref={(node) => {
-                  quotePreview.current = node;
-                  if (node && richQuote) showPhotos(node, urls.current);
-                }}
-                {...(richQuote
-                  ? { dangerouslySetInnerHTML: { __html: previewMailHtml(richQuote.quoted) } }
-                  : { children: plainQuote?.trimStart() })}
-              />
-            ) : null}
+          <div className="px-3 @lg/reader:px-4">
+            <QuotedText>
+              {() => (
+                <div
+                  className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere [&_a]:text-primary [&_a]:underline [&_img]:max-w-full"
+                  ref={(node) => {
+                    quotePreview.current = node;
+                    if (node && richQuote) showPhotos(node, urls.current);
+                  }}
+                  {...(richQuote
+                    ? { dangerouslySetInnerHTML: { __html: previewMailHtml(richQuote.quoted) } }
+                    : { children: plainQuote?.trimStart() })}
+                />
+              )}
+            </QuotedText>
           </div>
         ) : null}
         {deferredPhotos ? (
@@ -530,23 +524,22 @@ export function MailBodyEditor({
         ) : null}
       </div>
       {children(
-        <div
-          role="group"
+        <Toolbar
           aria-label="Writing tools"
-          className="flex flex-wrap items-center gap-0.5"
+          className="flex flex-wrap items-center gap-0.5 pointer-coarse:gap-2 sm:pointer-coarse:gap-3 @max-[27rem]/composer:order-first @max-[27rem]/composer:w-full @max-[27rem]/composer:justify-between"
         >
-          <ComposerIconButton
+          <WritingTool
             label="Attach files"
-            hint="Attach files (12 MB total)"
-            variant="ghost"
+            tooltip="Attach files (12 MB total)"
             disabled={disabled}
             onClick={() => files.current?.click()}
           >
             <PaperclipIcon />
-          </ComposerIconButton>
+          </WritingTool>
           <input
             ref={files}
             type="file"
+            aria-label="Choose attachments"
             disabled={disabled}
             multiple
             hidden
@@ -557,24 +550,22 @@ export function MailBodyEditor({
                 onChange({ attachments: [...attachments, ...added] });
             }}
           />
-          <ComposerIconButton
+          <WritingTool
             label="Insert link"
-            hint="Insert or edit link (⌘ K or Ctrl K)"
-            variant="ghost"
+            tooltip="Insert or edit link (⌘ K or Ctrl K)"
             disabled={disabled}
             onClick={() => editLink()}
           >
             <Link2Icon />
-          </ComposerIconButton>
+          </WritingTool>
           <MailDriveButton disabled={disabled} onInsert={applyLink} />
-          <ComposerIconButton
+          <WritingTool
             label="Insert photo"
-            variant="ghost"
             disabled={disabled}
             onClick={() => photo.current?.click()}
           >
             <ImageIcon />
-          </ComposerIconButton>
+          </WritingTool>
           <input
             ref={photo}
             type="file"
@@ -599,20 +590,19 @@ export function MailBodyEditor({
             }}
           />
           {quote && (removedQuote || hasQuote) ? (
-            <ComposerIconButton
+            <WritingTool
               label={hasQuote ? "Remove quoted message" : "Restore quoted message"}
-              variant={hasQuote ? "ghost" : "ghost-muted"}
+              pressed={hasQuote}
               disabled={disabled}
               onClick={() => {
                 updateBody(changeQuote(fields, quote, hasQuote));
                 setRemovedQuote(hasQuote);
-                setShowQuote(false);
               }}
             >
               <QuoteIcon />
-            </ComposerIconButton>
+            </WritingTool>
           ) : null}
-        </div>,
+        </Toolbar>,
         editing,
       )}
     </>

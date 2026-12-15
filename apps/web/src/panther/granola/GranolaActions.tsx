@@ -1,12 +1,13 @@
 import type { EnvironmentId, GranolaNote } from "@t3tools/contracts";
 import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
+import { cn } from "../../lib/utils";
 import { useQuietThreadProjection } from "../../state/entities";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { useAutomaticAgentAccess } from "../connections/agentSetupIntent";
@@ -14,9 +15,11 @@ import { useVerifiedGateway } from "../connections/TitlecatMcpRow";
 import { isLocalAgentHost } from "../connections/titlecatMcp";
 import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
 import { AddToThreadIcon } from "../AddToThreadIcon";
+import { PANTHER_PAGE_CONTENT } from "../PantherPage";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { useTitlecatProject } from "../project/titlecatProject";
+import { IconAction } from "../ui/IconAction";
 import { captureGranolaConnection, granolaMessage, type meetingTranscript } from "./granola";
 import { fullTranscript, granolaReference } from "./granolaExcerpt";
 
@@ -30,34 +33,36 @@ export function AddMeetingButton({
   readonly compact?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
-  return (
+  const attach = (event: MouseEvent<HTMLButtonElement>) => {
+    setBusy(true);
+    void add({
+      objects: [granolaReference(note)],
+      isCurrent: captureGranolaConnection(),
+      newThread: event.shiftKey,
+    })
+      .catch(() => {
+        toastManager.add({ type: "error", title: "Couldn’t add this to your thread" });
+      })
+      .finally(() => setBusy(false));
+  };
+  const icon = busy ? <Spinner /> : <AddToThreadIcon />;
+  return compact ? (
+    <IconAction
+      label="Add meeting to thread"
+      tooltip={ADD_TO_THREAD_TOOLTIP}
+      disabled={busy}
+      aria-busy={busy}
+      onClick={attach}
+    >
+      {icon}
+    </IconAction>
+  ) : (
     <SharedTooltipTrigger
       label={ADD_TO_THREAD_TOOLTIP}
-      render={
-        <Button
-          size={compact ? "icon" : "default"}
-          variant={compact ? "ghost-muted" : "default"}
-          disabled={busy}
-          aria-label={compact ? "Add meeting to thread" : undefined}
-          aria-busy={busy}
-          onClick={(event) => {
-            setBusy(true);
-            void add({
-              objects: [granolaReference(note)],
-              isCurrent: captureGranolaConnection(),
-              newThread: event.shiftKey,
-            })
-              .catch(() => {
-                toastManager.add({ type: "error", title: "Couldn’t add this to your thread" });
-              })
-              .finally(() => setBusy(false));
-          }}
-        >
-          {busy ? <Spinner /> : <AddToThreadIcon />}
-          {!compact && "Add to thread"}
-        </Button>
-      }
-    />
+      render={<Button disabled={busy} aria-busy={busy} onClick={attach} />}
+    >
+      {icon} Add to thread
+    </SharedTooltipTrigger>
   );
 }
 
@@ -131,17 +136,20 @@ export function MeetingActions({
   const environmentId = useMeetingLookup();
   const fallback = <TranscriptFallback note={note} source={source} add={add} />;
   return (
-    <footer className="shrink-0 border-t px-4 py-3 @xl/reader:px-7">
-      <div className="mx-auto flex min-h-9 max-w-[72ch] flex-wrap items-center gap-2 text-sm">
-        <AddMeetingButton note={note} add={add} />
-        {environmentId ? (
-          <MeetingAccess key={environmentId} environmentId={environmentId}>
-            {fallback}
-          </MeetingAccess>
-        ) : (
-          fallback
-        )}
-      </div>
+    <footer
+      className={cn(
+        PANTHER_PAGE_CONTENT,
+        "flex shrink-0 flex-wrap items-center gap-2 border-t py-3 text-sm",
+      )}
+    >
+      <AddMeetingButton note={note} add={add} />
+      {environmentId ? (
+        <MeetingAccess key={environmentId} environmentId={environmentId}>
+          {fallback}
+        </MeetingAccess>
+      ) : (
+        fallback
+      )}
     </footer>
   );
 }
@@ -228,7 +236,7 @@ function TranscriptFallback({
             <Spinner size="sm" />
             {count ? count.toLocaleString() + " passages loaded" : "Loading transcript…"}
           </span>
-          <Button size="sm" variant="ghost" onClick={cancel}>
+          <Button variant="ghost" onClick={cancel}>
             Cancel
           </Button>
         </>

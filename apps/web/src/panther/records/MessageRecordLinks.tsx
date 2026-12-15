@@ -1,3 +1,4 @@
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { FileSearchIcon } from "lucide-react";
 import { lazy, Suspense, useId, useRef, useState, useSyncExternalStore } from "react";
 
@@ -42,23 +43,28 @@ function RecordActions({
   const active = selection?.epoch === epoch ? selection : null;
   const trigger = useRef<HTMLButtonElement | null>(null);
   const regionId = useId();
+  const region = useRef<HTMLElement>(null);
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? records : records.slice(0, 2);
   return (
-    <div className="flex min-w-0 flex-col gap-2 whitespace-normal text-start">
-      <div
-        role="group"
+    <div className="flex min-w-0 flex-col gap-2 whitespace-normal text-start" data-agent-hidden="">
+      <Toolbar
         aria-label="TitleCat records"
-        className="flex flex-wrap items-center gap-1.5"
+        className="flex flex-wrap items-center gap-1.5 pointer-coarse:gap-y-4"
       >
         {visible.map((target) => {
           const root = recordId(target);
           const selected = active?.root === root;
           return (
-            <Button
+            <ToolbarButton
               key={root}
-              size="xs"
-              variant={selected ? "secondary" : "outline"}
+              render={
+                <Button
+                  size="xs-multiline"
+                  variant={selected ? "secondary" : "outline"}
+                  className="max-w-full"
+                />
+              }
               aria-expanded={selected}
               aria-controls={selected ? regionId : undefined}
               aria-label={`Inspect ${recordLabel(target)}`}
@@ -67,27 +73,32 @@ function RecordActions({
                 setSelection(selected ? null : { epoch, root, target });
               }}
             >
-              <FileSearchIcon />
-              {recordLabel(target)}
-            </Button>
+              <FileSearchIcon aria-hidden />
+              <span className="min-w-0 wrap-anywhere">{recordLabel(target)}</span>
+            </ToolbarButton>
           );
         })}
         {records.length > 2 ? (
-          <Button
-            size="xs"
-            variant="ghost-muted"
+          <ToolbarButton
+            render={<Button size="xs" variant="ghost-muted" />}
             aria-expanded={showAll}
             onClick={() => {
-              if (showAll) setSelection(null);
+              if (
+                showAll &&
+                active &&
+                !records.slice(0, 2).some((item) => recordId(item) === active.root)
+              )
+                setSelection(null);
               setShowAll(!showAll);
             }}
           >
             {showAll ? "Show fewer" : `+${records.length - 2} more`}
-          </Button>
+          </ToolbarButton>
         ) : null}
-      </div>
+      </Toolbar>
       {active ? (
         <section
+          ref={region}
           id={regionId}
           aria-label={recordLabel(active.target)}
           className="@container flex min-w-0 flex-col gap-4 rounded-xl border bg-background p-3 @sm:p-4"
@@ -96,6 +107,7 @@ function RecordActions({
             <RecordDetail
               key={recordId(active.target)}
               target={active.target}
+              scope={region}
               backLabel={`Back to ${source}`}
               onBack={() => {
                 setSelection(null);

@@ -256,6 +256,14 @@ export function reloadSharedTitlecatQueries(...keys: ReadonlyArray<string>) {
   notifyShared();
 }
 
+// Invalidate cached cursors together. Only mounted readers refetch, retaining their current page.
+export function reloadSharedTitlecatGroup(prefix: `volatile:${string}:`, ...keys: string[]) {
+  for (const key of sharedEntries.keys()) {
+    if (key.startsWith(prefix)) keys.push(key);
+  }
+  reloadSharedTitlecatQueries(...keys);
+}
+
 /**
  * Like `useTitlecatQuery`, but every view using the same `key` shares one request and result,
  * so a page and its sidebar nav never fetch the same data twice. Use a `volatile:` key to keep sensitive results in memory only.

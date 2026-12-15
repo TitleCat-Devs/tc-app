@@ -9,9 +9,11 @@ import { AttachmentFilePreview } from "../../components/files/AttachmentFilePrev
 import { GuestHtmlRender } from "../../components/guest/GuestHtmlRender";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
+import { RefreshIcon } from "../../components/ui/refresh-icon";
 import type { ChatFileAttachment } from "../../types";
 import { generatedImagePath } from "../capture/threadPresentation";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+import { IconAction } from "../ui/IconAction";
 import { readTeamThread, type TeamReader } from "./readLiveThread";
 import type { TeamSession } from "./teamSessionsApi";
 import { TeamVisual, teamDocumentHeader } from "./TeamVisual";
@@ -245,9 +247,9 @@ export function ConnectedTeamThread({
         {live === null || saved === null ? (
           <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
             <span>Showing saved messages. Some tools and attachments are unavailable.</span>
-            <Button
-              size="xs"
-              variant="ghost"
+            <IconAction
+              label="Retry"
+              tooltip="Retry loading the thread"
               onClick={() => {
                 if (!canReadLive) return onChanged();
                 setLive(undefined);
@@ -255,8 +257,8 @@ export function ConnectedTeamThread({
                 setAttempt((n) => n + 1);
               }}
             >
-              Retry
-            </Button>
+              <RefreshIcon />
+            </IconAction>
           </div>
         ) : null}
         {children}
@@ -273,62 +275,57 @@ export function ConnectedTeamThread({
   }
 
   return (
-    <div
-      data-chat-canvas
-      className="flex min-h-0 min-w-0 flex-1 flex-col [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
+    <TeamTranscriptContext
+      value={{
+        sessionId: id,
+        visualRevision: session.visualRevision,
+        author: session.mine ? null : session.author || session.owner,
+        ready: empty,
+        untimed: empty,
+        images: new Set(generated.values()),
+        generated,
+        reader,
+      }}
     >
-      <TeamTranscriptContext
-        value={{
-          sessionId: id,
-          visualRevision: session.visualRevision,
-          author: session.mine ? null : session.author || session.owner,
-          ready: empty,
-          untimed: empty,
-          images: new Set(generated.values()),
-          generated,
-          reader,
-        }}
-      >
-        <ReadOnlyThreadTimeline
-          threadKey={"team-" + encodeURIComponent(id)}
-          projection={projection}
-          turnItemSource={reader.source}
-          historyControls={
-            view.thread.historyCursor === null
-              ? undefined
-              : {
-                  hasMoreHistory: true,
-                  onLoadEarlier: view.loadEarlier,
-                  loading: view.history.loading,
-                  error: view.history.failed ? "Couldn’t load earlier turns. Try again." : null,
-                }
-          }
-          attachmentUrls={attachmentUrls}
-          onImageExpand={(image) => setPreview({ readId: reader.readId, image })}
-          onFileOpen={(file) => setPreview({ readId: reader.readId, file })}
-          renderHtmlRender={({ htmlRender }) => (
-            <TeamVisual
-              key={htmlRender.attachmentId}
-              attachmentId={htmlRender.attachmentId}
-              reference={htmlRender}
-            />
-          )}
-          renderFooter={none}
-        >
-          {none}
-        </ReadOnlyThreadTimeline>
-        {open && "file" in open && (
-          <SentFile
-            key={open.file.id}
-            reader={reader}
-            file={open.file}
-            close={() => setPreview(null)}
+      <ReadOnlyThreadTimeline
+        threadKey={"team-" + encodeURIComponent(id)}
+        projection={projection}
+        turnItemSource={reader.source}
+        historyControls={
+          view.thread.historyCursor === null
+            ? undefined
+            : {
+                hasMoreHistory: true,
+                onLoadEarlier: view.loadEarlier,
+                loading: view.history.loading,
+                error: view.history.failed ? "Couldn’t load earlier turns. Try again." : null,
+              }
+        }
+        attachmentUrls={attachmentUrls}
+        onImageExpand={(image) => setPreview({ readId: reader.readId, image })}
+        onFileOpen={(file) => setPreview({ readId: reader.readId, file })}
+        renderHtmlRender={({ htmlRender }) => (
+          <TeamVisual
+            key={htmlRender.attachmentId}
+            attachmentId={htmlRender.attachmentId}
+            reference={htmlRender}
           />
         )}
-        {open && "image" in open && (
-          <ExpandedImageDialog preview={open.image} onClose={() => setPreview(null)} />
-        )}
-      </TeamTranscriptContext>
-    </div>
+        renderFooter={none}
+      >
+        {none}
+      </ReadOnlyThreadTimeline>
+      {open && "file" in open && (
+        <SentFile
+          key={open.file.id}
+          reader={reader}
+          file={open.file}
+          close={() => setPreview(null)}
+        />
+      )}
+      {open && "image" in open && (
+        <ExpandedImageDialog preview={open.image} onClose={() => setPreview(null)} />
+      )}
+    </TeamTranscriptContext>
   );
 }

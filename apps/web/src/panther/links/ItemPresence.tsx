@@ -22,6 +22,7 @@ import {
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { IconAction } from "../ui/IconAction";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
@@ -105,6 +106,9 @@ function OwnerAvatar({
   );
 }
 
+const linkedAction =
+  "flex min-w-0 flex-1 items-start gap-2 rounded-md p-2 text-start text-sm outline-ring hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2";
+
 export function LinkedItemRow({
   item,
   ownerThread,
@@ -139,46 +143,33 @@ export function LinkedItemRow({
   const content = (
     <>
       <ItemKindIcon kind={item.kind} className="mt-0.5 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="line-clamp-3 wrap-anywhere">{title}</span>
         {item.snippet ? (
-          <span className="line-clamp-2 text-muted-foreground text-xs">{item.snippet}</span>
+          <span className="line-clamp-2 text-muted-foreground text-xs wrap-anywhere">
+            {item.snippet}
+          </span>
         ) : null}
       </span>
     </>
   );
   return (
-    <li className="flex items-start gap-1">
+    <li className="flex items-start gap-1 pointer-coarse:gap-3">
       {external !== null ? (
-        <a
-          href={external}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
-        >
+        <a href={external} target="_blank" rel="noopener noreferrer" className={linkedAction}>
           {content}
         </a>
       ) : href === null ? (
-        <span className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1 text-sm">{content}</span>
+        <span className="flex min-w-0 flex-1 items-start gap-2 p-2 text-sm">{content}</span>
       ) : (
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left text-sm outline-ring hover:bg-accent focus-visible:outline-2"
-          onClick={openHref}
-        >
+        <button type="button" className={linkedAction} onClick={openHref}>
           {content}
         </button>
       )}
       {onUnlink ? (
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          aria-label={`Unlink ${title}`}
-          className="mt-0.5 shrink-0"
-          onClick={onUnlink}
-        >
+        <IconAction label={`Unlink ${title}`} tooltip="Unlink from thread" onClick={onUnlink}>
           <Unlink2Icon />
-        </Button>
+        </IconAction>
       ) : null}
     </li>
   );
@@ -217,7 +208,7 @@ function SessionActions({
   const { thread, openThread, checkpointId, publicThreadId } = display;
   if (!thread && !checkpointId && !publicThreadId) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden pointer-coarse:gap-y-4">
       {openThread ? (
         <Button
           size="xs"
@@ -287,12 +278,12 @@ function SessionDetails({
     ? distinctSessionItems(session.items).filter((item) => sessionItemGroup(item) !== group)
     : [];
   return (
-    <div className="flex w-64 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2.5">
       <div className="flex items-center gap-2">
         <OwnerAvatar session={session} size="md" />
         <div className="min-w-0 flex-1">
           <PopoverTitle>
-            <span className="block truncate">{display.name}</span>
+            <span className="block wrap-anywhere">{display.name}</span>
           </PopoverTitle>
           {display.statusLabel ? (
             <p className="mt-1 text-muted-foreground text-xs">
@@ -304,9 +295,9 @@ function SessionDetails({
       <p className="wrap-anywhere text-sm">{display.title}</p>
       <SessionActions display={display} currentItemId={currentItemId} onOpen={onClose} />
       {thread && related.length > 0 ? (
-        <div className="flex flex-col gap-0.5">
+        <div className="mt-1 flex flex-col gap-1 border-t pt-3">
           <p className="text-muted-foreground text-xs">Also linked to</p>
-          <ul className="-mx-2 flex flex-col">
+          <ul className="-ms-2 flex flex-col">
             {related.map((item) => (
               <LinkedItemRow
                 key={item.id}
@@ -462,7 +453,7 @@ function SessionAvatar({
                 render={
                   direct ? (
                     <Button
-                      size="icon-micro"
+                      size={size === "sm" ? "icon-micro" : "icon-xs"}
                       variant="ghost-muted"
                       aria-label={`Links for ${display.title}`}
                     />
@@ -475,7 +466,7 @@ function SessionAvatar({
               </PopoverTrigger>
             }
           />
-          <PopoverPopup align="start">
+          <PopoverPopup align="start" width="md" touchBackdrop>
             <SessionDetails
               session={session}
               currentItemId={currentItemId}
@@ -505,7 +496,7 @@ function SessionOverflow({
           <button
             type="button"
             aria-label={`Show all ${sessions.length} linked investigations`}
-            className="min-h-6 shrink-0 rounded px-1 text-muted-foreground text-xs outline-ring hover:bg-accent hover:text-foreground focus-visible:outline-2"
+            className="min-h-6 min-w-6 shrink-0 rounded px-1 text-muted-foreground text-xs tabular-nums outline-ring hover:bg-accent hover:text-foreground focus-visible:outline-2"
           />
         }
       >

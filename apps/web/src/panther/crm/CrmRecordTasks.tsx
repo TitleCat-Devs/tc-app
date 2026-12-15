@@ -1,13 +1,14 @@
 import { useState } from "react";
 
+import { PageControls } from "../ui/PageControls";
 import { Button } from "../../components/ui/button";
-import { Toggle } from "../../components/ui/toggle";
 import { HomeSection } from "../home/HomeSection";
 import { PantherLink } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
+import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { listTasks } from "./crmApi";
-import { CRM_LINK_CLASS, CrmPagination, CrmSearchForm, IssueList } from "./CrmParts";
+import { CRM_LINK_CLASS, CrmSearchForm, IssueList } from "./CrmParts";
 
 const QUEUES = {
   open: "Open",
@@ -62,29 +63,25 @@ export function RecordIssues({
           }}
         />
       )}
-      <div
-        role="group"
+      <SegmentedControl
         aria-label="Issue filter"
-        className="-mx-1.5 flex flex-wrap items-center gap-y-1 @sm/crm:gap-x-1"
+        className={compact ? "w-fit" : "w-fit @max-md/crm:grid @max-md/crm:grid-cols-2"}
+        value={view}
+        onValueChange={(next) => {
+          if (next !== null) select(next);
+        }}
       >
         {Object.entries(QUEUES).map(([key, label]) =>
           compact && key === "settled" ? null : (
-            <Toggle
-              key={key}
-              size="sm"
-              pressed={view === key}
-              onPressedChange={() => select(key as Queue)}
-            >
-              <span className="inline-flex items-baseline gap-1.5">
-                {label}
-                {counts?.[key] !== undefined ? (
-                  <span className="text-muted-foreground text-xs tabular-nums">{counts[key]}</span>
-                ) : null}
+            <SegmentedControlItem key={key} value={key} className="@max-md/crm:px-1.5">
+              {label}
+              <span className="min-w-[2ch] text-muted-foreground text-xs tabular-nums">
+                {counts?.[key]}
               </span>
-            </Toggle>
+            </SegmentedControlItem>
           ),
         )}
-      </div>
+      </SegmentedControl>
       <TitlecatQueryView state={issues}>
         {(data) => (
           <>
@@ -100,18 +97,11 @@ export function RecordIssues({
               }
             />
             {compact ? null : (
-              <CrmPagination page={page} hasMore={data.nextOffset != null} onPage={setPage} />
+              <PageControls page={page} hasMore={data.nextOffset != null} onPage={setPage} />
             )}
           </>
         )}
       </TitlecatQueryView>
-      {issues.status === "error" ? (
-        <div>
-          <Button size="xs" variant="outline" onClick={issues.reload}>
-            Retry
-          </Button>
-        </div>
-      ) : null}
     </>
   );
   if (!preview)

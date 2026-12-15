@@ -536,9 +536,13 @@ it("opens a ticket by identifier, keeps discussion separate from drafts, and clo
   let lookups = 0;
   let posted = false;
   let version = issue.version;
+  let reads = 0;
   using client = setup((call) => {
     if (call.path === "/issues/views") return { views: [] };
-    if (call.path === `/issues/${issue.identifier}`) return { issue, companyIds: [company.id] };
+    if (call.path === `/issues/${issue.identifier}`) {
+      reads++;
+      return { issue, companyIds: [company.id] };
+    }
     if (call.path === `/tasks/${issue.id}`)
       return {
         issue: { ...issue, version, description, staffWide: true },
@@ -591,11 +595,20 @@ it("opens a ticket by identifier, keeps discussion separate from drafts, and clo
   expect(client.writes).toEqual([]);
   const composer = screen.getByRole("textbox", { name: "Add a comment" });
   await userEvent.fill(composer, comment.body);
+  const initialReads = reads;
+  await userEvent.keyboard("{ControlOrMeta>}r{/ControlOrMeta}");
+  await vi.waitFor(() => expect(reads).toBe(initialReads + 1));
+  await expect.element(composer).toHaveValue(comment.body);
+  expect(client.writes).toEqual([]);
   expect(lookups).toBe(0);
   await activate(screen.getByRole("button", { name: "Inspect Feedback review #42" }));
   await expect.element(screen.getByRole("heading", { name: "Incorrect property" })).toBeVisible();
-  await activate(screen.getByRole("button", { name: "Back to issue" }));
-  expect(lookups).toBe(1);
+  const back = screen.getByRole("button", { name: "Back to issue" });
+  await expect.element(back).toHaveFocus();
+  await userEvent.keyboard("{ControlOrMeta>}r{/ControlOrMeta}");
+  await vi.waitFor(() => expect(lookups).toBe(2));
+  expect(reads).toBe(initialReads + 1);
+  await activate(back);
   await expect.element(composer).toHaveValue(comment.body);
   await activate(screen.getByRole("button", { name: "Older comments" }));
   await expect.element(screen.getByRole("button", { name: "Newer comments" })).toBeEnabled();

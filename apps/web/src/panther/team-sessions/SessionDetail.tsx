@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { PageControls, useCursorPage } from "../ui/PageControls";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -34,7 +35,7 @@ import { toastManager } from "../../components/ui/toast";
 import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { PANTHER_PAGE_CONTENT, PageRefreshButton, TitlecatQueryView } from "../PantherPage";
 import { refreshPantherSessionCapture } from "../capture/usePantherSessionCapture";
 import { HANDOVERS_KEY, QUESTIONS_KEY } from "../home/workApi";
 import { makeItemSessionPrivate, sessionRef } from "../links/itemSessionsStore";
@@ -42,6 +43,7 @@ import { usePantherNavigate } from "../panel/pantherRouter";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
+import { IconAction } from "../ui/IconAction";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
 import { CheckpointEditor, StopSharing } from "./CheckpointEditor";
 import {
@@ -56,10 +58,8 @@ import {
   SessionBackLink,
   SessionPerson,
   sessionName,
-  SessionPager,
   SessionStatus,
   SessionTime,
-  useSessionPages,
 } from "./SessionParts";
 import {
   canAcceptHandover,
@@ -99,7 +99,7 @@ export function SessionDetail({
   readonly filters: SessionFilters;
 }) {
   const navigate = usePantherNavigate();
-  const pages = useSessionPages();
+  const pages = useCursorPage();
   const source = sessionSource(id);
   const [dialog, setDialog] = useState<SessionDialog | null>(
     source !== "panther"
@@ -136,27 +136,23 @@ export function SessionDetail({
 
   return (
     <div
-      className={cn(
-        "min-h-0 flex-1 scrollbar-gutter-both",
-        source === "panther" ? "overflow-y-auto" : "flex flex-col",
-      )}
+      className={cn("min-h-0 flex-1", source === "panther" ? "overflow-y-auto" : "flex flex-col")}
     >
       <div
         className={
           source === "panther"
-            ? "mx-auto flex w-full max-w-3xl flex-col gap-4 px-2 pt-3 pb-10 @sm/sessions:px-3 @2xl/sessions:px-6"
+            ? cn(PANTHER_PAGE_CONTENT, "flex flex-col gap-4 pt-3 pb-10")
             : "flex min-h-0 flex-1 flex-col"
         }
       >
         <div
-          className={
-            source === "panther"
-              ? "flex items-center justify-between gap-2"
-              : "mx-auto flex w-full max-w-[1120px] items-center justify-between gap-2 px-3 pt-2 @2xl/sessions:px-6"
-          }
+          className={cn(
+            "flex items-center justify-between gap-2",
+            source !== "panther" && [PANTHER_PAGE_CONTENT, "pt-2"],
+          )}
         >
           <SessionBackLink filters={filters} />
-          <RefreshButton onClick={query.reload} />
+          <PageRefreshButton onClick={query.reload} />
         </div>
         <TitlecatQueryView state={query}>
           {(data) => {
@@ -173,10 +169,11 @@ export function SessionDetail({
               <>
                 <div
                   className={cn(
-                    "scrollbar-gutter-both",
+                    "flex flex-col scrollbar-gutter-both",
+                    transcript && PANTHER_PAGE_CONTENT,
                     transcript
-                      ? "mx-auto flex max-h-[45%] w-full max-w-[1120px] shrink-0 flex-col gap-2.5 overflow-auto border-b px-2 pt-2 pb-3 @sm/sessions:px-3 @2xl/sessions:px-6 @3xl/sessions:flex-row @3xl/sessions:items-center @3xl/sessions:justify-between"
-                      : "flex flex-col gap-3",
+                      ? "max-h-[45%] shrink-0 gap-2.5 overflow-auto border-b pt-2 pb-3 @3xl/sessions:flex-row @3xl/sessions:items-center @3xl/sessions:justify-between"
+                      : "gap-3",
                   )}
                 >
                   <header className="flex min-w-0 flex-col gap-1.5">
@@ -231,50 +228,54 @@ export function SessionDetail({
                       </p>
                     ) : null}
                   </header>
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1">
                     {canTake ? (
-                      <Button size="sm" onClick={() => setDialog({ kind: "accept" })}>
+                      <Button onClick={() => setDialog({ kind: "accept" })}>
                         <ArrowRightLeftIcon /> Review handover
                       </Button>
-                    ) : null}
-                    {!transcript && session.mine ? (
-                      <Button size="sm" onClick={() => setDialog({ kind: "edit" })}>
+                    ) : !transcript && session.mine ? (
+                      <Button onClick={() => setDialog({ kind: "edit" })}>
                         <NotebookPenIcon />{" "}
                         {session.offeredTo ? "Manage handover" : "Update or hand over"}
                       </Button>
-                    ) : null}
-                    {!transcript ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setDialog({ kind: "questions" })}
-                      >
-                        <MessageCircleQuestionMarkIcon />
-                        {session.mine ? "Private questions" : "Ask owner"}
+                    ) : (
+                      <Button onClick={() => setDialog({ kind: "draft" })}>
+                        <SquarePenIcon /> {transcript ? "Continue in new thread" : "Prepare draft"}
                       </Button>
-                    ) : null}
-                    <Button
-                      size="sm"
-                      variant={transcript ? "default" : "outline"}
-                      onClick={() => setDialog({ kind: "draft" })}
-                    >
-                      <SquarePenIcon /> {transcript ? "Continue in new thread" : "Prepare draft"}
-                    </Button>
-                    {session.source === "thread" && <CopyTeamLink id={session.id} />}
-                    <FollowButton session={session} onChanged={query.reload} />
-                    {session.source === "thread" &&
-                    session.mine &&
-                    session.environmentId &&
-                    session.threadId ? (
-                      <OriginalThreadActions
-                        environmentId={session.environmentId}
-                        threadId={session.threadId}
-                        onPrivate={backToSessions}
-                      />
-                    ) : null}
-                    {!transcript && session.canRevoke ? (
-                      <StopSharing session={session} onRevoked={backToSessions} />
-                    ) : null}
+                    )}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {!transcript && (
+                        <IconAction
+                          label={session.mine ? "Private questions" : "Ask owner"}
+                          onClick={() => setDialog({ kind: "questions" })}
+                        >
+                          <MessageCircleQuestionMarkIcon />
+                        </IconAction>
+                      )}
+                      {!transcript && (canTake || session.mine) && (
+                        <IconAction
+                          label="Prepare draft"
+                          onClick={() => setDialog({ kind: "draft" })}
+                        >
+                          <SquarePenIcon />
+                        </IconAction>
+                      )}
+                      {session.source === "thread" && <CopyTeamLink id={session.id} />}
+                      <FollowButton session={session} onChanged={query.reload} />
+                      {session.source === "thread" &&
+                      session.mine &&
+                      session.environmentId &&
+                      session.threadId ? (
+                        <OriginalThreadActions
+                          environmentId={session.environmentId}
+                          threadId={session.threadId}
+                          onPrivate={backToSessions}
+                        />
+                      ) : null}
+                      {!transcript && session.canRevoke ? (
+                        <StopSharing session={session} onRevoked={backToSessions} />
+                      ) : null}
+                    </div>
                   </div>
                 </div>
                 {!transcript && session.offeredTo ? (
@@ -330,7 +331,7 @@ export function SessionDetail({
                         You’ve reached the latest checkpoint.
                       </p>
                     )}
-                    <SessionPager pages={pages} next={nextCursor} label="Checkpoint pages" />
+                    <PageControls {...pages.controls("Checkpoint pages", nextCursor)} />
                   </section>
                 ) : null}
                 {dialog?.kind === "edit" && session.mine && !transcript ? (
@@ -410,20 +411,19 @@ function OriginalThreadActions({
   return (
     <>
       {local && !local.deletedAt && !local.archivedAt ? (
-        <Button
-          size="sm"
-          variant="outline"
+        <IconAction
+          label="Open original"
           onClick={() => {
             revealPantherThread(ref);
             void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
           }}
         >
-          <ExternalLinkIcon /> Open original
-        </Button>
+          <ExternalLinkIcon />
+        </IconAction>
       ) : null}
-      <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
-        <LockIcon /> Make private
-      </Button>
+      <IconAction label="Make private" onClick={() => setConfirm(true)}>
+        <LockIcon />
+      </IconAction>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogPopup>
           <AlertDialogHeader>
@@ -502,12 +502,11 @@ function FollowButton({
 }) {
   const [busy, setBusy] = useState(false);
   return (
-    <Button
-      size="sm"
-      variant="outline"
+    <IconAction
       disabled={busy}
       aria-pressed={session.following}
-      aria-label={session.following ? "Unfollow this session" : "Save this session in Following"}
+      label={session.following ? "Unfollow this session" : "Save this session in Following"}
+      tooltip={session.following ? "Unfollow" : "Follow"}
       onClick={() => {
         setBusy(true);
         void followTeamSession(session)
@@ -518,8 +517,7 @@ function FollowButton({
       }}
     >
       {session.following ? <BookmarkCheckIcon /> : <BookmarkIcon />}
-      {session.following ? "Unfollow" : "Follow"}
-    </Button>
+    </IconAction>
   );
 }
 

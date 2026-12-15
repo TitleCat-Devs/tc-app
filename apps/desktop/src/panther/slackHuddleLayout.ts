@@ -38,16 +38,28 @@ const STYLES = `
   cursor: pointer;
 }
 [${GROUP}] button:hover { background: color-mix(in srgb, currentColor 10%, transparent) }
-[${GROUP}] button[aria-pressed=true] { background: color-mix(in srgb, currentColor 20%, transparent) }
+[${GROUP}] button[aria-pressed=true] {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
+}
 [${GROUP}] button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px }
+@media (forced-colors: active) {
+  [${GROUP}] button[aria-pressed=true] { border: 1px solid Highlight }
+}
 html[${LAYOUT}=bar] .p-huddle_window { visibility: hidden !important }
 html[${LAYOUT}] {
   & [${GROUP}] {
     position: fixed;
     right: 0;
-    bottom: 13px;
+    bottom: 10px;
     z-index: 101;
     color: #fff;
+    & button { height: 32px }
+    & button[aria-pressed=true] {
+      background: #fff;
+      color: #1a1d21;
+      box-shadow: none;
+    }
   }
   & .p-huddle_window_resize_button { display: none !important }
   & .p-huddle_window__content_container, & .p-huddle_window_content--compact_mode {
@@ -71,10 +83,11 @@ html[${LAYOUT}] {
     display: flex !important;
     align-items: center !important;
     justify-content: space-evenly !important;
+    column-gap: 6px !important;
     width: 100vw !important;
     box-sizing: border-box;
     height: 56px !important;
-    padding: 0 180px 0 4px !important;
+    padding: 0 180px 0 8px !important;
     color: #fff;
     & :has(${ACTION}) { display: contents !important }
     & > :not(${ACTION}, :has(${ACTION})),
@@ -83,6 +96,8 @@ html[${LAYOUT}] {
       display: inline-flex !important;
       align-items: center;
       width: auto !important;
+      min-width: 0 !important;
+      flex: 0 1 auto !important;
       max-width: none !important;
       gap: 6px;
       padding-inline: 10px !important;
@@ -91,11 +106,15 @@ html[${LAYOUT}] {
     }
     & ${SHARE}::after {
       content: attr(aria-label);
-      font: 600 12px/1 system-ui, sans-serif;
+      font: 600 12px/14px system-ui, sans-serif;
+      min-width: 0;
       max-width: 128px;
-      white-space: nowrap;
+      white-space: normal;
+      text-wrap: balance;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
       overflow: hidden;
-      text-overflow: ellipsis;
     }
   }
 }

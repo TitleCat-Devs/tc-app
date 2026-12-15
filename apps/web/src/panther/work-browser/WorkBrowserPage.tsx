@@ -1,4 +1,6 @@
 import type { WorkBrowserBridge, WorkBrowserState, WorkBrowserAction } from "@t3tools/contracts";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -10,29 +12,41 @@ import {
   SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
-import { useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { FORK_APP_NAME } from "@t3tools/shared/forkBrand";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { resolveAddressBarInput, resolveSearchUrlTemplate } from "@t3tools/shared/preview";
 import { getClientSettings } from "../../hooks/useSettings";
 import { isFileAddress } from "../browser/useOpenFileAddress";
+import { PANTHER_PAGE_CONTENT } from "../PantherPage";
+import { usePageRefresh } from "../pageShortcuts";
 import { usePantherPanelHost } from "../panel/pantherRouter";
 import { workspaceBrowserRef } from "../panel/workspaceBrowser";
 import { titlecatSiteUrl } from "../records/recordLinks";
 import { TitlecatRecordAction } from "../titlecat-site/TitlecatRecordAction";
 import { Button } from "../../components/ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
+import { ScrollArea } from "../../components/ui/scroll-area";
 import { Spinner } from "../../components/ui/spinner";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { useWorkBrowser } from "./useWorkBrowser";
 
 type Extension = WorkBrowserState["extensions"][number];
+const privacyNote = "Tabs stay on this Mac, outside the agent’s browser tools.";
 const descriptions = {
-  "1Password": "Fill logins and use passkeys saved in 1Password.",
+  "1Password": "Fill logins and use saved passkeys.",
   TitleCat: "Work with Qualia and Settlor orders.",
-  Granola: "Connect Google Meet to Granola on this Mac.",
-  Webshare: "Use a proxy for these browser tabs on this Mac.",
+  Granola: "Connect Google Meet to Granola.",
+  Webshare: "Use a proxy for these tabs.",
 };
 const proxyStatus = {
   off: "Proxy off",
@@ -51,11 +65,11 @@ const statusLabels = {
 };
 
 function ExtensionIcon({ extension, small = false }: { extension: Extension; small?: boolean }) {
-  const size = small ? "size-4" : "size-7";
+  const size = small ? "size-4" : "size-5";
   return extension.icon ? (
     <img src={extension.icon} className={cn(size, "shrink-0 object-contain")} alt="" />
   ) : (
-    <PuzzleIcon className={cn(size, "shrink-0 text-muted-foreground")} />
+    <PuzzleIcon aria-hidden className={cn(size, "shrink-0 text-muted-foreground")} />
   );
 }
 
@@ -68,16 +82,10 @@ function BrowserSettings({
 }) {
   return (
     <div className="absolute inset-0 overflow-auto scrollbar-gutter-both">
-      <div className="mx-auto flex max-w-xl flex-col px-5 pt-8 @min-[540px]/browser:pt-16 pb-12 @min-[520px]/browser:px-8">
-        <div className="mb-3 flex items-center gap-2 text-muted-foreground text-xs">
-          <GlobeLockIcon className="size-4" />
-          {FORK_APP_NAME}
-        </div>
-        <h1 className="font-semibold text-2xl tracking-tight">Browser settings</h1>
-        <p className="mt-1.5 text-muted-foreground text-sm leading-5">
-          These tabs stay on this Mac. Panther’s agent browser tools can’t see or control them.
-        </p>
-        <h2 className="mt-8 border-border/70 border-b pb-2 font-medium text-muted-foreground text-xs">
+      <div className={cn(PANTHER_PAGE_CONTENT, "py-5")}>
+        <h1 className="font-semibold text-lg">Browser settings</h1>
+        <p className="mt-1 text-pretty text-muted-foreground text-sm">{privacyNote}</p>
+        <h2 className="mt-6 border-border/60 border-b pb-2 font-medium text-muted-foreground text-xs">
           Extensions
         </h2>
         {state.extensions.map((extension) => {
@@ -85,14 +93,16 @@ function BrowserSettings({
           return (
             <div
               key={extension.name}
-              className="flex items-center gap-3 border-border/60 border-b py-4"
+              className="flex items-center gap-3 border-border/60 border-b py-3"
             >
               <ExtensionIcon extension={extension} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-x-2">
                   <h3 className="font-medium text-sm">{extension.name}</h3>
-                  <span className="text-muted-foreground text-xs">
-                    {extension.version ?? statusLabels[extension.status]}
+                  <span className="text-muted-foreground text-xs tabular-nums">
+                    {ready && extension.version
+                      ? extension.version
+                      : statusLabels[extension.status]}
                   </span>
                 </div>
                 <p className="mt-0.5 text-pretty text-muted-foreground text-xs leading-4.5">
@@ -105,13 +115,18 @@ function BrowserSettings({
                 </p>
               </div>
               {extension.name === "1Password" && state.onePasswordReady === false && ready ? (
-                <Button size="sm" onClick={() => send({ type: "setup" })}>
+                <Button
+                  size="sm"
+                  aria-label="Set up 1Password"
+                  onClick={() => send({ type: "setup" })}
+                >
                   Set up
                 </Button>
               ) : (
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label={(ready ? "Open " : "Retry loading ") + extension.name}
                   disabled={extension.status === "loading"}
                   onClick={() =>
                     send({ type: ready ? "extension" : "retryExtension", name: extension.name })
@@ -123,8 +138,8 @@ function BrowserSettings({
             </div>
           );
         })}
-        <div className="mt-6">
-          <Button size="sm" variant="outline" onClick={() => send({ type: "clear" })}>
+        <div className="mt-5">
+          <Button size="sm-multiline" variant="outline" onClick={() => send({ type: "clear" })}>
             Clear Persistent browser data…
           </Button>
         </div>
@@ -143,28 +158,34 @@ function Browser({
   setup: boolean;
 }) {
   const panel = usePantherPanelHost();
-  const tabs = useRef<HTMLDivElement>(null);
+  const errorId = useId();
+  const [wide, setWide] = useState(false);
   const [addressError, setAddressError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const {
     state,
     input,
     focus,
+    tabs,
     viewport,
     rowAction,
     send,
     failed,
     resumeSetup,
     settings,
+    refreshSettings,
     setSettings,
   } = useWorkBrowser(bridge, login, setup);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the current native tab visible in a narrow pane
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the active tab visible on resize and remove hidden extensions from the toolbar's arrow navigation
   useLayoutEffect(() => {
-    if (state?.active == null) return;
-    tabs.current
-      ?.querySelector('[data-browser-tab="' + state.active + '"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [state?.active]);
+    if (!viewport.current) return;
+    return observeResize(viewport.current, ([entry]) => {
+      if (entry) setWide(entry.contentRect.width >= 485);
+      tabs.current
+        ?.querySelector('[aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  }, [viewport, tabs]);
   const act = (action: WorkBrowserAction) => {
     if (action.type !== "clear" && action.type !== "retryExtension") setSettings(false);
     setAddressError(null);
@@ -176,17 +197,19 @@ function Browser({
     focus();
   };
   const root = useRef<HTMLDivElement>(null);
-  const onShortcut = useEffectEvent(
-    (event: KeyboardEvent, command: "new" | "close" | "reload" | "focus") => {
-      if (!state || state.active === null) return false;
-      event.preventDefault();
-      if (event.repeat) return;
-      if (command === "new") openTab();
-      else if (command === "focus") focus();
-      else if (command === "close") act({ type: "close", tab: state.active });
-      else if (state.address) act({ type: "reload" });
-    },
-  );
+  const reload = () => {
+    if (settings) refreshSettings();
+    else if (state?.address) act({ type: "reload" });
+  };
+  usePageRefresh(reload);
+  const onShortcut = useEffectEvent((event: KeyboardEvent, command: "new" | "close" | "focus") => {
+    if (!state || state.active === null) return false;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (command === "new") openTab();
+    else if (command === "focus") focus();
+    else act({ type: "close", tab: state.active });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- match the native page shortcuts while the browser toolbar owns keyboard focus
   useLayoutEffect(() => {
     if (panel?.active === false) return;
@@ -194,68 +217,98 @@ function Browser({
       {
         "rightPanel.new": (event) => onShortcut(event, "new"),
         "rightPanel.close": (event) => onShortcut(event, "close"),
-        "preview.refresh": (event) => onShortcut(event, "reload"),
         "preview.focusUrl": (event) => onShortcut(event, "focus"),
       },
       {
         capture: true,
         context: () => ({ previewFocus: true, rightPanelOpen: true }),
-        when: ({ target, key }) =>
-          (target instanceof Node && !!root.current?.contains(target)) ||
-          (target === document.body && key.toLowerCase() === "r"),
+        when: ({ target }) => target instanceof Node && !!root.current?.contains(target),
       },
     );
   }, [panel?.active]);
   const error = failed
     ? "Couldn’t reach Persistent browser. Close and reopen this tab."
     : (addressError ?? state?.error);
+  const blank =
+    state &&
+    !setup &&
+    !state.address &&
+    !state.loading &&
+    !state.popup &&
+    !error &&
+    state.proxy !== "blocked";
   return (
-    <div
+    <Tabs
       ref={root}
+      data-agent-hidden=""
+      value={state?.active?.toString() ?? null}
+      onValueChange={(value, details) => {
+        if (value !== null && details.reason !== "item-removed")
+          act({ type: "select", tab: Number(value) });
+      }}
       className="@container/browser flex min-h-0 min-w-0 flex-1 flex-col bg-background"
     >
       {state && (
-        <div className="flex shrink-0 items-center gap-1 border-border/60 border-b bg-muted/25 px-2 py-1">
-          <div
-            role="group"
-            aria-label="Browser tabs"
-            ref={tabs}
-            className="flex min-w-0 items-center gap-1 overflow-x-auto"
+        <div className="flex shrink-0 items-center gap-1 bg-muted/50 px-1.5 py-1">
+          <ScrollArea
+            radius="none"
+            focusRing={false}
+            scrollFade
+            hideScrollbars
+            className="h-auto min-w-0 w-auto"
           >
-            {state.tabs.map((tab) => (
-              <div
-                key={tab.id}
-                data-browser-tab={tab.id}
-                className={cn(
-                  "flex w-44 min-w-24 items-center rounded-md px-1 text-xs",
-                  tab.id === state.active
-                    ? "bg-foreground/10"
-                    : "text-muted-foreground hover:bg-foreground/5",
-                )}
-              >
-                <button
-                  type="button"
-                  className="min-w-0 flex-1 cursor-pointer truncate px-1.5 py-1.5 text-left"
-                  aria-pressed={tab.id === state.active}
-                  onClick={() => act({ type: "select", tab: tab.id })}
-                >
-                  {tab.title}
-                </button>
-                <Button
-                  variant="ghost"
-                  size="icon-micro"
-                  aria-label={"Close " + tab.title}
-                  onClick={() => act({ type: "close", tab: tab.id })}
-                >
-                  <XIcon />
-                </Button>
-              </div>
-            ))}
-          </div>
+            <TabsList
+              ref={tabs}
+              aria-label="Browser tabs"
+              className="flex min-w-0 items-center gap-0.5"
+            >
+              {state.tabs.map((tab) => (
+                <div key={tab.id} className="group/tab relative flex w-52 min-w-32 items-center">
+                  <TabsTab
+                    value={String(tab.id)}
+                    title={tab.title}
+                    aria-keyshortcuts="Delete Backspace Meta+W"
+                    className="h-7.5 w-full cursor-pointer truncate rounded-md ps-2.5 pe-8 text-start text-muted-foreground text-xs not-data-selected:group-hover/tab:bg-foreground/5 group-hover/tab:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-selected:bg-foreground/10 data-selected:text-foreground"
+                    onClick={() => setSettings(false)}
+                    onKeyDown={(event) => {
+                      if (
+                        (event.key === "Delete" || event.key === "Backspace") &&
+                        !event.altKey &&
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        !event.shiftKey
+                      ) {
+                        event.preventDefault();
+                        if (!event.repeat) act({ type: "close", tab: tab.id });
+                      }
+                    }}
+                    onAuxClick={(event) => {
+                      if (event.button === 1) act({ type: "close", tab: tab.id });
+                    }}
+                  >
+                    {tab.title}
+                  </TabsTab>
+                  <div className="absolute end-0.5 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100 group-has-data-selected/tab:opacity-100 pointer-fine:opacity-0">
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      title="Close tab (⌘W)"
+                      tabIndex={-1}
+                      aria-label={"Close " + tab.title}
+                      onClick={() => act({ type: "close", tab: tab.id })}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </TabsList>
+          </ScrollArea>
           <Button
             size="icon-sm"
             variant="ghost-muted"
             title="New browser tab (⌘T)"
+            aria-keyshortcuts="Meta+T"
             aria-label="New browser tab"
             onClick={openTab}
           >
@@ -263,41 +316,48 @@ function Browser({
           </Button>
         </div>
       )}
-      <div className="flex shrink-0 items-center gap-0.5 border-border/65 border-b px-1.5 py-1.5 @min-[520px]/browser:gap-1">
-        <Button
-          size="icon-sm"
-          variant="ghost-muted"
-          disabled={!settings && !state?.back}
-          title="Back"
-          aria-label="Back"
-          onClick={() => (settings ? setSettings(false) : act({ type: "back" }))}
-        >
-          <ArrowLeftIcon />
-        </Button>
-        <div className="hidden @min-[420px]/browser:contents">
-          <Button
-            size="icon-sm"
-            variant="ghost-muted"
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-border/65 border-b px-1.5 py-1 @min-[520px]/browser:gap-2">
+        <Toolbar aria-label="Page navigation" className="flex items-center gap-0.5">
+          <ToolbarButton
+            render={<Button size="icon-sm" variant="ghost-muted" />}
+            disabled={!settings && !state?.back}
+            focusableWhenDisabled={false}
+            title="Back"
+            aria-label="Back"
+            onClick={() => (settings ? setSettings(false) : act({ type: "back" }))}
+          >
+            <ArrowLeftIcon />
+          </ToolbarButton>
+          <ToolbarButton
+            render={<Button size="icon-sm" variant="ghost-muted" />}
             disabled={!state?.forward}
+            focusableWhenDisabled={false}
             title="Forward"
             aria-label="Forward"
             onClick={() => act({ type: "forward" })}
           >
             <ArrowRightIcon />
-          </Button>
-        </div>
-        <Button
-          size="icon-sm"
-          variant="ghost-muted"
-          disabled={!state?.address}
-          title="Reload"
-          aria-label="Reload"
-          onClick={() => act({ type: "reload" })}
-        >
-          {state?.loading ? <Spinner /> : <RotateCwIcon />}
-        </Button>
+          </ToolbarButton>
+          <ToolbarButton
+            render={<Button size="icon-sm" variant="ghost-muted" />}
+            disabled={!settings && !state?.address}
+            focusableWhenDisabled={false}
+            title="Reload (⌘R)"
+            aria-keyshortcuts="Meta+R"
+            aria-label="Reload"
+            onClick={reload}
+          >
+            {!settings && state?.loading ? <Spinner /> : <RotateCwIcon />}
+          </ToolbarButton>
+        </Toolbar>
         <form
-          className="mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-muted/25 px-2 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring"
+          className="min-w-0 grow basis-36"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setEditing(null);
+              setAddressError(null);
+            }
+          }}
           onSubmit={(event) => {
             event.preventDefault();
             const raw = input.current?.value.trim();
@@ -318,110 +378,126 @@ function Browser({
             }
           }}
         >
-          <GlobeLockIcon className="hidden size-3.5 shrink-0 text-muted-foreground @min-[460px]/browser:block" />
-          <input
-            ref={input}
-            aria-label="Persistent browser address"
-            className="h-7 min-w-0 flex-1 bg-transparent text-sm outline-none"
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="none"
-            placeholder="Search or enter an address"
-            value={editing ?? state?.address ?? ""}
-            onChange={(event) => {
-              setAddressError(null);
-              setEditing(event.target.value);
-            }}
-            onFocus={(event) => event.target.select()}
-            onBlur={() => setEditing(null)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") event.currentTarget.blur();
-            }}
-          />
-          {editing && (
-            <button
-              type="submit"
-              className="cursor-pointer"
-              aria-label="Go"
-              onMouseDown={(event) => event.preventDefault()}
-            >
-              <ChevronRightIcon className="size-4" />
-            </button>
-          )}
-        </form>
-        {panel?.active &&
-          panel.environmentId &&
-          state?.active &&
-          !state.loading &&
-          !settings &&
-          !state.error &&
-          titlecatSiteUrl(state.address) && (
-            <TitlecatRecordAction
-              threadRef={workspaceBrowserRef(panel.environmentId)}
-              persistentTab={state.active}
-              rowAction={rowAction}
-              url={state.address}
+          <InputGroup>
+            <InputGroupInput
+              ref={input}
+              nativeInput
+              aria-label="Persistent browser address"
+              aria-keyshortcuts="Meta+L"
+              aria-invalid={addressError ? true : undefined}
+              aria-describedby={addressError ? errorId : undefined}
+              spellCheck={false}
+              autoComplete="off"
+              autoCapitalize="none"
+              placeholder="Search or enter URL"
+              value={editing ?? state?.address ?? ""}
+              onChange={(event) => {
+                setAddressError(null);
+                setEditing(event.target.value);
+              }}
+              onFocus={(event) => event.target.select()}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") event.currentTarget.blur();
+              }}
             />
-          )}
-        {state?.extensions.map((extension) => (
-          <div
-            key={extension.name}
-            className={
-              extension.name === "1Password" || extension.name === "Webshare"
-                ? "contents"
-                : "hidden @min-[485px]/browser:contents"
-            }
-          >
-            <Button
-              size="icon-sm"
-              variant={state?.popup === extension.name ? "secondary" : "ghost"}
-              aria-pressed={state?.popup === extension.name}
-              disabled={extension.status !== "ready"}
-              title={
-                extension.name === "Webshare"
-                  ? "Webshare · " + proxyStatus[state.proxy]
-                  : extension.name
-              }
-              data-browser-extension={extension.name}
-              aria-label={"Open " + extension.name + " extension"}
-              onClick={() =>
-                act(
-                  extension.name === "1Password" && state.onePasswordReady === false
-                    ? { type: "setup" }
-                    : { type: "extension", name: extension.name },
-                )
-              }
-            >
-              <span className="relative">
-                <ExtensionIcon extension={extension} small />
-                {extension.name === "Webshare" && state.proxy !== "off" && (
-                  <span
-                    className={cn(
-                      "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-background",
-                      state.proxy === "error" || state.proxy === "blocked"
-                        ? "bg-destructive"
-                        : state.proxy === "on"
-                          ? "bg-success"
-                          : "bg-warning",
+            {wide && (
+              <InputGroupAddon>
+                <GlobeLockIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              </InputGroupAddon>
+            )}
+            {editing?.trim() && (
+              <InputGroupAddon align="inline-end">
+                <Button
+                  type="submit"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label="Go"
+                  onMouseDown={(event) => event.preventDefault()}
+                >
+                  <ChevronRightIcon />
+                </Button>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+        </form>
+        <div className="flex shrink-0 items-center gap-1 @min-[520px]/browser:gap-2">
+          {panel?.active &&
+            panel.environmentId &&
+            state?.active &&
+            !state.loading &&
+            !settings &&
+            !state.error &&
+            titlecatSiteUrl(state.address) && (
+              <TitlecatRecordAction
+                threadRef={workspaceBrowserRef(panel.environmentId)}
+                persistentTab={state.active}
+                rowAction={rowAction}
+                url={state.address}
+              />
+            )}
+          <Toolbar aria-label="Extensions and settings" className="flex items-center gap-0.5">
+            {state?.extensions
+              .filter(
+                (extension) =>
+                  wide || extension.name === "1Password" || extension.name === "Webshare",
+              )
+              .map((extension) => (
+                <ToolbarButton
+                  key={extension.name}
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant={state?.popup === extension.name ? "secondary" : "ghost"}
+                    />
+                  }
+                  aria-pressed={state?.popup === extension.name}
+                  disabled={extension.status !== "ready"}
+                  focusableWhenDisabled={false}
+                  title={
+                    extension.name === "Webshare"
+                      ? "Webshare · " + proxyStatus[state.proxy]
+                      : extension.name
+                  }
+                  data-browser-extension={extension.name}
+                  aria-label={"Open " + extension.name + " extension"}
+                  onClick={() =>
+                    act(
+                      extension.name === "1Password" && state.onePasswordReady === false
+                        ? { type: "setup" }
+                        : { type: "extension", name: extension.name },
+                    )
+                  }
+                >
+                  <span className="relative">
+                    <ExtensionIcon extension={extension} small />
+                    {extension.name === "Webshare" && state.proxy !== "off" && (
+                      <span
+                        className={cn(
+                          "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-background",
+                          state.proxy === "error" || state.proxy === "blocked"
+                            ? "bg-destructive"
+                            : state.proxy === "on"
+                              ? "bg-success"
+                              : "bg-warning",
+                        )}
+                        role="status"
+                        aria-label={proxyStatus[state.proxy]}
+                      />
                     )}
-                    role="status"
-                    aria-label={proxyStatus[state.proxy]}
-                  />
-                )}
-              </span>
-            </Button>
-          </div>
-        ))}
-        <Button
-          size="icon-sm"
-          variant={settings ? "secondary" : "ghost-muted"}
-          title="Browser settings"
-          aria-label="Browser settings"
-          aria-pressed={settings}
-          onClick={() => setSettings(!settings)}
-        >
-          <SlidersHorizontalIcon />
-        </Button>
+                  </span>
+                </ToolbarButton>
+              ))}
+            <ToolbarButton
+              render={<Button size="icon-sm" variant={settings ? "secondary" : "ghost-muted"} />}
+              title="Browser settings"
+              aria-label="Browser settings"
+              aria-pressed={settings}
+              onClick={() => setSettings(!settings)}
+            >
+              <SlidersHorizontalIcon />
+            </ToolbarButton>
+          </Toolbar>
+        </div>
       </div>
       {resumeSetup && (
         <div className="flex justify-center py-2">
@@ -442,7 +518,12 @@ function Browser({
               <Button size="sm" onClick={() => act({ type: "retryExtension", name: "Webshare" })}>
                 Retry Webshare
               </Button>
-              <Button size="sm" variant="outline" onClick={() => act({ type: "useSystemProxy" })}>
+              <Button
+                size="sm-multiline"
+                className="max-w-full"
+                variant="outline"
+                onClick={() => act({ type: "useSystemProxy" })}
+              >
                 Use system connection for this session
               </Button>
             </>
@@ -450,7 +531,7 @@ function Browser({
         </div>
       )}
       {error && (
-        <div role="alert" className="px-4 py-2 text-destructive text-sm">
+        <div id={errorId} role="alert" className="px-4 py-2 text-destructive text-sm">
           {error}
         </div>
       )}
@@ -464,9 +545,24 @@ function Browser({
             Opening Persistent browser…
           </div>
         )}
-        {state && settings && <BrowserSettings state={state} send={act} />}
+        {state?.tabs.map((tab) => (
+          <TabsPanel
+            key={tab.id}
+            value={String(tab.id)}
+            keepMounted
+            tabIndex={settings || blank ? undefined : -1}
+            className="absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            {state.active === tab.id && settings && <BrowserSettings state={state} send={act} />}
+            {state.active === tab.id && !settings && blank && (
+              <p className="px-6 pt-8 text-balance text-center text-muted-foreground text-xs">
+                {privacyNote}
+              </p>
+            )}
+          </TabsPanel>
+        ))}
       </div>
-    </div>
+    </Tabs>
   );
 }
 

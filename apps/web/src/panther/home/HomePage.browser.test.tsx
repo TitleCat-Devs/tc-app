@@ -1,5 +1,6 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { createAgent } from "@ui-sdk/react/agent";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -40,14 +41,19 @@ vi.mock(import("../sessions/newThread"), async (load) => ({
   useOpenPantherDraft: () => openDraft,
 }));
 
-function home(attach: PantherPanelHost["attachToThread"], width = 540, href = "/home") {
+function home(
+  attach: PantherPanelHost["attachToThread"],
+  width = 540,
+  href = "/home",
+  active = true,
+) {
   return (
     <div style={{ width }} className="flex h-dvh flex-col">
       <PantherPanelHostContext
         value={{
           surfaceId: "test",
           section: "home",
-          active: true,
+          active,
           threadRef: thread,
           composerDraftTarget: thread,
           href,
@@ -156,6 +162,10 @@ it("keeps decisions browsable without starting sessions, protects stale claims a
     }
     return Response.json({}, { status: 404 });
   });
+  const agent = createAgent({
+    allow: ({ component, label, action }) =>
+      component === "input" && label === "Filter this page" && action === "setValue",
+  });
   await using screen = await render(home(attach));
   const review = screen.getByRole("link", { name: /Verify address/ });
   await expect.element(review).toHaveAttribute("href", `/crm/drafts/${issue.drafts[0]!.id}`);
@@ -165,6 +175,27 @@ it("keeps decisions browsable without starting sessions, protects stale claims a
   const mail = screen.getByRole("link", { name: /Survey correction requested/ });
   await expect.element(mail).toHaveAttribute("href", "/mail?mailbox=support&thread=abc123");
   expect(mail.element().closest("li")).toBe(review.element().closest("li"));
+  const claim = screen.getByRole("button", { name: "Claim Survey correction requested" });
+  const add = screen.getByRole("button", { name: "Add Verify address to thread" });
+  const more = screen.getByRole("button", { name: "More actions for Verify address" });
+  for (const width of [320, 1024, 540]) {
+    await screen.rerender(home(attach, width));
+    const row = claim.element().closest<HTMLElement>('[data-slot="panther-action-row"]')!;
+    const bounds = row.getBoundingClientRect();
+    const button = claim.element().getBoundingClientRect();
+    const icon = claim.element().querySelector("svg")!.getBoundingClientRect();
+    for (const action of [claim, add, more]) {
+      const element = action.element();
+      expect(element.textContent).toBe("");
+      expect(element.getBoundingClientRect().width).toBe(button.width);
+      expect(element.querySelector("svg")!.getBoundingClientRect().width).toBe(icon.width);
+      expect(getComputedStyle(element).borderTopColor).toBe("rgba(0, 0, 0, 0)");
+    }
+    expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+    expect(
+      Math.min(bounds.right - button.right, button.top - bounds.top, bounds.bottom - button.bottom),
+    ).toBeGreaterThanOrEqual(8);
+  }
   expect(screen.container.textContent).not.toContain("Support to review");
   const queue = JSON.stringify(readCache("query:home-queue"));
   expect(queue).toContain(issue.title);
@@ -175,17 +206,18 @@ it("keeps decisions browsable without starting sessions, protects stale claims a
   expect(attach).not.toHaveBeenCalled();
   expect(writes).toEqual([]);
 
-  await userEvent.click(screen.getByRole("button", { name: "More actions for Verify address" }));
+  await userEvent.click(more);
   await expect
     .element(page.getByRole("menuitem", { name: "Open issue" }))
     .toHaveAttribute("href", `/crm/issues/${issue.id}`);
   await userEvent.keyboard("{Escape}");
-  await userEvent.click(screen.getByRole("button", { name: "Add Verify address to thread" }));
+  await expect.element(more).toHaveFocus();
+  await userEvent.click(add);
   expect(attach).toHaveBeenCalledOnce();
   const attached = attach.mock.calls[0]![0];
   expect(workObjectPayload(attached.objects[0]!)).toMatchObject({ archive: "[private]" });
   expect(isPrivateWorkItem(attached.links![0]!)).toBe(true);
-  await userEvent.click(screen.getByRole("button", { name: "Claim Survey correction requested" }));
+  await userEvent.click(claim);
   await userEvent.click(screen.getByRole("button", { name: "Claim Revised request" }));
   await expect.element(screen.getByText("Yours")).toBeVisible();
   expect(writes).toEqual([
@@ -198,8 +230,19 @@ it("keeps decisions browsable without starting sessions, protects stale claims a
   await userEvent.keyboard("{ArrowDown}");
   await expect.element(review).toHaveFocus();
   expect(screen.container.textContent).toContain("Revised request");
-  await userEvent.fill(screen.getByRole("searchbox"), "Revised");
+  const result = await agent.act({
+    steps: [{ ref: "Filter this page", action: "setValue", args: ["Revised"] }],
+  });
+  expect(result).toMatchObject({ ok: true });
+  await expect.element(screen.getByRole("searchbox")).toHaveValue("Revised");
   await expect.element(review).toBeVisible();
+  await userEvent.click(screen.getByRole("searchbox"));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("searchbox")).toHaveValue("");
+  await userEvent.keyboard("{Escape}");
+  const filter = screen.getByRole("button", { name: "Filter Needs you" });
+  await expect.element(filter).toHaveFocus();
+  await userEvent.click(filter);
   await userEvent.fill(screen.getByRole("searchbox"), "unknown");
   expect(screen.container.textContent).not.toContain("Revised request");
 
@@ -381,6 +424,20 @@ it("preserves CRM paging and partial results when work and handovers are unavail
   await userEvent.click(screen.getByRole("button", { name: "Next" }));
   await expect.element(screen.getByText("Priority item 7")).toBeVisible();
   expect(cursors).toEqual(["0", "7"]);
+  await screen.rerender(home(vi.fn(), 540, "/home", false));
+  const inactive = new KeyboardEvent("keydown", {
+    key: "r",
+    ctrlKey: !navigator.platform.toLowerCase().includes("mac"),
+    metaKey: navigator.platform.toLowerCase().includes("mac"),
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(inactive);
+  expect(inactive.defaultPrevented).toBe(false);
+  await screen.rerender(home(vi.fn()));
+  await userEvent.keyboard("{ControlOrMeta>}r{/ControlOrMeta}");
+  await vi.waitFor(() => expect(cursors).toEqual(["0", "7", "7"]));
+  await expect.element(screen.getByText("Priority item 7")).toBeVisible();
   expect(screen.getByRole("button", { name: "Retry" }).elements()).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "Previous" }));
   await expect.element(screen.getByText("Priority item 0")).toBeVisible();
@@ -549,7 +606,10 @@ it("attaches only a verified Calendar occurrence to the current or a fresh draft
     });
     return Response.json(event);
   });
-  using _fetch = stubGlobal("fetch", lookup);
+  using _fetch = stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (url.pathname?.endsWith("/api/workspace")) return lookup(url, init);
+    return new Response(null, { status: 404 });
+  });
   const guest = Object.assign(document.createElement("webview"), {
     getURL: vi.fn(() => "https://calendar.google.com/calendar/u/0/r/week"),
     send: vi.fn(),

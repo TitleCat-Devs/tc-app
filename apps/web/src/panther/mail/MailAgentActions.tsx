@@ -1,8 +1,6 @@
-import { PenLineIcon } from "lucide-react";
+import { PenLineIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { Button } from "../../components/ui/button";
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { ADD_TO_THREAD_TOOLTIP } from "@t3tools/shared/panther/addToThread";
 import { AddToThreadIcon } from "../AddToThreadIcon";
@@ -13,6 +11,7 @@ import { usePantherPanelHost } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
+import { IconAction } from "../ui/IconAction";
 import { isMailContextError } from "./agentPrompt";
 import { mailboxSignal } from "./mailSync";
 
@@ -125,43 +124,29 @@ export function MailAgentActions({
                 ? `Loaded ${progress} ${progress === 1 ? "message" : "messages"}…`
                 : "Preparing mail…"}
           </span>
-          <Button size="xs" variant="ghost" onClick={() => pending.current?.controller.abort()}>
-            Cancel
-          </Button>
+          <IconAction label="Cancel" onClick={() => pending.current?.controller.abort()}>
+            <XIcon />
+          </IconAction>
         </>
       ) : (
         <>
-          <SharedTooltipTrigger
-            label={ADD_TO_THREAD_TOOLTIP}
-            render={
-              <Button
-                size="compact"
-                variant={single ? "ghost-muted" : "outline"}
-                aria-label={label}
-                aria-description={`${description} Attachments are listed by name.`}
-                onClick={(event) => void run("attach", event.shiftKey)}
-              />
-            }
+          <IconAction
+            label={label}
+            tooltip={ADD_TO_THREAD_TOOLTIP}
+            aria-description={`${description} Attachments are listed by name.`}
+            onClick={(event) => void run("attach", event.shiftKey)}
           >
             <AddToThreadIcon />
-            {label}
-          </SharedTooltipTrigger>
+          </IconAction>
           {staffOnly && <span className="text-muted-foreground text-xs">Staff messages only</span>}
           {helpWrite && (
-            <SharedTooltipTrigger
-              label="Help me write a reply in Mail"
-              render={
-                <Button
-                  size="compact"
-                  variant="ghost"
-                  aria-label="Help me write"
-                  onClick={() => void run("write")}
-                />
-              }
+            <IconAction
+              label="Help me write"
+              tooltip="Help me write a reply in Mail"
+              onClick={() => void run("write")}
             >
-              <PenLineIcon className="size-4" />
-              <span className="@max-md/reader:sr-only">Help me write</span>
-            </SharedTooltipTrigger>
+              <PenLineIcon />
+            </IconAction>
           )}
         </>
       )}

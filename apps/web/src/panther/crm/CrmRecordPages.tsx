@@ -1,15 +1,16 @@
-import { Building2Icon, MailIcon, NotebookTextIcon } from "lucide-react";
+import { Building2Icon, HeadphonesIcon, MailIcon, NotebookTextIcon } from "lucide-react";
 import { useState } from "react";
 
+import { PageControls } from "../ui/PageControls";
 import ChatMarkdown from "../../components/ChatMarkdown";
-import { Button } from "../../components/ui/button";
+import { IconAction } from "../ui/IconAction";
 import { ItemAsk } from "../ai/ItemAsk";
 import { HomeSection } from "../home/HomeSection";
 import { companyGroup, crmPersonRef, presentRefs } from "../links/itemRef";
 import { MailAgentActions } from "../mail/MailAgentActions";
 import { sharedThreadRef } from "../mail/sharedMail";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { PageRefreshButton, TitlecatQueryView } from "../PantherPage";
 import { ActivityMailContent } from "../mail/SharedBodyContent";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { ContactEmail } from "./ContactEmail";
@@ -20,7 +21,7 @@ import { CrmIssueResults } from "./CrmIssueResults";
 import { addressList, HistoryBrowser } from "./CrmHistory";
 import { addressText, CLOSED_STATE_TYPES, type CrmCompanySearch } from "./crmModel";
 import { crmPersonObject } from "./crmObject";
-import { CRM_LINK_CLASS, CrmPage, CrmPagination, Fact, formatDay } from "./CrmParts";
+import { CRM_LINK_CLASS, CrmPage, Fact, formatDay } from "./CrmParts";
 import { RecordIssues } from "./CrmRecordTasks";
 import { NewIssueButton } from "./NewIssueButton";
 
@@ -49,7 +50,7 @@ export function CrmPersonPage() {
               linkedTo={title}
             />
           ) : null}
-          <RefreshButton onClick={detail.reload} />
+          <PageRefreshButton onClick={detail.reload} />
         </>
       }
     >
@@ -94,9 +95,7 @@ function PersonView({ data }: { readonly data: Awaited<ReturnType<typeof getPers
           ) : null}
         </dl>
         {person.summary ? (
-          <p className="max-w-prose text-pretty wrap-anywhere text-sm leading-relaxed">
-            {person.summary}
-          </p>
+          <p className="text-pretty wrap-anywhere text-sm leading-relaxed">{person.summary}</p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <ItemAsk
@@ -111,22 +110,18 @@ function PersonView({ data }: { readonly data: Awaited<ReturnType<typeof getPers
           />
           {emails[0] ? (
             <>
-              <Button
-                size="sm"
-                variant="ghost-muted"
+              <IconAction
+                label="Search CRM mail"
                 render={<PantherLink to="/mail" search={{ mailbox: "crm", q: emails[0] }} />}
               >
                 <MailIcon />
-                Search CRM mail
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost-muted"
+              </IconAction>
+              <IconAction
+                label="Search my Granola notes"
                 render={<PantherLink to="/granola" search={{ participant: emails[0] }} />}
               >
                 <NotebookTextIcon />
-                Search my Granola notes
-              </Button>
+              </IconAction>
             </>
           ) : null}
         </div>
@@ -147,7 +142,7 @@ export function CrmProjectPage() {
   return (
     <CrmPage
       title={detail.status === "ready" ? detail.data.project.name : "Project"}
-      actions={<RefreshButton onClick={detail.reload} />}
+      actions={<PageRefreshButton onClick={detail.reload} />}
     >
       <TitlecatQueryView state={detail}>
         {({ project }) => (
@@ -204,7 +199,7 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
   });
   const title = thread.status === "ready" ? thread.data.subject || "Email thread" : "Email thread";
   return (
-    <CrmPage title={title} actions={<RefreshButton onClick={thread.reload} />}>
+    <CrmPage title={title} actions={<PageRefreshButton onClick={thread.reload} />}>
       <TitlecatQueryView state={thread}>
         {(data) => {
           const staff = data.messages.filter((message) => message.visibility === "staff");
@@ -230,28 +225,24 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
                   </PantherLink>
                 ))}
                 {staff.some((message) => message.source === "gmail") ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
+                  <IconAction
+                    label="Open in CRM mail"
                     render={
                       <PantherLink to="/mail" search={{ mailbox: "crm", thread: threadId }} />
                     }
                   >
                     <MailIcon />
-                    Open in CRM mail
-                  </Button>
+                  </IconAction>
                 ) : null}
                 {data.messages.some((message) => message.visibility === "support") ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
+                  <IconAction
+                    label="Open in Support"
                     render={
                       <PantherLink to="/mail" search={{ mailbox: "support", thread: threadId }} />
                     }
                   >
-                    <MailIcon />
-                    Open in Support
-                  </Button>
+                    <HeadphonesIcon />
+                  </IconAction>
                 ) : null}
                 {staff.length ? (
                   <NewIssueButton
@@ -274,7 +265,7 @@ function CrmThreadView({ threadId }: { readonly threadId: string }) {
                   <span className="text-muted-foreground text-xs">
                     {page > 1 ? "Earlier messages" : `Latest ${data.messages.length} messages`}
                   </span>
-                  <CrmPagination
+                  <PageControls
                     page={page}
                     hasMore={data.pagination.hasMore && page < 1000}
                     onPage={setPage}

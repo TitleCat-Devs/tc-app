@@ -12,11 +12,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
+import "../theme.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { ConfirmDialogHost } from "../../components/ConfirmDialogHost";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { SidebarProvider } from "../../components/ui/sidebar";
+import { isMacPlatform } from "../../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { accountChanged } from "../connections/accountChanges";
 import { LinkedItemRow } from "../links/ItemPresence";
@@ -127,6 +129,21 @@ async function clickButton(button: Locator) {
   await act(() => (button.element() as HTMLButtonElement).click());
 }
 
+async function refreshMail(target = document.activeElement) {
+  const mac = isMacPlatform(navigator.platform);
+  const event = new KeyboardEvent("keydown", {
+    key: "r",
+    metaKey: mac,
+    ctrlKey: !mac,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    target?.dispatchEvent(event);
+  });
+  expect(event.defaultPrevented).toBe(true);
+}
+
 it("inspects and filters CRM-labelled messages without ever opening or modifying Gmail", async () => {
   await page.viewport(1280, 800);
   const { request, draft } = setup();
@@ -206,7 +223,7 @@ it("inspects and filters CRM-labelled messages without ever opening or modifying
     }),
   );
   expect(request.mock.calls).toHaveLength(5);
-  const inbox = screen.getByRole("button", { name: "Inbox", exact: true });
+  const inbox = screen.getByRole("radio", { name: "Inbox", exact: true });
   await userEvent.click(inbox);
   await expect
     .element(screen.getByText(/Choose All to see incoming and sent messages together/))
@@ -214,7 +231,7 @@ it("inspects and filters CRM-labelled messages without ever opening or modifying
   expect(screen.getByText("No results").query()).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
   await expect.element(screen.getByRole("button", { name: /One more question/ })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Sent", exact: true }));
+  await userEvent.click(screen.getByRole("radio", { name: "Sent", exact: true }));
   await expect
     .element(screen.getByRole("button", { name: /To customer@example.org.*Reply from Lee/ }))
     .toBeVisible();
@@ -225,7 +242,7 @@ it("inspects and filters CRM-labelled messages without ever opening or modifying
       query: { mailbox: teammate, folder, search: "county" },
     })),
   );
-  await userEvent.click(screen.getByRole("button", { name: "All", exact: true }));
+  await userEvent.click(screen.getByRole("radio", { name: "All", exact: true }));
   await expect.element(screen.getByText("No results")).toBeVisible();
   for (const [path, options] of request.mock.calls) {
     expect(path).toBe("/api/crm");
@@ -305,7 +322,7 @@ it("reuses authorized first pages and drops shared rows and cursors on revocatio
   await expect.element(subject(`First ${staff[0]} all`)).toBeVisible();
   await filters.promise;
   for (const name of ["Inbox", "Sent", "All"]) {
-    await userEvent.click(screen.getByRole("button", { name, exact: true }));
+    await userEvent.click(screen.getByRole("radio", { name, exact: true }));
     await expect.element(subject(`First ${staff[0]} ${name.toLowerCase()}`)).toBeVisible();
   }
   expect(reads).toHaveLength(8);
@@ -330,7 +347,7 @@ it("reuses authorized first pages and drops shared rows and cursors on revocatio
   expect(first.query()).toBeNull();
   allowed = true;
   user = "Restored";
-  await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+  await refreshMail();
   await expect.element(subject(`Restored ${support} inbox`)).toBeVisible();
   expect(first.query()).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "All CRM mail" }));
@@ -1695,12 +1712,13 @@ it("reopens the current Gmail body even while the draft list and cached body agr
   clearPersonalMailbox();
 });
 
-it("keeps an unfinished recipient and unsaved reply when Mark as unread would leave the editor", async () => {
+it("keeps unfinished recipients and replies through refresh and a cancelled Mark as unread", async () => {
   const { request } = setup();
   const email = "me@example.org";
   const id = "aabbcc";
   const message = {
     id: "original",
+    historyId: "1",
     threadId: id,
     labelIds: ["INBOX"],
     payload: {
@@ -1715,6 +1733,7 @@ it("keeps an unfinished recipient and unsaved reply when Mark as unread would le
   const thread = { id, historyId: "1", messages: [message] };
   writeMailAccount(email);
   writeThreadBody(email, thread);
+  let latest = thread;
   request.mockImplementation(async (route, options) => {
     if (route === "/api/crm") return { accounts: [], support: null };
     const { path } = options!.body as { path: string };
@@ -1722,7 +1741,8 @@ it("keeps an unfinished recipient and unsaved reply when Mark as unread would le
     if (path.endsWith("/labels")) return { labels: [] };
     if (path.endsWith("/settings/sendAs")) return { sendAs: [] };
     if (path.endsWith("/threads")) return { threads: [{ id }] };
-    if (path.endsWith("/threads/" + id)) return thread;
+    if (path.endsWith("/threads/" + id)) return latest;
+    if (path.endsWith("/messages/ab12")) return latest.messages.at(-1);
     throw new Error("Unexpected request");
   });
   await using screen = await render(
@@ -1741,6 +1761,12 @@ it("keeps an unfinished recipient and unsaved reply when Mark as unread would le
   const to = screen.getByRole("combobox", { name: "To", exact: true });
   await userEvent.fill(body, "My pending reply");
   await userEvent.fill(to, "Unfinished recipient");
+  const incoming = { ...message, id: "ab12", historyId: "2" };
+  latest = { ...thread, historyId: "2", messages: [message, incoming] };
+  await refreshMail();
+  expect(readThreadBody(email, id)?.messages?.at(-1)?.id).toBe(incoming.id);
+  await expect.element(body).toHaveValue("My pending reply");
+  await expect.element(to).toHaveValue("Unfinished recipient");
   await clickButton(screen.getByRole("button", { name: "Close", exact: true }));
   await expect.element(screen.getByText("Check Unfinished recipient.")).toBeVisible();
   await clickButton(screen.getByRole("button", { name: "Mark as unread", exact: true }));
@@ -2236,7 +2262,7 @@ it("reads a preloaded conversation without downloading an inline logo until Show
   const email = "me@example.org";
   const logo = Promise.withResolvers<{ data: string }>();
   const started = vi.fn();
-  const full: string[] = [];
+  const formats: string[] = [];
   const threads = Array.from({ length: 8 }, (_, i) => ({ id: "aa" + i, historyId: "1" }));
   request.mockImplementation(async (route, options) => {
     if (route === "/api/crm") return { accounts: [], support: null };
@@ -2256,7 +2282,7 @@ it("reads a preloaded conversation without downloading an inline logo until Show
     }
     const id = path.split("/").at(-1)!;
     if (!threads.some((thread) => thread.id === id)) throw new Error("Unexpected request");
-    if (query?.format === "full") full.push(id);
+    if (id === "aa6" && query?.format) formats.push(query.format);
     return {
       id,
       historyId: "1",
@@ -2297,13 +2323,18 @@ it("reads a preloaded conversation without downloading an inline logo until Show
   await vi.waitFor(() => expect(readThreadBody(email, "aa6")).toBeDefined());
   expect(started).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: /Correspondence aa6/ }));
-  await vi.waitFor(() =>
-    expect(
-      document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument
-        ?.body?.textContent,
-    ).toContain("Already readable"),
-  );
-  expect(full.filter((id) => id === "aa6")).toHaveLength(1);
+  const content = () =>
+    document.querySelector<HTMLIFrameElement>('iframe[title="Message body"]')?.contentDocument
+      ?.body;
+  await vi.waitFor(() => {
+    expect(content()?.textContent).toContain("Already readable");
+    expect(content()?.ownerDocument.readyState).toBe("complete");
+  });
+  expect(formats.filter((format) => format === "full")).toHaveLength(1);
+  const prior = formats.length;
+  await refreshMail(content()!);
+  await vi.waitFor(() => expect(formats.slice(prior)).toContain("metadata"));
+  expect(formats.filter((format) => format === "full")).toHaveLength(1);
   expect(started).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Show images" }));
   await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
@@ -2658,7 +2689,7 @@ it("claims before drafting, reviews only this case’s Kit note and rechecks del
   await clickButton(button("Help me write"));
   await expect.element(screen.getByText(/Refresh mail before drafting/)).toBeVisible();
   expect(openDraft).not.toHaveBeenCalled();
-  await clickButton(button("Refresh"));
+  await refreshMail();
   await expect.element(screen.getByText(/Ask the sender to check delivery/)).toBeVisible();
   expect(button("Help me write").elements()).toHaveLength(0);
   expect(button("Reply").elements()).toHaveLength(0);

@@ -4,6 +4,7 @@ import {
   AuthSettingsWriteScope,
 } from "@t3tools/contracts";
 import { Link, useBlocker, useLocation, useNavigate } from "@tanstack/react-router";
+import { Progress, ProgressIndicator, ProgressTrack, ProgressValue } from "@ui-sdk/react/progress";
 import { BotIcon, PlugIcon, SettingsIcon } from "lucide-react";
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 
@@ -13,19 +14,21 @@ import { SidebarInset } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
 import { isEditableFocused } from "../../lib/editableFocus";
+import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { expectsPrimaryEnvironment } from "../../state/shell";
 import { PantherWordmark } from "../PantherWordmark";
-import { overlayOwnsKeys } from "../pageShortcuts";
+import { PANTHER_PAGE_CONTENT } from "../PantherPage";
+import { overlayOwnsKeys, usePageRefresh } from "../pageShortcuts";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { AccountRows } from "./AccountRows";
 import { AgentRow, useAgentMachine, useAgentReadiness } from "./AgentSettings";
 import { ConnectionGroup, ConnectionRow } from "./ConnectionLayout";
 import { TitlecatAccount } from "./TitlecatAccount";
 import { GatewayRow, useVerifiedGateway } from "./TitlecatMcpRow";
-import { useConnections } from "./connections";
+import { reloadConnections, useConnections } from "./connections";
 import { completeSetup, setupNeeded, setupSupportRoute } from "./setupState";
 
 function RequiredSteps({
@@ -42,7 +45,8 @@ function RequiredSteps({
   const navigate = useNavigate();
   const connections = useConnections();
   const verified = connections.status === "ready" && Boolean(connections.data.employee.trim());
-  const ready = verified && agentReady && toolsReady;
+  const completed = [verified, agentReady, toolsReady].filter(Boolean).length;
+  const ready = completed === 3;
   const canOpen = ready || (verified && limited);
   const fromSettings = useLocation({ select: (location) => location.hash === "accounts" });
   const back = () => void navigate({ to: "/settings/accounts", replace: true });
@@ -80,7 +84,7 @@ function RequiredSteps({
   return (
     <>
       <header className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <PantherWordmark onBackdrop={false} />
           {fromSettings ? (
             <Button variant="ghost-muted" size="sm" onClick={back} aria-keyshortcuts="Escape">
@@ -114,9 +118,18 @@ function RequiredSteps({
       <ConnectionGroup
         title="Required"
         action={
-          <span className="text-xs text-muted-foreground">
-            {[verified, agentReady, toolsReady].filter(Boolean).length} of 3 complete
-          </span>
+          <Progress
+            aria-label="Required setup"
+            value={completed}
+            max={3}
+            getValueLabel={(value) => `${value} of 3 complete`}
+            className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground"
+          >
+            <ProgressTrack className="h-1 w-16 overflow-hidden rounded-full bg-muted">
+              <ProgressIndicator className="h-full rounded-full bg-primary" />
+            </ProgressTrack>
+            <ProgressValue>{completed} of 3 complete</ProgressValue>
+          </Progress>
         }
       >
         <TitlecatAccount setup />
@@ -155,6 +168,7 @@ function ConnectedSteps(machine: NonNullable<ReturnType<typeof useAgentMachine>[
 
 export function PantherSetup() {
   const { machine } = useAgentMachine();
+  usePageRefresh(reloadConnections);
   const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
   return (
     <SidebarInset
@@ -164,8 +178,8 @@ export function PantherSetup() {
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
-        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-5 px-3 pt-5 pb-8 sm:px-6 sm:pt-8">
+        <div className="@container min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+          <div className={cn(PANTHER_PAGE_CONTENT, "flex flex-col gap-5 pt-5 pb-8")}>
             {machine ? (
               <ConnectedSteps key={`${machine.environmentId}:${epoch}`} {...machine} />
             ) : (

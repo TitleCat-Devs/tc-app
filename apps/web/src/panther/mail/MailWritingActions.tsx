@@ -11,7 +11,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
-import { Input } from "../../components/ui/input";
 import {
   Select,
   SelectItem,
@@ -20,9 +19,10 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { useDebouncedValue } from "../../state/queries";
+import { SearchField } from "../ui/SearchField";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { previewMailHtml } from "./mailBody";
-import { ComposerIconButton } from "./MailComposerFields";
+import { WritingTool } from "./MailComposerFields";
 import { prepareMailHtml } from "./mailHtml";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 import { useMailAccount } from "./mailStore";
@@ -43,14 +43,9 @@ function MailPicker({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <ComposerIconButton
-        label={label}
-        disabled={disabled || !account}
-        variant="ghost"
-        onClick={() => setOpen(true)}
-      >
+      <WritingTool label={label} disabled={disabled || !account} onClick={() => setOpen(true)}>
         {icon}
-      </ComposerIconButton>
+      </WritingTool>
       <Dialog open={open && !!account && !disabled} onOpenChange={setOpen}>
         <DialogPopup key={account}>
           {open && account ? children(account, () => setOpen(false)) : null}
@@ -122,15 +117,13 @@ function DrivePicker({
           stay the same.
         </DialogDescription>
         {drive.status === "ready" ? (
-          <Input
-            type="search"
-            aria-label="Search Drive by file name"
-            placeholder="Search Drive by file name"
+          <SearchField
+            label="Search Drive by file name"
+            clearLabel="Clear Drive search"
             autoFocus
-            autoComplete="off"
             maxLength={250}
             value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
+            onValueChange={setSearch}
           />
         ) : null}
       </DialogHeader>

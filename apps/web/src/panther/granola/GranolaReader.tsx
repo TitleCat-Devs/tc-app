@@ -1,10 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { GranolaNote } from "@t3tools/contracts";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import {
   ArrowLeftIcon,
-  ArrowUpRightIcon,
   ChevronDownIcon,
+  ExternalLinkIcon,
   LockKeyholeIcon,
   UsersIcon,
 } from "lucide-react";
@@ -12,8 +13,11 @@ import { useState } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import { Button } from "../../components/ui/button";
+import { cn } from "../../lib/utils";
 import { wordsHast } from "../../markdown/wordsHast";
+import { PANTHER_PAGE_CONTENT } from "../PantherPage";
 import { usePantherPanelHost } from "../panel/pantherRouter";
+import { IconAction } from "../ui/IconAction";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import { meetingTime, meetingTranscript, readNote, readPersonalNotes } from "./granola";
 import { openGranola } from "./GranolaAccountRow";
@@ -82,14 +86,14 @@ function PrivateNotes({ id }: { readonly id: string }) {
   );
 }
 
-function MeetingHeader({ note, selection, show }: ReaderProps & { readonly note: GranolaNote }) {
+function MeetingHeader({ note }: { readonly note: GranolaNote }) {
   const tabs = [
     { id: "summary", label: "Summary" },
     { id: "transcript", label: "Transcript" },
     { id: "personal", label: "Private notes" },
   ] as const;
   return (
-    <header className="mx-auto w-full max-w-[72ch] text-sm">
+    <header className={cn(PANTHER_PAGE_CONTENT, "pt-2 text-sm @xl/reader:pt-4")}>
       <h2 className="max-h-24 overflow-y-auto text-balance wrap-anywhere font-semibold text-lg leading-snug tracking-tight @sm/reader:text-xl">
         {note.title}
       </h2>
@@ -98,10 +102,10 @@ function MeetingHeader({ note, selection, show }: ReaderProps & { readonly note:
         <span className="max-w-full truncate">Notes by {note.owner}</span>
         {note.attendees.length > 0 && (
           <details className="group min-w-0 open:basis-full">
-            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-              <UsersIcon className="size-4" />
+            <summary className="flex min-h-7 w-fit cursor-pointer list-none items-center gap-1 rounded-sm tabular-nums hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11">
+              <UsersIcon aria-hidden className="size-4" />
               {note.attendees.length} {note.attendees.length === 1 ? "attendee" : "attendees"}
-              <ChevronDownIcon className="size-4 group-open:rotate-180" />
+              <ChevronDownIcon aria-hidden className="size-4 group-open:rotate-180" />
             </summary>
             <ul className="mt-1 max-h-24 overflow-y-auto">
               {note.attendees.map((person) => (
@@ -113,25 +117,24 @@ function MeetingHeader({ note, selection, show }: ReaderProps & { readonly note:
           </details>
         )}
       </div>
-      <nav
+      <TabsList
         aria-label="Meeting content"
-        className="mt-2 flex flex-wrap gap-x-4 border-b @sm/reader:gap-x-6"
+        className="mt-2 flex flex-wrap gap-x-3 border-b @sm/reader:gap-x-6"
       >
         {tabs.map(({ id, label }) =>
           id === "personal" && !note.hasPersonalNotes ? null : (
-            <button
+            <TabsTab
               key={id}
-              type="button"
-              aria-current={selection.tab === id ? "page" : undefined}
-              className="-mb-px flex min-h-11 cursor-pointer items-center gap-1 border-b-2 border-transparent font-medium text-muted-foreground text-sm -outline-offset-2 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:border-primary aria-[current=page]:text-foreground"
-              onClick={() => show({ ...selection, tab: id })}
+              value={id}
+              data-agent-hidden={id === "personal" ? "" : undefined}
+              className="-mb-px flex min-h-11 cursor-pointer items-center gap-1 border-b-2 border-transparent font-medium text-muted-foreground text-sm -outline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-selected:border-primary data-selected:text-foreground"
             >
-              {id === "personal" && <LockKeyholeIcon className="size-4" />}
+              {id === "personal" && <LockKeyholeIcon aria-hidden className="size-4" />}
               {label}
-            </button>
+            </TabsTab>
           ),
         )}
-      </nav>
+      </TabsList>
     </header>
   );
 }
@@ -141,28 +144,36 @@ function Meeting({ note, selection, show }: ReaderProps & { readonly note: Grano
   const [source] = useState(() => meetingTranscript(note.id));
   const tab = selection.tab === "personal" && !note.hasPersonalNotes ? "summary" : selection.tab;
   return (
-    <>
-      <div className="px-4 pt-2 @xl/reader:px-7 @xl/reader:pt-4">
-        <MeetingHeader note={note} selection={{ ...selection, tab }} show={show} />
-      </div>
+    <Tabs
+      value={tab}
+      activation="manual"
+      className="flex min-h-0 flex-1 flex-col"
+      onValueChange={(next, details) => {
+        if (next === "personal" && details.source === "agent") return details.cancel();
+        if (next) show({ ...selection, tab: next });
+      }}
+    >
+      <MeetingHeader note={note} />
       <div
         key={`${tab}:${selection.at}`}
-        className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-2.5 pb-8 @xl/reader:px-5.5"
+        className={cn(PANTHER_PAGE_CONTENT, "min-h-0 flex-1 overflow-y-auto pb-8 text-sm")}
       >
-        <div className="mx-auto max-w-[72ch] text-sm">
-          {tab === "personal" ? (
+        <TabsPanel value="summary">
+          <Summary note={note} />
+        </TabsPanel>
+        <TabsPanel value="transcript">
+          <GranolaTranscript
+            note={note}
+            source={source}
+            at={selection.at}
+            jump={(at) => show({ ...selection, at })}
+          />
+        </TabsPanel>
+        {note.hasPersonalNotes && (
+          <TabsPanel value="personal" data-agent-hidden="">
             <PrivateNotes id={note.id} />
-          ) : tab === "transcript" ? (
-            <GranolaTranscript
-              note={note}
-              source={source}
-              at={selection.at}
-              jump={(at) => show({ ...selection, at })}
-            />
-          ) : (
-            <Summary note={note} />
-          )}
-        </div>
+          </TabsPanel>
+        )}
       </div>
       {tab !== "personal" && host?.active !== false && (
         <MeetingActions
@@ -171,7 +182,7 @@ function Meeting({ note, selection, show }: ReaderProps & { readonly note: Grano
           source={source}
         />
       )}
-    </>
+    </Tabs>
   );
 }
 
@@ -183,16 +194,18 @@ export function GranolaReader({ selection, show }: ReaderProps) {
       aria-label="Meeting"
       className="@container/reader flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div className="flex flex-wrap items-center justify-between gap-1 px-1.5 pt-2 @xl/reader:px-4 @xl/reader:pt-3">
-        <Button size="sm" variant="ghost-muted" onClick={() => show()}>
-          <ArrowLeftIcon />
-          All meetings
-        </Button>
-        {url && (
-          <Button size="sm" variant="ghost-muted" onClick={() => openGranola(url)}>
-            Open in Granola <ArrowUpRightIcon />
+      <div className={cn(PANTHER_PAGE_CONTENT, "pt-2 @xl/reader:pt-3")}>
+        <div className="-ms-2 flex flex-wrap items-center justify-between gap-1">
+          <Button variant="ghost-muted" onClick={() => show()}>
+            <ArrowLeftIcon />
+            All meetings
           </Button>
-        )}
+          {url && (
+            <IconAction label="Open in Granola" onClick={() => openGranola(url)}>
+              <ExternalLinkIcon />
+            </IconAction>
+          )}
+        </div>
       </div>
       {state.status === "ready" ? (
         <Meeting note={state.data} selection={selection} show={show} />

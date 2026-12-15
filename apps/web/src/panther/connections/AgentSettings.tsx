@@ -12,7 +12,7 @@ import { useState } from "react";
 import { AgentsSection, useWelcomeAgents } from "../../components/onboarding/WelcomePage";
 import { useSettingsProjectGroups } from "../../components/settings/useSettingsProjectGroups";
 import { Button } from "../../components/ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Spinner } from "../../components/ui/spinner";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
@@ -164,70 +164,72 @@ export function AgentRow({
   const { checking, canRun } = agents;
   const [open, setOpen] = useState(false);
   const ready = agents.ready.length > 0;
+  const row = (
+    <ConnectionRow
+      icon={BotIcon}
+      title={isPrimary ? "AI agents" : `AI agents on ${label}`}
+      description={
+        agents.projectScoped && !ready && !checking && canRun
+          ? "Enable an agent for this project or choose another folder."
+          : ready || checking || !canRun
+            ? null
+            : "Connect one agent to ask questions, draft replies and work with files."
+      }
+      status={
+        ready ? (
+          <ConnectionStatus tone="ok">
+            Ready ·{" "}
+            {agents.ready
+              .map((provider) => resolveProviderInstanceDisplayName(provider))
+              .join(", ")}
+          </ConnectionStatus>
+        ) : checking ? (
+          <span role="status" className="flex items-center gap-1.5">
+            <Spinner /> Checking available agents…
+          </span>
+        ) : !canRun ? (
+          <ConnectionStatus tone="warn">This connection can’t run agents.</ConnectionStatus>
+        ) : null
+      }
+      control={
+        agents.projectScoped && projectId ? (
+          <ProjectAgents environmentId={environmentId} projectId={projectId}>
+            {mode === "settings" ? "Manage agents" : ready ? "Review agents" : "Set up an agent"}
+          </ProjectAgents>
+        ) : mode === "settings" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link to="/settings/providers" search={{ machine: environmentId }} />}
+          >
+            Manage agents
+          </Button>
+        ) : (
+          <CollapsibleTrigger render={<Button size="sm" variant="outline" />}>
+            {open ? "Close agent setup" : ready ? "Review agents" : "Set up an agent"}
+            {open ? <ChevronUpIcon /> : <ChevronDownIcon />}
+          </CollapsibleTrigger>
+        )
+      }
+    />
+  );
+  if (mode === "settings" || (agents.projectScoped && projectId)) return row;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <ConnectionRow
-        icon={BotIcon}
-        title={isPrimary ? "AI agents" : `AI agents on ${label}`}
-        description={
-          agents.projectScoped && !ready && !checking && canRun
-            ? "Enable an agent for this project or choose another folder."
-            : ready || checking || !canRun
-              ? null
-              : "Connect one agent to ask questions, draft replies and work with files."
-        }
-        status={
-          ready ? (
-            <ConnectionStatus tone="ok">
-              Ready ·{" "}
-              {agents.ready
-                .map((provider) => resolveProviderInstanceDisplayName(provider))
-                .join(", ")}
-            </ConnectionStatus>
-          ) : checking ? (
-            <span role="status" className="flex items-center gap-1.5">
-              <Spinner /> Checking available agents…
-            </span>
-          ) : !canRun ? (
-            <ConnectionStatus tone="warn">This connection can’t run agents.</ConnectionStatus>
-          ) : null
-        }
-        control={
-          agents.projectScoped && projectId ? (
-            <ProjectAgents environmentId={environmentId} projectId={projectId}>
-              {mode === "settings" ? "Manage agents" : ready ? "Review agents" : "Set up an agent"}
-            </ProjectAgents>
-          ) : mode === "settings" ? (
-            <Button
-              size="sm"
-              variant="outline"
-              render={<Link to="/settings/providers" search={{ machine: environmentId }} />}
-            >
-              Manage agents
-            </Button>
-          ) : (
-            <CollapsibleTrigger render={<Button size="sm" variant="outline" />}>
-              {open ? "Close agent setup" : ready ? "Review agents" : "Set up an agent"}
-              {open ? <ChevronUpIcon /> : <ChevronDownIcon />}
-            </CollapsibleTrigger>
-          )
-        }
-      />
-      {mode === "setup" && !agents.projectScoped ? (
-        <CollapsiblePanel animate={false}>
-          <div className="border-t border-border/60 bg-muted/40 px-3 py-3 sm:px-4">
-            <p className="text-pretty text-xs text-muted-foreground">
-              Choose an agent you already use. Your provider may charge for usage.
-            </p>
-            <AgentsSection
-              environmentId={environmentId}
-              label={label}
-              isPrimary={isPrimary}
-              onImportSourceEnabled={() => undefined}
-            />
-          </div>
-        </CollapsiblePanel>
-      ) : null}
+      {row}
+      <CollapsiblePanel>
+        <div className="border-t border-border/60 bg-muted/40 px-3 py-3 sm:px-4">
+          <p className="text-pretty text-xs text-muted-foreground">
+            Choose an agent you already use. Your provider may charge for usage.
+          </p>
+          <AgentsSection
+            environmentId={environmentId}
+            label={label}
+            isPrimary={isPrimary}
+            onImportSourceEnabled={() => undefined}
+          />
+        </div>
+      </CollapsiblePanel>
     </Collapsible>
   );
 }

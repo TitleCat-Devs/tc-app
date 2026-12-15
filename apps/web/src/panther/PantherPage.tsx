@@ -12,9 +12,14 @@ import { Spinner } from "../components/ui/spinner";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { usePageRefresh } from "./pageShortcuts";
 import { usePantherPanelHost } from "./panel/pantherRouter";
 import { pantherSectionLabel } from "./panel/pantherSurface";
+import { IconAction } from "./ui/IconAction";
 import type { TitlecatQueryState } from "./useTitlecatQuery";
+
+// A list, its header and its reader use the same inset relative to their pane.
+export const PANTHER_PAGE_CONTENT = "w-full min-w-0 px-3 @[40rem]:px-5";
 
 const ClosePageSidebarContext = createContext<() => void>(() => {});
 const OpenPageSidebarContext = createContext<{ label: string; open: () => void } | null>(null);
@@ -35,10 +40,10 @@ export function PageSidebarToggleButton({ showLabel = false }: { readonly showLa
       side="bottom"
       render={
         <Button
-          size={showLabel ? "sm" : "icon-sm"}
-          variant="ghost"
+          size={showLabel ? "sm" : "icon"}
+          variant="ghost-muted"
           aria-label={`Open ${sidebar.label}`}
-          className="@2xl:hidden shrink-0"
+          className="@2xl/panther-page:hidden shrink-0"
           onClick={sidebar.open}
         >
           <MenuIcon />
@@ -52,7 +57,7 @@ export function PageSidebarToggleButton({ showLabel = false }: { readonly showLa
 const sidebarScrollPositions = new Map<string, number>();
 
 const SECTION_SIDEBAR_BASE_CLASS =
-  "flex-col overflow-y-auto bg-sidebar/45 py-2 [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0";
+  "flex-col overflow-y-auto bg-sidebar/45 py-2 [--contrast-sidebar-muted-foreground:color-mix(in_oklab,var(--contrast-sidebar-foreground)_40%,var(--contrast-muted-foreground))] [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0";
 
 function PageSidebarColumn({
   label,
@@ -84,7 +89,7 @@ function PageSidebarColumn({
       }}
       className={`${
         embedded
-          ? "hidden w-48 shrink-0 border-r @2xl:flex"
+          ? "hidden w-48 shrink-0 border-r @2xl/panther-page:flex"
           : "hidden w-52 shrink-0 border-r md:flex"
       } ${SECTION_SIDEBAR_BASE_CLASS}`}
     >
@@ -148,13 +153,15 @@ export function PantherPage({
           </Sheet>
         </>
       ) : null}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      <div className="@container/panther-content flex min-h-0 min-w-0 flex-1 flex-col">
+        {children}
+      </div>
     </div>
   );
 
   if (embedded) {
     return (
-      <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className="@container/panther-page flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
         <OpenPageSidebarContext
           value={sidebar ? { label: sidebarLabel, open: () => setMobileNavOpen(true) } : null}
         >
@@ -171,15 +178,13 @@ export function PantherPage({
     >
       <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
         {sidebar ? (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Open ${sidebarLabel}`}
+          <IconAction
+            label={`Open ${sidebarLabel}`}
             className="[-webkit-app-region:no-drag] md:hidden"
             onClick={() => setMobileNavOpen(true)}
           >
             <MenuIcon />
-          </Button>
+          </IconAction>
         ) : null}
         <WorkspaceBreadcrumb ariaLabel="Page">
           <WorkspaceBreadcrumbItem current>
@@ -196,11 +201,23 @@ export function PantherPage({
   );
 }
 
-export function RefreshButton({ onClick }: { readonly onClick: () => void }) {
+interface RefreshButtonProps {
+  readonly onClick: () => void;
+  readonly disabled?: boolean;
+}
+
+export function PageRefreshButton(props: RefreshButtonProps) {
+  usePageRefresh(() => {
+    if (!props.disabled) props.onClick();
+  });
+  return <RefreshButton {...props} />;
+}
+
+export function RefreshButton({ onClick, disabled }: RefreshButtonProps) {
   return (
-    <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={onClick}>
-      <RefreshIcon size="md" />
-    </Button>
+    <IconAction label="Refresh" onClick={onClick} disabled={disabled}>
+      <RefreshIcon />
+    </IconAction>
   );
 }
 
@@ -215,8 +232,9 @@ export function TitlecatQueryView<A>({
   if (state.status === "ready") return children(state.data);
   if (state.status === "loading") {
     return (
-      <div className="flex flex-1 items-center justify-center py-16">
+      <div role="status" className="flex flex-1 items-center justify-center py-16">
         <Spinner />
+        <span className="sr-only">Loading…</span>
       </div>
     );
   }
@@ -225,12 +243,12 @@ export function TitlecatQueryView<A>({
       <EmptyHeader className="max-w-md">
         <EmptyTitle>Couldn’t load this view</EmptyTitle>
         <EmptyDescription role="alert">{state.message}</EmptyDescription>
-        {state.reload ? (
-          <Button variant="outline" size="sm" onClick={state.reload}>
-            Try again
-          </Button>
-        ) : null}
       </EmptyHeader>
+      {state.reload ? (
+        <Button variant="outline" size="sm-touch" onClick={state.reload}>
+          Try again
+        </Button>
+      ) : null}
     </Empty>
   );
 }

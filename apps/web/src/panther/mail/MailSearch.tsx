@@ -25,28 +25,20 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/u
 import { Kbd } from "../../components/ui/kbd";
 import { usePageShortcutLabel } from "../pageShortcuts";
 import { usePeople } from "../people/peopleDirectory";
+import { SearchField } from "../ui/SearchField";
 import { MailTime } from "./MailList";
 import type { ThreadPage } from "./mailModel";
 import { mailSearchIndex, mailSuggestions, type MailSuggestion } from "./mailSearchSuggestions";
 import { useThreadList } from "./mailStore";
 
-function useSearchDraft(
-  query: string,
-  inputRef: RefObject<HTMLInputElement | null>,
-  onSearch: (q: string) => void,
-) {
+function useSearchDraft(query: string) {
   const [previousQuery, setPreviousQuery] = useState(query);
   const [draft, setDraft] = useState(query);
   if (previousQuery !== query) {
     setPreviousQuery(query);
     setDraft(query);
   }
-  const clear = () => {
-    setDraft("");
-    if (query) onSearch("");
-    inputRef.current?.focus();
-  };
-  return { draft, setDraft, clear: draft || query ? clear : undefined };
+  return { draft, setDraft };
 }
 
 function SearchEnd({ clear }: { readonly clear?: (() => void) | undefined }) {
@@ -88,40 +80,38 @@ export function MailSearch({
   readonly maxLength?: number;
   readonly onSearch: (q: string) => void;
 }) {
-  const { draft, setDraft, clear } = useSearchDraft(query, inputRef, onSearch);
+  const { draft, setDraft } = useSearchDraft(query);
+  const shortcut = usePageShortcutLabel("mail", "panther.mail.search");
   return (
     <form
       role="search"
+      aria-label={label}
       className="flex min-w-0"
       onSubmit={(event) => {
         event.preventDefault();
         onSearch(draft.trim());
       }}
     >
-      <InputGroup>
-        <InputGroupAddon>
-          <SearchIcon />
-        </InputGroupAddon>
-        <InputGroupInput
-          ref={inputRef}
-          name="q"
-          type="search"
-          value={draft}
-          autoComplete="off"
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          placeholder={label}
-          aria-label={label}
-          maxLength={maxLength}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            event.stopPropagation();
-            setDraft(query);
-            event.currentTarget.blur();
-          }}
-        />
-        <SearchEnd clear={clear} />
-      </InputGroup>
+      <SearchField
+        ref={inputRef}
+        name="q"
+        label={label}
+        value={draft}
+        onValueChange={setDraft}
+        hasQuery={!!query}
+        onClear={() => {
+          if (query) onSearch("");
+        }}
+        shortcut={shortcut && <Kbd>{shortcut}</Kbd>}
+        maxLength={maxLength}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setDraft(query);
+          event.currentTarget.blur();
+        }}
+      />
     </form>
   );
 }
@@ -234,7 +224,12 @@ export function PersonalMailSearch({
   readonly onSearch: (q: string) => void;
   readonly onOpen: (threadId: string) => void;
 }) {
-  const { draft, setDraft, clear } = useSearchDraft(query, inputRef, onSearch);
+  const { draft, setDraft } = useSearchDraft(query);
+  const clear = () => {
+    setDraft("");
+    if (query) onSearch("");
+    inputRef.current?.focus();
+  };
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLFormElement>(null);
   const index = useMailSearchIndex(myEmail, page);
@@ -278,6 +273,7 @@ export function PersonalMailSearch({
       {/* Keep the combobox's hidden text input outside the form so Enter submits free text. */}
       <form
         role="search"
+        aria-label="Search mail"
         ref={anchor}
         className="flex min-w-0"
         onSubmit={(event) => {
@@ -305,7 +301,7 @@ export function PersonalMailSearch({
               if (!open) event.currentTarget.blur();
             }}
           />
-          <SearchEnd clear={clear} />
+          <SearchEnd clear={draft || query ? clear : undefined} />
         </ComboboxPrimitive.InputGroup>
       </form>
       <ComboboxPopup anchor={anchor} className="w-(--anchor-width)">

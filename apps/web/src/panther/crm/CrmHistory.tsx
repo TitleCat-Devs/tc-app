@@ -5,13 +5,14 @@ import {
   ChevronRightIcon,
   MailIcon,
   NotebookPenIcon,
+  NotebookTextIcon,
   SendIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { Button } from "../../components/ui/button";
-import { Toggle } from "../../components/ui/toggle";
+import { PageControls } from "../ui/PageControls";
+import { IconAction } from "../ui/IconAction";
 import { cn } from "../../lib/utils";
 import { ItemAsk } from "../ai/ItemAsk";
 import { hasGranolaBridge } from "../granola/granola";
@@ -20,6 +21,7 @@ import { PantherLink } from "../panel/pantherRouter";
 import { TitlecatQueryView } from "../PantherPage";
 import { ActivityMailContent } from "../mail/SharedBodyContent";
 import { MessageRecordLinks } from "../records/MessageRecordLinks";
+import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { useTitlecatQuery } from "../useTitlecatQuery";
 import {
   getActivity,
@@ -30,14 +32,7 @@ import {
   type CrmPerson,
 } from "./crmApi";
 import { addressText, HISTORY_KINDS, timelineFilters, type CrmCompanySearch } from "./crmModel";
-import {
-  CRM_ROW_CLASS,
-  CrmEmpty,
-  CrmList,
-  CrmPagination,
-  CrmSearchForm,
-  formatDay,
-} from "./CrmParts";
+import { CRM_ROW_CLASS, CrmEmpty, CrmList, CrmSearchForm, formatDay } from "./CrmParts";
 import { NewIssueButton } from "./NewIssueButton";
 
 const meetingTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -166,14 +161,17 @@ function ActivityAttachment({
   activity,
   part,
   noun,
+  multiple,
 }: {
   readonly activity: CrmActivity;
   readonly part: "notes" | "transcript";
   readonly noun: string;
+  readonly multiple: boolean;
 }) {
   return (
     <ItemAsk
       noun={noun}
+      presentation={multiple ? "choice" : "action"}
       loadObjects={async (signal) => {
         const fresh = await getActivity(activity.id, signal);
         const item = activityObject(fresh, part);
@@ -203,7 +201,7 @@ function ActivityDetails({
     getActivity(activityId, signal, "html"),
   );
   return (
-    <div className="flex max-w-prose flex-col gap-3 px-1 pt-1 pb-5 @lg/list:ps-9">
+    <div className="flex min-w-0 flex-col gap-3 px-1 pt-1 pb-5 @lg/list:ps-9">
       <TitlecatQueryView state={detail}>
         {(activity) => {
           if (activity.visibility === "metadata") {
@@ -257,6 +255,7 @@ function ActivityDetails({
                       <ActivityAttachment
                         activity={activity}
                         part="transcript"
+                        multiple={!!body}
                         noun={fullTranscript(activity) ? "full transcript" : "available transcript"}
                       />
                     ) : null}
@@ -264,6 +263,7 @@ function ActivityDetails({
                       <ActivityAttachment
                         activity={activity}
                         part="notes"
+                        multiple={kind === "meeting" && !!transcript}
                         noun={kind === "meeting" ? "meeting notes" : kind}
                       />
                     ) : null}
@@ -279,9 +279,8 @@ function ActivityDetails({
                   </>
                 ) : null}
                 {note ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
+                  <IconAction
+                    label="Open in Granola"
                     render={
                       note.startsWith("not_") && hasGranolaBridge() ? (
                         <PantherLink to="/granola" search={{ note }} />
@@ -294,21 +293,14 @@ function ActivityDetails({
                       )
                     }
                   >
-                    Open in Granola
-                  </Button>
+                    <NotebookTextIcon />
+                  </IconAction>
                 ) : null}
               </div>
             </>
           );
         }}
       </TitlecatQueryView>
-      {detail.status === "error" ? (
-        <div>
-          <Button size="xs" variant="outline" onClick={detail.reload}>
-            Retry
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -391,7 +383,7 @@ function ActivityRow({
           {title}
         </span>
         {body && title !== body ? (
-          <span className="line-clamp-2 max-w-prose wrap-anywhere text-muted-foreground text-sm group-open/activity:hidden @2xl/list:line-clamp-1">
+          <span className="line-clamp-2 wrap-anywhere text-muted-foreground text-sm group-open/activity:hidden @2xl/list:line-clamp-1">
             {body}
           </span>
         ) : null}
@@ -497,7 +489,7 @@ export function HistoryBrowser({
               : "No activity to show."
         }
       />
-      <CrmPagination
+      <PageControls
         page={page}
         hasMore={Boolean(data.pagination?.hasMore && page < 1000)}
         onPage={(next) => onChange({ ...search, page: next })}
@@ -510,25 +502,23 @@ export function HistoryBrowser({
         <CrmSearchForm
           initial={q ?? ""}
           label="Search emails, notes and transcripts"
-          placeholder="Search emails, notes, transcripts"
+          placeholder="Search history"
           onSearch={(query) => onChange({ kind, q: query || undefined })}
         />
-        <div
-          role="group"
+        <SegmentedControl
           aria-label="Filter history"
-          className="-mx-1.5 flex flex-wrap gap-y-1 @sm/crm:gap-x-1"
+          className="w-fit"
+          value={kind}
+          onValueChange={(next) => {
+            if (next !== null) onChange({ kind: next, q });
+          }}
         >
           {Object.entries(HISTORY_KINDS).map(([value, label]) => (
-            <Toggle
-              key={value}
-              size="sm"
-              pressed={kind === value}
-              onPressedChange={() => onChange({ kind: value as keyof typeof HISTORY_KINDS, q })}
-            >
+            <SegmentedControlItem key={value} value={value} className="@max-sm/crm:px-1">
               {label}
-            </Toggle>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
       </div>
       {filtered ? (
         <FilteredHistory target={target} search={search}>

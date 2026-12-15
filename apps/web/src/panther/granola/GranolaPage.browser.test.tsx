@@ -344,13 +344,17 @@ it("keeps private notes and paged transcript content out of the meeting link", a
   );
   await userEvent.click(screen.getByRole("button", { name: /Northwind renewal/ }));
   await expect.element(screen.getByText("Includes an unrelated topic.")).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+  await userEvent.keyboard("{End}");
+  await expect.element(screen.getByRole("tab", { name: "Private notes" })).toHaveFocus();
   expect(personal).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Private notes" }));
+  await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Handwritten aside")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Add to thread", exact: true }))
     .not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Transcript" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+  await expect.element(screen.getByText("Handwritten aside")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Load more" }));
   await expect.element(screen.getByText("Approved for May. A private aside.")).toBeVisible();
   await expect
@@ -433,7 +437,7 @@ it("offers an explicit full transcript fallback without the desktop agent bridge
   expect(item.body.match(/Position /g)).toHaveLength(transcript.length);
   expect(item.body.endsWith("Last decision: keep Å.")).toBe(true);
   expect(item.body).not.toContain("unrelated topic");
-  await userEvent.click(screen.getByRole("button", { name: "Transcript" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Transcript" }));
   await expect.element(screen.getByText(/^Position 0 /)).toBeVisible();
   await expect.element(full).toBeVisible();
   expect(pages).toEqual([undefined, "gap", "continuation"]);

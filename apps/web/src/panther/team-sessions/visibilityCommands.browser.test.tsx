@@ -193,6 +193,20 @@ it("switches immediately in either direction while a withdrawal is still in flig
   await using _app = await openChat(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   setPublication({ ref, id: "thread:" + "c".repeat(32), status: "public", version: 1 });
+  const copy = page.getByRole("button", { name: "Copy team link" });
+  await expect.element(copy).toBeVisible();
+  await page.viewport(320, 650);
+  const more = page.getByRole("button", { name: "Thread links and sharing" });
+  await expect.element(more).toBeVisible();
+  await expect.element(copy).not.toBeInTheDocument();
+  const details = page.getByRole("button", { name: /^Toggle thread detail/ });
+  expect(visibility("Public").element().getBoundingClientRect().right).toBeLessThan(
+    details.element().getBoundingClientRect().left,
+  );
+  await userEvent.click(more);
+  await expect.element(copy).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(more).toHaveFocus();
   const reply = Promise.withResolvers<void>();
   const request = vi.mocked(requestTitlecat);
   const serve = request.getMockImplementation()!;
@@ -218,6 +232,17 @@ it("switches immediately in either direction while a withdrawal is still in flig
         reply.resolve();
       }
       const retry = page.getByRole("button", { name: /couldn’t confirm privacy/ });
+      await expect
+        .element(more)
+        .toHaveAttribute("aria-description", expect.stringContaining("Earlier messages"));
+      await userEvent.click(more);
+      await expect.element(retry).toBeVisible();
+      await expect
+        .element(page.getByRole("status").filter({ hasText: "Earlier messages" }))
+        .toBeVisible();
+      await expect.element(copy).not.toBeInTheDocument();
+      await page.viewport(1440, 900);
+      await expect.element(more).not.toBeInTheDocument();
       await expect.element(retry).toBeVisible();
       await expect.element(visibility("Private")).toBeVisible();
       offline = false;

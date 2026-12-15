@@ -2,9 +2,11 @@ import {
   CalendarIcon,
   ChevronDownIcon,
   CircleDotIcon,
+  ExternalLinkIcon,
   type LucideIcon,
   MailIcon,
   NotebookPenIcon,
+  RotateCcwIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -22,11 +24,13 @@ import {
 import { toastManager } from "../../components/ui/toast";
 import { Spinner } from "../../components/ui/spinner";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
+import { cn } from "../../lib/utils";
 import { ActivityDisclosure } from "../crm/CrmHistory";
-import { formatDay, CrmEmpty, CrmList, CrmPage, StateDot } from "../crm/CrmParts";
+import { CRM_ROW_CLASS, formatDay, CrmEmpty, CrmList, CrmPage, StateDot } from "../crm/CrmParts";
 import { ItemPresence } from "../links/ItemPresence";
 import { PantherLink, usePantherPathParam } from "../panel/pantherRouter";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { PageRefreshButton, TitlecatQueryView } from "../PantherPage";
+import { IconAction } from "../ui/IconAction";
 import { refreshSharedTitlecatQuery, useSharedTitlecatQuery } from "../useTitlecatQuery";
 import {
   ALL_TEAMS,
@@ -80,15 +84,14 @@ export function TeamFeedPage() {
       actions={
         <>
           {team !== ALL_TEAMS ? (
-            <Button
-              size="xs"
-              variant="outline"
+            <IconAction
+              label="Open company"
               render={<PantherLink to="/crm/companies/$companyId" params={{ companyId: team }} />}
             >
-              Open company
-            </Button>
+              <ExternalLinkIcon />
+            </IconAction>
           ) : null}
-          <RefreshButton onClick={feed.reload} />
+          <PageRefreshButton onClick={feed.reload} />
         </>
       }
     >
@@ -182,6 +185,7 @@ function FeedFilterBar({
     <div className="flex flex-wrap items-center gap-2">
       <ToggleGroup
         multiple
+        size="sm"
         aria-label="Sources"
         value={shown}
         onValueChange={(next) =>
@@ -193,22 +197,18 @@ function FeedFilterBar({
           })
         }
       >
-        {FEED_SOURCES.map(({ value, label }) => {
-          const Icon = SOURCE_ICONS[value];
-          return (
-            <Toggle key={value} value={value} aria-label={label}>
-              <Icon className="size-3.5" />
-              <span className="max-sm:sr-only">{label}</span>
-            </Toggle>
-          );
-        })}
+        {FEED_SOURCES.map(({ value, label }) => (
+          <Toggle key={value} value={value}>
+            {label}
+          </Toggle>
+        ))}
       </ToggleGroup>
       <Menu>
-        <MenuTrigger render={<Button size="sm" variant="outline" />}>
+        <MenuTrigger render={<Button variant="outline" />}>
           {filters.hiddenLabels.length === 0
             ? "All labels"
             : `${filters.hiddenLabels.length} label${filters.hiddenLabels.length === 1 ? "" : "s"} hidden`}
-          <ChevronDownIcon className="size-3.5" />
+          <ChevronDownIcon />
         </MenuTrigger>
         <MenuPopup align="start">
           <MenuGroup>
@@ -237,9 +237,9 @@ function FeedFilterBar({
         </MenuPopup>
       </Menu>
       {isDefault ? null : (
-        <Button size="sm" variant="ghost" onClick={() => setFeedFilters(DEFAULT_FEED_FILTERS)}>
-          Reset filters
-        </Button>
+        <IconAction label="Reset filters" onClick={() => setFeedFilters(DEFAULT_FEED_FILTERS)}>
+          <RotateCcwIcon />
+        </IconAction>
       )}
     </div>
   );
@@ -248,38 +248,27 @@ function FeedFilterBar({
 function FeedRowItem({ row, team }: { readonly row: FeedRow; readonly team: string }) {
   const Icon = SOURCE_ICONS[row.source];
   const body = (
-    <>
-      <span className="w-16 shrink-0 text-muted-foreground text-xs tabular-nums">
+    <span className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-0.5 @lg/list:grid-cols-[4rem_auto_minmax(0,1fr)]">
+      <time
+        dateTime={row.at}
+        className="col-start-3 row-start-1 text-muted-foreground text-xs tabular-nums @lg/list:col-start-1 @lg/list:row-span-2 @lg/list:self-center"
+      >
         {timeFormat.format(new Date(row.at))}
+      </time>
+      <Icon aria-hidden className="row-span-2 size-3.5 self-center text-muted-foreground" />
+      <span className="line-clamp-2 wrap-anywhere text-sm">{row.title}</span>
+      <span className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs @lg/list:col-span-1">
+        {row.issue ? <span className="tabular-nums">{row.issue.identifier}</span> : null}
+        <span className="truncate">{row.change}</span>
+        {row.issue?.state.name ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <StateDot state={row.issue.state} />
+            <span className="truncate">{row.issue.state.name}</span>
+          </span>
+        ) : null}
+        {row.labels.length > 0 ? <span className="truncate">{row.labels.join(", ")}</span> : null}
       </span>
-      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-baseline gap-2">
-          {row.issue ? (
-            <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-              {row.issue.identifier}
-            </span>
-          ) : null}
-          <span className="truncate text-sm">{row.title}</span>
-        </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
-          <span className="min-w-0 truncate">{row.change}</span>
-          {row.issue?.state.name ? (
-            <>
-              <span aria-hidden>·</span>
-              <StateDot state={row.issue.state} />
-              <span className="shrink-0">{row.issue.state.name}</span>
-            </>
-          ) : null}
-          {row.labels.length > 0 ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="truncate">{row.labels.join(", ")}</span>
-            </>
-          ) : null}
-        </span>
-      </span>
-    </>
+    </span>
   );
   if (row.target?.kind === "activity") {
     return (
@@ -294,12 +283,12 @@ function FeedRowItem({ row, team }: { readonly row: FeedRow; readonly team: stri
     );
   }
   return (
-    <li className="flex items-center hover:bg-accent/40">
+    <li className="flex items-center">
       {row.target?.kind === "issue" ? (
         <PantherLink
           to="/crm/issues/$issueId"
           params={{ issueId: row.target.id }}
-          className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2"
+          className={cn(CRM_ROW_CLASS, "min-w-0 flex-1")}
         >
           {body}
         </PantherLink>
@@ -308,19 +297,21 @@ function FeedRowItem({ row, team }: { readonly row: FeedRow; readonly team: stri
           {...(row.target.kind === "support"
             ? { to: "/mail", search: { mailbox: "support", thread: row.target.id } }
             : { to: "/crm/threads/$threadId", params: { threadId: row.target.id } })}
-          className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2"
+          className={cn(CRM_ROW_CLASS, "min-w-0 flex-1")}
         >
           {body}
         </PantherLink>
       ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-4">{body}</div>
+        <div className="flex min-w-0 flex-1 items-center px-2 py-2.5">{body}</div>
       )}
       {row.issue ? (
         <ItemPresence itemId={`crm-issue:${row.issue.id}`} compact className="shrink-0 ps-3" />
       ) : null}
-      <span className="hidden w-28 shrink-0 truncate px-4 text-end text-muted-foreground text-xs @xl/list:block">
-        {row.source === "issue" ? (row.assignee ?? "Unassigned") : null}
-      </span>
+      {row.source === "issue" ? (
+        <span className="hidden w-28 shrink-0 truncate px-2 text-end text-muted-foreground text-xs @xl/list:block">
+          {row.assignee ?? "Unassigned"}
+        </span>
+      ) : null}
     </li>
   );
 }

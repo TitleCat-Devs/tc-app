@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { toastManager } from "../../components/ui/toast";
 import { cn } from "../../lib/utils";
@@ -25,6 +24,8 @@ import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import type { AttentionItem } from "../titlecat/workspaceApi";
 import { AddToThreadButton, QueueRows } from "./HomeParts";
+import { IconAction } from "../ui/IconAction";
+import { ActionRow, LIST_ROW_TARGET } from "../ui/ListRow";
 import { HomeSection } from "./HomeSection";
 import { SupportCaseRow } from "./HomeSupport";
 import type { SupportRow } from "./workApi";
@@ -109,9 +110,6 @@ function attentionDetail(item: AttentionItem, target: AttentionTarget | null) {
   return { heading, context, snippet };
 }
 
-const rowClass =
-  "flex min-h-14 min-w-0 flex-1 items-center gap-2.5 rounded-md py-2.5 ps-1 outline-ring focus-visible:-outline-offset-2 focus-visible:outline-2";
-
 function TargetLink({
   target,
   source,
@@ -127,7 +125,7 @@ function TargetLink({
         to="/crm/drafts/$draftId"
         params={{ draftId: target.draftId }}
         data-home-row=""
-        className={rowClass}
+        className={LIST_ROW_TARGET}
       >
         {children}
       </PantherLink>
@@ -139,7 +137,7 @@ function TargetLink({
         to="/crm/issues/$issueId"
         params={{ issueId: target.issueId }}
         data-home-row=""
-        className={rowClass}
+        className={LIST_ROW_TARGET}
       >
         {children}
       </PantherLink>
@@ -147,12 +145,18 @@ function TargetLink({
   }
   if (source) {
     return (
-      <a href={source} data-home-row="" target="_blank" rel="noreferrer" className={rowClass}>
+      <a
+        href={source}
+        data-home-row=""
+        target="_blank"
+        rel="noreferrer"
+        className={LIST_ROW_TARGET}
+      >
         {children}
       </a>
     );
   }
-  return <div className={rowClass}>{children}</div>;
+  return <div className={LIST_ROW_TARGET}>{children}</div>;
 }
 
 export function AttentionEntry({
@@ -240,7 +244,7 @@ export function AttentionEntry({
   const updated = !chip && workTime(item.updated_at, now);
   return (
     <li>
-      <div className="flex items-center gap-1 rounded-md transition-[background-color] hover:bg-accent/60">
+      <ActionRow>
         <TargetLink target={target} source={source}>
           <Icon
             aria-hidden
@@ -281,7 +285,7 @@ export function AttentionEntry({
                   {updated}
                 </time>
               ) : null}
-              {context}
+              {context.replaceAll(" · ", "\u00a0· ")}
             </div>
           </div>
         </TargetLink>
@@ -291,11 +295,7 @@ export function AttentionEntry({
             <MenuTrigger
               disabled={saving}
               render={
-                <Button
-                  size="icon"
-                  variant="ghost-muted"
-                  aria-label={`More actions for ${item.title}`}
-                />
+                <IconAction label={`More actions for ${item.title}`} tooltip="More actions" />
               }
             >
               <EllipsisIcon />
@@ -339,7 +339,7 @@ export function AttentionEntry({
             </MenuPopup>
           </Menu>
         ) : null}
-      </div>
+      </ActionRow>
       {linkedSupport?.byIssue.get(item.id)?.map((row) => (
         <SupportCaseRow
           key={row.id}
@@ -367,10 +367,7 @@ export function ResolvedIssues({
         items={items}
         limit={5}
         renderRow={(item) => (
-          <li
-            key={item.id}
-            className="flex items-center pe-1 transition-[background-color] hover:bg-accent/60"
-          >
+          <ActionRow as="li" key={item.id}>
             <TargetLink
               target={attentionTarget({ ...item, drafts: [] })}
               source={webLink(item.sources?.[0]?.url)}
@@ -384,7 +381,7 @@ export function ResolvedIssues({
                 </p>
               </div>
             </TargetLink>
-          </li>
+          </ActionRow>
         )}
       />
     </HomeSection>

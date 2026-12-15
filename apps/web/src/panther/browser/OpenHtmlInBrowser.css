@@ -2,7 +2,8 @@
 [data-surface-subheader]:has(> [data-open-html-in-browser]) {
   height: auto;
   flex-wrap: wrap;
-  row-gap: 0.25rem;
+  padding-block: 0.375rem;
+  row-gap: 0.375rem;
 
   > [data-file-breadcrumbs] {
     flex-basis: 4rem;

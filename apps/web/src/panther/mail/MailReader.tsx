@@ -1,3 +1,4 @@
+import { ToolbarButton as ToolbarItem, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import {
   ArchiveIcon,
   ForwardIcon,
@@ -32,6 +33,7 @@ import {
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { emailItemIds, presentRefs, sentryIssueRef } from "../links/itemRef";
 import { usePantherLocation } from "../panel/pantherRouter";
+import { IconAction } from "../ui/IconAction";
 import { mailThreadObject } from "./agentPrompt";
 import { replyEnvelope, type ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
@@ -212,76 +214,96 @@ export function MailReader({
           position && `${position.index + 1} of ${position.total}${position.hasMore ? "+" : ""}`
         }
       >
-        <span aria-hidden className="mx-1 hidden h-4 w-px bg-border @sm/reader:block" />
-        {trashed ? (
-          <ToolbarButton label="Restore from Trash" onClick={actions.restore}>
-            <Undo2Icon />
-          </ToolbarButton>
-        ) : labelIds.has("INBOX") ? (
-          <ToolbarButton label="Archive" command="panther.mail.archive" onClick={actions.archive}>
-            <ArchiveIcon />
-          </ToolbarButton>
-        ) : (
-          <ToolbarButton label="Move to Inbox" onClick={actions.moveToInbox}>
-            <InboxIcon />
-          </ToolbarButton>
-        )}
-        <ToolbarButton label={spam ? "Not spam" : "Report spam"} onClick={actions.toggleSpam}>
-          <OctagonAlertIcon />
-        </ToolbarButton>
-        {trashed || (drafts && (composer || visible.length - sent.length !== 1)) ? null : (
+        <ToolbarSeparator className="mx-1 hidden h-4 w-px bg-border @sm/reader:not-pointer-coarse:block @lg/reader:block" />
+        <div className="flex flex-wrap items-center @sm/reader:gap-1 pointer-coarse:gap-3 sm:pointer-coarse:gap-4 @max-lg/reader:pointer-coarse:order-last @max-lg/reader:pointer-coarse:w-full @max-lg/reader:pointer-coarse:justify-between @max-lg/reader:pointer-coarse:px-1">
+          {trashed ? (
+            <ToolbarButton label="Restore from Trash" onClick={actions.restore}>
+              <Undo2Icon />
+            </ToolbarButton>
+          ) : labelIds.has("INBOX") ? (
+            <ToolbarButton label="Archive" command="panther.mail.archive" onClick={actions.archive}>
+              <ArchiveIcon />
+            </ToolbarButton>
+          ) : (
+            <ToolbarButton label="Move to Inbox" onClick={actions.moveToInbox}>
+              <InboxIcon />
+            </ToolbarButton>
+          )}
           <ToolbarButton
-            label={drafts ? "Discard draft" : "Move to Trash"}
-            command="panther.mail.trash"
-            onClick={actions.trash}
-          >
-            <Trash2Icon />
-          </ToolbarButton>
-        )}
-        <ToolbarButton
-          label={unread ? "Mark as read" : "Mark as unread"}
-          command="panther.mail.toggleRead"
-          onClick={actions.toggleRead}
-        >
-          {unread ? <MailOpenIcon /> : <MailIcon />}
-        </ToolbarButton>
-        <ToolbarButton
-          label={starred ? "Unstar" : "Star"}
-          command="panther.mail.star"
-          onClick={actions.toggleStar}
-        >
-          <StarIcon className={starred ? "fill-warning text-warning" : undefined} />
-        </ToolbarButton>
-        <Menu>
-          <SharedTooltipTrigger
-            label="Labels"
-            side="bottom"
-            render={
-              <MenuTrigger
-                render={<Button size="icon-sm" variant="ghost-muted" aria-label="Labels" />}
-              />
+            label={spam ? "Not spam" : "Report spam"}
+            confirm={
+              spam
+                ? "Removes the spam label in Gmail"
+                : "Reports this conversation as spam in Gmail"
             }
+            onClick={actions.toggleSpam}
           >
-            <TagIcon />
-          </SharedTooltipTrigger>
-          <MenuPopup align="start">
-            <MenuGroup>
-              <MenuGroupLabel>Label as</MenuGroupLabel>
-              {userLabels.length === 0 ? (
-                <p className="px-2 py-1 text-muted-foreground text-xs">No labels yet</p>
-              ) : (
-                mailLabelTree(userLabels).map((node) => (
-                  <LabelMenuItem
-                    key={node.path}
-                    node={node}
-                    selected={labelIds}
-                    toggle={actions.toggleLabel}
-                  />
-                ))
-              )}
-            </MenuGroup>
-          </MenuPopup>
-        </Menu>
+            <OctagonAlertIcon />
+          </ToolbarButton>
+          {trashed || (drafts && (composer || visible.length - sent.length !== 1)) ? null : (
+            <ToolbarButton
+              label={drafts ? "Discard draft" : "Move to Trash"}
+              command="panther.mail.trash"
+              confirm={
+                drafts
+                  ? "Discards this Gmail draft and its attachments"
+                  : "Moves this conversation to Gmail Trash"
+              }
+              onClick={actions.trash}
+            >
+              <Trash2Icon />
+            </ToolbarButton>
+          )}
+          <ToolbarButton
+            label={unread ? "Mark as read" : "Mark as unread"}
+            command="panther.mail.toggleRead"
+            onClick={actions.toggleRead}
+          >
+            {unread ? <MailOpenIcon /> : <MailIcon />}
+          </ToolbarButton>
+          <ToolbarButton
+            label={starred ? "Unstar" : "Star"}
+            command="panther.mail.star"
+            onClick={actions.toggleStar}
+          >
+            <StarIcon className={starred ? "fill-warning text-warning" : undefined} />
+          </ToolbarButton>
+          <Menu>
+            <SharedTooltipTrigger
+              label="Labels"
+              side="bottom"
+              render={
+                <MenuTrigger
+                  render={
+                    <ToolbarItem
+                      aria-label="Labels"
+                      render={<Button size="icon-sm" variant="ghost-muted" />}
+                    />
+                  }
+                />
+              }
+            >
+              <TagIcon />
+            </SharedTooltipTrigger>
+            <MenuPopup align="start">
+              <MenuGroup>
+                <MenuGroupLabel>Label as</MenuGroupLabel>
+                {userLabels.length === 0 ? (
+                  <p className="px-2 py-1 text-muted-foreground text-xs">No labels yet</p>
+                ) : (
+                  mailLabelTree(userLabels).map((node) => (
+                    <LabelMenuItem
+                      key={node.path}
+                      node={node}
+                      selected={labelIds}
+                      toggle={actions.toggleLabel}
+                    />
+                  ))
+                )}
+              </MenuGroup>
+            </MenuPopup>
+          </Menu>
+        </div>
       </ReaderToolbar>
       <ReaderContent
         imageKey={JSON.stringify(["gmail", myEmail, thread.id])}
@@ -324,10 +346,9 @@ export function MailReader({
                 <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
                   {message.to.map(displayName).join(", ") || message.snippet}
                 </span>
-                <Button size="sm" variant="ghost" onClick={() => onEditDraft(message)}>
+                <IconAction label="Edit draft" onClick={() => onEditDraft(message)}>
                   <PencilIcon />
-                  Edit
-                </Button>
+                </IconAction>
               </div>
             ) : (
               <MailMessageView
@@ -337,9 +358,13 @@ export function MailReader({
                 myEmails={myEmails}
                 expanded={expanded.has(message.id)}
                 onToggle={() => toggle(message.id)}
-                onReply={(mode) => onReply(mode, message)}
+                onReply={
+                  sent.length > 1 || !replyTo || inlineComposer
+                    ? (mode) => onReply(mode, message)
+                    : undefined
+                }
               >
-                {sent.length > 1 && expanded.has(message.id) && (
+                {sent.length > 1 && (
                   <div className="mt-3">
                     <MailAgentActions
                       single
@@ -363,23 +388,18 @@ export function MailReader({
             onSent={onSent}
           />
         ) : replyTo ? (
-          <div className="flex flex-wrap items-center gap-1 border-t pt-4 @lg/reader:gap-2">
-            <Button size="sm" variant="outline" onClick={() => onReply("reply")}>
-              <ReplyIcon className="text-info-foreground" />
-              <span className="max-w-[min(16rem,40cqi)] truncate">
-                Reply<span className="@max-lg/reader:sr-only"> to {displayName(replyTo)}</span>
-              </span>
-            </Button>
+          <div className="flex flex-wrap items-center gap-1 border-t pt-3 pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+            <IconAction label={`Reply to ${displayName(replyTo)}`} onClick={() => onReply("reply")}>
+              <ReplyIcon />
+            </IconAction>
             {recipients?.cc.length ? (
-              <Button size="compact" variant="ghost" onClick={() => onReply("replyAll")}>
-                <ReplyAllIcon className="size-4" />
-                Reply all
-              </Button>
+              <IconAction label="Reply all" onClick={() => onReply("replyAll")}>
+                <ReplyAllIcon />
+              </IconAction>
             ) : null}
-            <Button size="compact" variant="ghost" onClick={() => onReply("forward")}>
-              <ForwardIcon className="size-4" />
-              Forward
-            </Button>
+            <IconAction label="Forward" onClick={() => onReply("forward")}>
+              <ForwardIcon />
+            </IconAction>
           </div>
         ) : null}
       </ReaderContent>

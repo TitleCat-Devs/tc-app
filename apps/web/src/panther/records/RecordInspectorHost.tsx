@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
@@ -31,6 +31,7 @@ function RecordInspector({
     : undefined;
   const [related, setRelated] = useState<readonly RecordLocator[]>([]);
   const current = related.at(-1) ?? target;
+  const dialog = useRef<HTMLDivElement>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A record opened beside one composer must not follow navigation to a different thread.
   useEffect(() => router.subscribe("onBeforeNavigate", closeRecord), [router]);
@@ -51,21 +52,19 @@ function RecordInspector({
         if (!open) closeRecord();
       }}
     >
-      <DialogPopup className="max-w-3xl">
+      <DialogPopup ref={dialog} className="max-w-3xl">
         <DialogTitle className="sr-only">{recordLabel(current)}</DialogTitle>
-        <div
-          key={recordId(current)}
-          className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-4 sm:p-6"
-        >
+        <div key={recordId(current)} className="flex min-h-0 flex-col" data-agent-hidden="">
           <Suspense
             fallback={
-              <p role="status" className="text-muted-foreground text-sm">
+              <p role="status" className="p-4 pe-12 text-muted-foreground text-sm">
                 Loading record…
               </p>
             }
           >
             <RecordDetail
               target={current}
+              scope={dialog}
               backLabel={related.length ? "Back to record" : returnQuery ? "Back to results" : null}
               onBack={back}
               onRelated={(record) => setRelated([...related, record])}

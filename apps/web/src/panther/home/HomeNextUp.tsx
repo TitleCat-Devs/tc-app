@@ -1,7 +1,6 @@
 import DOMPurify from "dompurify";
-import { VideoIcon } from "lucide-react";
+import { NotebookTextIcon, VideoIcon } from "lucide-react";
 
-import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { findAgendaNotes } from "../granola/agendaNotes";
 import { hasGranolaBridge } from "../granola/granola";
@@ -9,6 +8,7 @@ import { calendarEventRef, presentRefs } from "../links/itemRef";
 import { workObject } from "../objects/workObject";
 import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
+import { IconAction } from "../ui/IconAction";
 import { AddToThreadButton, HomeList } from "./HomeParts";
 import { dayLabel, startsIn, type TodayEvent } from "./homeLogic";
 
@@ -128,7 +128,7 @@ export function MeetingList({
           <li
             key={event.id}
             className={cn(
-              "@container/event flex min-h-14 items-center gap-1.5 py-2.5 ps-1",
+              "@container/event flex min-h-14 items-center gap-1 rounded-md p-2 pointer-coarse:gap-3",
               preview && index > 0 && "@max-4xl/home:hidden",
               event.url && "relative transition-[background-color] hover:bg-accent/60",
               ended && "text-muted-foreground",
@@ -164,26 +164,24 @@ export function MeetingList({
               </div>
             </div>
             {event.joinUrl && !ended ? (
-              <Button
-                size="compact"
-                variant={current || soon ? "default" : "ghost-muted"}
+              <IconAction
+                label={`Join ${event.title}`}
+                tooltip="Join meeting"
                 render={<a href={event.joinUrl} target="_blank" rel="noreferrer" />}
               >
-                <VideoIcon className="size-4" />
-                Join
-              </Button>
+                <VideoIcon />
+              </IconAction>
             ) : null}
             {ended && hasGranolaBridge() ? (
-              <Button
-                size="compact"
-                variant="ghost-muted"
-                aria-label={`Find notes for ${event.title}`}
+              <IconAction
+                label={`Find notes for ${event.title}`}
+                tooltip="Find notes"
                 onClick={() => {
                   void navigate({ to: "/granola", search: { agenda: findAgendaNotes(event.id) } });
                 }}
               >
-                Find notes
-              </Button>
+                <NotebookTextIcon />
+              </IconAction>
             ) : null}
             <AddToThreadButton
               title={`invitation for ${event.title}`}

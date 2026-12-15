@@ -113,7 +113,7 @@ export function MyThreads({
   const [extra, setExtra] = useState(0);
   const limit = (preview ? 3 : PAGE_SIZE) + extra;
   return (
-    <ul className="divide-y divide-border border-t border-border">
+    <ul className="divide-y divide-border/70 border-t border-border/70">
       {rows.slice(0, limit).map((row) => {
         const params = buildThreadRouteParams(row.ref);
         return (

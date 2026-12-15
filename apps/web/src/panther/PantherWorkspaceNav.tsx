@@ -1,3 +1,4 @@
+import { Toolbar, ToolbarButton, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BriefcaseBusinessIcon,
@@ -14,12 +15,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
-import {
-  SidebarMenu,
-  SidebarMenuItem,
-  useSidebarMobile,
-  useSidebarVisibility,
-} from "../components/ui/sidebar";
+import { useSidebarMobile, useSidebarVisibility } from "../components/ui/sidebar";
 import { openCommandPalette } from "../commandPaletteBus";
 import { SidebarUtilityMenu } from "../components/sidebar/SidebarChrome";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -131,13 +127,13 @@ function useGoToWorkspace() {
 }
 
 const WORKSPACE_ACTION =
-  "relative flex w-full cursor-pointer items-center justify-center rounded-lg text-sidebar-muted-foreground outline-hidden hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-info/12 aria-[current=page]:font-semibold aria-[current=page]:text-info-foreground";
+  "relative flex w-full min-w-0 cursor-pointer touch-manipulation items-center justify-center rounded-lg text-sidebar-muted-foreground outline-hidden hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-info/12 aria-[current=page]:text-info-foreground";
 const RAIL_ACTION = cn(
   WORKSPACE_ACTION,
-  "h-9 flex-col gap-1 @min-[64px]/rail:[@media(min-height:734px)]:h-12",
+  "h-10 shrink-0 flex-col gap-1 pointer-coarse:min-h-11 @min-[64px]/rail:[@media(min-height:734px)]:h-12",
 );
 const RAIL_LABEL =
-  "hidden text-2xs leading-tight font-medium @min-[64px]/rail:[@media(min-height:734px)]:block";
+  "hidden text-xs leading-tight font-medium @min-[64px]/rail:[@media(min-height:734px)]:block";
 
 function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | "horizontal" }) {
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -168,47 +164,52 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
   const go = useGoToWorkspace();
 
   return (
-    <SidebarMenu
-      aria-label="Workspace"
-      className={vertical ? "items-center" : "mb-1 grid grid-cols-4 items-center"}
+    <Toolbar
+      aria-label="Workspace pages"
+      orientation={orientation}
+      loop
+      className={
+        vertical
+          ? "flex w-full min-w-0 flex-col items-center gap-1"
+          : "mb-1 grid grid-cols-4 items-center gap-1"
+      }
     >
       {vertical && !sidebarVisible ? (
-        <SidebarMenuItem className="w-full shrink-0">
-          <SharedTooltipTrigger
-            label={newThreadShortcut ? `New thread (${newThreadShortcut})` : "New thread"}
-            side="right"
-            render={
-              <button
-                type="button"
-                aria-label="New thread"
-                className={RAIL_ACTION}
-                onClick={() => dispatchMenuAction("chat.new")}
-              >
-                <SquarePenIcon className="size-[1.125rem]" />
-                <span className={RAIL_LABEL}>New</span>
-              </button>
-            }
-          />
-        </SidebarMenuItem>
-      ) : null}
-      <SidebarMenuItem className={vertical ? "w-full shrink-0" : "col-span-full"}>
         <SharedTooltipTrigger
-          label="Search TitleCat"
-          side={vertical ? "right" : "bottom"}
+          label={newThreadShortcut ? `New thread (${newThreadShortcut})` : "New thread"}
+          side="right"
           render={
-            <button
+            <ToolbarButton
               type="button"
-              className={vertical ? RAIL_ACTION : cn(WORKSPACE_ACTION, "h-10 gap-2 text-sm")}
-              aria-label="Search TitleCat"
-              onClick={search}
+              aria-label="New thread"
+              className={RAIL_ACTION}
+              onClick={() => dispatchMenuAction("chat.new")}
             >
-              <SearchIcon className="size-[1.125rem]" />
-              {vertical ? <span className={RAIL_LABEL}>Find</span> : "Search TitleCat"}
-            </button>
+              <SquarePenIcon aria-hidden className="size-[1.125rem]" />
+              <span className={RAIL_LABEL}>New</span>
+            </ToolbarButton>
           }
         />
-      </SidebarMenuItem>
-      {vertical ? <li aria-hidden className="my-1 h-px w-6 shrink-0 bg-sidebar-border" /> : null}
+      ) : null}
+      <SharedTooltipTrigger
+        label="Search TitleCat"
+        side={vertical ? "right" : "bottom"}
+        render={
+          <ToolbarButton
+            type="button"
+            className={
+              vertical ? RAIL_ACTION : cn(WORKSPACE_ACTION, "col-span-full h-11 gap-2 text-sm")
+            }
+            aria-label="Search TitleCat"
+            onClick={search}
+          >
+            <SearchIcon aria-hidden className="size-[1.125rem]" />
+            {vertical ? <span className={RAIL_LABEL}>Find</span> : "Search TitleCat"}
+          </ToolbarButton>
+        }
+      />
+
+      {vertical ? <ToolbarSeparator className="my-1 h-px w-6 shrink-0 bg-sidebar-border" /> : null}
       {WORKSPACE_PAGES.map(({ to, label, Icon, command }) => {
         const panelTarget = parsePantherHref(to);
         const active =
@@ -228,44 +229,41 @@ function WorkspaceButtons({ orientation }: { readonly orientation: "vertical" | 
         const shortcut = workspaceShortcutLabel(keybindings, command);
         const dot = panelTarget && badges[panelTarget.section];
         return (
-          <SidebarMenuItem key={to} className={vertical ? "w-full shrink-0" : "min-w-0"}>
-            <SharedTooltipTrigger
-              label={
-                <>
-                  {label}
-                  {shortcut ? (
-                    <span className="block text-muted-foreground">{shortcut}</span>
+          <SharedTooltipTrigger
+            key={to}
+            label={
+              <>
+                {label}
+                {shortcut ? <span className="block text-muted-foreground">{shortcut}</span> : null}
+              </>
+            }
+            side={vertical ? "right" : "bottom"}
+            render={
+              <ToolbarButton
+                type="button"
+                aria-label={dot ? `${label}, ${dot}` : label}
+                aria-current={active ? "page" : undefined}
+                className={vertical ? RAIL_ACTION : cn(WORKSPACE_ACTION, "h-12 flex-col gap-1")}
+                onClick={() => go(to)}
+              >
+                <span className="relative">
+                  <Icon aria-hidden className="size-[1.125rem]" />
+                  {dot ? (
+                    <span
+                      aria-hidden
+                      className="absolute -top-0.5 -right-1 size-2 rounded-full bg-info ring-2 ring-sidebar"
+                    />
                   ) : null}
-                </>
-              }
-              side={vertical ? "right" : "bottom"}
-              render={
-                <button
-                  type="button"
-                  aria-label={dot ? `${label}, ${dot}` : label}
-                  aria-current={active ? "page" : undefined}
-                  className={vertical ? RAIL_ACTION : cn(WORKSPACE_ACTION, "h-12 flex-col gap-1")}
-                  onClick={() => go(to)}
-                >
-                  <span className="relative">
-                    <Icon className="size-[1.125rem]" />
-                    {dot ? (
-                      <span
-                        aria-hidden
-                        className="absolute -top-0.5 -right-1 size-2 rounded-full bg-info ring-2 ring-sidebar"
-                      />
-                    ) : null}
-                  </span>
-                  <span className={vertical ? RAIL_LABEL : "text-2xs leading-tight"}>
-                    {to === "/sessions" ? "Team" : label}
-                  </span>
-                </button>
-              }
-            />
-          </SidebarMenuItem>
+                </span>
+                <span className={vertical ? RAIL_LABEL : "text-xs leading-tight"}>
+                  {to === "/sessions" ? "Team" : label}
+                </span>
+              </ToolbarButton>
+            }
+          />
         );
       })}
-    </SidebarMenu>
+    </Toolbar>
   );
 }
 

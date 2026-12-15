@@ -56,9 +56,7 @@ export function SupportPreview({
             })}
           />
         ) : (
-          <p className="max-w-[72ch] whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
-            {draft.body}
-          </p>
+          <p className="whitespace-pre-wrap text-sm leading-6 wrap-anywhere">{draft.body}</p>
         )}
       </div>
     </div>
@@ -174,6 +172,7 @@ export function SupportReview({
           Back to editing
         </Button>
         <Button
+          data-agent-confirm="Sends this email from the shared Support account"
           disabled={!canSend}
           onClick={() => {
             if (canSend) onSend(draft.thread_id ? messages.map(({ message }) => message.id) : null);

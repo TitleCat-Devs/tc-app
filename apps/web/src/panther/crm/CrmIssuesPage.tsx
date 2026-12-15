@@ -1,3 +1,4 @@
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import {
   ArrowDownWideNarrowIcon,
   CalendarIcon,
@@ -6,12 +7,12 @@ import {
   SignalHighIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { PantherLink, usePantherLocation, usePantherNavigate } from "../panel/pantherRouter";
-import { RefreshButton, TitlecatQueryView } from "../PantherPage";
+import { PageRefreshButton, TitlecatQueryView } from "../PantherPage";
 import type { CrmIssueView } from "./crmApi";
 import { MY_ISSUES, reloadCrmLists, useCrmStaff, useCrmViews } from "./crmData";
 import { PropertyMenu } from "./CrmIssueFields";
@@ -53,7 +54,7 @@ export function CrmIssuesPage() {
       actions={
         <>
           {staff.status === "ready" ? <NewIssueButton /> : null}
-          <RefreshButton
+          <PageRefreshButton
             onClick={() => {
               reloadCrmLists();
               setRevision((value) => value + 1);
@@ -103,6 +104,7 @@ function IssueBrowser({
   readonly revision: number;
 }) {
   const navigate = usePantherNavigate();
+  const searchInput = useRef<HTMLInputElement>(null);
   const state = issueViewState(search, saved?.state, viewer);
   const selected = issueViewSelections(state, viewer);
   const filters = viewFilters(state, viewer, new Date(`${useNowMinute()}Z`));
@@ -156,6 +158,7 @@ function IssueBrowser({
         ) : null}
         <div className="flex items-center gap-1 @md/crm:gap-2">
           <CrmSearchForm
+            ref={searchInput}
             initial={state.search ?? ""}
             label="Search issues"
             maxLength={240}
@@ -171,68 +174,60 @@ function IssueBrowser({
           />
           <CrmViewActions saved={saved} state={state} dirty={dirty} />
         </div>
-        <div
-          className="-mx-2 flex flex-wrap items-center gap-1"
-          role="group"
-          aria-label="Issue filters"
-        >
-          <div className="flex flex-wrap items-center gap-1">
-            <FilterMenu
-              label="Status"
-              active={selected.state !== "all"}
-              icon={CircleDotIcon}
-              value={selected.state}
-              labels={ISSUE_STATES}
-              onChange={(value) => update({ issueState: value })}
-            />
-            <FilterMenu
-              label="Assignee"
-              active={selected.owner !== "any"}
-              icon={CircleUserIcon}
-              value={selected.owner}
-              labels={owners}
-              onChange={(value) =>
-                update({
-                  owner: value,
-                  ...(!saved && search.view !== "all" && value !== "me" ? { view: "all" } : {}),
-                })
-              }
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-1">
-            <FilterMenu
-              label="Priority"
-              active={selected.priority !== "all"}
-              icon={SignalHighIcon}
-              value={selected.priority}
-              labels={ISSUE_PRIORITIES}
-              onChange={(value) => update({ priority: value })}
-            />
-            <FilterMenu
-              label="Due date"
-              active={selected.due !== "all"}
-              icon={CalendarIcon}
-              value={selected.due}
-              labels={ISSUE_DATES}
-              onChange={(value) => update({ due: value })}
-            />
-          </div>
+        <Toolbar aria-label="Issue filters" className="flex flex-wrap items-center gap-1">
+          <FilterMenu
+            label="Status"
+            active={selected.state !== "all"}
+            icon={CircleDotIcon}
+            value={selected.state}
+            labels={ISSUE_STATES}
+            onChange={(value) => update({ issueState: value })}
+          />
+          <FilterMenu
+            label="Assignee"
+            active={selected.owner !== "any"}
+            icon={CircleUserIcon}
+            value={selected.owner}
+            labels={owners}
+            onChange={(value) =>
+              update({
+                owner: value,
+                ...(!saved && search.view !== "all" && value !== "me" ? { view: "all" } : {}),
+              })
+            }
+          />
+          <FilterMenu
+            label="Priority"
+            active={selected.priority !== "all"}
+            icon={SignalHighIcon}
+            value={selected.priority}
+            labels={ISSUE_PRIORITIES}
+            onChange={(value) => update({ priority: value })}
+          />
+          <FilterMenu
+            label="Due date"
+            active={selected.due !== "all"}
+            icon={CalendarIcon}
+            value={selected.due}
+            labels={ISSUE_DATES}
+            onChange={(value) => update({ due: value })}
+          />
           {dirty ? (
-            <Button
-              size="sm"
-              variant="ghost-muted"
-              onClick={() =>
+            <ToolbarButton
+              render={<Button size="sm" variant="ghost-muted" />}
+              onClick={() => {
+                searchInput.current?.focus();
                 void navigate({
                   to: "/crm",
                   search: { view: search.view },
                   replace: true,
-                })
-              }
+                });
+              }}
             >
               Reset
-            </Button>
+            </ToolbarButton>
           ) : null}
-        </div>
+        </Toolbar>
       </div>
       <CrmIssueResults
         key={`${revision}:${JSON.stringify(filters)}`}
@@ -260,17 +255,20 @@ function FilterMenu({
   readonly labels: Readonly<Record<string, string>>;
   readonly onChange: (value: string) => void;
 }) {
-  const selected = Object.hasOwn(labels, value) ? labels[value] : "Custom";
+  const selected = (Object.hasOwn(labels, value) && labels[value]) || "Custom";
   return (
     <PropertyMenu
       disabled={false}
+      toolbar={!compact}
       active={active}
       label={`${label} · ${selected}`}
       value={value}
       trigger={
         <>
-          <Icon />
-          <span className={compact ? "@max-md/crm:sr-only" : "max-w-40 truncate"}>{selected}</span>
+          {compact || active ? <Icon aria-hidden /> : null}
+          <span className={compact ? "@max-md/crm:sr-only" : "max-w-40 truncate"}>
+            {compact ? `${label} ${selected.toLowerCase()}` : active ? selected : label}
+          </span>
         </>
       }
       options={Object.entries(labels).map(([id, name]) => ({ value: id, label: name }))}

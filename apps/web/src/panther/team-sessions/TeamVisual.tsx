@@ -6,8 +6,10 @@ import { ExpandedImageDialog } from "../../components/chat/ExpandedImageDialog";
 import { GuestHtmlRender } from "../../components/guest/GuestHtmlRender";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
+import { RefreshIcon } from "../../components/ui/refresh-icon";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { requestTitlecatBlob } from "../titlecat/titlecatAdmin";
+import { IconAction } from "../ui/IconAction";
 import { TeamTranscriptContext } from "./threadAuthor";
 
 // T3 already embeds the theme bridge, measurements and local images in the HTML.
@@ -120,9 +122,9 @@ export function TeamVisual({
           {!ready ? "Not synced yet" : !source ? "Loading…" : "Unavailable"}
         </span>
         {source?.kind === "failed" && (
-          <Button variant="outline" size="xs" onClick={() => setAttempt(attempt + 1)}>
-            Retry
-          </Button>
+          <IconAction label="Retry" onClick={() => setAttempt(attempt + 1)}>
+            <RefreshIcon />
+          </IconAction>
         )}
       </span>
     );
@@ -153,7 +155,7 @@ export function TeamVisual({
       <div className="absolute top-2 right-2 opacity-0 group-hover/visual:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
         <Button
           variant="overlay"
-          size="icon-xs"
+          size="icon"
           aria-label={"Expand " + title}
           onClick={() => setExpanded(true)}
         >

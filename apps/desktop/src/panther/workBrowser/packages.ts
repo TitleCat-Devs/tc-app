@@ -1,13 +1,15 @@
 import type { WorkExtensionName } from "@t3tools/contracts";
 
+const onePasswordStoreDigest = "50d4fd719222c22327352076f001602e921cf958749530954dec9d50513586d9";
+
 export const packages = {
   "1Password": {
     id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa",
-    version: "8.12.48.25",
-    sha256: "b73bddac5b17d5e481be7d390001392f19c81b9ea74b07621ddd56fe1e7f1b28",
+    version: "8.12.50.20",
+    sha256: onePasswordStoreDigest,
     store: {
-      crx: "d4100ee3b68a85f0a8b31a90943c41e9ea76a073929c7bd4a466460242a96e65",
-      unpacked: "e07d556e947efed89f714a3c51c17e1b7eec1cf1454a6bf8a16b91b12d05b850",
+      crx: "41b762541688473827161d97fc39f446e8806e46879a49bba49555375309ae89",
+      unpacked: onePasswordStoreDigest,
       // Chrome adds this public CRX signing key to the installed manifest to retain the extension ID.
       manifestKey:
         "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnHpaUll4uWujpAdbIXOQY2WE6hk8PllsYsnoUaj5qHXwv4IB6A9pONqGaTL2KL20u6E6XVhncY6Ae6SQSBQqiIkgjPsiG0NDNsDlju/kzBnfimKFC/bpzOrqFqbhswQHifnet5uHlpG97whTzLO3ka0M5aqB9V9mD/0qVXvNgAVVnSTULH254YqpeCcAhmsKiFZSL6OrOZmCp8kZ/OeOUK9iYWYylL7VcOXVrZf10EPrlaCNXzVk7K35dPuQ7svhA0Pgju3kngB4RLa5Iojhw3IT+B5+m8pisjOSd1oKMrRmhGs7rDhF5IEtAiVxqVp7uOOMPQj3vrbMDAzf7vqLtQIDAQAB",

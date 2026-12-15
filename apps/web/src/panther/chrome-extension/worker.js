@@ -1,0 +1,148 @@
+/* global chrome */
+import { isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
+import {
+  capturePageUrl,
+  titlecatCommitmentRowUrl,
+  titlecatRecordCaptureUrl,
+} from "./captureUrl.js";
+
+const storage = chrome.storage.session;
+const pendingWrites = new Map();
+const contextMenus = new Map([
+  ["pantherPage", { kind: "page", newThread: false, title: "Add page to Panther thread" }],
+  ["pantherNewPage", { kind: "page", newThread: true, title: "Add page to new Panther thread" }],
+  [
+    "pantherSelection",
+    { kind: "selection", newThread: false, title: "Add selection to Panther thread" },
+  ],
+  [
+    "pantherNewSelection",
+    { kind: "selection", newThread: true, title: "Add selection to new Panther thread" },
+  ],
+]);
+
+function captureKey(windowId) {
+  return `pantherCapture:${windowId}`;
+}
+
+function updateQueue(windowId, update) {
+  const key = captureKey(windowId);
+  // Capture and acknowledgement share one writer so they cannot overwrite each other.
+  const previous = pendingWrites.get(windowId) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(async () => {
+      const snapshot = await storage.get(key);
+      const queue = snapshot[key] ?? [];
+      const captures = update(queue);
+      if (captures === queue) return;
+      if (captures.length) await storage.set({ [key]: captures });
+      else await storage.remove(key);
+    });
+  pendingWrites.set(windowId, next);
+  const release = () => {
+    if (pendingWrites.get(windowId) === next) pendingWrites.delete(windowId);
+  };
+  void next.then(release, release);
+  return next;
+}
+
+async function openCapture(windowId, capture) {
+  // Chrome's gesture expires as soon as the listener yields. Open before reading storage.
+  const opened = chrome.sidePanel.open({ windowId }).then(
+    () => true,
+    () => false,
+  );
+  await updateQueue(windowId, (queue) => [...queue, { id: crypto.randomUUID(), ...capture }]);
+  return { ok: true, panelOpened: await opened };
+}
+
+function validWindow(windowId) {
+  return Number.isSafeInteger(windowId) && windowId >= 0;
+}
+
+function isPanelSender(sender) {
+  const path = chrome.runtime.getManifest().side_panel?.default_path;
+  return Boolean(path && sender.url?.split("#", 1)[0] === chrome.runtime.getURL(path));
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
+  chrome.contextMenus.removeAll(() => {
+    if (chrome.runtime.lastError) return;
+    for (const [id, menu] of contextMenus) {
+      chrome.contextMenus.create({
+        id,
+        title: menu.title,
+        contexts: [menu.kind],
+        documentUrlPatterns: ["http://*/*", "https://*/*"],
+      });
+    }
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const menu = contextMenus.get(info.menuItemId);
+  const windowId = tab?.windowId;
+  if (!menu || !validWindow(windowId)) return;
+  const source = info.frameUrl ?? info.pageUrl;
+  const page = capturePageUrl(source);
+  if (!page) return;
+
+  const text = menu.kind === "selection" ? info.selectionText?.trim().slice(0, 12_000) : undefined;
+  if (menu.kind === "selection" && !text) return;
+
+  const recordUrl = titlecatRecordCaptureUrl(source);
+  page.search = "";
+  page.hash = "";
+  const title = !recordUrl && !info.frameUrl ? tab.title?.trim().slice(0, 512) : undefined;
+  void openCapture(windowId, {
+    kind: recordUrl && menu.kind === "page" ? "titlecat-record" : menu.kind,
+    url: recordUrl ?? page.href,
+    newThread: menu.newThread,
+    ...(title ? { title } : {}),
+    ...(text ? { text } : {}),
+  }).catch(() => console.error("Couldn’t save the Panther capture."));
+});
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (sender.id !== chrome.runtime.id) return;
+  if (message?.type === "pantherCaptureAck") {
+    const { windowId, id } = message;
+    if (!isPanelSender(sender) || !validWindow(windowId) || typeof id !== "string") return;
+    void updateQueue(windowId, (queue) => queue.filter((capture) => capture.id !== id)).then(
+      () => respond({ ok: true }),
+      () => respond({ ok: false }),
+    );
+    return true;
+  }
+
+  const windowId = sender.tab?.windowId;
+  if (
+    message?.type !== "pantherCaptureRecord" ||
+    typeof message.newThread !== "boolean" ||
+    sender.frameId !== 0 ||
+    !validWindow(windowId)
+  ) {
+    return;
+  }
+
+  const senderUrl = capturePageUrl(sender.url);
+  if (!senderUrl) return;
+  const recordUrl = isTitlecatFilesPage(senderUrl.href)
+    ? titlecatCommitmentRowUrl(message.url)
+    : titlecatRecordCaptureUrl(senderUrl.href);
+  if (!recordUrl || recordUrl !== message.url) return;
+
+  void openCapture(windowId, {
+    kind: "titlecat-record",
+    url: recordUrl,
+    newThread: message.newThread,
+  }).then(respond, () => respond({ ok: false }));
+  return true;
+});
+
+chrome.windows.onRemoved.addListener((windowId) => {
+  void updateQueue(windowId, () => []).catch(() => undefined);
+  void storage.remove(`pantherPanelThread:${windowId}`).catch(() => undefined);
+});

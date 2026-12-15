@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { expiredKeys, overCap, retentionRule } from "./cacheRetention";
+import { CHROME_DRAFT_CACHE_PREFIX, isChromeSidePanel } from "./chrome-extension/runtime";
 import { titlecatSessionId } from "./titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 
@@ -21,6 +22,9 @@ const STORE = "entries";
 // sections, which also include the references needed to restore unsent work.
 const CACHE_VERSION = 4;
 const memoryOnly = (key: string) => key.startsWith("mail:") || key.startsWith("seen:mail");
+const extensionCache = isChromeSidePanel();
+const cacheSessionId = () => (extensionCache ? window.location.origin : titlecatSessionId());
+const cacheAllows = (key: string) => !extensionCache || key.startsWith(CHROME_DRAFT_CACHE_PREFIX);
 const entries = new Map<string, Entry>();
 const discardedWhileLoading = new Set<(key: string) => boolean>();
 const listeners = new Set<() => void>();
@@ -72,7 +76,7 @@ function persist(run: (store: IDBObjectStore) => void) {
 export const cacheReady: Promise<void> = database
   .then(async (db) => {
     if (db === null) return;
-    const sessionId = titlecatSessionId();
+    const sessionId = cacheSessionId();
     const epoch = titlecatSessionEpoch();
     if (!sessionId) {
       persist((store) => store.clear());
@@ -83,12 +87,13 @@ export const cacheReady: Promise<void> = database
       result(store.getAllKeys()),
       result(store.getAll() as IDBRequest<Entry[]>),
     ]);
-    if (epoch !== titlecatSessionEpoch() || sessionId !== titlecatSessionId()) return;
+    if (epoch !== titlecatSessionEpoch() || sessionId !== cacheSessionId()) return;
     const stored = new Map(keys.map((key, index) => [String(key), values[index]!]));
     const expired = expiredKeys(stored, Date.now());
     for (const [key, entry] of stored) {
       if (
         memoryOnly(key) ||
+        !cacheAllows(key) ||
         entry.sessionId !== sessionId ||
         [...discardedWhileLoading].some((matches) => matches(key))
       )
@@ -131,8 +136,8 @@ export function readCache<A>(key: string): A | undefined {
 /** Stores `value` in memory and `stored` (a trimmed copy, by default the same) on disk. */
 export function writeCache(key: string, value: unknown, stored: unknown = value) {
   // A response that lands after sign-out must not outlive the session.
-  const sessionId = titlecatSessionId();
-  if (sessionId === null) return;
+  const sessionId = cacheSessionId();
+  if (sessionId === null || !cacheAllows(key)) return;
   const savedAt = Date.now();
   entries.set(key, { value, savedAt, sessionId });
   const evicted = overCap(retentionRule(key), entries);

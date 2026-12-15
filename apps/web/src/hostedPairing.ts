@@ -1,6 +1,7 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { isChromeSidePanel } from "./panther/chrome-extension/runtime";
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -32,6 +33,7 @@ function originFromUrl(value: string): string | null {
 }
 
 export function isHostedStaticApp(url?: URL): boolean {
+  if (isChromeSidePanel(url)) return true;
   if (configuredBackendUrl()) {
     return false;
   }

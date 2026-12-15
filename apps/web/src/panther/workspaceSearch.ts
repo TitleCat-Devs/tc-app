@@ -1,6 +1,7 @@
 import { TITLECAT_ADMIN_HOSTNAME, TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
 
 import { containsLikelySecret, isPrivateMarker } from "./capture/capturePrivacy";
+import { isChromeSidePanel } from "./chrome-extension/runtime";
 import { listCompanies, listIssues, listPeople } from "./crm/crmApi";
 import {
   isRecordSearch,
@@ -95,7 +96,10 @@ export function workspaceSearchQuery(input: string, selected?: WorkspaceSearchSc
 }
 
 export function isWorkspaceQuery(input: string) {
-  return workspaceSearchQuery(input).scope !== undefined || directWorkspaceResult(input) !== null;
+  return (
+    !isChromeSidePanel() &&
+    (workspaceSearchQuery(input).scope !== undefined || directWorkspaceResult(input) !== null)
+  );
 }
 
 export function canSearchWorkspace(text: string, scope?: WorkspaceSearchScope) {

@@ -1,6 +1,8 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Fragment } from "react";
 
 import { PantherWorkspaceLayout } from "../panther/panel/PantherWorkspaceLayout";
+import { isChromeSidePanel } from "../panther/chrome-extension/runtime";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
@@ -13,9 +15,10 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const WorkspaceLayout = isChromeSidePanel() ? Fragment : PantherWorkspaceLayout;
   return (
     <>
-      <PantherWorkspaceLayout>
+      <WorkspaceLayout>
         {shownTarget?.kind === "server" && !modalOpen ? (
           <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
         ) : null}
@@ -27,7 +30,7 @@ function ChatRouteLayout() {
           <Outlet />
         )}
         {modalOpen ? <Outlet /> : null}
-      </PantherWorkspaceLayout>
+      </WorkspaceLayout>
       <GlobalVoiceInputIndicator hidden={modalOpen} />
     </>
   );

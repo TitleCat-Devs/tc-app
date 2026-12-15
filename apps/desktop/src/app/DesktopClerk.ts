@@ -67,6 +67,7 @@ export class DesktopClerk extends Context.Service<
         reportFailure: Effect.Effect<void>,
       ) => Effect.Effect<void>;
       readonly awaitLanguageReady?: Effect.Effect<void>;
+      readonly handleAppLink?: (value: string) => boolean;
     }) => Effect.Effect<
       void,
       never,
@@ -318,6 +319,7 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const openAppLink = (value: string | undefined) => {
+        if (value && options?.handleAppLink?.(value)) return true;
         if (
           !value ||
           (teamThreadAppPath(value) === null &&

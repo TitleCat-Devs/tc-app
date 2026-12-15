@@ -16,6 +16,7 @@ export type KnownItemKind =
   | "shared-mail"
   | "granola-note"
   | "team-session"
+  | "browser-context"
   | "titlecat-record";
 
 /** Kinds Panther doesn't know yet arrive from newer clients and pass through unchanged. */
@@ -252,6 +253,7 @@ const KIND_NOUNS: Partial<Record<ItemKind, string>> = {
   "granola-note": "meeting",
   "team-session": "session",
   "titlecat-record": "record",
+  "browser-context": "Chrome context",
 };
 
 /** How copy names an item of this kind, such as "Sentry issue". */

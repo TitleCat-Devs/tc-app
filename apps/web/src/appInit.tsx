@@ -63,6 +63,7 @@ import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
 import { useThreadPopoutStore } from "./threadPopoutStore";
 import { landOnHome } from "./panther/landOnHome";
+import { isChromeSidePanel } from "./panther/chrome-extension/runtime";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -309,11 +310,16 @@ export function startAppServices(): AppRouter {
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();
 
-  landOnHome(isElectron);
-  // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
-  const router: AppRouter = getRouter(isElectron ? createHashHistory() : createBrowserHistory(), {
-    startWorkspace: () => startWorkspaceServices(router),
-  });
+  const chromeSidePanel = isChromeSidePanel();
+  if (!chromeSidePanel) landOnHome(isElectron);
+  // Both packaged clients load a fixed HTML file.
+  const router: AppRouter = getRouter(
+    isElectron || chromeSidePanel ? createHashHistory() : createBrowserHistory(),
+    {
+      startWorkspace: () => startWorkspaceServices(router),
+    },
+  );
+  if (chromeSidePanel) startWorkspaceServices(router);
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
@@ -359,7 +365,7 @@ export function startAppServices(): AppRouter {
   startSlowRpcRequestToasts();
   startHostFreezeToasts();
   startLegacyThreadMigrationToast();
-  startPermissionUpdateNotices(router);
+  if (!chromeSidePanel) startPermissionUpdateNotices(router);
   if (isElectron) startDesktopUpdateLaunchNotice();
 
   return router;

@@ -15,6 +15,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import { cn } from "../../lib/utils";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { CalendarPage } from "../calendar/CalendarPage";
 import { CrmDraftPage } from "../crm/CrmDraftPage";
@@ -163,6 +164,7 @@ function PantherTabPanes({ threadRef, composerDraftTarget, visible }: PanelSlot)
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, threadRef),
   );
+  if (isChromeSidePanel()) return null;
   return (
     <>
       {panel.surfaces.map((surface) =>

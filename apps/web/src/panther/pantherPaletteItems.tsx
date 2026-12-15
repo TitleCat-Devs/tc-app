@@ -8,6 +8,7 @@ import {
   type CommandPaletteSubmenuItem,
 } from "../components/CommandPalette.logic";
 import { useRightPanelStore } from "../rightPanelStore";
+import { isChromeSidePanel } from "./chrome-extension/runtime";
 import { WORKSPACE_PAGES, type WorkspacePagePath } from "./PantherWorkspaceNav";
 import { workspaceSearchMenu, useWorkspaceDestinations } from "./paletteSearch";
 import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
@@ -74,6 +75,8 @@ export function useWorkspacePaletteItems(
   const openDraft = useOpenPantherDraft();
   const panelRef = useWorkspacePanelRef();
   const directory = useSlackState((state) => state.directory);
+  const destinations = useWorkspaceDestinations();
+  if (isChromeSidePanel()) return [];
   const pages: CommandPaletteActionItem[] = WORKSPACE_PAGES.map(
     ({ to, label, Icon, terms }): CommandPaletteActionItem => ({
       kind: "action",
@@ -100,7 +103,6 @@ export function useWorkspacePaletteItems(
       },
     });
   }
-  const destinations = useWorkspaceDestinations();
   const items = [workspaceSearchMenu("titlecat"), ...pages, ...destinations];
   if (directory.status !== "ready") return items;
   const conversations = slackConversationItems(directory.directory, async (channel) => {

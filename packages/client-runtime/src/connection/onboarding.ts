@@ -66,6 +66,7 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  readonly requireDpop?: true;
 }
 
 export interface SshConnectionInput {
@@ -199,6 +200,14 @@ export const preparePairingRegistration = Effect.fn(
           })
           .pipe(Effect.option)
       : Option.none<string>();
+  if (input.requireDpop && Option.isNone(dpopProof)) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg("This connection requires a browser and server that support device keys."),
+      ),
+    });
+  }
   if (Option.isSome(dpopProof)) {
     const access = yield* exchangeRemoteDpopAccessToken({
       httpBaseUrl: target.httpBaseUrl,

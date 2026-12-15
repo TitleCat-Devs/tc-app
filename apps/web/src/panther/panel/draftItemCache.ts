@@ -9,6 +9,11 @@ import { cacheKeys, cacheReady, clearCacheKeys, readCache, writeCache } from "..
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
+  CHROME_CAPTURE_OBJECT_KIND,
+  CHROME_DRAFT_CACHE_PREFIX,
+  isChromeSidePanel,
+} from "../chrome-extension/runtime";
+import {
   isRecoveredPantherFile,
   kindsByAccount,
   markRecoveredPantherFile,
@@ -30,6 +35,7 @@ function source(item: DraftItem) {
   if (record.kind !== WORK_OBJECT_KIND || !("payload" in record)) return null;
   const object = Option.getOrUndefined(readWorkObject(record.payload));
   if (!object) return null;
+  if (object.kind === CHROME_CAPTURE_OBJECT_KIND && isChromeSidePanel()) return "chrome";
   return accounts.find((provider) => kindsByAccount[provider].includes(object.kind)) ?? "titlecat";
 }
 
@@ -40,6 +46,8 @@ function context(item: DraftItem) {
 }
 
 function associatedData(id: string) {
+  if (id.startsWith(CHROME_DRAFT_CACHE_PREFIX) && isChromeSidePanel())
+    return JSON.stringify([1, window.location.origin, id]);
   const login = titlecatSessionId();
   if (!login) return;
   const provider = accounts.find((name) => id.startsWith(prefix + name + ":"));

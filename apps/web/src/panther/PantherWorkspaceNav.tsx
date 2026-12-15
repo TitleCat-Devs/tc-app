@@ -30,6 +30,7 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import { dispatchMenuAction } from "../shortcuts/dispatcher";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useWorkspaceBackgroundSync } from "./backgroundSync";
+import { isChromeSidePanel } from "./chrome-extension/runtime";
 import { usePrivateArchiveCopies } from "./capture/usePrivateArchiveCopies";
 import { usePublicThreads } from "./capture/usePublicThreads";
 import { usePantherSessionCapture } from "./capture/usePantherSessionCapture";
@@ -319,6 +320,7 @@ export function PantherWorkspaceRail() {
 
 /** Mobile-only horizontal workspace switcher rendered inside the slide-over sidebar sheet. */
 export function PantherWorkspaceNav({ className }: { readonly className?: string }) {
+  if (isChromeSidePanel()) return null;
   return (
     <div className={className}>
       <WorkspaceButtons orientation="horizontal" />

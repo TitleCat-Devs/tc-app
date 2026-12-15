@@ -13,6 +13,8 @@ import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+import { isChromeSidePanel } from "./panther/chrome-extension/runtime";
+import { restoreChromePanelThread } from "./panther/chrome-extension/panelLocation";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
@@ -31,7 +33,11 @@ const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
     : import("./components/clerk/BrowserManagedAuthShell")
   : null;
 
-const initialRouteLoad = router.load();
+const initialRouteLoad = isChromeSidePanel()
+  ? restoreChromePanelThread(router)
+      .catch(() => undefined)
+      .then(() => router.load())
+  : router.load();
 if (isElectron) {
   // Preload the /_chat route chunk while Electron's root auth check waits on the local server.
   const chatRoute = router.routesById["/_chat"];

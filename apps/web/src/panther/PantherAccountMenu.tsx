@@ -12,6 +12,7 @@ import {
 } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
+import { isChromeSidePanel } from "./chrome-extension/runtime";
 import { useCachedEmployee, useConnections } from "./connections/connections";
 import { PersonAvatar } from "./people/PersonAvatar";
 import { useTitlecatSignOut } from "./connections/DisconnectAgentTools";
@@ -24,6 +25,7 @@ export function PantherAccountMenu({ side = "top" }: { readonly side?: "top" | "
   const label = "TitleCat account";
 
   const signOut = useTitlecatSignOut();
+  if (isChromeSidePanel()) return null;
   return (
     <SidebarMenuItem className="shrink-0">
       <Menu>

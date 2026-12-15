@@ -68,6 +68,12 @@ import {
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import {
+  isChromeSidePanel,
+  requestPantherHostAccess,
+} from "../../panther/chrome-extension/runtime";
+import { ChromeDesktopPairing } from "../../panther/chrome-extension/ChromeDesktopPairing";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -79,6 +85,7 @@ const sshHostSuggestionValue = (target: DesktopDiscoveredSshHost) =>
 export function AddEnvironmentDialog({
   open,
   prefill = null,
+  hideTrigger = false,
   routeTarget,
   error,
   savedEnvironments,
@@ -88,6 +95,7 @@ export function AddEnvironmentDialog({
   readonly open: boolean;
   /** A machine the user chose elsewhere to pair with; they supply only the pairing code. */
   readonly prefill?: AddEnvironmentPrefill | null;
+  readonly hideTrigger?: boolean;
   readonly routeTarget: EnvironmentPresentation | null;
   readonly error: string | null;
   readonly savedEnvironments: ReadonlyArray<EnvironmentPresentation>;
@@ -233,7 +241,15 @@ export function AddEnvironmentDialog({
         host: savedBackendHost,
         pairingCode: savedBackendPairingCode,
       });
+      if (isChromeSidePanel()) {
+        const { httpBaseUrl } = resolveRemotePairingTarget(remotePairingInput);
+        await requestPantherHostAccess(httpBaseUrl);
+      }
     } catch (error) {
+      if (session !== savedBackendSessionRef.current) {
+        setIsAddingSavedBackend(false);
+        return;
+      }
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, m) ?? error.message)
@@ -250,6 +266,10 @@ export function AddEnvironmentDialog({
       return;
     }
 
+    if (session !== savedBackendSessionRef.current) {
+      setIsAddingSavedBackend(false);
+      return;
+    }
     const expected = routeTarget ?? prefill;
     const result = await connectPairing({
       ...remotePairingInput,
@@ -660,25 +680,27 @@ export function AddEnvironmentDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <SharedTooltipTrigger
-        render={
-          <DialogTrigger
-            render={
-              <Button size="xs" variant="ghost-muted" aria-label={gt`Add environment`}>
-                <PlusIcon className="size-3" />
-                <span>
-                  <T>Add environment</T>
-                </span>
-              </Button>
-            }
-          />
-        }
-        label={
-          <>
-            <T>Add environment</T>
-          </>
-        }
-      />
+      {!hideTrigger && (
+        <SharedTooltipTrigger
+          render={
+            <DialogTrigger
+              render={
+                <Button size="xs" variant="ghost-muted" aria-label={gt`Add environment`}>
+                  <PlusIcon className="size-3" />
+                  <span>
+                    <T>Add environment</T>
+                  </span>
+                </Button>
+              }
+            />
+          }
+          label={
+            <>
+              <T>Add environment</T>
+            </>
+          }
+        />
+      )}
       <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>
@@ -692,12 +714,17 @@ export function AddEnvironmentDialog({
             {routeTarget
               ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
               : prefill
-                ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                ? isChromeSidePanel()
+                  ? gt`In Panther Desktop, go to Settings → Sharing & access → Authorized clients. Create a link and copy its code here.`
+                  : gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
                 : gt`Pair another environment to this client.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
+            {open && !hideTrigger && !prefill && !routeTarget && isChromeSidePanel() && (
+              <ChromeDesktopPairing onConnected={() => handleOpenChange(false)} />
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               {renderConnectionModeCard({
                 mode: "remote",

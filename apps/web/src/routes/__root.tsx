@@ -12,11 +12,13 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { WorkspaceBadges } from "../panther/panel/workspaceBadges";
 import { PantherAccess, type PantherRouterContext } from "../panther/connections/PantherAccess";
+import { ChromeCaptureQueue } from "../panther/chrome-extension/ChromeCaptureQueue";
+import { isChromeSidePanel, isChromeWorkspacePath } from "../panther/chrome-extension/runtime";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -77,6 +79,9 @@ let hostedPairingPageOpened = false;
 
 export const Route = createRootRouteWithContext<PantherRouterContext>()({
   beforeLoad: async ({ location }) => {
+    if (isChromeSidePanel() && isChromeWorkspacePath(location.pathname)) {
+      throw redirect({ to: "/", replace: true });
+    }
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
@@ -231,18 +236,30 @@ function RootRouteView() {
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
+  const chromeSidePanel = isChromeSidePanel();
+  const WorkspaceShell = chromeSidePanel ? Fragment : WorkspaceBadges;
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <WorkspaceBadges>
+      <WorkspaceShell>
         <AppSidebarLayout showSidebar={!isWelcome}>
           <Outlet />
         </AppSidebarLayout>
-      </WorkspaceBadges>
+      </WorkspaceShell>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
       <ThreadPopoutHost />
     </CommandPalette>
   );
+
+  if (chromeSidePanel) {
+    return (
+      <RootSurface>
+        {appHosts}
+        {appShell}
+        <ChromeCaptureQueue />
+      </RootSurface>
+    );
+  }
 
   return (
     <PantherAccess>

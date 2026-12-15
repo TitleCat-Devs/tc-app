@@ -27,6 +27,7 @@ import {
   type CommandPaletteView,
 } from "../components/CommandPalette.logic";
 import { useRightPanelStore } from "../rightPanelStore";
+import { isChromeSidePanel } from "./chrome-extension/runtime";
 import { useCachedCrmViews } from "./crm/crmData";
 import { hasGranolaBridge, useGranolaGeneration } from "./granola/granola";
 import { useCachedMailAccounts } from "./mail/useMailAccounts";
@@ -38,6 +39,7 @@ import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titleca
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
 import {
   SEARCH_SCOPES,
+  WORKSPACE_SEARCH_QUERY,
   canSearchWorkspace,
   directWorkspaceResult,
   searchScope,
@@ -48,6 +50,13 @@ import {
 } from "./workspaceSearch";
 
 const PREFIX = "panther-search:";
+
+export function workspaceSearchIntent(query: string) {
+  return query === WORKSPACE_SEARCH_QUERY && !isChromeSidePanel()
+    ? workspaceSearchMenu("titlecat")
+    : null;
+}
+
 const ICONS: Record<WorkspaceSearchResult["scope"], LucideIcon> = {
   titlecat: SearchIcon,
   customers: Building2Icon,
@@ -197,7 +206,8 @@ export function useWorkspaceSearchGroups(input: {
   const { localGroups, query, currentView } = input;
   const group = currentView?.groups[0]?.value;
   const selected = group?.startsWith(PREFIX) ? searchScope(group.slice(PREFIX.length)) : undefined;
-  const enabled = !input.disabled && (currentView === null || selected !== undefined);
+  const enabled =
+    !isChromeSidePanel() && !input.disabled && (currentView === null || selected !== undefined);
   const { scope, text } = workspaceSearchQuery(query, selected);
   const direct =
     enabled && scope !== "sessions" && scope !== "archive" ? directWorkspaceResult(text) : null;

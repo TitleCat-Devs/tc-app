@@ -45,6 +45,7 @@ import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import { makeChromePairingHandler } from "../panther/ChromePairing.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
@@ -425,6 +426,10 @@ const startup = Effect.gen(function* () {
   yield* appIdentity.configure;
   yield* lifecycle.register;
   const languageReady = yield* Deferred.make<void>();
+  const handleChromePairing = yield* makeChromePairingHandler(
+    environment.isDevelopment,
+    Deferred.await(languageReady),
+  );
   const lifecycleContext =
     yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
   yield* clerk.configure({
@@ -433,6 +438,7 @@ const startup = Effect.gen(function* () {
         .relaunch(reason, { execPath, reportFailure })
         .pipe(Effect.provideContext(lifecycleContext)),
     awaitLanguageReady: Deferred.await(languageReady),
+    handleAppLink: handleChromePairing,
   });
 
   yield* electronApp.whenReady.pipe(

@@ -44,6 +44,33 @@ on top of T3 Code and merges upstream every week
   own authorization. The service checks each read and write, including access to linked issues.
   Visibility of a checkpoint, conversation or company alone grants no access to linked records.
 
+## Chrome side panel
+
+Run `vp run --filter @t3tools/web build:chrome-extension`. In Chrome 126 or newer, open
+`chrome://extensions`, enable Developer mode, and choose **Load unpacked** with
+`apps/web/dist-chrome-extension`. Pin Panther and open its side panel.
+
+Choose **Connect on this device** and allow local access if Chrome asks. Chrome opens Panther
+Desktop. Compare the verification codes, then approve in Panther. Chrome finds the running
+instance, pairs with its own device key, and reconnects on later opens. The request travels
+through Panther’s system link and the approved grant returns encrypted over loopback. It gives
+Chrome access to threads, agent runs, and thread attachments. You can revoke
+**Panther for Chrome** under **Settings → Sharing & access → Authorized clients**.
+
+On an older Desktop build, choose **Enter a local code**. On Panther Desktop, open
+**Settings → Sharing & access → Authorized clients → Create link**, then copy the code.
+For another machine, choose **Use a pairing link** and allow Chrome to reach the address.
+Use **Settings → Environments** to add another instance after pairing.
+
+The side panel runs Panther’s chat, draft, and activity views using the paired environment’s
+permissions. Use Chrome’s context menu to add a page or a selection. On TitleCat files and
+supported record pages, use **Add to thread**, or Shift-click for a fresh draft in the current
+project. The buttons attach a record link. Review the draft and send it when ready.
+
+The company workspace has its own employee sign-in in Panther. For agents that support Chrome
+directly, use the provider’s existing [Codex](docs/user/providers-codex.md) or
+[Claude](docs/user/providers-claude.md) connection.
+
 ## Persistent browser extensions on macOS
 
 Open **+ → Persistent browser** or select **TitleCat** in the sidebar. TitleCat resumes

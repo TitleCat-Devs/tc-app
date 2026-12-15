@@ -21,6 +21,8 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { ChromeConnect } from "../panther/chrome-extension/ChromeConnect";
+import { isChromeSidePanel } from "../panther/chrome-extension/runtime";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -28,7 +30,8 @@ function ChatIndexRouteView() {
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
-    if (environments.length === 0) return <HostedEmptyState />;
+    if (environments.length === 0)
+      return isChromeSidePanel() ? <ChromeConnect /> : <HostedEmptyState />;
   }
 
   return <IndexDraftLanding />;

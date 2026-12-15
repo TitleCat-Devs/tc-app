@@ -5,9 +5,11 @@ import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { relayDatabaseMode } from "./dbConfig.ts";
 
@@ -35,7 +37,7 @@ export class RelayTransactions extends Context.Service<
   );
 }
 
-export const PlanetscaleDatabase = Effect.gen(function* () {
+const PlanetscaleDatabase = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const schema = yield* Drizzle.Schema("RelaySchema", {
     schema: "./src/persistence/schema.ts",
@@ -73,17 +75,30 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
   return { branch, database, runtimeRole };
 });
 
-export const RelayHyperdrive = Effect.gen(function* () {
+export const RelayDatabase = Effect.gen(function* () {
+  const existing = Option.getOrUndefined(
+    yield* Config.option(Config.String("RELAY_HYPERDRIVE_ID")),
+  );
+  const hyperdriveId = existing?.trim();
+  if (hyperdriveId) {
+    return {
+      hyperdrive: Cloudflare.Hyperdrive.lookup("RelayHyperdrive", { hyperdriveId }),
+      planetscale: undefined,
+      externalHyperdriveId: hyperdriveId,
+    };
+  }
+
   const { stage } = yield* Alchemy.Stack;
-  const { runtimeRole } = yield* PlanetscaleDatabase;
-  return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
+  const planetscale = yield* PlanetscaleDatabase;
+  const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
     // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
     // Hyperdrive opens every connection the limit allows, and Postgres burns more CPU per query
     // as backends grow: 150 cost ~10 points of CPU, while about 54 were busy at peak.
-    origin: runtimeRole.origin,
+    origin: planetscale.runtimeRole.origin,
     caching: {
       disabled: true,
     },
     originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 80 : 40,
   });
+  return { hyperdrive, planetscale };
 });

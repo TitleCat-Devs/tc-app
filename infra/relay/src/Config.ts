@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as TitleCatConnectIdentity from "./panther/TitleCatConnectIdentity.ts";
 
 export const ApnsEnvironment = Schema.Literals(["sandbox", "production"]);
 export type ApnsEnvironment = typeof ApnsEnvironment.Type;
@@ -54,15 +55,24 @@ export interface T3ChatSettings {
   readonly linkSecret: Redacted.Redacted<string>;
 }
 
+export const clerkConfig = Config.all({
+  clerkSecretKey: Config.Redacted("CLERK_SECRET_KEY"),
+  clerkPublishableKey: Config.String("CLERK_PUBLISHABLE_KEY"),
+  clerkJwtAudience: Config.String("CLERK_JWT_AUDIENCE"),
+});
+export type ClerkConfiguration = Config.Success<typeof clerkConfig>;
+
+export const titleCatConnectPublicJwkConfig = Config.option(
+  Config.schema(TitleCatConnectIdentity.PublicJwkConfig, "PANTHER_TITLECAT_CONNECT_PUBLIC_JWK"),
+);
+
 export class RelayConfiguration extends Context.Service<
   RelayConfiguration,
   {
     readonly relayIssuer: string;
     readonly apns: ApnsCredentials | null;
     readonly fcmServiceAccount?: Redacted.Redacted<string>;
-    readonly clerkSecretKey: Redacted.Redacted<string>;
-    readonly clerkPublishableKey: string;
-    readonly clerkJwtAudience: string;
+    readonly titleCatConnectPublicJwk?: typeof TitleCatConnectIdentity.PublicJwkConfig.Type;
     /** Verifies Clerk `user.deleted` webhooks; unset leaves the webhook route disabled. */
     readonly clerkWebhookSigningSecret?: Redacted.Redacted<string>;
     readonly apnsDeliveryJobSigningSecret: Redacted.Redacted<string>;
@@ -74,8 +84,17 @@ export class RelayConfiguration extends Context.Service<
     readonly legacyManagedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyTunnelGraceMinutes?: number;
     readonly t3Chat?: T3ChatSettings;
-  }
+  } & Partial<ClerkConfiguration>
 >()("t3code-relay/Config/RelayConfiguration") {}
+
+export const clerkConfiguration = ({
+  clerkSecretKey,
+  clerkPublishableKey,
+  clerkJwtAudience,
+}: RelayConfiguration["Service"]): ClerkConfiguration | undefined =>
+  clerkSecretKey && clerkPublishableKey && clerkJwtAudience
+    ? { clerkSecretKey, clerkPublishableKey, clerkJwtAudience }
+    : undefined;
 
 export const layer = (configuration: RelayConfiguration["Service"]) =>
   Layer.succeed(RelayConfiguration, RelayConfiguration.of(configuration));

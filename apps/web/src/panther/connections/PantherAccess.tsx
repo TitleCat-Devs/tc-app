@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { ToastProvider } from "../../components/ui/toast";
 import { useGranolaAgentReads } from "../granola/granolaAgent";
+import { PantherAutoLinkEnvironment } from "../titlecat/autoLinkEnvironment";
 import { subscribeTitlecatAuth, titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { PantherWebviewHost } from "../webview/PantherWebviewHost";
 import { useTitlecatSignOut } from "./DisconnectAgentTools";
@@ -81,6 +82,7 @@ function Workspace({ children }: { readonly children: ReactNode }) {
   return (
     <>
       <PantherAgentSetup />
+      <PantherAutoLinkEnvironment />
       {children}
       <ElectronBrowserHost />
       <PantherWebviewHost />

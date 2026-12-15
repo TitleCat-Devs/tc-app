@@ -52,10 +52,25 @@ const shareSocket = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
-  const accessLost = yield* authorization.watchAccessLoss(grant.threadId);
+  const { threadId, proofKeyThumbprint } = grant;
+  let browserAccess;
+  if (threadId !== undefined) {
+    browserAccess = { environmentId, threadId };
+  } else {
+    if (proofKeyThumbprint === undefined) {
+      return HttpServerResponse.text("Chrome share ticket rejected.", { status: 401 });
+    }
+    browserAccess = {
+      environmentId,
+      proofKeyThumbprint,
+      authorizeThread: authorization.authorizeThread,
+    };
+  }
+  const accessLost =
+    threadId === undefined ? Effect.never : yield* authorization.watchAccessLoss(threadId);
   const socket = yield* request.upgrade;
   yield* Effect.raceFirst(
-    serveChromeSharedPage(socket, { environmentId, threadId: grant.threadId }),
+    serveChromeSharedPage(socket, browserAccess),
     Effect.raceFirst(
       sessions.awaitInvalidation(grant.sessionId, grant.proofKeyThumbprint),
       accessLost,

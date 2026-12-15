@@ -90,68 +90,77 @@ it.effect("atomically registers a connected host and correlates its response", (
   }),
 );
 
-it.effect("uses a Chrome share only for its thread and fences stale actions after revocation", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const chromeTab = PreviewTabId.make("chrome-tab");
-    const previewTab = PreviewTabId.make("embedded-tab");
-    const chromeClientId = PreviewAutomationBroker.chromeShareClientId(scope.thread.threadId);
-    const connected = yield* Deferred.make<void>();
-    const preview = yield* broker.connect(makeHost(), { preferred: true });
-    yield* Stream.runForEach(requestsFrom(preview), (request) =>
-      broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: true,
-        result: { tabId: previewTab },
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-    expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toEqual({
-      tabId: previewTab,
-    });
-
-    const chrome = yield* broker.connect(makeHost({ clientId: chromeClientId }), {
-      chromeShare: { threadId: scope.thread.threadId, tabId: chromeTab },
-    });
-    const share = yield* Stream.runForEach(chrome, (event) => {
-      if (event.type === "connected") return Deferred.succeed(connected, undefined);
-      expect(event.request.threadId).toBe(scope.thread.threadId);
-      expect(event.request.tabId).toBe(chromeTab);
-      return broker.respond({
-        clientId: chromeClientId,
-        connectionId: event.connectionId,
-        requestId: event.request.requestId,
-        ok: true,
-        result: { tabId: chromeTab },
+it.effect.each([{ legacy: true }, { legacy: false }])(
+  "uses a Chrome share only for its thread and fences stale actions after revocation (legacy: $legacy)",
+  ({ legacy }) =>
+    Effect.gen(function* () {
+      const broker = yield* makeBroker;
+      const chromeTab = PreviewAutomationBroker.chromeShareTabId("listed-tab");
+      const previewTab = PreviewTabId.make("embedded-tab");
+      const chromeClientId = PreviewAutomationBroker.chromeShareClientId(scope.thread.threadId);
+      const connected = yield* Deferred.make<void>();
+      const preview = yield* broker.connect(makeHost(), { preferred: true });
+      yield* Stream.runForEach(requestsFrom(preview), (request) =>
+        broker.respond({
+          clientId: "client-1",
+          connectionId: request.connectionId,
+          requestId: request.requestId,
+          ok: true,
+          result: { tabId: previewTab },
+        }),
+      ).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toEqual({
+        tabId: previewTab,
       });
-    }).pipe(Effect.forkScoped);
-    yield* Deferred.await(connected);
 
-    expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toEqual({
-      tabId: chromeTab,
-    });
-    const otherScope = {
-      ...scope,
-      thread: { ...scope.thread, threadId: ThreadId.make("thread-2") },
-    };
-    expect(yield* broker.invoke({ scope: otherScope, operation: "status", input: {} })).toEqual({
-      tabId: previewTab,
-    });
+      const chrome = yield* broker.connect(makeHost({ clientId: chromeClientId }), {
+        chromeShare: { threadId: scope.thread.threadId, ...(legacy ? { tabId: chromeTab } : {}) },
+      });
+      const share = yield* Stream.runForEach(chrome, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        expect(event.request.threadId).toBe(scope.thread.threadId);
+        expect(event.request.tabId).toBe(legacy ? chromeTab : undefined);
+        return broker.respond({
+          clientId: chromeClientId,
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result: { tabId: chromeTab },
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
 
-    yield* Fiber.interrupt(share);
-    const staleClick = yield* broker
-      .invoke({ scope, operation: "click", input: {} })
-      .pipe(Effect.result);
-    expect(staleClick).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "PreviewAutomationClientDisconnectedError" },
-    });
-    expect(yield* broker.invoke({ scope, operation: "open", input: {} })).toEqual({
-      tabId: previewTab,
-    });
-  }),
+      expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toEqual({
+        tabId: chromeTab,
+      });
+      const otherScope = {
+        ...scope,
+        thread: { ...scope.thread, threadId: ThreadId.make("thread-2") },
+      };
+      expect(yield* broker.invoke({ scope: otherScope, operation: "status", input: {} })).toEqual({
+        tabId: previewTab,
+      });
+
+      yield* Fiber.interrupt(share);
+      const staleClick = yield* broker
+        .invoke({ scope, operation: "click", input: {} })
+        .pipe(Effect.result);
+      expect(staleClick).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "PreviewAutomationClientDisconnectedError" },
+      });
+      const staleExplicitOpen = yield* broker
+        .invoke({ scope, operation: "open", tabId: chromeTab, input: {} })
+        .pipe(Effect.result);
+      expect(staleExplicitOpen).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "PreviewAutomationClientDisconnectedError" },
+      });
+      expect(yield* broker.invoke({ scope, operation: "open", input: {} })).toEqual({
+        tabId: previewTab,
+      });
+    }),
 );
 
 it.effect("targets multiple tabs explicitly while retaining a default tab", () =>
@@ -192,6 +201,75 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
     expect(routedRequests[3]?.tabId).toBe(appTabId);
     expect(routedRequests[3]?.tabIdExplicit).toBe(true);
     expect(routedRequests[4]?.tabId).toBe(appTabId);
+  }),
+);
+
+it.effect("keeps pinned Chrome targets within their paired profile and socket", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const attachProfile = Effect.fnUntraced(function* (profileKey: string, generation: string) {
+      const clientId = PreviewAutomationBroker.chromeBrowserClientId(profileKey);
+      const tabIdPrefix = PreviewAutomationBroker.chromeShareTabId(`${generation}:`);
+      const tabId = PreviewTabId.make(`${tabIdPrefix}10`);
+      const subscribed = yield* Deferred.make<void>();
+      const events = yield* broker.connect(makeHost({ clientId }), {
+        chromeShare: { tabIdPrefix },
+      });
+      const connection = yield* Stream.runForEach(events, (event) =>
+        event.type === "connected"
+          ? Deferred.succeed(subscribed, undefined)
+          : broker.respond({
+              clientId,
+              connectionId: event.connectionId,
+              requestId: event.request.requestId,
+              ok: true,
+              result: { tabId },
+            }),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(subscribed);
+      return { connection, tabId };
+    });
+    const primary = yield* attachProfile("chrome-primary", "first-generation");
+    const secondary = yield* attachProfile("chrome-secondary", "second-profile");
+    const status = () =>
+      broker.invoke<{ tabId: PreviewTabId }>({ scope, operation: "status", input: {} });
+    const click = () =>
+      broker.invoke<{ tabId: PreviewTabId }>({ scope, operation: "click", input: {} });
+    expect(yield* status()).toEqual({ tabId: primary.tabId });
+
+    const otherScope = { ...scope, thread: { ...scope.thread, threadId: ThreadId.make("other") } };
+    expect(
+      yield* broker.invoke({
+        scope: otherScope,
+        operation: "status",
+        tabId: secondary.tabId,
+        input: {},
+      }),
+    ).toEqual({ tabId: secondary.tabId });
+    expect(yield* click()).toEqual({ tabId: primary.tabId });
+
+    yield* Fiber.interrupt(primary.connection);
+    expect((yield* status().pipe(Effect.flip))._tag).toBe(
+      "PreviewAutomationClientDisconnectedError",
+    );
+    expect((yield* click().pipe(Effect.flip))._tag).toBe(
+      "PreviewAutomationClientDisconnectedError",
+    );
+    expect(yield* broker.invoke({ scope: otherScope, operation: "status", input: {} })).toEqual({
+      tabId: secondary.tabId,
+    });
+
+    const reconnected = yield* attachProfile("chrome-primary", "new-generation");
+    expect((yield* click().pipe(Effect.flip))._tag).toBe(
+      "PreviewAutomationClientDisconnectedError",
+    );
+    expect(
+      (yield* broker
+        .invoke<void>({ scope, operation: "status", tabId: primary.tabId, input: {} })
+        .pipe(Effect.flip))._tag,
+    ).toBe("PreviewAutomationClientDisconnectedError");
+    expect(yield* status()).toEqual({ tabId: reconnected.tabId });
+    expect(yield* click()).toEqual({ tabId: reconnected.tabId });
   }),
 );
 

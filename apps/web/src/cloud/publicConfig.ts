@@ -6,6 +6,7 @@ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
+import { resolvePantherConnectUrl } from "../panther/titlecat/connectConfig";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
@@ -43,6 +44,10 @@ function normalizeSecureUrl(value: string): string | null {
 }
 
 function resolveConnectConfig() {
+  const pantherRelayUrl = resolvePantherConnectUrl();
+  if (pantherRelayUrl)
+    return { clerkPublishableKey: null, clerkJwtTemplate: null, relayUrl: pantherRelayUrl };
+
   const clerkPublishableKey = trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
   const clerkJwtTemplate = trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE);
   const relayUrl = trimNonEmpty(import.meta.env.VITE_T3CODE_RELAY_URL);

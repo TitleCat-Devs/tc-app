@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/button";
 import { SidebarInset } from "../../components/ui/sidebar";
 import pantherMark from "../panther-mark-64.png";
 import { ChromeDesktopPairing } from "./ChromeDesktopPairing";
+import { ChromeTitlecatSignIn } from "./ChromeTitlecatSignIn";
 import { findLocalPanther, LOOPBACK_HTTP } from "./desktopPairing";
 import { requestPantherHostAccess } from "./runtime";
 
@@ -42,10 +43,11 @@ export function ChromeConnect() {
         <img alt="" src={pantherMark} className="mb-5 size-12 rounded-xl" />
         <h1 className="text-xl font-semibold tracking-tight">{gt`Connect to Panther`}</h1>
         <p className="mt-2 text-pretty text-sm text-muted-foreground">
-          {gt`Approve Chrome once in Panther Desktop to open your threads here.`}
+          Connect Chrome to open your threads here and let Panther use this Chrome profile.
         </p>
-        <div className="mt-5">
+        <div className="mt-5 space-y-3">
           <ChromeDesktopPairing />
+          <ChromeTitlecatSignIn />
         </div>
         <div className="mt-3 flex flex-wrap justify-center gap-1">
           <Button

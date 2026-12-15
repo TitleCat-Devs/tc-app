@@ -14,6 +14,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { RelayT3ChatLink } from "@t3tools/contracts/relay";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as TitleCatConnectIdentity from "../panther/TitleCatConnectIdentity.ts";
 
 const LINK_TOKEN_TTL_SECONDS = 10 * 60;
 const T3CHAT_REQUEST_TIMEOUT = "5 seconds";
@@ -89,11 +90,13 @@ export const signLinkToken = (
 export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const client = yield* HttpClient.HttpClient;
-  const settings = config.t3Chat;
+  const clerk = RelayConfiguration.clerkConfiguration(config);
+  const settings = clerk ? config.t3Chat : undefined;
 
-  const requireSettings = settings
-    ? Effect.succeed(settings)
-    : Effect.fail(new T3ChatNotConfigured());
+  const requireSettings = (userId: string) =>
+    settings && !TitleCatConnectIdentity.isTitleCatSubject(userId)
+      ? Effect.succeed(settings)
+      : Effect.fail(new T3ChatNotConfigured());
 
   // The timeout covers the body read so a stalled response still fails fast.
   const post = Effect.fn("relay.t3chat.post")(function* (
@@ -101,7 +104,7 @@ export const make = Effect.gen(function* () {
     path: string,
     userId: string,
   ) {
-    const { baseUrl, linkSecret } = yield* requireSettings;
+    const { baseUrl, linkSecret } = yield* requireSettings(userId);
     return yield* HttpClientRequest.post(new URL(path, baseUrl).toString()).pipe(
       HttpClientRequest.bearerToken(Redacted.value(linkSecret)),
       HttpClientRequest.bodyJsonUnsafe({ clerkUserId: userId }),
@@ -116,11 +119,12 @@ export const make = Effect.gen(function* () {
   const lookupClerkPrimaryEmail = Effect.fn("relay.t3chat.lookup_clerk_primary_email")(function* (
     userId: string,
   ) {
+    if (!clerk) return yield* new ClerkUserLookupFailed({ cause: "Clerk is disabled" });
     return yield* Effect.tryPromise({
       try: async () => {
         const user = await createClerkClient({
-          secretKey: Redacted.value(config.clerkSecretKey),
-          publishableKey: config.clerkPublishableKey,
+          secretKey: Redacted.value(clerk.clerkSecretKey),
+          publishableKey: clerk.clerkPublishableKey,
         }).users.getUser(userId);
         const email = user.primaryEmailAddress?.emailAddress;
         if (!email) throw new Error("Clerk user has no primary email address.");
@@ -138,7 +142,7 @@ export const make = Effect.gen(function* () {
   return T3ChatAccounts.of({
     available: settings !== undefined,
     createLinkUrl: Effect.fn("relay.t3chat.create_link_url")(function* (input) {
-      const { baseUrl, linkSecret } = yield* requireSettings;
+      const { baseUrl, linkSecret } = yield* requireSettings(input.userId);
       const email = yield* lookupClerkPrimaryEmail(input.userId);
       const now = yield* DateTime.now;
       const token = signLinkToken(Redacted.value(linkSecret), {
@@ -151,6 +155,7 @@ export const make = Effect.gen(function* () {
       return url.toString();
     }),
     getLink: Effect.fn("relay.t3chat.get_link")(function* (input) {
+      if (TitleCatConnectIdentity.isTitleCatSubject(input.userId)) return null;
       const body = yield* post("get-link", "/api/t3code/link", input.userId);
       const decoded = yield* decodeLinkResponse(body).pipe(
         Effect.mapError((cause) => new T3ChatRequestFailed({ operation: "get-link", cause })),

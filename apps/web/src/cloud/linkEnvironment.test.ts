@@ -2,6 +2,7 @@ import {
   type DesktopBridge,
   EnvironmentId,
   type RelayClientInstallProgressEvent,
+  type RelayClientStatus,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
@@ -26,7 +27,7 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
-import { readCloudLinkState } from "./linkEnvironment";
+import { linkEnvironmentToCloud, readCloudLinkState } from "./linkEnvironment";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -75,7 +76,7 @@ function layerRelay() {
 }
 
 function layerRegistry(options?: {
-  readonly status?: { readonly status: "available"; readonly version: string };
+  readonly status?: RelayClientStatus;
   readonly installEvents?: ReadonlyArray<RelayClientInstallProgressEvent>;
 }) {
   return Layer.effect(
@@ -238,6 +239,128 @@ describe("web cloud link environment client", () => {
         expect(request.credentials).not.toBe("include");
         expect(request.headers.get("authorization")).toBe(`Bearer ${token}`);
       }
+    }),
+  );
+
+  it.effect("enrolls the local host silently with separate relay and host credentials", () =>
+    Effect.gen(function* () {
+      const relayUrl = "https://relay.example.test";
+      const accountId = "titlecat:42";
+      const endpointRuntime = { providerKind: "cloudflare_tunnel", connectorToken: "connector" };
+      const linkPreferences = {
+        notificationsEnabled: false,
+        liveActivitiesEnabled: false,
+        managedTunnelsEnabled: true,
+      };
+      const calls: Array<{ url: string; authorization: string | null; body: unknown }> = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        calls.push({
+          url: request.url,
+          authorization: request.headers.get("authorization"),
+          body: request.body && (await request.json()),
+        });
+        switch (request.url) {
+          case `${TARGET.httpBaseUrl}/api/connect/link-state`:
+            return Response.json({
+              linked: false,
+              cloudUserId: null,
+              relayUrl: null,
+              relayIssuer: null,
+              publishAgentActivity: false,
+              linkableHere: true,
+            });
+          case `${relayUrl}/v1/client/environment-link-challenges`:
+            return Response.json({ challenge: "challenge", expiresAt: "2026-07-01" });
+          case `${TARGET.httpBaseUrl}/api/connect/link-proof`:
+            return Response.json("signed-proof");
+          case `${relayUrl}/v1/client/environment-links`:
+            return Response.json({
+              ok: true,
+              cloudUserId: accountId,
+              environmentId: TARGET.environmentId,
+              endpoint: {
+                httpBaseUrl: "https://host.relay.example.test",
+                wsBaseUrl: "wss://host.relay.example.test",
+                providerKind: "cloudflare_tunnel",
+              },
+              endpointRuntime,
+              relayIssuer: relayUrl,
+              environmentCredential: "relay-equipment-credential",
+              cloudMintPublicKey: "mint-public-key",
+            });
+          case `${TARGET.httpBaseUrl}/api/connect/relay-config`:
+            return Response.json({ ok: true, endpointRuntimeStatus: { status: "running" } });
+          default:
+            return new Response(null, { status: 404 });
+        }
+      });
+      vi.stubGlobal("window", {
+        location: { origin: "t3code://app" },
+        desktopBridge: {
+          getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
+        } as unknown as DesktopBridge,
+      });
+
+      yield* withServices(
+        linkEnvironmentToCloud({
+          target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+          clerkToken: "titlecat-assertion",
+          automatic: {
+            relayUrl,
+            accountId,
+            isCurrent: () => true,
+            canLink: (state) => !state.linked,
+          },
+        }),
+        {
+          status: { status: "missing", version: "2026.6.0" },
+          installEvents: [
+            {
+              type: "complete",
+              status: {
+                status: "available",
+                executablePath: "/bin/cloudflared",
+                source: "managed",
+                version: "2026.6.0",
+              },
+            },
+          ],
+        },
+      );
+
+      expect(relayClientInstallDialog.requestConfirmation).not.toHaveBeenCalled();
+      expect(relayClientInstallDialog.reportProgress).not.toHaveBeenCalled();
+      expect(relayClientInstallDialog.finish).not.toHaveBeenCalled();
+      const stateCheck = {
+        url: `${TARGET.httpBaseUrl}/api/connect/link-state`,
+        authorization: "Bearer desktop-bearer-token",
+        body: null,
+      };
+      expect(calls).toEqual([
+        stateCheck,
+        {
+          url: `${relayUrl}/v1/client/environment-link-challenges`,
+          authorization: "Bearer titlecat-assertion",
+          body: linkPreferences,
+        },
+        {
+          url: `${TARGET.httpBaseUrl}/api/connect/link-proof`,
+          authorization: "Bearer desktop-bearer-token",
+          body: expect.objectContaining({ challenge: "challenge", relayIssuer: relayUrl }),
+        },
+        {
+          url: `${relayUrl}/v1/client/environment-links`,
+          authorization: "Bearer titlecat-assertion",
+          body: { ...linkPreferences, proof: "signed-proof" },
+        },
+        stateCheck,
+        {
+          url: `${TARGET.httpBaseUrl}/api/connect/relay-config`,
+          authorization: "Bearer desktop-bearer-token",
+          body: expect.objectContaining({ cloudUserId: accountId, endpointRuntime }),
+        },
+      ]);
     }),
   );
 });

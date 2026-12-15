@@ -1,8 +1,14 @@
 import * as HttpServer from "effect/http/HttpServer";
 import {
+  RelayAccessTokenType,
   RelayClientAuth,
   RelayClientPrincipal,
   type RelayClientDeviceRecord,
+  RelayDpopTokenExchangeGrantType,
+  RelayEnvironmentConnectScope,
+  RelayExchangeDpopAccessTokenEndpoint,
+  RelayJwtSubjectTokenType,
+  RelayWebClientId,
 } from "@t3tools/contracts/relay";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
@@ -18,6 +24,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -26,6 +34,8 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { EnvironmentId } from "@t3tools/contracts";
 import { RelayEnvironmentAuth, RelayApi } from "@t3tools/contracts/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
+import { computeDpopJwkThumbprint, verifyDpopProof } from "@t3tools/shared/dpop";
+import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
 
 import {
   recoverEnvironmentTunnelRecord,
@@ -45,6 +55,8 @@ import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvide
 import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
+import * as TitleCatConnectIdentity from "../panther/TitleCatConnectIdentity.ts";
+import * as DpopProofs from "../auth/DpopProofs.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
@@ -69,6 +81,8 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 };
+const decodeTitleCatPublicJwk = Schema.decodeEffect(TitleCatConnectIdentity.PublicJwkConfig);
+const decodeDpopPublicKey = Schema.decodeUnknownEffect(DpopPublicJwk);
 
 describe("device listing compatibility", () => {
   it.effect("keeps v1 iOS-only while v2 returns every platform for the same account", () => {
@@ -267,6 +281,183 @@ describe("Cloudflare rate-limit retry hint", () => {
 });
 
 describe("relay client authentication", () => {
+  const titleCatSettings = {
+    relayIssuer: "https://panther.titlecat.com",
+    apns: null,
+    apnsDeliveryJobSigningSecret: relaySettings.apnsDeliveryJobSigningSecret,
+    cloudMintPrivateKey: relaySettings.cloudMintPrivateKey,
+    cloudMintPublicKey: relaySettings.cloudMintPublicKey,
+    managedEndpointBaseDomain: undefined,
+    managedEndpointNamespace: undefined,
+  } satisfies RelayConfiguration.RelayConfiguration["Service"];
+
+  const p256 = () => NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const titleCatClaims = (now: number) => ({
+    iss: "https://app.titlecat.com/titlecat-admin",
+    sub: "titlecat:123",
+    aud: titleCatSettings.relayIssuer,
+    purpose: "panther-connect",
+    iat: now,
+    exp: now + 60,
+  });
+  const encode = (value: unknown) =>
+    Base64Url.encode(new TextEncoder().encode(JSON.stringify(value)));
+  const sign = (key: NodeCrypto.KeyObject, header: object, claims: object) => {
+    const signingInput = `${encode({ alg: "ES256", ...header })}.${encode(claims)}`;
+    const signature = NodeCrypto.sign("sha256", new TextEncoder().encode(signingInput), {
+      key,
+      dsaEncoding: "ieee-p1363",
+    });
+    return `${signingInput}.${Base64Url.encode(signature)}`;
+  };
+
+  it.effect("accepts only signed TitleCat connector grants for this relay on bearer routes", () =>
+    Effect.gen(function* () {
+      const { publicKey, privateKey } = p256();
+      const titleCatConnectPublicJwk = yield* decodeTitleCatPublicJwk(
+        JSON.stringify(publicKey.export({ format: "jwk" })),
+      );
+      const config = { ...titleCatSettings, titleCatConnectPublicJwk };
+      const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+      const claims = titleCatClaims(now);
+
+      expect(
+        yield* verifyRelayClientBearerToken(config, sign(privateKey, { typ: "JWT" }, claims)),
+      ).toEqual({ sub: "titlecat:123", mode: "titlecat_bearer" });
+
+      for (const changes of [
+        { iss: "https://unrelated.example.test" },
+        { aud: "https://other.example.test" },
+        { aud: [claims.aud, "https://other.example.test"] },
+        { purpose: "workspace" },
+        { sub: "titlecat:0123" },
+        { exp: now + 301 },
+        { iat: now - 60, exp: now },
+        { iat: now + 1 },
+        { cnf: { jkt: "A".repeat(43) } },
+      ]) {
+        const error = yield* Effect.flip(
+          verifyRelayClientBearerToken(
+            config,
+            sign(privateKey, { typ: "JWT" }, { ...claims, ...changes }),
+          ),
+        );
+        expect(error._tag).toBe("TitleCatConnectGrantRejected");
+      }
+
+      const wrongSignature = sign(p256().privateKey, { typ: "JWT" }, claims);
+      const mixedMode = { ...relaySettings, ...config };
+      vi.mocked(verifyToken).mockClear();
+      expect(
+        (yield* Effect.flip(verifyRelayClientBearerToken(mixedMode, wrongSignature)))._tag,
+      ).toBe("TitleCatConnectGrantRejected");
+      expect(verifyToken).not.toHaveBeenCalled();
+
+      expect(
+        (yield* Effect.flip(
+          decodeTitleCatPublicJwk(JSON.stringify(privateKey.export({ format: "jwk" }))),
+        ))._tag,
+      ).toBe("SchemaError");
+    }).pipe(Effect.provide(NodeCryptoLayer.layerSignature)),
+  );
+
+  it.live("exchanges a bound TitleCat grant only with its matching DPoP proof", () =>
+    Effect.gen(function* () {
+      const issuer = p256();
+      const titleCatConnectPublicJwk = yield* decodeTitleCatPublicJwk(
+        JSON.stringify(issuer.publicKey.export({ format: "jwk" })),
+      );
+      const client = p256();
+      const anotherClient = p256();
+      const publicJwk = yield* decodeDpopPublicKey(client.publicKey.export({ format: "jwk" }));
+      const anotherPublicJwk = yield* decodeDpopPublicKey(
+        anotherClient.publicKey.export({ format: "jwk" }),
+      );
+      const thumbprint = computeDpopJwkThumbprint(publicJwk);
+      const url = new URL(RelayExchangeDpopAccessTokenEndpoint.path, titleCatSettings.relayIssuer);
+      const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+      const body = new URLSearchParams({
+        grant_type: RelayDpopTokenExchangeGrantType,
+        subject_token_type: RelayJwtSubjectTokenType,
+        requested_token_type: RelayAccessTokenType,
+        subject_token: sign(
+          issuer.privateKey,
+          { typ: "JWT" },
+          {
+            ...titleCatClaims(now),
+            cnf: { jkt: thumbprint },
+          },
+        ),
+        resource: titleCatSettings.relayIssuer,
+        client_id: RelayWebClientId,
+        scope: RelayEnvironmentConnectScope,
+      });
+      const issue = vi.fn(() => Effect.succeed("relay-access-token"));
+      const layerToken = RelayHttpApi.layerTokenApi.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            RelayConfiguration.layer({ ...titleCatSettings, titleCatConnectPublicJwk }),
+            NodeCryptoLayer.layer,
+            Layer.mock(RelayTokens.RelayTokens, {
+              resolveDpopAccessTokenScopes: () => [RelayEnvironmentConnectScope],
+              issueDpopAccessToken: issue,
+            }),
+            Layer.mock(DpopProofs.DpopProofReplay, {
+              verifyAndConsume: (input) => {
+                const verified = verifyDpopProof({
+                  ...input,
+                  nowEpochSeconds: Math.floor(input.now.epochMilliseconds / 1_000),
+                });
+                return verified.ok
+                  ? Effect.succeed(verified.thumbprint)
+                  : Effect.fail(new DpopProofs.DpopProofRejected({ code: verified.code }));
+              },
+            }),
+          ),
+        ),
+      );
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.token)).pipe(
+              Layer.provide(layerToken),
+              Layer.provide(HttpServer.layerServices),
+            ),
+            { disableLogger: true },
+          ),
+        ),
+        (app) => Effect.promise(() => app.dispose()),
+      );
+      for (const [key, jwk, status] of [
+        [anotherClient.privateKey, anotherPublicJwk, 401],
+        [client.privateKey, publicJwk, 200],
+      ] as const) {
+        const proof = sign(
+          key,
+          { typ: "dpop+jwt", jwk },
+          {
+            htm: "POST",
+            htu: url.href,
+            iat: now,
+            jti: `proof-${status}`,
+          },
+        );
+        const response = yield* Effect.promise(() =>
+          app.handler(
+            new Request(url, { method: "POST", body, headers: { dpop: proof, host: url.host } }),
+          ),
+        );
+        expect(response.status).toBe(status);
+      }
+      expect(issue).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          userId: "titlecat:123",
+          proofKeyThumbprint: thumbprint,
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("preserves the existing Clerk session JWT path", () =>
     Effect.gen(function* () {
       vi.mocked(verifyToken).mockResolvedValue({
@@ -284,6 +475,7 @@ describe("relay client authentication", () => {
       });
       expect(createClerkClient).not.toHaveBeenCalled();
     }).pipe(
+      Effect.provide(NodeCryptoLayer.layerSignature),
       Effect.ensuring(
         Effect.sync(() => {
           vi.mocked(verifyToken).mockReset();
@@ -312,6 +504,7 @@ describe("relay client authentication", () => {
         publishableKey: "pk_test_test",
       });
     }).pipe(
+      Effect.provide(NodeCryptoLayer.layerSignature),
       Effect.ensuring(
         Effect.sync(() => {
           vi.mocked(verifyToken).mockReset();

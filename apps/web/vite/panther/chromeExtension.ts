@@ -1,5 +1,9 @@
 import { build, type Plugin } from "vite-plus";
-import { FORK_APP_NAME, TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
+import {
+  FORK_APP_NAME,
+  FORK_CHROME_EXTENSION_PUBLIC_KEY,
+  TITLECAT_ADMIN_HOSTNAME,
+} from "@t3tools/shared/forkBrand";
 
 const source = "src/panther/chrome-extension";
 export const chromeSidePanelHtml = `${source}/sidepanel.html`;
@@ -7,7 +11,7 @@ export const chromeExtensionOutDir = "dist-chrome-extension";
 const minimumChromeVersion = "126";
 export const chromeExtensionBuildTarget = `chrome${minimumChromeVersion}`;
 
-export function pantherChromeExtension(version: string): Plugin {
+export function pantherChromeExtension(version: string, pantherRelayUrl: string): Plugin {
   return {
     name: "panther:chrome-extension",
     apply: "build",
@@ -20,13 +24,22 @@ export function pantherChromeExtension(version: string): Plugin {
             manifest_version: 3,
             name: FORK_APP_NAME,
             version,
-            description: "Open Panther threads, add context, and share a tab for browser control.",
+            ...(pantherRelayUrl ? { key: FORK_CHROME_EXTENSION_PUBLIC_KEY } : {}),
+            description: "Open Panther threads, add context, and let them control Chrome.",
             minimum_chrome_version: minimumChromeVersion,
             icons: { 16: "favicon-16x16.png", 32: "favicon-32x32.png", 192: "icon-192x192.png" },
             action: { default_title: `Open ${FORK_APP_NAME}` },
             side_panel: { default_path: chromeSidePanelHtml },
             background: { service_worker: "worker.js", type: "module" },
-            permissions: ["activeTab", "contextMenus", "debugger", "sidePanel", "storage"],
+            permissions: [
+              "activeTab",
+              "alarms",
+              "contextMenus",
+              "debugger",
+              ...(pantherRelayUrl ? ["identity"] : []),
+              "sidePanel",
+              "storage",
+            ],
             optional_host_permissions: ["http://*/*", "https://*/*"],
             content_scripts: [
               {
@@ -56,6 +69,9 @@ export function pantherChromeExtension(version: string): Plugin {
             configFile: false,
             publicDir: false,
             logLevel: "warn",
+            define: {
+              "import.meta.env.VITE_PANTHER_CONNECT_URL": JSON.stringify(pantherRelayUrl),
+            },
             build: {
               outDir: chromeExtensionOutDir,
               emptyOutDir: false,

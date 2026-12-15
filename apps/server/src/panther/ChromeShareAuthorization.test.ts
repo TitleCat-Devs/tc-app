@@ -198,6 +198,14 @@ it.effect("shares require write access, a live thread, and the project's browser
       projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } },
     });
     expect((yield* denied(principal, origin)).message).toContain("turned off");
+    expect((yield* auth.authorizeThread(threadId).pipe(Effect.flip)).message).toContain(
+      "turned off",
+    );
+    const connector = yield* auth.issue(undefined, principal, origin);
+    expect(yield* auth.redeem(Redacted.value(connector.ticket), origin)).toEqual({
+      sessionId,
+      proofKeyThumbprint: "chrome-proof",
+    });
     const projection = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
     yield* projection.apply({
@@ -208,6 +216,22 @@ it.effect("shares require write access, a live thread, and the project's browser
       payload: { ...thread, archivedAt: now },
     });
     expect((yield* denied(principal, origin)).message).toContain("writable Panther thread");
+    expect((yield* auth.authorizeThread(threadId).pipe(Effect.flip)).message).toContain(
+      "writable Panther thread",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an environment-wide grant requires a paired device key", () =>
+  Effect.gen(function* () {
+    const auth = yield* ChromeShareAuthorization.ChromeShareAuthorization;
+    const bearer = { ...principal, method: "bearer-access-token" as const };
+    const unpaired = { ...principal, subject: "cli" };
+    for (const issuer of [bearer, unpaired]) {
+      expect((yield* auth.issue(undefined, issuer, origin).pipe(Effect.flip))._tag).toBe(
+        "EnvironmentHttpForbiddenError",
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -217,6 +241,14 @@ it.live("the registered socket consumes the HTTP ticket and closes on revocation
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const address = HttpServer.formatAddress((yield* HttpServer.HttpServer).address);
     const paired = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+    const broadBearer = yield* HttpClient.execute(
+      HttpClientRequest.post(PANTHER_CHROME_SHARE_TICKET_PATH).pipe(
+        HttpClientRequest.bearerToken(paired.token),
+        HttpClientRequest.setHeader("origin", origin),
+        HttpClientRequest.bodyJsonUnsafe({}),
+      ),
+    );
+    expect(broadBearer.status).toBe(403);
     const response = yield* HttpClient.execute(
       HttpClientRequest.post(PANTHER_CHROME_SHARE_TICKET_PATH).pipe(
         HttpClientRequest.bearerToken(paired.token),

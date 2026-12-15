@@ -12,6 +12,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { resolvePantherConnectUrl } from "../panther/titlecat/connectConfig";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { readCloudLinkState, type CloudLinkTarget } from "./linkEnvironment";
 import { hasCloudPublicConfig } from "./publicConfig";
@@ -48,7 +49,7 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const target: CloudLinkTarget | null = environmentId === null ? null : { environmentId };
   const atom =
-    environmentId !== null && hasCloudPublicConfig() && canReadRelay
+    environmentId !== null && (hasCloudPublicConfig() || resolvePantherConnectUrl()) && canReadRelay
       ? cloudLinkStateAtom(environmentId)
       : EMPTY_CLOUD_LINK_STATE_ATOM;
   const result = useAtomValue(atom);

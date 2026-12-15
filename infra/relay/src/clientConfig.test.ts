@@ -28,13 +28,15 @@ const { test } = Test.make({
 
 const clientConfig = (token: string) => ({
   url: "https://relay.example.com",
-  mobileTracingUrl: "https://axiom.example.com/v1/traces",
-  mobileTracingDataset: "relay-traces",
-  mobileTracingToken: Redacted.make(`mobile-${token}`),
-  clientTracingUrl: "https://axiom.example.com/v1/traces",
-  clientTracingDataset: "relay-traces",
-  clientTracingToken: Redacted.make(`client-${token}`),
-  tokenDigest: tokenDigest([Redacted.make(`mobile-${token}`), Redacted.make(`client-${token}`)]),
+  tracing: {
+    mobileTracingUrl: "https://axiom.example.com/v1/traces",
+    mobileTracingDataset: "relay-traces",
+    mobileTracingToken: Redacted.make(`mobile-${token}`),
+    clientTracingUrl: "https://axiom.example.com/v1/traces",
+    clientTracingDataset: "relay-traces",
+    clientTracingToken: Redacted.make(`client-${token}`),
+    tokenDigest: tokenDigest([Redacted.make(`mobile-${token}`), Redacted.make(`client-${token}`)]),
+  },
 });
 
 describe("PublishClientConfig", () => {
@@ -67,6 +69,13 @@ describe("PublishClientConfig", () => {
       expect(third).toContain("T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=client-v2\n");
       expect(third).not.toContain("client-v1");
       expect(third).toContain("KEEP=yes\n");
+
+      yield* stack
+        .deploy(PublishClientConfig({ url: "https://relay.example.com" }))
+        .pipe(configured);
+      expect(yield* fs.readFileString(target)).toBe(
+        "KEEP=yes\nT3CODE_RELAY_URL=https://relay.example.com\nMANUAL=1\n",
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -102,7 +111,10 @@ describe("PublishClientConfig", () => {
         .deploy(
           PublishClientConfig({
             ...clientConfig("v1"),
-            clientTracingDataset: "relay-traces\nINJECTED=1",
+            tracing: {
+              ...clientConfig("v1").tracing,
+              clientTracingDataset: "relay-traces\nINJECTED=1",
+            },
           }),
         )
         .pipe(

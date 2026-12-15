@@ -80,24 +80,34 @@ function readStoredBrowserDpopKey(): Effect.Effect<BrowserDpopKey | null, Browse
   );
 }
 
-function writeStoredBrowserDpopKey(key: BrowserDpopKey): Effect.Effect<void, BrowserDpopError> {
+function saveBrowserDpopKey(key: BrowserDpopKey): Effect.Effect<BrowserDpopKey, BrowserDpopError> {
   if (typeof indexedDB === "undefined") {
-    return Effect.void;
+    return Effect.succeed(key);
   }
   return Effect.acquireUseRelease(
     openDpopDatabase(),
     (database) =>
-      Effect.callback<void, BrowserDpopError>((resume) => {
+      Effect.callback<BrowserDpopKey, BrowserDpopError>((resume) => {
         const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
-        transaction.addEventListener("error", () =>
+        transaction.addEventListener("abort", () =>
           resume(
             Effect.fail(
               dpopError(m(msg("Could not write DPoP key.")), transaction.error ?? undefined),
             ),
           ),
         );
-        transaction.addEventListener("complete", () => resume(Effect.void));
-        transaction.objectStore(DPOP_KEY_STORE_NAME).put(key, DPOP_KEY_ID);
+        const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
+        const existing = store.get(DPOP_KEY_ID);
+        let selected = key;
+        // A side panel and its worker can both open with no key before either generates it.
+        existing.addEventListener("success", () => {
+          if (existing.result === undefined) {
+            store.put(key, DPOP_KEY_ID);
+          } else {
+            selected = existing.result as BrowserDpopKey;
+          }
+        });
+        transaction.addEventListener("complete", () => resume(Effect.succeed(selected)));
       }),
     (database) => Effect.sync(() => database.close()),
   );
@@ -141,12 +151,8 @@ const generateBrowserDpopKey = Effect.gen(function* () {
   };
 });
 
-/** The stored key, or a new one persisted on first use, as a DPoP proof key. */
-export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
+const toProofKey = Effect.fnUntraced(function* (browserKey: BrowserDpopKey) {
   const signature = yield* Signature.Signature;
-  const stored = yield* readStoredBrowserDpopKey();
-  const browserKey = stored ?? (yield* generateBrowserDpopKey);
-  if (stored === null) yield* writeStoredBrowserDpopKey(browserKey);
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,
@@ -164,4 +170,16 @@ export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(funct
         ),
       ),
   } satisfies DpopProof.DpopProofKey;
+});
+
+/** The stored key, or a new one persisted on first use, as a DPoP proof key. */
+export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
+  const stored = yield* readStoredBrowserDpopKey();
+  const browserKey = stored ?? (yield* Effect.flatMap(generateBrowserDpopKey, saveBrowserDpopKey));
+  return yield* toProofKey(browserKey);
+});
+
+export const loadStoredProofKey = Effect.fn("dpop.loadStoredProofKey")(function* () {
+  const stored = yield* readStoredBrowserDpopKey();
+  return stored === null ? null : yield* toProofKey(stored);
 });

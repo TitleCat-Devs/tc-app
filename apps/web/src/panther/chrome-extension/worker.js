@@ -109,7 +109,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
   if (isShareMessage(message)) {
-    if (!isPanelSender(sender) || !validWindow(message.windowId)) return;
+    if (
+      !isPanelSender(sender) ||
+      (message.windowId !== undefined && !validWindow(message.windowId))
+    )
+      return;
     void handleShareMessage(message).then(respond);
     return true;
   }

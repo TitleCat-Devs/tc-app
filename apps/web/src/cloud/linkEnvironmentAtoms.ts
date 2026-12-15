@@ -8,7 +8,6 @@ import {
   checkCloudReachability,
   linkEnvironmentToCloud,
   readCloudLinkState,
-  type CloudLinkMode,
   type CloudLinkTarget,
   unlinkEnvironmentFromCloud,
   updateCloudPreferences,
@@ -24,11 +23,7 @@ export const linkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:cloud:link-environment",
   scheduler: cloudLinkScheduler,
   concurrency: cloudLinkConcurrency,
-  execute: (input: {
-    readonly target: CloudLinkTarget;
-    readonly clerkToken: string;
-    readonly mode?: CloudLinkMode;
-  }) => linkEnvironmentToCloud(input),
+  execute: linkEnvironmentToCloud,
 });
 
 export const unlinkEnvironment = createRuntimeCommand(connectionAtomRuntime, {

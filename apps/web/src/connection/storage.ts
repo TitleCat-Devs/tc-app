@@ -92,6 +92,8 @@ const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schem
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
+const decodeIndexedCatalog = Schema.decodeUnknownSync(ConnectionCatalogDocumentJson);
+const encodeIndexedCatalog = Schema.encodeSync(ConnectionCatalogDocumentJson);
 const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
 const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
@@ -528,6 +530,61 @@ const encodeCatalog = Effect.fn("web.connectionStorage.encodeCatalog")(function*
 ) {
   return yield* encodeConnectionCatalogDocument(catalog).pipe(
     Effect.mapError((cause) => catalogError("encode", cause)),
+  );
+});
+
+const indexedCatalogValue = (raw: unknown) =>
+  typeof raw === "string" && raw.trim() !== ""
+    ? decodeIndexedCatalog(raw)
+    : EMPTY_CONNECTION_CATALOG_DOCUMENT;
+
+export const readBrowserConnectionCatalog = Effect.acquireUseRelease(
+  openDatabase(),
+  (database) =>
+    readDatabaseValueOnConnection(database, CATALOG_STORE_NAME, CATALOG_KEY).pipe(
+      Effect.flatMap((raw) =>
+        Effect.try({
+          try: () => indexedCatalogValue(raw),
+          catch: (cause) => catalogError("decode", cause),
+        }),
+      ),
+    ),
+  (database) => Effect.sync(() => database.close()),
+);
+
+// Panther's Chrome worker and open panels share the browser catalog. A renewal must
+// compare against the original credential in the same transaction that stores its replacement.
+export const updateBrowserConnectionCatalog = Effect.fnUntraced(function* (
+  transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
+) {
+  return yield* Effect.acquireUseRelease(
+    openDatabase(),
+    (database) =>
+      Effect.callback<ConnectionCatalogDocumentType, ConnectionTransientError>((resume) => {
+        try {
+          const transaction = database.transaction(CATALOG_STORE_NAME, "readwrite");
+          const store = transaction.objectStore(CATALOG_STORE_NAME);
+          const request = store.get(CATALOG_KEY);
+          let next: ConnectionCatalogDocumentType;
+          transaction.addEventListener("abort", () =>
+            resume(Effect.fail(catalogError("write", transaction.error))),
+          );
+          transaction.addEventListener("complete", () => resume(Effect.succeed(next)));
+          request.addEventListener("success", () => {
+            try {
+              const catalog = indexedCatalogValue(request.result);
+              next = transform(catalog);
+              if (next !== catalog) store.put(encodeIndexedCatalog(next), CATALOG_KEY);
+            } catch (cause) {
+              resume(Effect.fail(catalogError("write", cause)));
+              transaction.abort();
+            }
+          });
+        } catch (cause) {
+          resume(Effect.fail(catalogError("write", cause)));
+        }
+      }),
+    (database) => Effect.sync(() => database.close()),
   );
 });
 

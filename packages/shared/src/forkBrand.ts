@@ -38,6 +38,10 @@ export const FORK_HIDDEN_THREAD_TAGS: ReadonlyArray<string> = ["panther-brief"];
  */
 export const TITLECAT_ADMIN_HOSTNAME = "app.titlecat.com";
 
+/** Public Chrome manifest key. It fixes the OAuth callback ID across unpacked installations. */
+export const FORK_CHROME_EXTENSION_PUBLIC_KEY =
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArcYYPcasxaRRQ3zI0XzR0CzJgS9sPDrXwYlAB7LHpXGWcb7z4Ywrl8VnUk3wlaf5XD0l9kp5pEHa0XRXyk/bM12hC//W6rWClVVVKlUCYooKZlxYQ3C09X4qvuNL+s++Kb4F6fHZQ2tdoVhE6Y/Ew5/Gu7PRANoUQdKb+TIQaBDYKROl18G2OOrGF0ywviuKfIfchr2D5PzmhMyrc1b/Eiln8ITBmFnhCTESJf29OGMScaI8c1hUYPMyXBHdhgGqYhdLRbi8LijOSfhlBgjJRjToRJ3psnNGAmmL9lhpCwWYZJVTvzBqMJ6T5gmWs5pyP2U+UnpLIMwovdZRP0dPvwIDAQAB";
+
 export const TITLECAT_REPOSITORY = "TitleCat-Devs/titlecat";
 export const TITLECAT_REPOSITORY_URL = `https://github.com/${TITLECAT_REPOSITORY}`;
 export const TITLECAT_REMOTE_URL = `${TITLECAT_REPOSITORY_URL}.git`;

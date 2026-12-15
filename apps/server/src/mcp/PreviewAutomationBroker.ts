@@ -22,6 +22,7 @@ import {
   PreviewAutomationUnsupportedClientError,
   PreviewTabId,
   type PreviewAutomationError,
+  type PreviewAutomationOpenInput,
   type PreviewAutomationOperation,
   type PreviewAutomationHost,
   type PreviewAutomationHostFocus,
@@ -60,13 +61,19 @@ export interface PreviewAutomationInvokeInput {
 export interface PreviewAutomationConnectOptions {
   readonly preferred?: boolean;
   readonly chromeShare?: {
-    readonly threadId: ThreadId;
-    readonly tabId: PreviewTabId;
+    readonly threadId?: ThreadId;
+    readonly tabId?: PreviewTabId;
+    readonly tabIdPrefix?: string;
   };
 }
 
 // Chrome registrations come only from the authenticated Panther share endpoint.
 export const chromeShareClientId = (threadId: ThreadId) => `chrome-share:${threadId}`;
+export const chromeBrowserClientId = (proofKeyThumbprint: string) =>
+  `chrome-browser:${proofKeyThumbprint}`;
+const CHROME_TAB_PREFIX = "chrome-tab:";
+export const chromeShareTabId = (id: string) => PreviewTabId.make(`${CHROME_TAB_PREFIX}${id}`);
+export const isChromeShareTabId = (tabId: PreviewTabId) => tabId.startsWith(CHROME_TAB_PREFIX);
 
 export class PreviewAutomationBroker extends Context.Service<
   PreviewAutomationBroker,
@@ -111,7 +118,7 @@ interface HostAssignment {
   readonly queue: ClientConnection["queue"];
   readonly tabId?: PreviewTabId;
   readonly tabSequence?: number;
-  readonly chromeShare?: true;
+  readonly chromeShare?: "thread" | "environment";
 }
 
 interface PreviewAutomationRequestErrorContext {
@@ -570,17 +577,44 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         assigned !== undefined &&
         assignedConnection?.queue === assigned.queue &&
         assignedConnection.environmentId === input.scope.environmentId;
-      const chromeHost = current.clients.get(chromeShareClientId(input.scope.thread.threadId));
+      const { threadId } = input.scope.thread;
+      const chromeHosts = Array.from(current.clients.values()).filter(
+        (host) =>
+          host.environmentId === input.scope.environmentId &&
+          host.chromeShare !== undefined &&
+          (host.chromeShare.threadId === undefined || host.chromeShare.threadId === threadId),
+      );
+      const chromeTarget =
+        input.tabId !== undefined && isChromeShareTabId(input.tabId) ? input.tabId : undefined;
+      const pinnedProfile = assigned?.chromeShare === "environment";
+      // Only a fresh selection may recover this same paired profile after its socket changes.
+      const canSelectAgain =
+        input.updateCurrentTab !== false &&
+        (input.operation === "status" ||
+          (input.operation === "open" &&
+            (input.input as PreviewAutomationOpenInput | undefined)?.reuseExistingTab === false));
       const chromeShare =
-        chromeHost?.environmentId === input.scope.environmentId &&
-        chromeHost.chromeShare?.threadId === input.scope.thread.threadId
-          ? chromeHost
-          : undefined;
+        chromeTarget !== undefined
+          ? chromeHosts.find(
+              ({ chromeShare }) =>
+                chromeShare?.tabId === chromeTarget ||
+                (chromeShare?.tabIdPrefix !== undefined &&
+                  chromeTarget.startsWith(chromeShare.tabIdPrefix)),
+            )
+          : pinnedProfile
+            ? (hasLiveAssignment || canSelectAgain) &&
+              assignedConnection &&
+              chromeHosts.includes(assignedConnection)
+              ? assignedConnection
+              : undefined
+            : (chromeHosts.find((host) => host.chromeShare?.threadId === threadId) ??
+              chromeHosts[0]);
       if (
         !chromeShare &&
-        assigned?.chromeShare &&
-        !hasLiveAssignment &&
-        input.operation !== "open"
+        (chromeTarget !== undefined ||
+          (assigned?.chromeShare &&
+            !hasLiveAssignment &&
+            (pinnedProfile || input.operation !== "open" || input.tabId !== undefined)))
       ) {
         return [
           {
@@ -590,10 +624,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
               threadId: input.scope.thread.threadId,
               providerSessionId: input.scope.thread.providerSessionId,
               providerInstanceId: input.scope.thread.providerInstanceId,
-              clientId: assigned.clientId,
-              connectionId: assigned.connectionId,
+              clientId: assigned?.chromeShare ? assigned.clientId : chromeShareClientId(threadId),
+              connectionId: assigned?.chromeShare ? assigned.connectionId : "chrome-share-ended",
               requestId: "chrome-share-ended",
-              tabId: input.tabId ?? assigned.tabId,
+              tabId: input.tabId ?? assigned?.tabId,
               timeoutMs: input.timeoutMs ?? 15_000,
             }),
           },
@@ -646,7 +680,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         clientId: connection.clientId,
         connectionId: connection.connectionId,
         queue: connection.queue,
-        ...(connection.chromeShare ? { chromeShare: true as const } : {}),
+        ...(connection.chromeShare
+          ? {
+              chromeShare:
+                connection.chromeShare.threadId === undefined
+                  ? ("environment" as const)
+                  : ("thread" as const),
+            }
+          : {}),
         ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
         ...(canReuseAssignedTab && assigned.tabSequence !== undefined
           ? { tabSequence: assigned.tabSequence }
@@ -657,8 +698,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const requestId = `preview-${requestSequence}`;
       const tabId =
         input.tabId ??
-        connection.chromeShare?.tabId ??
-        (canReuseAssignedTab ? assigned.tabId : undefined);
+        (canReuseAssignedTab ? assigned.tabId : undefined) ??
+        connection.chromeShare?.tabId;
       const selectorDiagnostics = selectorDiagnosticsFromInput(input.input);
       const context: PreviewAutomationRequestErrorContext = {
         operation: input.operation,
@@ -777,13 +818,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       Effect.catchTags({
         PreviewAutomationTabNotFoundError: (error) => {
           if (input.tabId !== undefined || error.tabId === undefined) return Effect.fail(error);
-          // The tab came from the assignment, so neither name it nor keep targeting it.
+          // A Chrome action must wait for a fresh status or explicit target before moving on.
           const { tabId: _tabId, ...fields } = error;
           const implicitError = new PreviewAutomationTabNotFoundError({
             ...fields,
             cause: error.cause,
           });
-          return input.updateCurrentTab === false
+          return input.updateCurrentTab === false || connection.chromeShare !== undefined
             ? Effect.fail(implicitError)
             : rememberCurrentTab(null, error.tabId).pipe(
                 Effect.andThen(Effect.fail(implicitError)),

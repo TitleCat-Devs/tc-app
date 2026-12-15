@@ -64,6 +64,8 @@ import { getRouter, type AppRouter } from "./router";
 import { useThreadPopoutStore } from "./threadPopoutStore";
 import { landOnHome } from "./panther/landOnHome";
 import { isChromeSidePanel } from "./panther/chrome-extension/runtime";
+import { startChromeBrowserConnection } from "./panther/chrome-extension/ChromeBrowserShare";
+import { startPantherConnectSession } from "./panther/titlecat/connectSession";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -311,6 +313,7 @@ export function startAppServices(): AppRouter {
   startProviderAuthDelivery();
 
   const chromeSidePanel = isChromeSidePanel();
+  startPantherConnectSession();
   if (!chromeSidePanel) landOnHome(isElectron);
   // Both packaged clients load a fixed HTML file.
   const router: AppRouter = getRouter(
@@ -319,7 +322,10 @@ export function startAppServices(): AppRouter {
       startWorkspace: () => startWorkspaceServices(router),
     },
   );
-  if (chromeSidePanel) startWorkspaceServices(router);
+  if (chromeSidePanel) {
+    startChromeBrowserConnection();
+    startWorkspaceServices(router);
+  }
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);

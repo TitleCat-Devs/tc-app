@@ -33,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
+import * as TitleCatConnectIdentity from "../panther/TitleCatConnectIdentity.ts";
 import * as RelayDb from "../db.ts";
 import { relayHostRequests } from "../persistence/schema.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
@@ -331,13 +332,15 @@ export const layerClerkAccountAddresses = Layer.effect(
   AccountAddresses,
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
+    const clerk = RelayConfiguration.clerkConfiguration(config);
     return AccountAddresses.of({
       verifiedDigests: Effect.fn("AccountAddresses.verifiedDigests")(function* (userId) {
+        if (!clerk || TitleCatConnectIdentity.isTitleCatSubject(userId)) return [];
         return yield* Effect.tryPromise({
           try: async () => {
             const client = createClerkClient({
-              secretKey: Redacted.value(config.clerkSecretKey),
-              publishableKey: config.clerkPublishableKey,
+              secretKey: Redacted.value(clerk.clerkSecretKey),
+              publishableKey: clerk.clerkPublishableKey,
             });
             const user = await client.users.getUser(userId);
             return user.emailAddresses

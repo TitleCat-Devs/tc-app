@@ -19,6 +19,7 @@ import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { CLOUD_CONNECT_SUBJECT, PAIRING_LINK_SUBJECT } from "../auth/EnvironmentAuth.ts";
 import { failEnvironmentInternal } from "../auth/http.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -33,7 +34,7 @@ const TICKET_TOKEN = /^[\w-]{43}$/;
 
 interface ChromeShareGrant {
   readonly sessionId: AuthSessionId;
-  readonly threadId: ThreadId;
+  readonly threadId?: ThreadId;
   readonly proofKeyThumbprint?: string;
 }
 
@@ -50,7 +51,7 @@ export class ChromeShareAuthorization extends Context.Service<
   ChromeShareAuthorization,
   {
     readonly issue: (
-      threadId: ThreadId,
+      threadId: ThreadId | undefined,
       session: EnvironmentSessionPrincipalShape,
       origin: string | undefined,
     ) => Effect.Effect<AuthWebSocketTicketResult, AuthorizationError>;
@@ -58,6 +59,7 @@ export class ChromeShareAuthorization extends Context.Service<
       ticket: string | null,
       origin: string | undefined,
     ) => Effect.Effect<ChromeShareGrant | null, EnvironmentInternalError>;
+    readonly authorizeThread: (threadId: ThreadId) => Effect.Effect<void, AuthorizationError>;
     readonly watchAccessLoss: (
       threadId: ThreadId,
     ) => Effect.Effect<Effect.Effect<void>, AuthorizationError, Scope.Scope>;
@@ -72,7 +74,9 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const tickets = new Map<string, ChromeShareTicket>();
 
-  const authorizeThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const authorizeThread = Effect.fn("ChromeShareAuthorization.authorizeThread")(function* (
+    threadId: ThreadId,
+  ) {
     const thread = yield* projection
       .findThread(threadId)
       .pipe(Effect.catch((error) => failEnvironmentInternal("internal_error", error)));
@@ -85,7 +89,7 @@ const make = Effect.gen(function* () {
       (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin))
     ) {
       return yield* new EnvironmentHttpForbiddenError({
-        message: "Chrome tabs can only be shared with a writable Panther thread.",
+        message: "Chrome can only connect to a writable Panther thread.",
       });
     }
 
@@ -109,10 +113,22 @@ const make = Effect.gen(function* () {
       !session.scopes.has(AuthOrchestrationOperateScope)
     ) {
       return yield* new EnvironmentHttpForbiddenError({
-        message: "Use a paired Panther Chrome extension to share a tab.",
+        message: "Use a paired Panther Chrome extension to connect the browser.",
       });
     }
-    yield* authorizeThread(threadId);
+    if (threadId === undefined) {
+      if (
+        session.method !== "dpop-access-token" ||
+        !session.proofKeyThumbprint ||
+        (session.subject !== PAIRING_LINK_SUBJECT && session.subject !== CLOUD_CONNECT_SUBJECT)
+      ) {
+        return yield* new EnvironmentHttpForbiddenError({
+          message: "Pair the Panther Chrome extension with its device key to connect Chrome.",
+        });
+      }
+    } else {
+      yield* authorizeThread(threadId);
+    }
 
     const token = yield* random.randomBytes(32).pipe(Effect.map(base64UrlEncode));
     const now = yield* DateTime.now;
@@ -121,7 +137,7 @@ const make = Effect.gen(function* () {
     }
     if (tickets.size >= MAX_PENDING_TICKETS) {
       return yield* new EnvironmentHttpForbiddenError({
-        message: "Too many Chrome tab shares are being started. Try again shortly.",
+        message: "Too many Chrome connections are starting. Try again shortly.",
       });
     }
 
@@ -131,7 +147,7 @@ const make = Effect.gen(function* () {
       subject: session.subject,
       method: session.method,
       ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
-      threadId,
+      ...(threadId === undefined ? {} : { threadId }),
       origin,
       expiresAt,
     });
@@ -161,9 +177,15 @@ const make = Effect.gen(function* () {
     ) {
       return null;
     }
+    if (ticket.proofKeyThumbprint !== undefined) {
+      const currentKey = yield* authSessions
+        .getProofKeyThumbprint({ sessionId: ticket.sessionId })
+        .pipe(Effect.catch((error) => failEnvironmentInternal("internal_error", error)));
+      if (Option.getOrUndefined(currentKey) !== ticket.proofKeyThumbprint) return null;
+    }
     return {
       sessionId: ticket.sessionId,
-      threadId: ticket.threadId,
+      ...(ticket.threadId === undefined ? {} : { threadId: ticket.threadId }),
       ...(ticket.proofKeyThumbprint ? { proofKeyThumbprint: ticket.proofKeyThumbprint } : {}),
     };
   });
@@ -195,7 +217,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return ChromeShareAuthorization.of({ issue, redeem, watchAccessLoss });
+  return ChromeShareAuthorization.of({ issue, redeem, authorizeThread, watchAccessLoss });
 });
 
 export const layer = Layer.effect(ChromeShareAuthorization, make);

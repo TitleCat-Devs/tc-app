@@ -10,18 +10,19 @@ interface ChromeExtension {
     readonly id: string;
     sendMessage(message: unknown): Promise<unknown>;
   };
+  readonly identity?: {
+    getRedirectURL(path: string): string;
+    launchWebAuthFlow(details: {
+      readonly url: string;
+      readonly interactive: boolean;
+    }): Promise<string | undefined>;
+  };
   readonly windows: {
     getCurrent(): Promise<{ readonly id?: number }>;
   };
-  readonly tabs: {
-    query(query: {
-      readonly windowId: number;
-      readonly active: true;
-    }): Promise<readonly { readonly id?: number }[]>;
-  };
   readonly storage: {
     readonly session: {
-      get(key: string): Promise<Record<string, unknown>>;
+      get(key: string | null): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
       readonly onChanged: ChromeEvent<(changes: SessionChange) => void>;
     };

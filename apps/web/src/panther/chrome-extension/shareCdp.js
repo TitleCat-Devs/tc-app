@@ -27,10 +27,13 @@ const restrictedCommands = new Set([
 const childTypes = new Set(["iframe", "worker"]);
 const authHeaders = /^(?:authorization|proxy-authorization|cookie|set-cookie)$/i;
 
-export function httpPageUrl(value) {
+export function browserPageUrl(value) {
   if (typeof value !== "string" || !URL.canParse(value)) return null;
   const url = new URL(value);
-  return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url : null;
+  return url.href === "about:blank" ||
+    (/^https?:$/.test(url.protocol) && !url.username && !url.password)
+    ? url
+    : null;
 }
 
 function safeNetworkPayload(payload) {
@@ -98,7 +101,7 @@ export function shareDebugger(debuggee, targetId) {
     } else if (
       (!pageDomains.has(domain) && !networkCommands.has(method)) ||
       restrictedCommands.has(method) ||
-      (method === "Page.navigate" && !httpPageUrl(params?.url))
+      (method === "Page.navigate" && !browserPageUrl(params?.url))
     ) {
       throw new Error("This command is unavailable for a shared Chrome tab.");
     }

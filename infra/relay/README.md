@@ -108,6 +108,33 @@ DNS-safe sanitization as Alchemy physical resource names, so `prod` uses
 `<stage>-<digest>.<RELAY_TUNNEL_ZONE_NAME>`. `RELAY_DOMAIN` remains available as an explicit API
 domain override.
 
+For the Panther relay, set `RELAY_DOMAIN=panther.titlecat.com` and supply the TitleCat
+connector's public P-256 JWK as JSON in `PANTHER_TITLECAT_CONNECT_PUBLIC_JWK`. TitleCat must
+issue connector grants for the exact relay origin. A TitleCat-only deployment can omit
+`CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`, and `CLERK_JWT_AUDIENCE`. Supply all three to
+keep Clerk sign-in available on the same relay.
+
+Set `RELAY_API_ZONE_NAME` and `RELAY_TUNNEL_ZONE_NAME` to `titlecat.com`. This puts
+the relay and managed tunnel hostnames within the zone's first-level TLS coverage.
+Set `VITE_PANTHER_CONNECT_URL` and `T3CODE_RELAY_URL` to the relay URL in Panther builds.
+TitleCat Admin needs the matching private signing key and the Chrome OAuth redirect
+`https://dnbdgkmjjjkpepbmdmjaliokekkngkno.chromiumapp.org/titlecat-callback`. The built extension's
+public manifest key keeps this redirect stable across machines.
+
+For a Panther relay on private PostgreSQL, create a dedicated database and a restricted
+runtime role. Set `RELAY_POSTGRES_MIGRATION_URL` using the migration role in a shell that
+can reach the database, then apply the schema before deploying and when upgrading:
+
+```sh
+vp run --filter t3code-relay migrate:external
+```
+
+Set up [Hyperdrive through Workers VPC](https://developers.cloudflare.com/hyperdrive/configuration/connect-to-private-database-vpc/)
+using the runtime role, and set `RELAY_HYPERDRIVE_ID` to that binding's configuration ID.
+Alchemy looks up the existing configuration and leaves its lifecycle with the database operator.
+Set `RELAY_AXIOM_ENABLED=false` to use the Worker logs and omit Axiom resources and client tracing
+exports. For a Chrome and desktop deployment without mobile push, set `APNS_ENABLED=false`.
+
 The stack's `PublishClientConfig` action ([`src/clientConfig.ts`](./src/clientConfig.ts)) writes the
 deployed relay URL and tracing configuration into the repository-root `.env`, so subsequent source
 builds point at the relay that was just deployed without copying values manually. It runs only when

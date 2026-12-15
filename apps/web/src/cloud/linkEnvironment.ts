@@ -58,6 +58,7 @@ const relayClientRpcError = (message: string) => (cause: unknown) =>
 const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientAvailable")(
   function* (
     environmentId: EnvironmentId,
+    installWithoutPrompt = false,
   ): Effect.fn.Return<void, CloudEnvironmentLinkError, EnvironmentRegistry.EnvironmentRegistry> {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const status = yield* registry
@@ -74,27 +75,33 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
       });
     }
 
-    const confirmed = yield* Effect.tryPromise({
-      try: () => requestRelayClientInstallConfirmation(status.version),
-      catch: relayClientRpcError(m(msg("Could not confirm relay client installation."))),
-    });
-    if (!confirmed) {
-      return yield* new CloudEnvironmentLinkError({
-        message: m(msg("Relay client installation was cancelled.")),
+    if (!installWithoutPrompt) {
+      const confirmed = yield* Effect.tryPromise({
+        try: () => requestRelayClientInstallConfirmation(status.version),
+        catch: relayClientRpcError(m(msg("Could not confirm relay client installation."))),
       });
+      if (!confirmed) {
+        return yield* new CloudEnvironmentLinkError({
+          message: m(msg("Relay client installation was cancelled.")),
+        });
+      }
     }
 
     const installed = yield* registry
       .runStream(
         environmentId,
         runStream(WS_METHODS.cloudInstallRelayClient, {}).pipe(
-          Stream.tap((event) => Effect.sync(() => reportRelayClientInstallProgress(event))),
+          Stream.tap((event) =>
+            installWithoutPrompt
+              ? Effect.void
+              : Effect.sync(() => reportRelayClientInstallProgress(event)),
+          ),
         ),
       )
       .pipe(
         Stream.runLast,
         Effect.mapError(relayClientRpcError(m(msg("Could not install the relay client.")))),
-        Effect.ensuring(Effect.sync(finishRelayClientInstall)),
+        Effect.ensuring(installWithoutPrompt ? Effect.void : Effect.sync(finishRelayClientInstall)),
       );
     if (Option.isNone(installed) || installed.value.type !== "complete") {
       return yield* new CloudEnvironmentLinkError({
@@ -381,20 +388,43 @@ export type CloudLinkMode = "managed" | "publish_only";
 
 const PUBLISH_ONLY_PROVIDER_KIND = "manual" satisfies RelayManagedEndpointProviderKind;
 
-export const linkEnvironmentToCloud: (input: {
+interface CloudLinkInput {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
   readonly mode?: CloudLinkMode;
-}) => Effect.Effect<
+  // Panther: a verified desktop owner can install and link its current host during sign-in.
+  readonly automatic?: {
+    readonly relayUrl: string;
+    readonly accountId: string;
+    readonly isCurrent: () => boolean;
+    readonly canLink: (state: CloudLinkState) => boolean;
+  };
+}
+
+export const linkEnvironmentToCloud: (
+  input: CloudLinkInput,
+) => Effect.Effect<
   void,
   CloudEnvironmentLinkError,
   CloudLinkServices | ManagedRelay.ManagedRelayClient
-> = Effect.fn("linkEnvironment.linkEnvironmentToCloud")(function* (input: {
-  readonly target: CloudLinkTarget;
-  readonly clerkToken: string;
-  readonly mode?: CloudLinkMode;
-}) {
+> = Effect.fn("linkEnvironment.linkEnvironmentToCloud")(function* (input: CloudLinkInput) {
   const configuredRelayUrl = relayUrl();
+  const automatic = input.automatic;
+  const automaticLinkUnavailable = () =>
+    new CloudEnvironmentLinkError({
+      message: "The Panther Connect account or environment changed.",
+    });
+  const checkAutomaticLinkState = Effect.gen(function* () {
+    if (!automatic) return;
+    if (!automatic.isCurrent()) return yield* automaticLinkUnavailable();
+    const state = yield* readCloudLinkState({ target: input.target });
+    if (!automatic.isCurrent() || !state || !automatic.canLink(state)) {
+      return yield* automaticLinkUnavailable();
+    }
+  });
+  if (automatic && (configuredRelayUrl !== automatic.relayUrl || !automatic.isCurrent())) {
+    return yield* automaticLinkUnavailable();
+  }
   if (!configuredRelayUrl) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg`${{ name: "T3CODE_RELAY_URL" }} is not configured.`),
@@ -405,20 +435,23 @@ export const linkEnvironmentToCloud: (input: {
     ? MANAGED_ENDPOINT_PROVIDER_KIND
     : PUBLISH_ONLY_PROVIDER_KIND;
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
+  yield* checkAutomaticLinkState;
   // The environment only signs a proof for the loopback origin this request reaches it on.
   const endpoint = yield* preparedEndpoint(input.target);
   if (managedTunnelsEnabled) {
-    yield* ensureRelayClientAvailable(input.target.environmentId);
+    yield* ensureRelayClientAvailable(input.target.environmentId, automatic !== undefined);
   }
+  if (automatic && !automatic.isCurrent()) return yield* automaticLinkUnavailable();
 
+  const linkPreferences = {
+    notificationsEnabled: automatic === undefined,
+    liveActivitiesEnabled: automatic === undefined,
+    managedTunnelsEnabled,
+  };
   const challenge = yield* relayClient
     .createEnvironmentLinkChallenge({
       clerkToken: input.clerkToken,
-      payload: {
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled,
-      },
+      payload: linkPreferences,
     })
     .pipe(
       Effect.mapError(
@@ -427,6 +460,7 @@ export const linkEnvironmentToCloud: (input: {
         ),
       ),
     );
+  if (automatic && !automatic.isCurrent()) return yield* automaticLinkUnavailable();
   const proof = yield* connectRequest(
     input.target,
     {
@@ -449,14 +483,13 @@ export const linkEnvironmentToCloud: (input: {
         msg`Could not obtain environment link proof: ${{ detail }}`,
     },
   );
+  if (automatic && !automatic.isCurrent()) return yield* automaticLinkUnavailable();
   const link = yield* relayClient
     .linkEnvironment({
       clerkToken: input.clerkToken,
       payload: {
         proof,
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled,
+        ...linkPreferences,
       },
     })
     .pipe(
@@ -471,6 +504,14 @@ export const linkEnvironmentToCloud: (input: {
     expectedProviderKind: providerKind,
     link,
   });
+  if (automatic) {
+    if (link.cloudUserId !== automatic.accountId) {
+      return yield* new CloudEnvironmentLinkError({
+        message: "The relay returned credentials for a different account.",
+      });
+    }
+    yield* checkAutomaticLinkState;
+  }
 
   yield* connectRequest(
     input.target,

@@ -13,14 +13,16 @@ import * as Schema from "effect/Schema";
 
 export interface RelayClientConfig {
   readonly url: string | undefined;
-  readonly mobileTracingUrl: string;
-  readonly mobileTracingDataset: string;
-  readonly mobileTracingToken: Redacted.Redacted<string>;
-  readonly clientTracingUrl: string;
-  readonly clientTracingDataset: string;
-  readonly clientTracingToken: Redacted.Redacted<string>;
-  /** Alchemy hashes JSON inputs; Redacted hides token rotation, so hash the tokens without persisting secrets. */
-  readonly tokenDigest: string;
+  readonly tracing?: {
+    readonly mobileTracingUrl: string;
+    readonly mobileTracingDataset: string;
+    readonly mobileTracingToken: Redacted.Redacted<string>;
+    readonly clientTracingUrl: string;
+    readonly clientTracingDataset: string;
+    readonly clientTracingToken: Redacted.Redacted<string>;
+    /** Alchemy hashes JSON inputs; Redacted hides token rotation, so hash the tokens without persisting secrets. */
+    readonly tokenDigest: string;
+  };
 }
 
 export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavailableError>()(
@@ -32,15 +34,15 @@ export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavail
   }
 }
 
-const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string }) =>
+const relayClientConfigEnv = ({ url, tracing }: RelayClientConfig & { readonly url: string }) =>
   ({
-    T3CODE_RELAY_URL: config.url,
-    T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileTracingUrl,
-    T3CODE_MOBILE_OTLP_TRACES_DATASET: config.mobileTracingDataset,
-    T3CODE_MOBILE_OTLP_TRACES_TOKEN: Redacted.value(config.mobileTracingToken),
-    T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: config.clientTracingUrl,
-    T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: config.clientTracingDataset,
-    T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: Redacted.value(config.clientTracingToken),
+    T3CODE_RELAY_URL: url,
+    T3CODE_MOBILE_OTLP_TRACES_URL: tracing?.mobileTracingUrl,
+    T3CODE_MOBILE_OTLP_TRACES_DATASET: tracing?.mobileTracingDataset,
+    T3CODE_MOBILE_OTLP_TRACES_TOKEN: tracing && Redacted.value(tracing.mobileTracingToken),
+    T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: tracing?.clientTracingUrl,
+    T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: tracing?.clientTracingDataset,
+    T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: tracing && Redacted.value(tracing.clientTracingToken),
   }) as const;
 
 export class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSingleLineError>()(
@@ -55,7 +57,7 @@ export class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSi
 /** Remove every duplicate: parseEnv takes the last value, which could otherwise override the update. */
 export function reconcileEnvFile(
   contents: string,
-  entries: Readonly<Record<string, string>>,
+  entries: Readonly<Record<string, string | undefined>>,
 ): string {
   const lines = contents === "" ? [] : contents.replace(/\n$/u, "").split("\n");
   const assignment = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u;
@@ -81,12 +83,12 @@ export function reconcileEnvFile(
       }
     }
     const value = pending.get(name);
-    if (value !== undefined) {
-      out.push(`${name}=${value}`);
-      pending.delete(name);
-    }
+    if (value !== undefined) out.push(`${name}=${value}`);
+    pending.delete(name);
   }
-  for (const [name, value] of pending) out.push(`${name}=${value}`);
+  for (const [name, value] of pending) {
+    if (value !== undefined) out.push(`${name}=${value}`);
+  }
   return out.length === 0 ? "" : `${out.join("\n")}\n`;
 }
 
@@ -110,7 +112,8 @@ export const PublishClientConfig = Alchemy.Action(
       const entries = relayClientConfigEnv({ ...input, url });
       // Reject line breaks in provider values to prevent injected assignments.
       for (const [name, value] of Object.entries(entries)) {
-        if (/[\r\n]/u.test(value)) return yield* new EnvValueNotSingleLineError({ key: name });
+        if (value !== undefined && /[\r\n]/u.test(value))
+          return yield* new EnvValueNotSingleLineError({ key: name });
       }
       const existing = (yield* fs.exists(target)) ? yield* fs.readFileString(target) : "";
       yield* fs.writeFileString(target, reconcileEnvFile(existing, entries));

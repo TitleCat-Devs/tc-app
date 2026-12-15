@@ -70,7 +70,13 @@ Run `vp run --filter @t3tools/web build:chrome-extension`. In Chrome 126 or newe
 `chrome://extensions`, enable Developer mode, and choose **Load unpacked** with
 `apps/web/dist-chrome-extension`. Pin Panther and open its side panel.
 
-Choose **Connect on this device** and allow local access if Chrome asks. Chrome opens Panther
+With Panther Connect configured, sign in with the same TitleCat account in Panther Desktop
+and in the Chrome sidebar. Desktop registers its environment during sign-in, and Chrome
+discovers your linked environments and connects to them in the background. Sign out of TitleCat
+in the sidebar to disconnect Chrome from the account. See the [relay setup](infra/relay/README.md)
+for deployment.
+
+To pair directly, choose **Connect on this device** and allow local access if Chrome asks. Chrome opens Panther
 Desktop. Compare the verification codes, then approve in Panther. Chrome finds the running
 instance, pairs with its own device key, and reconnects on later opens. The request travels
 through Panther’s system link and the approved grant returns encrypted over loopback. It gives
@@ -87,13 +93,13 @@ permissions. Use Chrome’s context menu to add a page or a selection. On TitleC
 supported record pages, use **Add to thread**, or Shift-click for a fresh draft in the current
 project. The buttons attach a record link. Review the draft and send it when ready.
 
-Open a saved thread in the side panel, select the webpage in Chrome, then choose
-**Share this tab**. Chrome shows its debugging indicator while the thread can read,
-click, and type in the shared tab. The thread uses its usual browser tools, and it can
-keep working when you switch tabs or close the side panel. Agent browser access must
-be enabled in the Panther project settings. Choose **Stop sharing** in the side panel
-or cancel Chrome’s debugging indicator to end access and keep the tab open.
-For remote instances, use an HTTPS route or a local tunnel.
+Chrome automatically connects its browser tools to paired Panther environments
+while Chrome is running. Threads with agent browser access in those environments can
+use ordinary tabs in this Chrome profile and open new tabs in the background.
+You can switch threads, close the side panel, or start a thread from Panther
+Desktop. Cancel Chrome’s debugging indicator to pause access until you reopen the
+side panel. Remove the environment or revoke Chrome’s paired session to disconnect
+it. For remote instances, use an HTTPS route or a local tunnel.
 
 The company workspace has its own employee sign-in in Panther.
 

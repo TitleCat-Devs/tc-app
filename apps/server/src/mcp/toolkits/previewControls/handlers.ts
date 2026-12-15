@@ -27,9 +27,11 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
   t3_preview_close: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, manager } = yield* access;
-      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       if (
-        sessions.some((session) => session.tabId === input.tabId && session.runtime === "server")
+        PreviewAutomationBroker.isChromeShareTabId(input.tabId) ||
+        (yield* manager.list({ threadId: scope.thread.threadId })).sessions.some(
+          (session) => session.tabId === input.tabId && session.runtime === "server",
+        )
       ) {
         const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
         yield* broker.invoke({ scope, operation: "close", input: {}, tabId: input.tabId });

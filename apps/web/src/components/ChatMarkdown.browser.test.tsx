@@ -6,7 +6,7 @@ import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
@@ -142,12 +142,21 @@ vi.mock(import("../hooks/useTheme"), async (original) => {
   };
 });
 
-const settingsOverrides = vi.hoisted(() => ({ mathRenderingEnabled: false }));
+const settingsOverrides = vi.hoisted(() => ({
+  mathRenderingEnabled: false,
+  browserLinkTarget: undefined as "app" | "system" | undefined,
+}));
 vi.mock(import("../hooks/useSettings"), async (original) => {
   const actual = await original();
   type Settings = ReturnType<typeof actual.getClientSettings>;
   function useClientSettings<T = Settings>(select?: (settings: Settings) => T): T {
-    const settings = { ...actual.getClientSettings(), ...settingsOverrides };
+    const settings = {
+      ...actual.getClientSettings(),
+      mathRenderingEnabled: settingsOverrides.mathRenderingEnabled,
+      ...(settingsOverrides.browserLinkTarget
+        ? { browserLinkTarget: settingsOverrides.browserLinkTarget }
+        : {}),
+    };
     return select ? select(settings) : (settings as T);
   }
   return { ...actual, useClientSettings };
@@ -465,6 +474,7 @@ function setup() {
   appearance.value = "light";
   parsedSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
+  settingsOverrides.browserLinkTarget = undefined;
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
@@ -483,6 +493,21 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 }
 
 const USER_MESSAGE = { userMessage: true };
+
+it.each(["app", "system"] as const)(
+  "opens a Markdown Slack permalink in the workspace with the %s browser preference",
+  async (preference) => {
+    setup();
+    settingsOverrides.browserLinkTarget = preference;
+    using _bridge = stubGlobal("desktopBridge", { workBrowser: {} });
+    using popup = vi.spyOn(window, "open").mockReturnValue(null);
+    const url = "https://titlecat.slack.com/archives/C0123456789/p1712345678000100";
+    await using screen = await renderText(`[Reply](${url})`);
+    const link = screen.getByRole("link", { name: /Reply/ });
+    await userEvent.click(link);
+    expect(popup).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noopener,noreferrer");
+  },
+);
 
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();

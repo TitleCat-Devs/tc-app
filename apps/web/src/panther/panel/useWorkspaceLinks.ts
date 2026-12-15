@@ -1,9 +1,10 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { workspaceLink } from "@t3tools/shared/panther/workspaceLink";
+import { slackWorkspaceUrl, workspaceLink } from "@t3tools/shared/panther/workspaceLink";
 import { useRouter } from "@tanstack/react-router";
 import { useEffectEvent, useLayoutEffect } from "react";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { titlecatSiteUrl } from "../records/recordLinks";
+import { slackPermalinkPath } from "../slack/slackRoute";
 import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import {
   activatePantherWebview,
@@ -25,12 +26,17 @@ export function useWorkspaceLinks(owner: ScopedThreadRef | null, standalone: boo
     const target = workspaceLink(url);
     if (target) {
       const { section } = target;
-      if (section === "calendar" || section === "slack") {
+      const slack = section === "slack" ? (slackWorkspaceUrl(address) ?? url) : null;
+      const permalink = slack && slackPermalinkPath(slack);
+      if (!permalink && (section === "calendar" || section === "slack")) {
+        const destination = slack?.href ?? url.href;
         if (usePantherWebviewStore.getState().activated[section])
-          pantherWebviewLoadUrl(section, url.href);
-        else activatePantherWebview(section, url.href);
+          pantherWebviewLoadUrl(section, destination);
+        else activatePantherWebview(section, destination);
       }
-      useRightPanelStore.getState().openPanther(ref, target);
+      useRightPanelStore
+        .getState()
+        .openPanther(ref, permalink ? { ...target, href: permalink } : target);
     } else if (titlecatSiteUrl(address)) {
       openTitlecatBrowserTab(ref, { url: address, reuseExisting: true });
     } else {

@@ -203,6 +203,7 @@ import {
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
 import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
+import { openSlackWorkspaceLink } from "../panther/panel/pantherSurface";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
@@ -876,6 +877,7 @@ function useChatMarkdownState(
     await pullRequestLinking.changeLink(threadRef, href, linked);
   };
   const openExternalLinkInPreview = (url: string) => {
+    if (openSlackWorkspaceLink(url)) return Promise.resolve(AsyncResult.success(undefined));
     if (!threadRef || !canOperatePreview) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
@@ -1633,6 +1635,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
               return;
             }
             if (event.defaultPrevented) return;
+            // Panther: Slack links use the signed-in workspace before the thread browser preference.
+            if (!event.altKey && openSlackWorkspaceLink(href)) {
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
             if (
               resolveLinkTarget({
                 url: href,

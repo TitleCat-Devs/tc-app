@@ -4,6 +4,58 @@ import {
   TITLECAT_SLACK_HOSTNAME,
 } from "../forkBrand.ts";
 
+const SLACK_ARCHIVE_PATH = /^\/(?:archives|messages)\/([CDG][A-Z0-9]{1,31})(?:\/(p\d{7,18}))?\/?$/;
+const SLACK_CLIENT_PATH = /^\/client(?:\/[TE][A-Z0-9]{1,31}(?:\/[^/]+(?:\/.*)?)?)?\/?$/;
+
+export function slackArchiveTarget(path: string) {
+  const [, channel, message] = SLACK_ARCHIVE_PATH.exec(path) ?? [];
+  return channel ? { channel, message } : null;
+}
+
+export function workspaceUrl(address: string): URL | null {
+  const parsed = URL.parse(address);
+  if (
+    !parsed ||
+    parsed.protocol !== "https:" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.href.length > 8192
+  )
+    return null;
+  const wrapped =
+    parsed.origin === "https://slack-redir.net" && parsed.pathname === "/link"
+      ? parsed.searchParams.get("url")
+      : (parsed.origin === "https://www.google.com" ||
+            parsed.origin === "https://calendar.google.com") &&
+          parsed.pathname === "/url"
+        ? (parsed.searchParams.get("q") ?? parsed.searchParams.get("url"))
+        : undefined;
+  if (wrapped === undefined) return parsed;
+  const destination = wrapped && URL.parse(wrapped);
+  return destination &&
+    destination.protocol === "https:" &&
+    !destination.username &&
+    !destination.password
+    ? destination
+    : null;
+}
+
+export function slackWorkspaceUrl(address: string): URL | null {
+  const url = workspaceUrl(address);
+  if (!url || url.port) return null;
+  if (url.hostname === "app.slack.com" && SLACK_CLIENT_PATH.test(url.pathname)) return url;
+  const workspaceHost = /^[a-z0-9][a-z0-9-]*\.slack\.com$/.test(url.hostname);
+  if (
+    workspaceHost &&
+    (SLACK_ARCHIVE_PATH.test(url.pathname) ||
+      (url.hostname === TITLECAT_SLACK_HOSTNAME && url.pathname === "/"))
+  )
+    return url;
+  return (url.hostname === "slack.com" || workspaceHost) && url.pathname === "/app_redirect"
+    ? url
+    : null;
+}
+
 // Only stable app destinations belong in panel state. Leave full web addresses in the native browser.
 export function workspaceLink(url: URL) {
   if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
@@ -27,13 +79,7 @@ export function workspaceLink(url: URL) {
       }
     }
   }
-  if (
-    (url.hostname === TITLECAT_SLACK_HOSTNAME &&
-      /^\/(?:archives\/[CDG][A-Z0-9]+(?:\/p\d+)?)?\/?$/.test(path)) ||
-    (url.hostname === "app.slack.com" &&
-      /^\/client(?:\/[TE][A-Z0-9]+(?:\/[CDG][A-Z0-9]+(?:\/.*)?)?)?\/?$/.test(path))
-  )
-    return { section: "slack", href: "/slack" } as const;
+  if (slackWorkspaceUrl(url.href)) return { section: "slack", href: "/slack" } as const;
   if (
     (url.hostname === "calendar.google.com" &&
       (path === "/" || /^\/calendar(?:\/|$)/.test(path))) ||

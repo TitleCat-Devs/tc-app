@@ -101,6 +101,7 @@ import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
+import { openSlackWorkspaceLink } from "../panther/panel/pantherSurface";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
@@ -1213,6 +1214,7 @@ function TerminalSessionViewport({
         const latestTerminal = terminalRef.current;
         if (!latestTerminal) return;
         if (isTerminalUrl(text)) {
+          if (!event.altKey && openSlackWorkspaceLink(text)) return;
           if (!localApi) {
             writeSystemMessage(
               latestTerminal,

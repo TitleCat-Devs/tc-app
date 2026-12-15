@@ -14,7 +14,7 @@ import {
   type ResolveLinkTargetInput,
 } from "./browserLinkTarget";
 import { isBrowserSettingsReadError, openUrlInPreview } from "./openFileInPreview";
-import { supportsWorkBrowser } from "~/panther/panel/pantherSurface";
+import { openSlackWorkspaceLink, supportsWorkBrowser } from "~/panther/panel/pantherSurface";
 import { loopbackWebPort, useOpenInSystemBrowser } from "./useOpenInSystemBrowser";
 
 const NO_MODIFIER = { metaKey: false, ctrlKey: false } as const;
@@ -30,6 +30,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
   return async (url, options = {}) => {
+    if (!options.event?.altKey && openSlackWorkspaceLink(url)) return;
     const targetThreadRef = options.threadRef ?? threadRef;
     const target = resolveLinkTarget({
       url,

@@ -1,4 +1,13 @@
 import type { MouseEvent } from "react";
+import { slackWorkspaceUrl } from "@t3tools/shared/panther/workspaceLink";
+
+export function openSlackWorkspaceLink(href: string) {
+  if (!supportsWorkBrowser()) return false;
+  const url = slackWorkspaceUrl(href);
+  if (!url) return false;
+  window.open(url.href, "_blank", "noopener,noreferrer");
+  return true;
+}
 
 /** Panther's explicit external links bypass the default workspace destination. */
 export function openExternalSite(event: MouseEvent<HTMLAnchorElement>) {

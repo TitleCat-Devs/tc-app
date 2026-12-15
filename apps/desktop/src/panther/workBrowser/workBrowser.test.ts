@@ -85,6 +85,8 @@ it("routes supported app destinations without confusing redirectors or login pag
     "slack",
   );
   expect(section("https://app.slack.com/client/TABCD/D1234")).toBe("slack");
+  expect(section("https://titlecat.slack.com/messages/CABCD/")).toBe("slack");
+  expect(section("https://slack.com/app_redirect?channel=CABCD&team=TABCD")).toBe("slack");
   expect(section("https://calendar.google.com/calendar/u/0/r/eventedit/123")).toBe("calendar");
   expect(section("https://mail.google.com/mail/u/0/#inbox/a6fe12")).toBe("mail");
   expect(section("https://app.titlecat.com/internal/crm?issue=TIT-31")).toBe("crm");

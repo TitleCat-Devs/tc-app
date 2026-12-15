@@ -35,6 +35,7 @@ import {
   usePantherWebviewStore,
 } from "../webview/pantherWebviewStore";
 import { replyCountLabel, resolveSlackMessagePayload, slackAttachmentError } from "./agentPrompt";
+import { tsFromParam } from "./slackLogic";
 import {
   parseSlackSearch,
   SLACK_WEB_HOME_URL,
@@ -100,10 +101,12 @@ export function SlackPage() {
             : null;
   const targetChannelId = search.c;
   const targetMessageTs = slackSearchMessageTs(search);
+  const targetParentTs = tsFromParam(search.parent);
   const externalUrl = slackWebUrl(
     teamId,
     targetChannelId ?? activeContext.channelId ?? undefined,
     targetChannelId ? targetMessageTs : null,
+    targetParentTs,
   );
 
   if (connections.status === "signed-out") return null;
@@ -173,6 +176,7 @@ export function SlackPage() {
         teamId={teamId}
         targetChannelId={targetChannelId}
         targetMessageTs={targetMessageTs}
+        targetParentTs={targetParentTs}
       />
     </GuestPage>
   );
@@ -184,12 +188,14 @@ function SlackWebviewSurface({
   teamId,
   targetChannelId,
   targetMessageTs,
+  targetParentTs,
 }: {
   readonly notice: string | null;
   readonly showSessions: boolean;
   readonly teamId: string | null;
   readonly targetChannelId: string | undefined;
   readonly targetMessageTs: string | null;
+  readonly targetParentTs: string | null;
 }) {
   const navigate = useNavigate();
   const navigateWorkspace = usePantherNavigate();
@@ -209,7 +215,9 @@ function SlackWebviewSurface({
   useEffect(() => {
     if (!visible) return;
     const url =
-      targetChannelId && teamId ? slackWebUrl(teamId, targetChannelId, targetMessageTs) : null;
+      targetChannelId && teamId
+        ? slackWebUrl(teamId, targetChannelId, targetMessageTs, targetParentTs)
+        : null;
     const active = usePantherWebviewStore.getState().activated.slack;
     if (!active) activatePantherWebview("slack", url ?? SLACK_WEB_HOME_URL);
     if (url && url !== lastNavigatedTargetRef.current) {
@@ -217,7 +225,7 @@ function SlackWebviewSurface({
       consumeTarget();
     }
     lastNavigatedTargetRef.current = url;
-  }, [visible, teamId, targetChannelId, targetMessageTs]);
+  }, [visible, teamId, targetChannelId, targetMessageTs, targetParentTs]);
 
   const handleAsk = useEffectEvent(
     async (channelId: string, ts: string, threadTs: string | null, newThread: boolean) => {

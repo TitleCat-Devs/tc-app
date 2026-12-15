@@ -267,8 +267,13 @@ it("receives only current Slack huddle invites off-page and opens the same guest
   await expect.element(action).not.toBeInTheDocument();
   slot.present(rect, false);
 
-  await screen.rerender(surface("tc-app", "/slack?c=C2&msg=1797111519587409"));
+  await screen.rerender(
+    surface("tc-app", "/slack?c=C2&at=p1712345678000100&parent=p1712345677000000"),
+  );
   await vi.waitFor(() => expect(navigated).toHaveBeenCalledWith("/slack"));
+  expect(guest.loadURL).toHaveBeenCalledWith(
+    "https://app.slack.com/client/T1/C2/1712345678.000100?thread_ts=1712345677.000000&cid=C2",
+  );
   expect(guest.loadURL).toHaveBeenCalledTimes(1);
   // Switching projects replaces the panel subtree, while Slack owns its own navigation and draft.
   await screen.rerender(surface("subpar"));

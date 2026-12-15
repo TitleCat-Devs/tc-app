@@ -9,7 +9,12 @@ import {
   tsToParam,
   unresolvedUserIds,
 } from "./slackLogic";
-import { parseSlackSearch, slackSearchMessageTs, slackWebUrl } from "./slackRoute";
+import {
+  parseSlackSearch,
+  slackPermalinkPath,
+  slackSearchMessageTs,
+  slackWebUrl,
+} from "./slackRoute";
 
 describe("names", () => {
   const users = new Map<string, SlackUser>([
@@ -58,6 +63,16 @@ describe("names", () => {
 });
 
 describe("slack route", () => {
+  it("keeps the conversation, reply and parent from a workspace permalink", () => {
+    const permalink = new URL(
+      "https://titlecat.slack.com/archives/C123/p1712345678000100?thread_ts=1712345677.000000&cid=C123",
+    );
+    expect(slackPermalinkPath(permalink)).toBe(
+      "/slack?c=C123&at=p1712345678000100&parent=p1712345677000000",
+    );
+    permalink.searchParams.set("cid", "C999");
+    expect(slackPermalinkPath(permalink)).toBe("/slack?c=C123&at=p1712345678000100");
+  });
   it("writes timestamps like Slack permalinks and reads either form", () => {
     expect(tsToParam("1712345678.000100")).toBe("p1712345678000100");
     expect(tsFromParam("p1712345678000100")).toBe("1712345678.000100");

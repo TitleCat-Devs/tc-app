@@ -126,16 +126,14 @@ export class Api extends Cloudflare.Worker<Api, {}>()("Api") {}
 
 export const layer = Api.make(
   RelayDeploymentConfig.pipe(
-    Effect.map(({ relayPublicDomain }) => ({
+    Effect.map(({ relayPublicDomain, workerPlacementRegion }) => ({
       main: import.meta.filename,
       compatibility: {
         date: "2026-05-22",
         flags: ["nodejs_compat"],
       },
-      // Requests run several Postgres queries in sequence. At the user's edge
-      // each one paid the round trip to the database (~300 ms from JNB); next
-      // to PlanetScale `us-west` the request pays that distance once.
-      placement: { region: "aws:us-west-2" },
+      // Requests run several Postgres queries in sequence, so place the Worker near the database.
+      placement: { region: workerPlacementRegion },
       domain: relayPublicDomain,
       observability: RELAY_WORKER_OBSERVABILITY,
     })),

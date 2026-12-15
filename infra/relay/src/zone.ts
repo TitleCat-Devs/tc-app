@@ -23,6 +23,10 @@ export const RelayDeploymentConfig = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const relayApiZoneName = yield* Config.NonEmptyString("RELAY_API_ZONE_NAME");
   const managedEndpointZoneName = yield* Config.NonEmptyString("RELAY_TUNNEL_ZONE_NAME");
+  const workerPlacementRegion = yield* Config.String("RELAY_WORKER_PLACEMENT_REGION").pipe(
+    Config.withDefault(""),
+    Config.map((value) => value.trim() || "aws:us-west-2"),
+  );
   const relayPublicDomainOverride = yield* Config.String("RELAY_DOMAIN").pipe(
     Config.option,
     Config.map(
@@ -42,6 +46,7 @@ export const RelayDeploymentConfig = Effect.gen(function* () {
     relayPublicOrigin: `https://${relayPublicDomain}`,
     relayApiZoneName,
     managedEndpointZoneName,
+    workerPlacementRegion,
   };
 });
 

@@ -132,6 +132,8 @@ vp run --filter t3code-relay migrate:external
 Set up [Hyperdrive through Workers VPC](https://developers.cloudflare.com/hyperdrive/configuration/connect-to-private-database-vpc/)
 using the runtime role, and set `RELAY_HYPERDRIVE_ID` to that binding's configuration ID.
 Alchemy looks up the existing configuration and leaves its lifecycle with the database operator.
+Set `RELAY_WORKER_PLACEMENT_REGION=aws:us-east-2` to run near Panther's dedicated RDS instance.
+The deployment defaults to `aws:us-west-2`.
 Set `RELAY_AXIOM_ENABLED=false` to use the Worker logs and omit Axiom resources and client tracing
 exports. For a Chrome and desktop deployment without mobile push, set `APNS_ENABLED=false`.
 

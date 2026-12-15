@@ -13,6 +13,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -58,10 +59,26 @@ const run = Effect.fn("release.run")(function* (
   if (Number(yield* child.exitCode) !== 0) return yield* fail(`${command} ${args[0]} failed.`);
 });
 
-const read = Effect.fn("release.read")(function* (command: string, args: ReadonlyArray<string>) {
+const read = Effect.fn("release.read")(function* (
+  command: string,
+  args: ReadonlyArray<string>,
+  env?: Record<string, string>,
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  return (yield* spawner.string(ChildProcess.make(command, args))).trim();
-});
+  const child = yield* spawner.spawn(
+    ChildProcess.make(command, args, {
+      stderr: "ignore",
+      ...(env === undefined ? {} : { env, extendEnv: false }),
+    }),
+  );
+  // spawner.string also returns empty output when a silent upload fails.
+  const [output, code] = yield* Effect.all(
+    [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
+    { concurrency: 2 },
+  );
+  if (code !== 0) return yield* fail(`${command} ${args[0]} failed with exit code ${code}.`);
+  return output.trim();
+}, Effect.scoped);
 
 const aws = Effect.fn("release.aws")(function* (args: ReadonlyArray<string>) {
   const environment = yield* HostProcess.Environment;
@@ -71,14 +88,7 @@ const aws = Effect.fn("release.aws")(function* (args: ReadonlyArray<string>) {
         entry[1] !== undefined && !AWS_OVERRIDES.includes(entry[0]),
     ),
   );
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const output = yield* spawner.string(
-    ChildProcess.make("aws", [...args, "--profile", "titlecat", "--region", "us-east-2"], {
-      env,
-      extendEnv: false,
-    }),
-  );
-  return output.trim();
+  return yield* read("aws", [...args, "--profile", "titlecat", "--region", "us-east-2"], env);
 });
 
 /** 1.YYYYMMDD.N: always above the last release, and readable as a date. */
@@ -250,11 +260,13 @@ const verifyZip = Effect.fn("release.verifyZip")(function* (zipPath: string) {
   yield* run("xcrun", ["stapler", "validate", appPath]);
 });
 
-const publish = Effect.fn("release.publish")(function* (
+export const publish = Effect.fn("release.publish")(function* (
   outputDir: string,
   files: ReadonlyArray<string>,
 ) {
   const path = yield* Path.Path;
+  const dmg = files.find((name) => name.endsWith(".dmg"));
+  if (!dmg) return yield* fail("The release has no Mac installer.");
   const bucket = yield* aws([
     "cloudformation",
     "describe-stacks",
@@ -265,25 +277,39 @@ const publish = Effect.fn("release.publish")(function* (
     "--output",
     "text",
   ]);
-  const upload = (file: string, key: string, extra: ReadonlyArray<string> = []) =>
+  if (!bucket || bucket === "None") return yield* fail("Could not resolve the update bucket.");
+  const upload = (file: string, extra: ReadonlyArray<string> = []) =>
     aws([
       "s3",
       "cp",
       path.join(outputDir, file),
-      `s3://${bucket}/mac/${key}`,
+      `s3://${bucket}/mac/${file}`,
       "--only-show-errors",
       ...extra,
     ]);
   // Builds first and the manifest last, so a client that sees the new version can download it.
-  for (const file of files.filter((name) => !name.endsWith(".yml"))) yield* upload(file, file);
-  const dmg = files.find((name) => name.endsWith(".dmg"));
-  if (dmg !== undefined) yield* upload(dmg, "Panther-arm64.dmg", ["--cache-control", "no-cache"]);
-  yield* upload("latest-mac.yml", "latest-mac.yml", [
+  for (const file of files.filter((name) => !name.endsWith(".yml"))) yield* upload(file);
+  const installer = ["--bucket", bucket, "--key", "mac/Panther-arm64.dmg", "--output", "text"];
+  const copied = yield* aws([
+    "s3api",
+    "copy-object",
+    ...installer,
+    "--copy-source",
+    `${bucket}/mac/${dmg}`,
+    "--metadata-directive",
+    "REPLACE",
     "--content-type",
-    "text/yaml",
+    "application/x-apple-diskimage",
     "--cache-control",
     "no-cache",
+    "--query",
+    "CopyObjectResult.ETag",
   ]);
+  const current = yield* aws(["s3api", "head-object", ...installer, "--query", "ETag"]);
+  if (!copied || copied === "None" || copied !== current) {
+    return yield* fail("The permanent Mac download does not match the new installer.");
+  }
+  yield* upload("latest-mac.yml", ["--content-type", "text/yaml", "--cache-control", "no-cache"]);
 });
 
 const BROWSER_PASSKEYS_ENTITLEMENT = "com.apple.developer.web-browser.public-key-credential";

@@ -1,4 +1,9 @@
-import type { RelayManagedEndpoint, RelayManagedEndpointOrigin } from "@t3tools/contracts/relay";
+import {
+  isPantherManagedHostname,
+  type ManagedRelayEndpointProviderKind,
+  type RelayManagedEndpoint,
+  type RelayManagedEndpointOrigin,
+} from "@t3tools/contracts/relay";
 import { and, eq, exists, inArray, isNull, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as Context from "effect/Context";
@@ -33,20 +38,38 @@ export interface ManagedEndpointTunnelAllocation extends ManagedEndpointAllocati
 
 const MANAGED_ENDPOINT_ALLOCATION_LOOKUP_BATCH_SIZE = 500;
 
+export const PANTHER_MANAGED_ALLOCATION_ID_PATTERN =
+  /^panther-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export function hasManagedEndpointAllocationResources(
+  allocation: ManagedEndpointAllocation,
+  providerKind: ManagedRelayEndpointProviderKind,
+): boolean {
+  if (allocation.readyAt === null || allocation.tunnelId === null) {
+    return false;
+  }
+  return providerKind === "t3_relay"
+    ? PANTHER_MANAGED_ALLOCATION_ID_PATTERN.test(allocation.tunnelId) &&
+        allocation.dnsRecordId === null
+    : allocation.dnsRecordId !== null;
+}
+
 export function resolveReadyManagedEndpoint(input: {
   readonly allocation: ManagedEndpointAllocation;
   readonly baseDomain: string | undefined;
+  readonly providerKind?: ManagedRelayEndpointProviderKind;
 }): RelayManagedEndpoint | null {
+  const providerKind = input.providerKind ?? "cloudflare_tunnel";
   if (
     !input.baseDomain ||
-    input.allocation.readyAt === null ||
-    input.allocation.tunnelId === null ||
-    input.allocation.dnsRecordId === null ||
-    !isManagedEndpointHostname(input.allocation.hostname, input.baseDomain)
+    !hasManagedEndpointAllocationResources(input.allocation, providerKind) ||
+    !isManagedEndpointHostname(input.allocation.hostname, input.baseDomain) ||
+    (providerKind === "t3_relay" &&
+      !isPantherManagedHostname(input.allocation.hostname, input.baseDomain))
   ) {
     return null;
   }
-  return managedEndpointForHostname(input.allocation.hostname);
+  return managedEndpointForHostname(input.allocation.hostname, providerKind);
 }
 
 export class ManagedEndpointAllocationPersistenceError extends Schema.TaggedError<ManagedEndpointAllocationPersistenceError>()(
@@ -118,6 +141,7 @@ interface EnableManagedEndpointRecoveryInput extends ManagedEndpointAllocationKe
   readonly tunnelId: string;
   readonly environmentPublicKey: string;
   readonly origin: RelayManagedEndpointOrigin;
+  readonly providerKind?: ManagedRelayEndpointProviderKind;
 }
 
 interface ClaimManagedEndpointDeprovisionInput extends ManagedEndpointAllocationKey {
@@ -126,6 +150,7 @@ interface ClaimManagedEndpointDeprovisionInput extends ManagedEndpointAllocation
 
 interface RemoveClaimedManagedEndpointAllocationInput extends ManagedEndpointAllocationKey {
   readonly generation: number;
+  readonly expectedTunnelId?: string | null;
 }
 
 export class ManagedEndpointAllocations extends Context.Service<
@@ -415,7 +440,10 @@ const make = Effect.gen(function* () {
                     eq(relayEnvironmentLinks.userId, input.userId),
                     eq(relayEnvironmentLinks.environmentId, input.environmentId),
                     eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
-                    eq(relayEnvironmentLinks.endpointProviderKind, "cloudflare_tunnel"),
+                    eq(
+                      relayEnvironmentLinks.endpointProviderKind,
+                      input.providerKind ?? "cloudflare_tunnel",
+                    ),
                     isNull(relayEnvironmentLinks.revokedAt),
                   ),
                 )
@@ -621,6 +649,11 @@ const make = Effect.gen(function* () {
           and(
             whereAllocation(input),
             eq(relayManagedEndpointAllocations.generation, input.generation),
+            input.expectedTunnelId === undefined
+              ? undefined
+              : input.expectedTunnelId === null
+                ? isNull(relayManagedEndpointAllocations.tunnelId)
+                : eq(relayManagedEndpointAllocations.tunnelId, input.expectedTunnelId),
           ),
         )
         .returning({ userId: relayManagedEndpointAllocations.userId })

@@ -138,6 +138,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
   interface ReleaseHarness {
     readonly store: ServerSecretStore.ServerSecretStore["Service"];
     readonly applyConfigCalls: Array<unknown>;
+    readonly reverseOrigins?: Array<unknown>;
     readonly requests: Array<HttpClientRequest.HttpClientRequest>;
     readonly onRequest?: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<void>;
     readonly respond?: () => Response;
@@ -202,9 +203,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Effect.provideService(
           ManagedEndpointRuntime.CloudManagedEndpointRuntime,
           ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-            applyConfig: (config) =>
+            applyConfig: (config, reverseOrigin) =>
               Effect.sync(() => {
                 harness.applyConfigCalls.push(config);
+                if (reverseOrigin !== undefined) harness.reverseOrigins?.push(reverseOrigin);
+                if (config?.providerKind === "t3_relay") {
+                  return { status: "running", providerKind: "t3_relay" } as const;
+                }
                 return config === null
                   ? ({
                       status: "disabled",
@@ -499,6 +504,50 @@ describe("releaseManagedTunnelOnShutdown", () => {
         requests,
         address: NetAddress.inetAddressFromIpStringUnsafe("::1", 4884),
         respond: () => Response.json({ status: "ready" }),
+      }),
+    );
+  });
+
+  it.effect("restarts the durable Panther connector using the current server listener", () => {
+    const config = {
+      providerKind: "t3_relay" as const,
+      connectorToken: "panther-token",
+      hostname: "panther-0123456789abcdef0123456789abcdef.relay.example.test",
+    };
+    const { store, values } = makeMemorySecretStore([
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(config)],
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "environment-credential"],
+      [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+    const reverseOrigins: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:7777")).toMatchObject({
+        status: "ready",
+        endpointRuntimeStatus: { status: "running", providerKind: "t3_relay" },
+      });
+      expect(applyConfigCalls).toEqual([config]);
+      expect(reverseOrigins).toEqual([
+        {
+          relayUrl: "https://relay.example.test",
+          localOrigin: { localHttpHost: "[::1]", localHttpPort: 4884 },
+        },
+      ]);
+      expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
+      expect(requests).toEqual([]);
+      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls,
+        reverseOrigins,
+        requests,
+        address: NetAddress.inetAddressFromIpStringUnsafe("::1", 4884),
       }),
     );
   });

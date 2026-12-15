@@ -431,16 +431,10 @@ export const linkEnvironmentToCloud: (
     });
   }
   const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
-  const providerKind = managedTunnelsEnabled
-    ? MANAGED_ENDPOINT_PROVIDER_KIND
-    : PUBLISH_ONLY_PROVIDER_KIND;
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   yield* checkAutomaticLinkState;
   // The environment only signs a proof for the loopback origin this request reaches it on.
   const endpoint = yield* preparedEndpoint(input.target);
-  if (managedTunnelsEnabled) {
-    yield* ensureRelayClientAvailable(input.target.environmentId, automatic !== undefined);
-  }
   if (automatic && !automatic.isCurrent()) return yield* automaticLinkUnavailable();
 
   const linkPreferences = {
@@ -460,6 +454,12 @@ export const linkEnvironmentToCloud: (
         ),
       ),
     );
+  const providerKind = managedTunnelsEnabled
+    ? (challenge.managedEndpointProviderKind ?? MANAGED_ENDPOINT_PROVIDER_KIND)
+    : PUBLISH_ONLY_PROVIDER_KIND;
+  if (providerKind === MANAGED_ENDPOINT_PROVIDER_KIND) {
+    yield* ensureRelayClientAvailable(input.target.environmentId, automatic !== undefined);
+  }
   if (automatic && !automatic.isCurrent()) return yield* automaticLinkUnavailable();
   const proof = yield* connectRequest(
     input.target,

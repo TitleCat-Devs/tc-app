@@ -174,6 +174,23 @@ export const RelayManagedEndpointProviderKind = Schema.Literals([
 ]);
 export type RelayManagedEndpointProviderKind = typeof RelayManagedEndpointProviderKind.Type;
 
+export const ManagedRelayEndpointProviderKind = Schema.Literals(["cloudflare_tunnel", "t3_relay"]);
+export type ManagedRelayEndpointProviderKind = typeof ManagedRelayEndpointProviderKind.Type;
+export const isManagedRelayEndpointProvider = Schema.is(ManagedRelayEndpointProviderKind);
+
+export const PANTHER_REVERSE_CONTROL_PATH = "/api/panther/reverse/connect";
+export const PANTHER_REVERSE_STREAM_PATH = "/api/panther/reverse/stream/";
+export const PANTHER_REVERSE_REMOTE_HEADER = "x-panther-relayed";
+
+export function isPantherManagedHostname(hostname: string, relayHostname: string) {
+  const suffix = `.${relayHostname}`;
+  return (
+    hostname.length === "panther-".length + 32 + suffix.length &&
+    hostname.endsWith(suffix) &&
+    /^panther-[a-f0-9]{32}$/.test(hostname.slice(0, -suffix.length))
+  );
+}
+
 export const RelayManagedEndpoint = Schema.Struct({
   httpBaseUrl: TrimmedNonEmptyString,
   wsBaseUrl: TrimmedNonEmptyString,
@@ -195,6 +212,7 @@ export const RelayManagedEndpointRuntimeConfig = Schema.Struct({
   connectorToken: TrimmedNonEmptyString,
   tunnelId: Schema.optional(TrimmedNonEmptyString),
   tunnelName: Schema.optional(TrimmedNonEmptyString),
+  hostname: Schema.optional(TrimmedNonEmptyString),
 });
 export type RelayManagedEndpointRuntimeConfig = typeof RelayManagedEndpointRuntimeConfig.Type;
 
@@ -329,6 +347,7 @@ export type RelayEnvironmentLinkChallengeRequest = typeof RelayEnvironmentLinkCh
 export const RelayEnvironmentLinkChallengeResponse = Schema.Struct({
   challenge: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
+  managedEndpointProviderKind: Schema.optional(ManagedRelayEndpointProviderKind),
 });
 export type RelayEnvironmentLinkChallengeResponse =
   typeof RelayEnvironmentLinkChallengeResponse.Type;

@@ -15,6 +15,7 @@ import {
   RelayCloudMintCredentialProofPayload,
   RelayEnvironmentConnectNotAuthorizedReason,
   RelayEnvironmentEndpointFailure,
+  type ManagedRelayEndpointProviderKind,
   type RelayEnvironmentConnectResponse,
   type RelayEnvironmentStatusResponse,
   type RelayManagedEndpoint,
@@ -299,9 +300,10 @@ export function validateManagedEndpoint(input: {
   readonly link: EnvironmentLinks.RelayLinkedEnvironmentRecord;
   readonly allocation: ManagedEndpointAllocations.ManagedEndpointAllocation | null;
   readonly baseDomain: string | undefined;
+  readonly providerKind?: ManagedRelayEndpointProviderKind;
 }): Result.Result<RelayManagedEndpoint, ManagedEndpointValidationFailure> {
-  const { link, allocation, baseDomain } = input;
-  if (link.endpoint.providerKind !== "cloudflare_tunnel") {
+  const { link, allocation, baseDomain, providerKind = "cloudflare_tunnel" } = input;
+  if (link.endpoint.providerKind !== providerKind) {
     return Result.fail({
       reason: "endpoint_provider_not_managed",
       attributes: { "relay.authorization.endpoint_provider_kind": link.endpoint.providerKind },
@@ -322,11 +324,7 @@ export function validateManagedEndpoint(input: {
       attributes: allocationAttributes,
     });
   }
-  if (
-    allocation.readyAt === null ||
-    allocation.tunnelId === null ||
-    allocation.dnsRecordId === null
-  ) {
+  if (!ManagedEndpointAllocations.hasManagedEndpointAllocationResources(allocation, providerKind)) {
     return Result.fail({
       reason: "managed_endpoint_allocation_not_ready",
       attributes: allocationAttributes,
@@ -344,6 +342,7 @@ export function validateManagedEndpoint(input: {
   const endpoint = ManagedEndpointAllocations.resolveReadyManagedEndpoint({
     allocation,
     baseDomain,
+    providerKind,
   });
   if (
     endpoint === null ||
@@ -391,6 +390,9 @@ const make = Effect.gen(function* () {
         link: input.link,
         allocation: input.allocation,
         baseDomain: settings.managedEndpointBaseDomain,
+        ...(settings.managedEndpointProviderKind !== undefined
+          ? { providerKind: settings.managedEndpointProviderKind }
+          : {}),
       });
       if (Result.isSuccess(result)) {
         return result.success;

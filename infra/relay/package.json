@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "deploy": "alchemy deploy",
+    "build:aws": "vp pack",
+    "start:aws": "node src/panther/awsRelay.ts",
     "migrate:external": "drizzle-kit migrate --config drizzle.external.config.ts",
     "push:android:smoke": "node scripts/android-push-smoke.ts",
     "push:android:watch": "node scripts/android-push-watch.ts",
@@ -18,6 +20,7 @@
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
     "@distilled.cloud/cloudflare": "catalog:",
+    "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
     "@effect/sql-sqlite-do": "catalog:",
     "@noble/curves": "catalog:",
@@ -27,15 +30,16 @@
     "@t3tools/shared": "workspace:*",
     "alchemy": "catalog:",
     "drizzle-orm": "1.0.0-rc.5",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@alchemy.run/test": "catalog:",
     "@cloudflare/workers-types": "^4.20260601.1",
-    "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "0.3.15",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "drizzle-kit": "1.0.0-rc.5",
     "pg": "catalog:",
     "vite": "catalog:",

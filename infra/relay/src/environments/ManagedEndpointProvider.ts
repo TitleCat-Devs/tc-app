@@ -15,6 +15,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { SqlError } from "effect/sql/SqlError";
 
 import type {
   RelayManagedEndpoint,
@@ -153,9 +154,14 @@ export type ManagedEndpointDeprovisionTarget = ManagedEndpointAllocations.Manage
 export class ManagedEndpointProvider extends Context.Service<
   ManagedEndpointProvider,
   {
+    readonly withLinkLock?: <A, E, R>(
+      input: { readonly userId: string; readonly environmentId: string },
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | SqlError, R>;
     readonly provision: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly environmentPublicKey?: string;
       readonly origin: RelayManagedEndpointOrigin;
       /**
        * Return a ready tunnel that already serves this origin with only a

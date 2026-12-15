@@ -3,6 +3,7 @@ import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
 import { DpopProof, ManagedRelay } from "@t3tools/client-runtime/relay";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import {
+  isPantherManagedHostname,
   RelayAuthInvalidError,
   RelayEnvironmentConnectScope,
   type RelayManagedEndpoint,
@@ -52,20 +53,21 @@ export interface ManagedChromeEnvironment {
 
 let discovered: readonly ManagedChromeEnvironment[] = [];
 
-function titlecatManagedEndpointOrigin(endpoint: RelayManagedEndpoint) {
-  if (
-    endpoint.providerKind !== "cloudflare_tunnel" ||
-    !URL.canParse(endpoint.httpBaseUrl) ||
-    !URL.canParse(endpoint.wsBaseUrl)
-  ) {
+function titlecatManagedEndpointOrigin(endpoint: RelayManagedEndpoint, relayUrl: string) {
+  if (!URL.canParse(endpoint.httpBaseUrl) || !URL.canParse(endpoint.wsBaseUrl)) {
     return null;
   }
   const http = new URL(endpoint.httpBaseUrl);
   const socket = new URL(endpoint.wsBaseUrl);
+  const expectedHostname =
+    endpoint.providerKind === "t3_relay"
+      ? isPantherManagedHostname(http.hostname, new URL(relayUrl).hostname)
+      : endpoint.providerKind === "cloudflare_tunnel" &&
+        /^[a-z0-9][a-z0-9-]*-[a-f0-9]{16}\.titlecat\.com$/.test(http.hostname);
   if (
     http.protocol !== "https:" ||
     socket.protocol !== "wss:" ||
-    !/^[a-z0-9][a-z0-9-]*-[a-f0-9]{16}\.titlecat\.com$/.test(http.hostname) ||
+    !expectedHostname ||
     http.port ||
     socket.host !== http.host ||
     http.username ||
@@ -166,7 +168,7 @@ export async function listManagedChromeEnvironments(): Promise<
       return discovered;
     }
     discovered = environments.flatMap(({ environmentId, endpoint }) => {
-      const origin = titlecatManagedEndpointOrigin(endpoint);
+      const origin = titlecatManagedEndpointOrigin(endpoint, relayUrl);
       return origin ? [{ environmentId, origin, sessionId: active.id }] : [];
     });
   } catch (error) {
@@ -233,7 +235,7 @@ export async function mintManagedChromeConnectorSocketUrl(
     );
     if (
       connected.environmentId !== environment.environmentId ||
-      titlecatManagedEndpointOrigin(connected.endpoint) !== environment.origin
+      titlecatManagedEndpointOrigin(connected.endpoint, relayUrl) !== environment.origin
     ) {
       throw new Error("The Panther environment address changed. Chrome will check again.");
     }

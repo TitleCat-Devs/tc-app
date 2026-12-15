@@ -7,8 +7,9 @@ The relay is the hosted control plane for T3 Connect. It helps clients discover 
 remote environments, manages the cloud-side records needed for those connections, and delivers
 optional mobile notifications and Live Activities.
 
-The relay is intentionally not in the hot path for normal T3 Code traffic. After a client connects,
-regular API and WebSocket traffic goes directly between that client and the selected environment.
+Regular API and WebSocket traffic goes directly between a client and its selected environment for
+the Cloudflare deployment. Panther's AWS relay also carries traffic for environments that enroll an
+outbound Panther connector. The environment server authorizes client requests in both deployments.
 See the [T3 Connect architecture note](../../docs/internals/06_t3-connect.md) for the larger system
 design.
 
@@ -73,6 +74,27 @@ Backend changes should include tests. Prefer testing the real business logic wit
 dependencies represented at their boundary rather than mocking internal behavior.
 
 ## Deployment
+
+### Panther on AWS
+
+Build with `vp run --filter t3code-relay build:aws` and run `node dist/awsRelay.mjs` with Node 26.
+Keep the bundle's chunks together. Set `RELAY_ISSUER` to the canonical HTTPS origin of the relay,
+`PANTHER_TITLECAT_CONNECT_PUBLIC_JWK` to the TitleCat sign-in issuer's public key, and
+`RELAY_CLOUD_MINT_PRIVATE_KEY` and `RELAY_CLOUD_MINT_PUBLIC_KEY` to its own Ed25519 PEM key pair.
+Set `RELAY_POSTGRES_URL` to the migrated database with the restricted runtime role and
+`RELAY_POSTGRES_CA_FILE` to the trusted RDS CA bundle. Apply the existing migrations with the
+separate migration role before starting the relay.
+
+Use a single target instance for the public ALB listener. The reverse connector registry is local to
+its process. Limit access to the target port to the ALB and preserve incoming hostnames. The relay
+reads the final client IP appended by the ALB. Serve the issuer hostname and its wildcard subdomains
+using the same certificate and DNS-only CNAMEs to the ALB. Point health checks at `/health`.
+
+Configure `T3CODE_RELAY_URL` and `VITE_PANTHER_CONNECT_URL` to this issuer when building Panther.
+This deployment uses TitleCat account discovery. Mobile push delivery, mobile telemetry, and offline
+webhook buffering are unavailable on this runtime.
+
+### T3 Connect on Cloudflare
 
 The relay deploys with the Alchemy CLI (`vp run --filter t3code-relay deploy` is `alchemy deploy`
 in this directory):

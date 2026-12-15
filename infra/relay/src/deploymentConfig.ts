@@ -1,4 +1,7 @@
-import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
+import type {
+  ManagedRelayEndpointProviderKind,
+  RelayManagedEndpoint,
+} from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
 
 const DNS_LABEL_MAX_LENGTH = 63;
@@ -115,11 +118,14 @@ export function isManagedEndpointHostname(hostname: string, baseDomain: string):
   );
 }
 
-export function managedEndpointForHostname(hostname: string): RelayManagedEndpoint {
+export function managedEndpointForHostname(
+  hostname: string,
+  providerKind: ManagedRelayEndpointProviderKind = "cloudflare_tunnel",
+): RelayManagedEndpoint {
   return {
     httpBaseUrl: `https://${hostname}/`,
     wsBaseUrl: `wss://${hostname}/ws`,
-    providerKind: "cloudflare_tunnel",
+    providerKind,
   };
 }
 

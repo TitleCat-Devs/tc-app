@@ -65,12 +65,18 @@ const make = Effect.gen(function* () {
     const [link] = yield* links.findActiveManagedForEnvironment({
       environmentId: allocation.environmentId,
       userId: allocation.userId,
+      ...(settings.managedEndpointProviderKind !== undefined
+        ? { providerKind: settings.managedEndpointProviderKind }
+        : {}),
     });
     if (!link) return null;
     const result = validateManagedEndpoint({
       link,
       allocation,
       baseDomain: settings.managedEndpointBaseDomain,
+      ...(settings.managedEndpointProviderKind !== undefined
+        ? { providerKind: settings.managedEndpointProviderKind }
+        : {}),
     });
     if (Result.isFailure(result)) return null;
     return {
@@ -87,7 +93,12 @@ const make = Effect.gen(function* () {
   }) {
     const namespace = settings.managedEndpointNamespace;
     if (!namespace) return [];
-    const ownLinks = yield* links.findActiveManagedForEnvironment(input);
+    const ownLinks = yield* links.findActiveManagedForEnvironment({
+      ...input,
+      ...(settings.managedEndpointProviderKind !== undefined
+        ? { providerKind: settings.managedEndpointProviderKind }
+        : {}),
+    });
     const keys: Array<string> = [];
     for (const link of ownLinks) {
       const allocation = yield* allocations.get({

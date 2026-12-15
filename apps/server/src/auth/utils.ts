@@ -3,6 +3,7 @@ import type {
   AuthClientMetadataDeviceType,
   AuthClientPresentationMetadata,
 } from "@t3tools/contracts";
+import { PANTHER_REVERSE_REMOTE_HEADER } from "@t3tools/contracts/relay";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; the cookie name stays a plain function.
 import * as NodeCrypto from "node:crypto";
@@ -188,10 +189,14 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
 
 /**
  * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
- * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
+ * Relays mark requests because they reach the host over loopback.
  */
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
-  if (request.headers["cf-ray"] !== undefined) return false;
+  if (
+    request.headers["cf-ray"] !== undefined ||
+    request.headers[PANTHER_REVERSE_REMOTE_HEADER] !== undefined
+  )
+    return false;
   const address = resolveClientIpAddress(request);
   return (
     address !== undefined &&
@@ -208,6 +213,7 @@ export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequ
   return (
     peer !== undefined &&
     (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
+    request.headers[PANTHER_REVERSE_REMOTE_HEADER] === undefined &&
     request.headers["x-forwarded-for"] === undefined &&
     request.headers["forwarded"] === undefined
   );

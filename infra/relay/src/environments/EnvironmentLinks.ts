@@ -1,4 +1,5 @@
 import type {
+  ManagedRelayEndpointProviderKind,
   RelayClientEnvironmentRecord,
   RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkRequest,
@@ -146,6 +147,7 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentId: string;
       readonly userId?: string;
       readonly environmentPublicKey?: string;
+      readonly providerKind?: ManagedRelayEndpointProviderKind;
     }) => Effect.Effect<
       ReadonlyArray<
         RelayLinkedEnvironmentRecord & {
@@ -427,7 +429,10 @@ const make = Effect.gen(function* () {
           and(
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
             isNull(relayEnvironmentLinks.revokedAt),
-            eq(relayEnvironmentLinks.endpointProviderKind, "cloudflare_tunnel"),
+            eq(
+              relayEnvironmentLinks.endpointProviderKind,
+              input.providerKind ?? "cloudflare_tunnel",
+            ),
             eq(relayEnvironmentLinks.managedTunnelsEnabled, true),
             input.userId === undefined ? undefined : eq(relayEnvironmentLinks.userId, input.userId),
             input.environmentPublicKey === undefined

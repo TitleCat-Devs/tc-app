@@ -113,6 +113,13 @@ export function classifyReachability(
       protocol: connector.protocol,
     };
   }
+  // Panther reconnects its own outbound WebSocket and has no cloudflared process to restart.
+  if (connector.providerKind === "t3_relay") {
+    const fix = "Check this device’s network connection and the Panther relay status.";
+    return connector.readyConnections === 0
+      ? fail("connector_not_ready", "This device is connecting to Panther Connect.", fix)
+      : fail("origin_unreachable", "Panther Connect could not reach this device’s server.", fix);
+  }
   // The edge test is TCP only. With QUIC connections up, a 502 from a working tunnel, or
   // DNS already failing, a failed TCP test would hide the real cause.
   if (
@@ -394,7 +401,11 @@ const make = Effect.gen(function* () {
       edgeReachable: null,
       exitNode: null,
     };
-    if (connector === null || (endpoint?.kind === "status" && endpoint.status === 200)) {
+    if (
+      connector === null ||
+      connector.providerKind === "t3_relay" ||
+      (endpoint?.kind === "status" && endpoint.status === 200)
+    ) {
       return facts;
     }
     // Run only the probes classifyReachability can use for this endpoint result.

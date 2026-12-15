@@ -76,6 +76,12 @@ describe("isDirectRouteRequest", () => {
       direct: false,
     },
     {
+      route: "a Panther relay",
+      peer: "127.0.0.1",
+      headers: { "x-panther-relayed": "1" },
+      direct: false,
+    },
+    {
       route: "a public reverse proxy",
       peer: "127.0.0.1",
       headers: { "x-forwarded-for": "203.0.113.7" },

@@ -241,6 +241,15 @@ const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPat
   );
   const entry = "/apps/desktop/dist-electron/boot.cjs";
   if (!files.has(entry)) return yield* fail(`The app has no ${entry}.`);
+  const slackPreload = "/apps/desktop/dist-electron/slack-overlay-preload.cjs";
+  if (!files.has(slackPreload)) return yield* fail(`The app has no ${slackPreload}.`);
+  const slackBundle = extractFile(asar, slackPreload.slice(1)).toString("utf8");
+  const slackDependencies = [...slackBundle.matchAll(/\brequire\(["']([^"']+)["']\)/g)]
+    .map((match) => match[1])
+    .filter((name) => name !== "electron");
+  if (slackDependencies.length > 0) {
+    return yield* fail(`The Slack overlay has unbundled imports: ${slackDependencies.join(", ")}.`);
+  }
   const boot = extractFile(asar, entry.slice(1)).toString("utf8");
   const required = [...boot.matchAll(/require\("\.\/([^"]+)"\)/g)].map((match) => match[1]);
   const missing = [

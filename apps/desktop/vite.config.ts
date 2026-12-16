@@ -234,7 +234,7 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/panther/slack-overlay-preload.ts"],
-      deps: { alwaysBundle: (id) => id === "@t3tools/shared/panther/addToThread" },
+      deps: { alwaysBundle: (id) => id.startsWith("@t3tools/shared/panther/") },
     },
     {
       format: "cjs",

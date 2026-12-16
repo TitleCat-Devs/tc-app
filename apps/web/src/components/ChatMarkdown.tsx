@@ -204,6 +204,10 @@ import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
 import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { openSlackWorkspaceLink } from "../panther/panel/pantherSurface";
+import {
+  handleSlackMessageLinkClick,
+  handleSlackMessageLinkMenu,
+} from "../panther/slack/slackMessageLinks";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
@@ -1635,7 +1639,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
               return;
             }
             if (event.defaultPrevented) return;
-            // Panther: Slack links use the signed-in workspace before the thread browser preference.
+            if (handleSlackMessageLinkClick(event, href)) return;
+            // Panther: Older desktop builds route Slack links through the workspace.
             if (!event.altKey && openSlackWorkspaceLink(href)) {
               event.preventDefault();
               event.stopPropagation();
@@ -1690,6 +1695,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           }}
           onContextMenu={(event) => {
             if (!href || !faviconHost) return;
+            if (handleSlackMessageLinkMenu(event, href)) return;
             event.preventDefault();
             event.stopPropagation();
             const api = readLocalApi();

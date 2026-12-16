@@ -2,7 +2,10 @@ import type { ClientSettings } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { workspaceLink } from "@t3tools/shared/panther/workspaceLink";
 import type { ContextMenuParams, MenuItemConstructorOptions, WebContents } from "electron";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { PANTHER_SLACK_LINK_CLICK_CHANNEL } from "./channels.ts";
 import { isWorkspaceLinkHost, openWorkspaceLink, workspaceUrl } from "./WorkspaceLinks.ts";
 
@@ -19,8 +22,22 @@ const linkMenus = new WeakMap<
   (params: ContextMenuParams) => Promise<MenuItemConstructorOptions[]>
 >();
 
-function otherDestination(destination: Destination): Destination {
+export const defaultSlackLinkDestination = DesktopClientSettings.DesktopClientSettings.pipe(
+  Effect.flatMap((settings) => settings.get.pipe(Effect.orElseSucceed(Option.none))),
+  Effect.map(
+    (settings): Destination => Option.getOrNull(settings)?.pantherSlackLinkTarget ?? "persistent",
+  ),
+);
+
+export function otherSlackLinkDestination(destination: Destination): Destination {
   return destination === "persistent" ? "chrome" : "persistent";
+}
+
+export function slackLinkDestinationMenu(target: Destination) {
+  return ([target, otherSlackLinkDestination(target)] as const).map((id) => ({
+    id,
+    label: `${labels[id]}${id === target ? " (default)" : " (⌘-click)"}`,
+  }));
 }
 
 function externalSlackLink(raw: string) {
@@ -134,7 +151,7 @@ export function attachSlackLinkRouting(
     command: boolean,
   ) => {
     void defaultDestination().then((target) =>
-      open(source, link, command ? otherDestination(target) : target),
+      open(source, link, command ? otherSlackLinkDestination(target) : target),
     );
   };
   let cardClick: {
@@ -168,9 +185,9 @@ export function attachSlackLinkRouting(
     if (!link || !stillCurrent(source)) return [];
     const target = await defaultDestination();
     if (!stillCurrent(source)) return [];
-    return ([target, otherDestination(target)] as const).map((destination) => ({
-      label: `${labels[destination]}${target === destination ? " (default)" : " (⌘-click)"}`,
-      click: () => open(source, link, destination),
+    return slackLinkDestinationMenu(target).map(({ id, label }) => ({
+      label,
+      click: () => open(source, link, id),
     }));
   });
 

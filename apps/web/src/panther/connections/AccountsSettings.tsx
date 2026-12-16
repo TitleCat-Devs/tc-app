@@ -14,7 +14,7 @@ function SlackLinkBrowser() {
       <ConnectionRow
         icon={Globe2Icon}
         title="Open Slack links in"
-        description="Hold ⌘ while clicking to open a link in the other browser."
+        description="Applies in Slack and to Slack links in chat. Hold ⌘ while clicking to use the other browser."
         control={
           <SegmentedControl
             aria-label="Open Slack links in"

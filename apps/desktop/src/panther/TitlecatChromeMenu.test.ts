@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -6,7 +7,10 @@ import { afterEach, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import { openSlackMessageLink } from "./SlackMessageLinks.ts";
 import { titlecatChromeBridge } from "./TitlecatChromeBridge.ts";
 import { showTitlecatChromeMenu } from "./TitlecatChromeMenu.ts";
 
@@ -25,6 +29,77 @@ afterEach(() => {
   launch.mockClear();
   vi.unstubAllGlobals();
 });
+
+it.effect(
+  "opens Slack permalinks in the preferred browser and flips the destination for Command-click",
+  () =>
+    Effect.gen(function* () {
+      const url = "https://titlecat.slack.com/archives/C0123456789/p1712345678000100?thread_ts=1.2";
+      const wrapped = "https://slack-redir.net/link?url=" + encodeURIComponent(url);
+      const frame = { url: "panther://app/#/threads/test/example", detached: false };
+      const send = vi.fn();
+      const window = {
+        isDestroyed: () => false,
+        webContents: { isDestroyed: () => false, mainFrame: frame, getURL: () => frame.url, send },
+      } as unknown as Electron.BrowserWindow;
+      const showContextMenu = vi.fn((_menu: ElectronMenu.ElectronMenuContextInput) =>
+        Effect.succeedSome("persistent"),
+      );
+      const services = Layer.mergeAll(
+        Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+          platform: "darwin",
+        } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        Layer.mock(ElectronWindow.ElectronWindow, {
+          main: Effect.succeedSome(window),
+          focusedMainOrFirst: Effect.succeedSome(window),
+        }),
+        Layer.mock(ElectronMenu.ElectronMenu, { showContextMenu }),
+        Layer.mock(ElectronShell.ElectronShell, {}),
+      );
+      const request = (target: "persistent" | "chrome", action: unknown, href = wrapped) =>
+        openSlackMessageLink
+          .handler({ url: href, action }, { sender: { id: 1 }, senderFrame: frame })
+          .pipe(
+            Effect.provide(
+              Layer.merge(
+                services,
+                Layer.mock(DesktopClientSettings.DesktopClientSettings, {
+                  get: Effect.succeedSome({
+                    ...DEFAULT_CLIENT_SETTINGS,
+                    pantherSlackLinkTarget: target,
+                  }),
+                }),
+              ),
+            ),
+          );
+      const click = { type: "click", alternate: false };
+      const commandClick = { type: "click", alternate: true };
+      assert.strictEqual(yield* request("chrome", click, "https://outside.example/"), "cancelled");
+      assert.strictEqual(yield* request("chrome", click), "opened");
+      assert.strictEqual(yield* request("persistent", commandClick), "opened");
+      assert.strictEqual(yield* request("persistent", click), "opened");
+      assert.strictEqual(yield* request("chrome", commandClick), "opened");
+      assert.strictEqual(
+        yield* request("chrome", { type: "menu", position: { x: 10, y: 10 }, source: "mouse" }),
+        "opened",
+      );
+      assert.deepStrictEqual(
+        launch.mock.calls.map(([, args]) => args),
+        [
+          ["-b", "com.google.Chrome", url],
+          ["-b", "com.google.Chrome", url],
+        ],
+      );
+      assert.deepStrictEqual(
+        send.mock.calls,
+        Array.from({ length: 3 }, () => ["panther:open-web-link", url, "persistent-browser"]),
+      );
+      assert.deepStrictEqual(
+        showContextMenu.mock.calls[0]?.[0].items.map((item) => item.label),
+        ["Open in Google Chrome (default)", "Open in Persistent browser (⌘-click)", "Copy Link"],
+      );
+    }),
+);
 
 function desktop({
   platform = "darwin",

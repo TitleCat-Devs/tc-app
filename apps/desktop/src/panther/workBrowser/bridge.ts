@@ -3,6 +3,7 @@ import { FORK_DEV_URL_SCHEME, FORK_URL_SCHEME } from "@t3tools/shared/forkBrand"
 import type { IpcRenderer } from "electron";
 import {
   PANTHER_OPEN_WEB_LINK,
+  PANTHER_OPEN_SLACK_LINK_CHANNEL,
   PANTHER_WORK_BROWSER,
   PANTHER_WORK_BROWSER_STATE,
 } from "../channels.ts";
@@ -25,8 +26,9 @@ export function workBrowserBridge(
   let pending: { url: string; until: number } | null = null;
   return {
     workBrowser: {
+      openSlackLink: (request) => ipc.invoke(PANTHER_OPEN_SLACK_LINK_CHANNEL, request),
       onLink: (open) => {
-        const receive = (_event: unknown, url: unknown) => {
+        const receive = (_event: unknown, url: unknown, destination: unknown) => {
           if (typeof url !== "string") return;
           const handoff = { url, until: performance.now() + 4000 };
           pending = handoff;
@@ -37,7 +39,8 @@ export function workBrowserBridge(
             },
             { once: true },
           );
-          open(url);
+          if (destination === "persistent-browser") open(url, destination);
+          else open(url);
         };
         ipc.on(PANTHER_OPEN_WEB_LINK, receive);
         return () => {

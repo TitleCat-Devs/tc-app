@@ -22,7 +22,7 @@ import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
 import { openWorkspaceLink, workspaceUrl } from "./WorkspaceLinks.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
 import { attachSlackHuddleWindow } from "./SlackHuddleWindow.ts";
-import { attachSlackLinkRouting } from "./SlackLinkRouting.ts";
+import { attachSlackLinkRouting, defaultSlackLinkDestination } from "./SlackLinkRouting.ts";
 import { launchGoogleChrome } from "./TitlecatChromeMenu.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 import { installWebAppShortcuts } from "./WebAppShortcuts.ts";
@@ -82,10 +82,10 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
   });
 
   const shell = yield* ElectronShell.ElectronShell;
-  const settings = yield* DesktopClientSettings.DesktopClientSettings;
   const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
   const runtime = yield* Effect.context<
     | DesktopEnvironment.DesktopEnvironment
+    | DesktopClientSettings.DesktopClientSettings
     | ElectronShell.ElectronShell
     | PreviewManager.PreviewManager
     | PreviewPasskeys.PreviewPasskeys
@@ -122,12 +122,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       ? attachSlackLinkRouting(
           contents,
           platform,
-          async () => {
-            const current = await runPromise(settings.get.pipe(Effect.option));
-            return (
-              Option.getOrNull(Option.flatten(current))?.pantherSlackLinkTarget ?? "persistent"
-            );
-          },
+          () => runPromise(defaultSlackLinkDestination),
           (host, link) => {
             runFork(
               launchGoogleChrome(link.href).pipe(

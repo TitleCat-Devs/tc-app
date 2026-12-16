@@ -20,11 +20,13 @@ export function openWorkspaceLink(
   host: WebContents | null | undefined,
   target: string,
   platform: NodeJS.Platform,
+  destination?: "persistent-browser",
 ) {
   if (!isWorkspaceLinkHost(host, platform)) return false;
   const url = workspaceUrl(target);
   // Authorization callbacks need the browser where the sign-in flow began.
   if (!url || /\/(?:oauth2?|authorize)(?:\/|$)/i.test(url.pathname)) return false;
-  host.send(PANTHER_OPEN_WEB_LINK, url.href);
+  if (destination) host.send(PANTHER_OPEN_WEB_LINK, url.href, destination);
+  else host.send(PANTHER_OPEN_WEB_LINK, url.href);
   return true;
 }

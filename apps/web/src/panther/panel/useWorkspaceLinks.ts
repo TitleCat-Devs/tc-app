@@ -18,12 +18,12 @@ import { workspaceLocation } from "./workspaceNavigation";
 export function useWorkspaceLinks(owner: ScopedThreadRef | null, standalone: boolean) {
   const thread = useActiveThreadRef();
   const router = useRouter();
-  const open = useEffectEvent((address: string) => {
+  const open = useEffectEvent((address: string, destination?: "persistent-browser") => {
     const url = URL.parse(address);
     const ref = standalone ? owner : (thread ?? owner);
     if (!ref || !titlecatSessionId() || url?.protocol !== "https:" || url.username || url.password)
       return;
-    const target = workspaceLink(url);
+    const target = destination === "persistent-browser" ? null : workspaceLink(url);
     if (target) {
       const { section } = target;
       const slack = section === "slack" ? (slackWorkspaceUrl(address) ?? url) : null;

@@ -509,6 +509,34 @@ it.each(["app", "system"] as const)(
   },
 );
 
+it("sends Slack reply links to the desktop browser chooser with the original gesture", async () => {
+  setup();
+  const openSlackLink = vi.fn(async (_request: unknown) => "opened");
+  using _bridge = stubGlobal("desktopBridge", { workBrowser: { openSlackLink } });
+  using popup = vi.spyOn(window, "open").mockReturnValue(null);
+  const url = "https://titlecat.slack.com/archives/C0123456789/p1712345678000100?thread_ts=1.2";
+  await using screen = await renderText(`[Slack message](${url})`);
+  const link = screen.getByRole("link", { name: /Slack message/ });
+  await userEvent.click(link);
+  await userEvent.keyboard("{Meta>}");
+  await userEvent.click(link);
+  await userEvent.keyboard("{/Meta}");
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  expect(openSlackLink.mock.calls.map(([request]) => request)).toEqual([
+    { url, action: { type: "click", alternate: false } },
+    { url, action: { type: "click", alternate: true } },
+    {
+      url,
+      action: {
+        type: "menu",
+        source: "keyboard",
+        position: { x: expect.any(Number), y: expect.any(Number) },
+      },
+    },
+  ]);
+  expect(popup).not.toHaveBeenCalled();
+});
+
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
   const pixel =

@@ -74,8 +74,24 @@ export interface WorkBrowserCommitment {
 
 export type WorkBrowserCommandResult = boolean | "cancelled" | "stale";
 
+export const WorkBrowserSlackLinkRequest = Schema.Struct({
+  url: Schema.String,
+  action: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("click"), alternate: Schema.Boolean }),
+    Schema.Struct({
+      type: Schema.Literal("menu"),
+      position: Schema.Struct({ x: Schema.Number, y: Schema.Number }),
+      source: Schema.Literals(["mouse", "keyboard"]),
+    }),
+  ]),
+});
+export type WorkBrowserSlackLinkRequest = typeof WorkBrowserSlackLinkRequest.Type;
+
 export interface WorkBrowserBridge {
-  onLink?: (listener: (url: string) => void) => () => void;
+  onLink?: (listener: (url: string, destination?: "persistent-browser") => void) => () => void;
+  openSlackLink?: (
+    request: WorkBrowserSlackLinkRequest,
+  ) => Promise<"opened" | "unavailable" | "cancelled">;
   send: (key: string, action: WorkBrowserAction) => Promise<WorkBrowserCommandResult>;
   subscribe: (
     key: string,

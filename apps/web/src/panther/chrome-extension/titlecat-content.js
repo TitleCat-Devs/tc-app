@@ -1,14 +1,11 @@
 /* global chrome */
-import {
-  ADD_TO_THREAD_PATH,
-  ADD_TO_THREAD_TOOLTIP,
-  isTitlecatFilesPage,
-} from "@t3tools/shared/panther/addToThread";
-import { titlecatCommitmentRowUrl, titlecatRecordCaptureUrl } from "./captureUrl.js";
+import { isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
+import { titlecatCommitmentRowUrl, titlecatRecordCaptureUrl } from "./captureUrl";
+import { mountItemControls, watchLinkedSessions } from "./itemControls.js";
+import { recordWebItem } from "./webItems";
 
-const ROW_ACTIONS = "tbody tr > td:last-child > div > button:not([data-panther-add-to-thread])";
+const ROW_ACTIONS = "tbody tr > td:last-child > div > button";
 const HEADER_DIVIDER = 'div[aria-hidden="true"][class~="sm:h-6"][class~="sm:w-px"]';
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 function rowRecordUrl(action) {
   if (
@@ -21,81 +18,34 @@ function rowRecordUrl(action) {
   return view instanceof HTMLAnchorElement ? titlecatCommitmentRowUrl(view.href) : null;
 }
 
-function icon() {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  const path = document.createElementNS(SVG_NS, "path");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", "16");
-  svg.setAttribute("height", "16");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  path.setAttribute("d", ADD_TO_THREAD_PATH);
-  svg.append(path);
-  return svg;
-}
-
-async function addToThread(button, url, newThread) {
-  button.disabled = true;
-  try {
-    const result = await chrome.runtime.sendMessage({
-      type: "pantherCaptureRecord",
-      url,
-      newThread,
-    });
-    if (!result?.ok) button.title = "Couldn’t add to thread. Try again.";
-    else if (!result.panelOpened) button.title = "Added. Open Panther from Chrome’s toolbar.";
-    else button.title = ADD_TO_THREAD_TOOLTIP;
-  } catch {
-    button.title = "Couldn’t add to thread. Reload the page and try again.";
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function createButton(url, isCurrent) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.dataset.pantherAddToThread = "";
-  button.className =
-    "inline-flex items-center gap-1.5 px-2 py-2 border border-gray-300 text-gray-400 rounded-md hover:bg-gray-100 hover:text-gray-700 whitespace-nowrap text-xs";
-  button.setAttribute("aria-label", "Add to thread");
-  button.setAttribute("aria-description", "Shift-click to start a new thread.");
-  button.title = ADD_TO_THREAD_TOOLTIP;
-  button.append(icon());
-  button.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (
-      !event.isTrusted ||
-      !isCurrent(button) ||
-      !button.checkVisibility({ visibilityProperty: true })
-    ) {
-      return;
-    }
-    void addToThread(button, url, event.shiftKey);
+function createControls(url, isCurrent) {
+  return mountItemControls({
+    item: recordWebItem(url),
+    bordered: true,
+    isCurrent,
+    capture: (newThread) => ({ type: "pantherCaptureRecord", url, newThread }),
   });
-  return button;
 }
 
 const rowButtons = new Map();
 let pageAction;
+const refresh = watchLinkedSessions(() => [
+  ...Array.from(rowButtons.values(), ({ controls }) => controls),
+  ...(pageAction ? [pageAction.controls] : []),
+]);
 
 function syncRowButtons(listing) {
-  for (const [action, { button, url }] of rowButtons) {
+  for (const [action, { controls, url }] of rowButtons) {
     if (
       listing &&
-      button.nextElementSibling === action &&
+      controls.host.nextElementSibling === action &&
       action.isConnected &&
       action.matches(ROW_ACTIONS) &&
       rowRecordUrl(action) === url
     ) {
       continue;
     }
-    button.remove();
+    controls.remove();
     rowButtons.delete(action);
   }
   if (!listing) return;
@@ -105,7 +55,7 @@ function syncRowButtons(listing) {
     const url = rowRecordUrl(action);
     if (!url) continue;
 
-    const button = createButton(
+    const controls = createControls(
       url,
       (current) =>
         isTitlecatFilesPage(location.href) &&
@@ -113,8 +63,8 @@ function syncRowButtons(listing) {
         action.matches(ROW_ACTIONS) &&
         rowRecordUrl(action) === url,
     );
-    rowButtons.set(action, { button, url });
-    action.before(button);
+    rowButtons.set(action, { controls, url });
+    action.before(controls.host);
   }
 }
 
@@ -127,29 +77,30 @@ function syncPageButton(url) {
     (url ? document.querySelector('main, [role="main"]') : null);
   if (
     pageAction?.url === url &&
-    pageAction.button.parentElement === target &&
-    (!divider || pageAction.button.nextElementSibling === divider)
+    pageAction.controls.host.parentElement === target &&
+    (!divider || pageAction.controls.host.nextElementSibling === divider)
   ) {
     return;
   }
-  pageAction?.button.remove();
+  pageAction?.controls.remove();
   pageAction = undefined;
   if (!url || !target) return;
 
-  const button = createButton(
+  const controls = createControls(
     url,
     (current) => target.contains(current) && titlecatRecordCaptureUrl(location.href) === url,
   );
-  if (!divider) button.style.margin = "8px";
-  pageAction = { button, url, divider };
-  if (divider) divider.before(button);
-  else if (header) header.append(button);
-  else target.prepend(button);
+  if (!divider) controls.host.style.margin = "8px";
+  pageAction = { controls, url, divider };
+  if (divider) divider.before(controls.host);
+  else if (header) header.append(controls.host);
+  else target.prepend(controls.host);
 }
 
 function sync() {
   syncRowButtons(isTitlecatFilesPage(location.href));
   syncPageButton(titlecatRecordCaptureUrl(location.href));
+  refresh();
 }
 
 let queued = false;
@@ -168,8 +119,8 @@ new MutationObserver((changes) => {
   if (queued) return;
   if (
     pageAction &&
-    (!pageAction.button.isConnected ||
-      (pageAction.divider && pageAction.button.nextElementSibling !== pageAction.divider))
+    (!pageAction.controls.host.isConnected ||
+      (pageAction.divider && pageAction.controls.host.nextElementSibling !== pageAction.divider))
   ) {
     scheduleSync();
   } else if (isTitlecatFilesPage(location.href)) {

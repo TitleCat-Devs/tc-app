@@ -2,11 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { MonitorUpIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { Button } from "../../components/ui/button";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { ChromeTitlecatSignIn } from "./ChromeTitlecatSignIn";
 import { chromeSidePanel } from "./runtime";
+import { chromeWorkSites } from "./webItems";
 
 const connectionPrefix = "pantherChromeConnection:";
 const pausedKey = "pantherChromeConnectionPaused";
@@ -76,12 +78,63 @@ function ChromeConnectionStatus() {
 
   return (
     <div className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-1.5">
-      <div role="status" className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <div
+        role="status"
+        className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
+      >
         <MonitorUpIcon className="size-4 shrink-0" aria-hidden />
-        {label}
+        <span className="truncate">{label}</span>
       </div>
+      <ChromeWorkSiteAccess />
       <ChromeTitlecatSignIn variant="ghost" />
     </div>
+  );
+}
+
+function ChromeWorkSiteAccess() {
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the permission action in sync with Chrome settings
+  useEffect(() => {
+    const permissions = chromeSidePanel()?.permissions;
+    if (!permissions) return;
+    let active = true;
+    const update = () => {
+      void permissions.contains?.({ origins: chromeWorkSites }).then(
+        (allowed) => {
+          if (active) setNeedsAccess(!allowed);
+        },
+        () => undefined,
+      );
+    };
+    update();
+    permissions.onAdded?.addListener(update);
+    permissions.onRemoved?.addListener(update);
+    return () => {
+      active = false;
+      permissions.onAdded?.removeListener(update);
+      permissions.onRemoved?.removeListener(update);
+    };
+  }, []);
+  if (!needsAccess) return null;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      onClick={() =>
+        void chromeSidePanel()
+          ?.permissions.request({ origins: chromeWorkSites })
+          .then(
+            (allowed) => {
+              setNeedsAccess(!allowed);
+              setFailed(!allowed);
+            },
+            () => setFailed(true),
+          )
+      }
+    >
+      {failed ? "Retry site access" : "Enable work sites"}
+    </Button>
   );
 }
 

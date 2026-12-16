@@ -5,14 +5,19 @@ import {
   compareChromeVersions,
   isChromeVersion,
 } from "@t3tools/shared/panther/chromeExtension";
+import { capturePageUrl, titlecatCommitmentRowUrl, titlecatRecordCaptureUrl } from "./captureUrl";
 import {
-  capturePageUrl,
-  titlecatCommitmentRowUrl,
-  titlecatRecordCaptureUrl,
-} from "./captureUrl.js";
-import { CHROME_TITLECAT_REFRESH_LOCK } from "./chromeTitlecatAccount.ts";
+  CHROME_TITLECAT_REFRESH_LOCK,
+  CHROME_TITLECAT_SESSION_CHANGED,
+} from "./chromeTitlecatAccount.ts";
 import { chromeTabThreadKey, isChromeTabThread } from "./runtime.ts";
 import { chromeIsIdle, handleShareMessage, isShareMessage, maintenanceAlarm } from "./sharedTab.js";
+import { checkedWebItem } from "./webItems";
+import {
+  invalidateChromeItemSessions,
+  querySiteSessions,
+  siteSessionTarget,
+} from "./webItemWorker.js";
 
 const storage = chrome.storage.session;
 const pendingWrites = new Map();
@@ -149,6 +154,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       (message.windowId !== undefined && !validWindow(message.windowId))
     )
       return;
+    if (message.type === CHROME_TITLECAT_SESSION_CHANGED) invalidateChromeItemSessions(true);
     void handleShareMessage(message).then(respond);
     return true;
   }
@@ -176,6 +182,52 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
 
   const windowId = sender.tab?.windowId;
+  if (sender.frameId === 0 && validWindow(windowId) && Number.isSafeInteger(sender.tab.id)) {
+    if (message?.type === "pantherItemSessions") {
+      void querySiteSessions(sender, message).then(respond, () => respond(null));
+      return true;
+    }
+    if (message?.type === "pantherOpenItemSession") {
+      const target = siteSessionTarget(sender, message);
+      if (!target) {
+        respond({ ok: false });
+        return;
+      }
+      void openCapture(windowId, {
+        kind: "open-linked-session",
+        tabId: sender.tab.id,
+        ...(target.threadId
+          ? { destination: { environmentId: target.environmentId, threadId: target.threadId } }
+          : {}),
+        profile: target.profile,
+        publication: target.publication,
+        newThread: false,
+      }).then(respond, () => respond({ ok: false }));
+      return true;
+    }
+    if (
+      message?.type === "pantherCaptureItem" &&
+      typeof message.newThread === "boolean" &&
+      message.item &&
+      typeof message.item === "object"
+    ) {
+      const item = checkedWebItem(sender.url, message.item);
+      if (item) {
+        void openCapture(windowId, {
+          kind: "workspace-item",
+          item,
+          url: item.url,
+          tabId: sender.tab.id,
+          newThread: message.newThread,
+        }).then(respond, () => respond({ ok: false }));
+        return true;
+      }
+    }
+  }
+  if (message?.type === "pantherItemSessionsChanged" && isPanelSender(sender)) {
+    invalidateChromeItemSessions();
+    return;
+  }
   if (
     message?.type !== "pantherCaptureRecord" ||
     typeof message.newThread !== "boolean" ||

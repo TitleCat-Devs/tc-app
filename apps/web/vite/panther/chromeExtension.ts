@@ -40,6 +40,7 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
               "alarms",
               "contextMenus",
               "debugger",
+              "scripting",
               ...(pantherRelayUrl ? ["identity"] : []),
               "sidePanel",
               "storage",
@@ -67,6 +68,7 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
           [
             ["worker", "es"],
             ["titlecat-content", "iife"],
+            ["workspace-content", "iife"],
           ] as const
         ).map(([name, format]) =>
           build({

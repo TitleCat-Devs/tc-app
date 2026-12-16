@@ -117,6 +117,7 @@
         "src/epubPreviewMain.tsx!",
         "src/panther/chrome-extension/microphone.tsx!",
         "src/panther/chrome-extension/titlecat-content.js!",
+        "src/panther/chrome-extension/workspace-content.js!",
         "src/panther/chrome-extension/worker.js!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",

@@ -4,7 +4,12 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ThreadId,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import {
   createContext,
@@ -35,26 +40,42 @@ import {
   useEnvironmentScope,
 } from "../../state/session";
 import { allReachableShellsLiveAtom } from "../../state/shell";
+import { isThreadRoutePathname } from "../../threadRoutes";
+import { useOpenOwnedThread } from "../links/useOpenOwnedThread";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { parseTitlecatRecordUrl } from "../records/recordLinks";
 import { recordItemRef, recordReferenceObject } from "../records/recordObject";
 import { readChromeTabThread } from "./panelLocation";
+import { ChromeLinkedSession } from "./ChromeLinkedSession";
+import { getChromeTitlecatSession } from "./chromeTitlecatAccount";
 import { CHROME_CAPTURE_OBJECT_KIND, type ChromeTabThread, chromeSidePanel } from "./runtime";
+import type { ChromeWebItem } from "./webItems";
 
 interface Capture {
   readonly id: string;
   readonly tabId?: number;
-  readonly kind: "page" | "selection" | "titlecat-record";
+  readonly kind: "page" | "selection" | "titlecat-record" | "workspace-item";
   readonly url: string;
   readonly title?: string;
   readonly text?: string;
+  readonly item?: ChromeWebItem;
   readonly newThread: boolean;
+}
+
+interface OpenLinkedSession {
+  readonly id: string;
+  readonly tabId: number;
+  readonly kind: "open-linked-session";
+  readonly destination?: ChromeTabThread;
+  readonly publication?: string;
+  readonly profile: string;
+  readonly newThread: false;
 }
 
 interface Queue {
   readonly windowId: number;
-  readonly captures: readonly Capture[];
+  readonly captures: readonly (Capture | OpenLinkedSession)[];
 }
 
 const ChromeLandingBlocked = createContext(false);
@@ -111,6 +132,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
   const [activeTabId, setActiveTabId] = useState<number | null>();
   const [failed, setFailed] = useState<string | null>(null);
   const [picked, setPicked] = useState<{ captureId: string; key: string } | null>(null);
+  const [publication, setPublication] = useState<{ id: string; tabId: number } | null>(null);
   const processing = useRef(false);
   const attached = useRef(new Map<string, ChromeTabThread>());
   const route = useThreadRouteTarget();
@@ -131,6 +153,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
     AuthOrchestrationOperateScope,
   );
   const startThread = useNewThreadHandler();
+  const openOwnedThread = useOpenOwnedThread();
   const router = useRouter();
   const capture = queue?.captures.find(({ tabId }) => tabId === undefined || tabId === activeTabId);
   const windowId = queue?.windowId;
@@ -140,9 +163,12 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
     currentProject,
     picked?.captureId === capture?.id ? (picked?.key ?? null) : null,
   );
-  const canAttach = capture?.newThread
-    ? destinationProject.ref !== null
-    : !!(target && threadRef && writable);
+  const canAttach =
+    capture?.kind === "open-linked-session"
+      ? !capture.destination || destinationProject.ready
+      : capture?.newThread
+        ? destinationProject.ref !== null
+        : !!(target && threadRef && writable);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow this Chrome window's active tab and capture inbox
   useEffect(() => {
@@ -166,6 +192,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
           const current = activation + 1;
           activation = current;
           setActiveTabId(undefined);
+          setPublication(null);
           const thread = await readChromeTabThread(chrome, tabId).catch(() => null);
           if (!active || activation !== current) return;
           if (thread && router.latestLocation.pathname !== thread) {
@@ -218,7 +245,11 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
     };
   }, [router]);
 
-  async function acknowledge(item: Capture, id: number, destination?: ChromeTabThread) {
+  async function acknowledge(
+    item: Capture | OpenLinkedSession,
+    id: number,
+    destination?: ChromeTabThread,
+  ) {
     const reply = await chromeSidePanel()?.runtime.sendMessage({
       type: "pantherCaptureAck",
       windowId: id,
@@ -233,6 +264,33 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
 
   const applyCapture = useEffectEvent(async () => {
     if (!capture || windowId === undefined) return false;
+    if (capture.kind === "open-linked-session") {
+      if ((await getChromeTitlecatSession())?.id !== capture.profile) {
+        await acknowledge(capture, windowId);
+        return true;
+      }
+      const openPublication = (id: string) => setPublication({ id, tabId: capture.tabId });
+      const { destination, publication } = capture;
+      if (!destination) {
+        if (publication) openPublication(publication);
+        await acknowledge(capture, windowId);
+        return true;
+      }
+      const ref = scopeThreadRef(
+        EnvironmentId.make(destination.environmentId),
+        ThreadId.make(destination.threadId),
+      );
+      setPublication(null);
+      await openOwnedThread(ref, {
+        fallback: publication ? () => openPublication(publication) : null,
+      });
+      await acknowledge(
+        capture,
+        windowId,
+        isThreadRoutePathname(router.latestLocation.pathname, ref) ? destination : undefined,
+      );
+      return true;
+    }
     let linked = attached.current.get(capture.id);
     if (!linked) {
       const record =
@@ -267,16 +325,31 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
         throw new Error("The destination changed before Chrome could add this context.");
       attachWorkObjectsToComposer({
         ...destination,
-        ...(record ? { links: [recordItemRef(record)] } : {}),
+        ...(record
+          ? { links: [recordItemRef(record)] }
+          : capture.item
+            ? {
+                links: [
+                  {
+                    id: capture.item.key,
+                    kind: CHROME_CAPTURE_OBJECT_KIND,
+                    title: capture.item.title,
+                    url: capture.item.url,
+                    ...(capture.item.account ? { group: capture.item.account } : {}),
+                  },
+                ],
+              }
+            : {}),
         objects: record
           ? [recordReferenceObject(record)]
           : [
               {
                 kind: CHROME_CAPTURE_OBJECT_KIND,
-                title: capture.title || new URL(capture.url).hostname,
+                ...(capture.item ? { id: capture.item.key } : {}),
+                title: capture.item?.title || capture.title || new URL(capture.url).hostname,
                 source: "Chrome",
                 link: capture.url,
-                body: capture.text || "",
+                body: capture.item ? "" : capture.text || "",
               },
             ],
       });
@@ -324,6 +397,13 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
       value={queue === undefined || activeTabId === undefined || capture?.newThread === true}
     >
       {children}
+      {publication && publication.tabId === activeTabId ? (
+        <ChromeLinkedSession
+          key={publication.id}
+          id={publication.id}
+          onClose={() => setPublication(null)}
+        />
+      ) : null}
       {capture && windowId !== undefined && (!canAttach || failed === capture.id) ? (
         <aside
           className="fixed inset-x-3 top-12 z-30 grid gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-sm"

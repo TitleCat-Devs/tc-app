@@ -9,6 +9,7 @@ import {
   getChromeTitlecatSession,
   subscribeChromeTitlecatSession,
 } from "../chrome-extension/chromeTitlecatAccount";
+import { chromeItemLinksPath, chromeItemSessionPath } from "../chrome-extension/webItems";
 import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { recordLocator } from "../records/recordLinks";
 
@@ -785,7 +786,9 @@ async function checkChromeResponseSession(sessionId: string | null) {
 }
 
 function isChromeRecordRequest(method: string, path: string) {
-  if (method === "PUT") return path === "/api/panther-records/links";
+  if (method === "POST") return path === chromeItemSessionPath;
+  if (method === "PUT")
+    return path === "/api/panther-records/links" || path === chromeItemLinksPath;
   if (method !== "GET") return false;
   const match = /^\/api\/panther-records\/([a-z-]+)\/([a-f0-9-]+)$/i.exec(path);
   return match !== null && recordLocator(match[1] ?? null, match[2] ?? null) !== null;

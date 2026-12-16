@@ -1,4 +1,4 @@
-import { isRecordUuid } from "../records/recordLinks";
+import { isRecordUuid, recordFromHref, recordId } from "../records/recordLinks";
 import { SLACK_MESSAGE_ID, slackMessageId, tsToParam } from "../slack/slackLogic";
 
 // Ids are shared with every employee who sees the item, so each one comes from data that is the
@@ -288,6 +288,18 @@ export function activityItem(item: ItemRef): ItemRef | null {
     return { id, kind, title: "Email conversation", ...ownerMailPath(item) };
   if (kind === "shared-mail" && id.startsWith("shared-mail:"))
     return { id, kind, title: "Shared conversation", ...ownerMailPath(item) };
+  if (kind === "titlecat-record" && item.url) {
+    const record = recordFromHref(item.url);
+    if (record && recordId(record) === id) return { id, kind, title: item.title, url: item.url };
+  }
+  if (kind === "slack-conversation" && /^slack:[CDG][A-Z0-9]{1,31}$/.test(id))
+    return { id, kind, title: "Slack conversation" };
+  if (kind === "calendar-event" && /^calendar:[!-~]{1,250}$/.test(id))
+    return { id, kind, title: "Calendar event" };
+  if (kind === "granola-note" && /^granola:[\w-]{1,128}$/.test(id))
+    return { id, kind, title: "Granola note", url: "/granola?note=" + id.slice(8) };
+  if (kind === "sentry-issue" && /^sentry:[0-9]{1,20}$/.test(id))
+    return { id, kind, title: "Sentry issue", ...(item.url ? { url: item.url } : {}) };
   if (kind === "slack-message" && SLACK_MESSAGE_ID.test(id)) {
     const root = slackRoot(id, item.slackRootId);
     return { id, kind, title: "Slack message", ...(root ? { slackRootId: root } : {}) };

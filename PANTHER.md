@@ -92,13 +92,15 @@ For another machine, choose **Use a pairing link** and allow Chrome to reach the
 Use **Settings → Environments** to add another instance after pairing.
 
 The side panel runs Panther’s chat, draft, and activity views using the paired environment’s
-permissions. Use Chrome’s context menu to add a page or a selection. On TitleCat files and
-supported record pages, **Add to thread** uses the record link. The agent can open that link
-when it needs the record details. Switching between Chrome tabs restores the conversation
-you added each tab to, including drafts started with Shift-click. After you send, Panther
-links eligible conversations to
-the record. Shift-click starts a fresh draft in the current project or offers a project choice
-when the destination is unclear.
+permissions. Use Chrome’s context menu to add a page or a selection. **Add to thread** on
+TitleCat records and supported work sites sends the item’s title and link. Choose **Enable
+work sites** in the sidebar for Gmail, Slack, Calendar, Granola, and Sentry.
+
+The badge beside **Add to thread** opens the linked conversation or lists all linked
+conversations you can see. Your own conversation opens in the sidebar chat. A teammate’s
+published session opens in the sidebar reader. Shift-click **Add to thread** starts a fresh
+draft. Switching tabs restores the conversation you added each tab to. Panther saves the
+item link when you send the message.
 
 Chrome automatically connects its browser tools to paired Panther environments
 while Chrome is running. Threads with agent browser access in those environments can

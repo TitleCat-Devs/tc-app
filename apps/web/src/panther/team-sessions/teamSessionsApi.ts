@@ -3,6 +3,8 @@ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contract
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isChromeSidePanel } from "../chrome-extension/runtime";
+import { chromeItemSessionPath } from "../chrome-extension/webItems";
 import { MessageView, VisualId } from "../capture/threadPresentation";
 import { containsLikelySecret, isPrivateMarker } from "../capture/capturePrivacy";
 import {
@@ -149,7 +151,11 @@ async function post<A>(
     ...(options?.signal ? [options.signal] : []),
   ]);
   try {
-    const result = await requestTitlecat<unknown>(`/api/sessions/${operation}`, {
+    const path =
+      operation === "read" && isChromeSidePanel()
+        ? chromeItemSessionPath
+        : `/api/sessions/${operation}`;
+    const result = await requestTitlecat<unknown>(path, {
       method: "POST",
       body,
       read: options?.read ?? false,

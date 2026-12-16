@@ -18,7 +18,12 @@ import {
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { isPrivateMarker } from "../capture/capturePrivacy";
 import { requestPublication } from "../capture/publicThreads";
-import { isChromeProfileCapture, isChromeSidePanel } from "../chrome-extension/runtime";
+import {
+  CHROME_CAPTURE_OBJECT_KIND,
+  isChromeProfileCapture,
+  isChromeSidePanel,
+} from "../chrome-extension/runtime";
+import { readThreadShell } from "../../state/entities";
 import { onAccountChange } from "../connections/accountChanges";
 import { activityItem, type ItemRef } from "../links/itemRef";
 import {
@@ -35,7 +40,7 @@ import {
   WORK_OBJECT_KIND,
   type WorkObject,
 } from "../objects/workObject";
-import { linkChromeTitlecatRecords } from "../records/recordsApi";
+import { linkChromeItems } from "../chrome-extension/webItemLinks";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
   hasPantherReceipt,
@@ -240,7 +245,9 @@ export function attachWorkObjectsToComposer(input: {
     const related = links
       .filter((item) => objects.length === 1 || item.id === object.id)
       .map((item) =>
-        isChromeSidePanel() && item.kind === "titlecat-record" && item.id === object.id
+        isChromeSidePanel() &&
+        (item.kind === "titlecat-record" || item.kind === CHROME_CAPTURE_OBJECT_KIND) &&
+        item.id === object.id
           ? item
           : activityItem(item),
       )
@@ -525,12 +532,12 @@ export function preparePantherDraftSend(
       }
       if (isPrivateItemSession(ref)) return;
       if (isChromeSidePanel()) {
-        void linkChromeTitlecatRecords(ref, links).catch(() => {
+        void linkChromeItems(ref, links, readThreadShell(ref)?.title).catch(() => {
           if (sameSession())
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: "Couldn’t link this conversation to TitleCat",
+                title: "Couldn’t save every work item link",
               }),
             );
         });

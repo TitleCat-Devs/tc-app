@@ -46,6 +46,9 @@ interface ChromeExtension {
   };
   readonly permissions: {
     request(permissions: { readonly origins: string[] }): Promise<boolean>;
+    contains?(permissions: { readonly origins: string[] }): Promise<boolean>;
+    readonly onAdded?: ChromeEvent<() => void>;
+    readonly onRemoved?: ChromeEvent<() => void>;
   };
 }
 

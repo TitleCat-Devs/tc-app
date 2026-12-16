@@ -1,6 +1,12 @@
+import type { AssistantCitation } from "@t3tools/contracts";
+import {
+  findAssistantCitationText,
+  parseAssistantCitationHref,
+} from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import { slackWorkspaceUrl } from "@t3tools/shared/panther/workspaceLink";
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import type { Nodes } from "hast";
 import type { Components } from "hast-util-to-jsx-runtime";
 
@@ -9,6 +15,7 @@ import { TeamVisual } from "./TeamVisual";
 import { TeamTranscriptContext } from "./threadAuthor";
 import { createMarkdownRenderer } from "../../components/chat/markdownRenderer";
 import { openContextMenuFromKeyboard } from "../../contextMenuSource";
+import { publicTranscriptText } from "../capture/publicTranscriptText";
 import {
   handleSlackMessageLinkClick,
   handleSlackMessageLinkMenu,
@@ -18,6 +25,36 @@ function readable(node: Nodes): boolean {
   if (node.type === "text") return node.value.trim().length > 0;
   if (node.type === "element" && ["img", "hr", "input"].includes(node.tagName)) return true;
   return "children" in node && node.children.some(readable);
+}
+
+const noAttachments: ReadonlySet<string> = new Set();
+
+function TeamQuote({ citation }: { readonly citation: AssistantCitation }) {
+  const sources = use(TeamTranscriptContext)?.quoteSources;
+  const source = sources?.threadId === citation.threadId && sources.replies.get(citation.messageId);
+  const segments = source
+    ? searchableMessageSegments({ role: "assistant", text: source, streaming: false })
+    : null;
+  const quote =
+    segments && findAssistantCitationText(segments.join(" "), citation)
+      ? publicTranscriptText(citation.text, noAttachments)
+      : "";
+  const comment = publicTranscriptText(citation.comment ?? "", noAttachments);
+  return (
+    <span className="block">
+      <span
+        className="block rounded-lg bg-background/40 px-2.5 py-1.5 text-muted-foreground"
+        dir="auto"
+      >
+        {quote || "Quoted an assistant reply"}
+      </span>
+      {comment && (
+        <span className="mt-1.5 block whitespace-pre-wrap" dir="auto">
+          {comment}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function teamMedia({ a: Anchor, img: Image }: Partial<Components>) {
@@ -39,6 +76,8 @@ function teamMedia({ a: Anchor, img: Image }: Partial<Components>) {
     },
     a: (props) => {
       const { href, children } = props;
+      const citation = href ? parseAssistantCitationHref(href) : null;
+      if (citation) return <TeamQuote citation={citation} />;
       if (typeof Anchor === "function" && href && parseComposerContextHref(href))
         return <Anchor {...props} />;
       const slack =
@@ -94,7 +133,7 @@ export function TeamMessageMarkdown({
         (parseComposerContextHref(value) ||
           (key === "src" &&
             transcript.generated?.has(markdownDestinationHostPath(value) ?? "")))) ||
-      (key === "href" && /^https?:\/\//i.test(value)) ||
+      (key === "href" && (/^https?:\/\//i.test(value) || parseAssistantCitationHref(value))) ||
       (key === "src" && /^panther-visual-[a-f0-9]{32}$/.test(value))
         ? value
         : "",

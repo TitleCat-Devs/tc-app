@@ -1,4 +1,5 @@
 import type { LinkedThreadView } from "@t3tools/client-runtime/linked-thread";
+import type { MessageId } from "@t3tools/contracts";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -268,7 +269,11 @@ export function ConnectedTeamThread({
   const { reader, view } = connection;
   const open = preview?.readId === reader.readId ? preview : null;
   const generated = new Map<string, string>();
+  const replies = new Map<MessageId, string>();
   for (const { item } of projection.visibleTurnItems) {
+    if (item.type === "assistant_message" && item.threadId === projection.thread.id) {
+      replies.set(item.messageId, item.text);
+    }
     if (item.type !== "dynamic_tool") continue;
     const image = generatedImagePath(item);
     if (image) generated.set(image.path, image.key);
@@ -284,6 +289,7 @@ export function ConnectedTeamThread({
         untimed: empty,
         images: new Set(generated.values()),
         generated,
+        quoteSources: { threadId: projection.thread.id, replies },
         reader,
       }}
     >

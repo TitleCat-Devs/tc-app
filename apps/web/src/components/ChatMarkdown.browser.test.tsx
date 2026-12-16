@@ -1,4 +1,10 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
@@ -14,6 +20,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
+import { TeamTranscriptContext } from "../panther/team-sessions/threadAuthor";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -208,6 +215,51 @@ import {
   readAloudHighlightRoot,
   readAloudSourceAt,
 } from "../speech/readAloudHighlight";
+
+it("shows comments on shared quotes and reveals only excerpts from visible replies", async () => {
+  const threadId = ThreadId.make("shared");
+  const messageId = MessageId.make("reply");
+  const quote = {
+    version: 1 as const,
+    environmentId: EnvironmentId.make("owner"),
+    threadId,
+    messageId,
+    text: "The next batch is ready.",
+    start: 0,
+    end: 24,
+    prefix: "",
+    suffix: "",
+    comment: "Please run the next batch.",
+  };
+  const text = [
+    serializeAssistantCitation(quote),
+    serializeAssistantCitation({
+      ...quote,
+      threadId: ThreadId.make("other"),
+      text: "Private response",
+      comment: "Keep it on hold.",
+    }),
+  ].join("\n\n");
+  await using screen = await render(
+    <TeamTranscriptContext
+      value={{
+        sessionId: "publication",
+        author: "Teammate",
+        ready: new Set(),
+        images: new Set(),
+        untimed: new Set(),
+        quoteSources: { threadId, replies: new Map([[messageId, "The **next batch** is ready."]]) },
+      }}
+    >
+      <ChatMarkdown cwd={undefined} text={text} />
+    </TeamTranscriptContext>,
+  );
+  await expect.element(screen.getByText("The next batch is ready.")).toBeVisible();
+  await expect.element(screen.getByText("Please run the next batch.")).toBeVisible();
+  await expect.element(screen.getByText("Keep it on hold.")).toBeVisible();
+  await expect.element(screen.getByText("Private response")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
+});
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =

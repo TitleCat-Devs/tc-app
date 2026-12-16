@@ -7,6 +7,7 @@ import {
   type PantherChromeExtensionState,
   type VcsStatusStreamEvent,
   ProjectId,
+  ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -44,6 +45,11 @@ import { onNavigationBlocked } from "../../lib/navigationBlockers";
 import { createMemoryStorage } from "../../lib/storage";
 import { installChatRouteCommands } from "../../shortcuts/chatRouteCommands";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
+import { chromeTabThreadKey, isChromeTabThread } from "../chrome-extension/runtime";
+import {
+  clearPantherDraftContexts,
+  readPantherDraftContextRecords,
+} from "../panel/pantherComposerContextStore";
 import { workspaceBrowserRef } from "../panel/workspaceBrowser";
 import { WorkBrowserPage } from "../work-browser/WorkBrowserPage";
 import { readTitlecatProject } from "../project/titlecatProject";
@@ -61,6 +67,15 @@ import { reloadConnections } from "./connections";
 import { useDesktopLogins } from "./slackSignIn";
 import { TITLECAT_MCP_URL } from "./titlecatMcp";
 import { completeSetup, setupNeeded } from "./setupState";
+
+const chromeSidePanel = vi.hoisted(() =>
+  vi.fn<typeof import("../chrome-extension/runtime").chromeSidePanel>().mockReturnValue(null),
+);
+vi.mock(import("../chrome-extension/runtime"), async (load) => ({
+  ...(await load()),
+  chromeSidePanel,
+  isChromeSidePanel: () => chromeSidePanel() !== null,
+}));
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -365,6 +380,144 @@ it("opens TitleCat from the rail in one persistent browser, even with no agent b
   expect(commands("reload")).toHaveLength(1);
   expect(commands("attach")).toHaveLength(reads + 1);
   await expect.element(settings).toBeVisible();
+});
+
+it("follows a captured draft or sent thread when switching Chrome tabs", async () => {
+  await page.viewport(400, 900);
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  const sent = threadWithHistory("sent-record-investigation", 1);
+  using _environment = installFakeEnvironment([sent]);
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const drafts = useComposerDraftStore.getState();
+  const firstDraft = DraftId.make("chrome-first");
+  let secondDraft: DraftId | undefined;
+  using _restore = {
+    [Symbol.dispose]() {
+      chromeSidePanel.mockReturnValue(null);
+      clearPantherDraftContexts(firstDraft);
+      if (secondDraft) clearPantherDraftContexts(secondDraft);
+      useComposerDraftStore.setState(drafts);
+    },
+  };
+  const firstThread = "chrome-first-thread";
+  drafts.setProjectDraftThreadId(
+    { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+    firstDraft,
+    { threadId: ThreadId.make(firstThread) },
+  );
+  const queueKey = "pantherCapture:1";
+  const stored = new Map<string, unknown>();
+  const activationListeners = new Set<(info: { tabId: number; windowId: number }) => void>();
+  const storageListeners = new Set<
+    (changes: Readonly<Record<string, { readonly newValue?: unknown }>>) => void
+  >();
+  let activeTabId = 11;
+  const activate = async (tabId: number, windowId = 1) => {
+    if (windowId === 1) activeTabId = tabId;
+    await act(() => {
+      for (const listener of activationListeners) listener({ tabId, windowId });
+    });
+  };
+  const store = (key: string, value: unknown) => {
+    stored.set(key, value);
+    for (const listener of storageListeners) listener({ [key]: { newValue: value } });
+  };
+  const sendMessage = vi.fn(async (value: unknown) => {
+    if (!value || typeof value !== "object" || !("destination" in value)) return { ok: true };
+    const { destination } = value;
+    if (!isChromeTabThread(destination)) throw new Error("Missing capture destination");
+    const [capture] = stored.get(queueKey) as Array<{ tabId: number }>;
+    if (!capture) throw new Error("Missing queued capture");
+    store(chromeTabThreadKey(capture.tabId), destination);
+    store(queueKey, []);
+    return { ok: true };
+  });
+  chromeSidePanel.mockReturnValue({
+    runtime: { id: "extension", sendMessage },
+    windows: { getCurrent: async () => ({ id: 1 }) },
+    tabs: {
+      create: async () => ({}),
+      getCurrent: async () => undefined,
+      query: async () => [{ id: activeTabId }],
+      remove: async () => {},
+      onActivated: {
+        addListener: (listener) => activationListeners.add(listener),
+        removeListener: (listener) => activationListeners.delete(listener),
+      },
+    },
+    storage: {
+      session: {
+        get: async (key) =>
+          key === null ? Object.fromEntries(stored) : { [key]: stored.get(key) },
+        set: async (items) => {
+          for (const [key, value] of Object.entries(items)) store(key, value);
+        },
+        onChanged: {
+          addListener: (listener) => storageListeners.add(listener),
+          removeListener: (listener) => storageListeners.delete(listener),
+        },
+      },
+    },
+    permissions: { request: async () => true },
+  });
+  const firstPath = `/draft/${firstDraft}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [firstPath] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const capture = (tabId: number, recordId: number, newThread: boolean) =>
+    act(() =>
+      store(queueKey, [
+        {
+          id: `capture-${recordId}`,
+          tabId,
+          kind: "titlecat-record",
+          url: `https://app.titlecat.com/documents/${recordId}`,
+          newThread,
+        },
+      ]),
+    );
+  await capture(11, 51, false);
+  await vi.waitFor(() =>
+    expect(stored.get(chromeTabThreadKey(11))).toEqual({
+      draftId: firstDraft,
+      environmentId: ENVIRONMENT_ID,
+      threadId: firstThread,
+    }),
+  );
+  await activate(22);
+  await capture(22, 52, true);
+  await vi.waitFor(() => expect(stored.get(chromeTabThreadKey(22))).toBeDefined());
+  const second = stored.get(chromeTabThreadKey(22));
+  if (!isChromeTabThread(second) || !second.draftId) throw new Error("Missing second draft");
+  const secondId = DraftId.make(second.draftId);
+  secondDraft = secondId;
+  const secondPath = `/draft/${secondId}`;
+  expect(secondPath).not.toBe(firstPath);
+  const recordForDraft = (draftId: DraftId) =>
+    readPantherDraftContextRecords(draftId, drafts.getComposerDraft(draftId)?.prompt ?? "");
+  expect(recordForDraft(firstDraft)).toMatchObject([
+    { payload: { link: "https://app.titlecat.com/documents/51" } },
+  ]);
+  expect(recordForDraft(secondId)).toMatchObject([
+    { payload: { link: "https://app.titlecat.com/documents/52" } },
+  ]);
+  const shows = (path: string) =>
+    vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(path));
+  await shows(secondPath);
+  await activate(11);
+  await shows(firstPath);
+  await activate(22, 2);
+  await shows(firstPath);
+  await activate(22);
+  await shows(secondPath);
+  await act(() => {
+    drafts.markDraftThreadPromoting(secondId, { environmentId: ENVIRONMENT_ID, threadId: sent.id });
+    drafts.finalizePromotedDraftThread(secondId);
+  });
+  await activate(11);
+  await shows(firstPath);
+  await activate(22);
+  await shows(`/${ENVIRONMENT_ID}/${sent.id}`);
 });
 
 it("keeps persistent browsers across projects and closes the TitleCat split without reopening the composer", async () => {

@@ -39,10 +39,12 @@ import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStor
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { parseTitlecatRecordUrl } from "../records/recordLinks";
 import { recordItemRef, recordReferenceObject } from "../records/recordObject";
-import { CHROME_CAPTURE_OBJECT_KIND, chromeSidePanel } from "./runtime";
+import { readChromeTabThread } from "./panelLocation";
+import { CHROME_CAPTURE_OBJECT_KIND, type ChromeTabThread, chromeSidePanel } from "./runtime";
 
 interface Capture {
   readonly id: string;
+  readonly tabId?: number;
   readonly kind: "page" | "selection" | "titlecat-record";
   readonly url: string;
   readonly title?: string;
@@ -106,10 +108,11 @@ function projectCanStart(ref: ScopedProjectRef) {
 
 export function ChromeCaptureQueue({ children }: { readonly children: ReactNode }) {
   const [queue, setQueue] = useState<Queue | null>();
+  const [activeTabId, setActiveTabId] = useState<number | null>();
   const [failed, setFailed] = useState<string | null>(null);
   const [picked, setPicked] = useState<{ captureId: string; key: string } | null>(null);
   const processing = useRef(false);
-  const attached = useRef<string | null>(null);
+  const attached = useRef(new Map<string, ChromeTabThread>());
   const route = useThreadRouteTarget();
   const draft = useComposerDraftStore((state) =>
     route?.kind === "draft" ? state.getDraftSession(route.draftId) : null,
@@ -129,7 +132,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
   );
   const startThread = useNewThreadHandler();
   const router = useRouter();
-  const capture = queue?.captures[0];
+  const capture = queue?.captures.find(({ tabId }) => tabId === undefined || tabId === activeTabId);
   const windowId = queue?.windowId;
   const currentProject =
     threadRef && projectId ? scopeProjectRef(threadRef.environmentId, projectId) : null;
@@ -141,7 +144,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
     ? destinationProject.ref !== null
     : !!(target && threadRef && writable);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the Chrome worker inbox for this window
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow this Chrome window's active tab and capture inbox
   useEffect(() => {
     const chrome = chromeSidePanel();
     if (!chrome) return;
@@ -151,8 +154,42 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
       .getCurrent()
       .then(async ({ id }) => {
         if (!active) return;
-        if (id === undefined) return setQueue(null);
+        if (id === undefined) {
+          setActiveTabId(null);
+          setQueue(null);
+          return;
+        }
         const key = `pantherCapture:${id}`;
+        const tabs = chrome.tabs;
+        let activation = 0;
+        const showTab = async (tabId: number) => {
+          const current = activation + 1;
+          activation = current;
+          setActiveTabId(undefined);
+          const thread = await readChromeTabThread(chrome, tabId).catch(() => null);
+          if (!active || activation !== current) return;
+          if (thread && router.latestLocation.pathname !== thread) {
+            await router.navigate({ href: thread, replace: true }).catch(() => undefined);
+          }
+          if (active && activation === current) setActiveTabId(tabId);
+        };
+        const onActivated = ({ windowId, tabId }: { windowId: number; tabId: number }) => {
+          if (windowId === id) void showTab(tabId);
+        };
+        const showInitialTab = (tabId?: number) => {
+          if (!active || activation !== 0) return;
+          if (tabId === undefined) setActiveTabId(null);
+          else void showTab(tabId);
+        };
+        if (tabs) {
+          tabs.onActivated.addListener(onActivated);
+          void tabs.query({ active: true, windowId: id }).then(
+            ([tab]) => showInitialTab(tab?.id),
+            () => showInitialTab(),
+          );
+        } else {
+          showInitialTab();
+        }
         let updated = false;
         const show = (value: unknown) =>
           setQueue({ windowId: id, captures: Array.isArray(value) ? value : [] });
@@ -162,33 +199,42 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
           show(changes[key]?.newValue);
         };
         chrome.storage.session.onChanged.addListener(onChanged);
-        unsubscribe = () => chrome.storage.session.onChanged.removeListener(onChanged);
+        unsubscribe = () => {
+          chrome.storage.session.onChanged.removeListener(onChanged);
+          tabs?.onActivated.removeListener(onActivated);
+        };
         const initial = await chrome.storage.session.get(key);
         if (active && !updated) show(initial[key]);
       })
       .catch(() => {
-        if (active) setQueue(null);
+        if (active) {
+          setActiveTabId(null);
+          setQueue(null);
+        }
       });
     return () => {
       active = false;
       unsubscribe?.();
     };
-  }, []);
+  }, [router]);
 
-  async function acknowledge(item: Capture, id: number) {
+  async function acknowledge(item: Capture, id: number, destination?: ChromeTabThread) {
     const reply = await chromeSidePanel()?.runtime.sendMessage({
       type: "pantherCaptureAck",
       windowId: id,
       id: item.id,
+      ...(item.tabId !== undefined && destination ? { destination } : {}),
     });
     if (!reply || typeof reply !== "object" || !("ok" in reply) || reply.ok !== true) {
       throw new Error("Couldn’t remove the capture from Chrome’s inbox.");
     }
+    attached.current.delete(item.id);
   }
 
   const applyCapture = useEffectEvent(async () => {
     if (!capture || windowId === undefined) return false;
-    if (attached.current !== capture.id) {
+    let linked = attached.current.get(capture.id);
+    if (!linked) {
       const record =
         capture.kind === "titlecat-record" ? parseTitlecatRecordUrl(capture.url) : null;
       if (capture.kind === "titlecat-record" && !record)
@@ -235,9 +281,13 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
             ],
       });
       revealPantherThread(destination.threadRef, { includeThreadPreview: true });
-      attached.current = capture.id;
+      linked = {
+        ...destination.threadRef,
+        ...(typeof destination.target === "string" ? { draftId: destination.target } : {}),
+      };
+      attached.current.set(capture.id, linked);
     }
-    await acknowledge(capture, windowId);
+    await acknowledge(capture, windowId, linked);
     return true;
   });
 
@@ -270,7 +320,9 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
     destinationProject.ready &&
     destinationProject.choices.length > 0;
   return (
-    <ChromeLandingBlocked.Provider value={queue === undefined || capture?.newThread === true}>
+    <ChromeLandingBlocked.Provider
+      value={queue === undefined || activeTabId === undefined || capture?.newThread === true}
+    >
       {children}
       {capture && windowId !== undefined && (!canAttach || failed === capture.id) ? (
         <aside

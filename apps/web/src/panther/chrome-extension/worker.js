@@ -11,6 +11,7 @@ import {
   titlecatRecordCaptureUrl,
 } from "./captureUrl.js";
 import { CHROME_TITLECAT_REFRESH_LOCK } from "./chromeTitlecatAccount.ts";
+import { chromeTabThreadKey, isChromeTabThread } from "./runtime.ts";
 import { chromeIsIdle, handleShareMessage, isShareMessage, maintenanceAlarm } from "./sharedTab.js";
 
 const storage = chrome.storage.session;
@@ -68,7 +69,7 @@ function updateQueue(windowId, update) {
     .then(async () => {
       const snapshot = await storage.get(key);
       const queue = snapshot[key] ?? [];
-      const captures = update(queue);
+      const captures = await update(queue);
       if (captures === queue) return;
       if (captures.length) await storage.set({ [key]: captures });
       else await storage.remove(key);
@@ -133,6 +134,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   void openCapture(windowId, {
     kind: recordUrl && menu.kind === "page" ? "titlecat-record" : menu.kind,
     url: recordUrl ?? page.href,
+    tabId: tab.id,
     newThread: menu.newThread,
     ...(title ? { title } : {}),
     ...(text ? { text } : {}),
@@ -151,9 +153,22 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
   if (message?.type === "pantherCaptureAck") {
-    const { windowId, id } = message;
-    if (!isPanelSender(sender) || !validWindow(windowId) || typeof id !== "string") return;
-    void updateQueue(windowId, (queue) => queue.filter((capture) => capture.id !== id)).then(
+    const { windowId, id, destination } = message;
+    if (
+      !isPanelSender(sender) ||
+      !validWindow(windowId) ||
+      typeof id !== "string" ||
+      (destination !== undefined && !isChromeTabThread(destination))
+    )
+      return;
+    void updateQueue(windowId, async (queue) => {
+      const tabId = queue.find((capture) => capture.id === id)?.tabId;
+      if (destination && Number.isSafeInteger(tabId) && tabId >= 0) {
+        const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+        if (tab) await storage.set({ [chromeTabThreadKey(tabId)]: destination });
+      }
+      return queue.filter((capture) => capture.id !== id);
+    }).then(
       () => respond({ ok: true }),
       () => respond({ ok: false }),
     );
@@ -180,9 +195,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   void openCapture(windowId, {
     kind: "titlecat-record",
     url: recordUrl,
+    tabId: sender.tab.id,
     newThread: message.newThread,
   }).then(respond, () => respond({ ok: false }));
   return true;
+});
+
+chrome.tabs.onRemoved.addListener((tabId, { windowId }) => {
+  void updateQueue(windowId, async (queue) => {
+    await storage.remove(chromeTabThreadKey(tabId));
+    const remaining = queue.filter((capture) => capture.tabId !== tabId);
+    return remaining.length === queue.length ? queue : remaining;
+  }).catch(() => undefined);
 });
 
 chrome.windows.onRemoved.addListener((windowId) => {

@@ -28,7 +28,14 @@ interface ChromeExtension {
   readonly tabs?: {
     create(properties: { readonly url: string }): Promise<unknown>;
     getCurrent(): Promise<{ readonly id?: number } | undefined>;
+    query(query: {
+      readonly active: true;
+      readonly windowId: number;
+    }): Promise<ReadonlyArray<{ readonly id?: number }>>;
     remove(tabId: number): Promise<void>;
+    readonly onActivated: ChromeEvent<
+      (info: { readonly tabId: number; readonly windowId: number }) => void
+    >;
   };
   readonly storage: {
     readonly session: {
@@ -40,6 +47,23 @@ interface ChromeExtension {
   readonly permissions: {
     request(permissions: { readonly origins: string[] }): Promise<boolean>;
   };
+}
+
+export interface ChromeTabThread {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly draftId?: string;
+}
+
+export function isChromeTabThread(value: unknown): value is ChromeTabThread {
+  if (!value || typeof value !== "object") return false;
+  const { environmentId, threadId, draftId } = value as Partial<ChromeTabThread>;
+  const isId = (id: unknown) => typeof id === "string" && id.length > 0 && id.length <= 2048;
+  return isId(environmentId) && isId(threadId) && (draftId === undefined || isId(draftId));
+}
+
+export function chromeTabThreadKey(tabId: number) {
+  return `pantherTabThread:${tabId}`;
 }
 
 export function chromeSidePanel(): ChromeExtension | null {

@@ -94,7 +94,9 @@ Use **Settings → Environments** to add another instance after pairing.
 The side panel runs Panther’s chat, draft, and activity views using the paired environment’s
 permissions. Use Chrome’s context menu to add a page or a selection. On TitleCat files and
 supported record pages, **Add to thread** uses the record link. The agent can open that link
-when it needs the record details. After you send, Panther links eligible conversations to
+when it needs the record details. Switching between Chrome tabs restores the conversation
+you added each tab to, including drafts started with Shift-click. After you send, Panther
+links eligible conversations to
 the record. Shift-click starts a fresh draft in the current project or offers a project choice
 when the destination is unclear.
 

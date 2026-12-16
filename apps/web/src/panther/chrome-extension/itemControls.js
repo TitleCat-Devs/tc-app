@@ -16,6 +16,7 @@ sheet.replaceSync(`
   :host([data-row-hover]) .add.reveal, .controls:hover .add.reveal, .add.reveal:focus-visible { opacity:1; }
   .add.bordered { box-sizing:border-box; width:32px; height:32px;
     border:1px solid color-mix(in srgb, currentColor 23%, transparent); }
+  :host([data-gmail-row]) { margin-block-start:5px; }
   :host([data-slack-sessions]) { display:block; }
   :host([data-slack-sessions]) .controls { display:flex; flex-wrap:wrap; }
   :host([data-slack-sessions][data-has-sessions]) .controls { padding-top:5px; }
@@ -119,11 +120,20 @@ function sessionStatusElement(session) {
   return status;
 }
 
-export function mountItemControls({ item, bordered, revealOn, slack, isCurrent, capture }) {
+export function mountItemControls({
+  item,
+  bordered,
+  revealOn,
+  slack,
+  gmailRow,
+  isCurrent,
+  capture,
+}) {
   const host = document.createElement("span");
   host.dataset.pantherItemControls = "";
   const actionHost = slack ? document.createElement("span") : null;
   if (slack) host.dataset.slackSessions = "";
+  if (gmailRow) host.dataset.gmailRow = "";
   const root = host.attachShadow({ mode: "closed" });
   root.adoptedStyleSheets = [sheet];
   const controls = document.createElement("span");
@@ -159,7 +169,8 @@ export function mountItemControls({ item, bordered, revealOn, slack, isCurrent, 
     const actionRoot = actionHost.attachShadow({ mode: "closed" });
     actionRoot.adoptedStyleSheets = [sheet];
     actionRoot.append(add);
-  } else controls.append(add);
+  } else if (gmailRow) controls.prepend(add);
+  else controls.append(add);
   root.append(controls, list);
   let linked = [];
   let stopPosition;

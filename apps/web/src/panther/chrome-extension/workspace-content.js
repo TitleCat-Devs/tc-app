@@ -78,11 +78,16 @@ function gmailItems() {
   }
   for (const row of main.querySelectorAll(gmailRows)) {
     const id = gmailId(row);
-    const date = row.querySelector(
-      "td.xW > span:not([data-panther-item-controls]), td:last-child > time",
-    );
     const title = row.querySelector(".bog, [data-thread-id]")?.textContent;
-    if (id && date) items.push({ anchor: date, key: "gmail:" + id, account, title });
+    if (id)
+      items.push({
+        anchor: row,
+        key: "gmail:" + id,
+        account,
+        title,
+        gmailRow: true,
+        revealOn: row,
+      });
   }
   return items;
 }
@@ -161,35 +166,42 @@ function install() {
   const controlSelector = "[data-panther-item-controls]";
   // An extension reload can leave controls in a document it is already open on.
   for (const host of document.querySelectorAll(controlSelector)) host.remove();
-  const refresh = watchLinkedSessions(() => [...mounted.values()]);
+  const refresh = watchLinkedSessions(() => [...mounted.values()].map(({ controls }) => controls));
   const itemFor = ({ key, account, title }) =>
     checkedWebItem(location.href, { key, account, title });
   const containerFor = (entry) => (entry.slackRow ? entry.anchor : entry.anchor.parentElement);
+  const inPlace = (entry, host, cell) =>
+    cell
+      ? cell.parentElement === entry.anchor && host.parentElement === cell
+      : host.parentElement === containerFor(entry);
   function sync() {
     const items = new Map(pageItems().map((entry) => [entry.anchor, entry]));
-    for (const [anchor, controls] of mounted) {
+    for (const [anchor, { controls, cell }] of mounted) {
       const current = items.get(anchor);
       if (
         current?.key !== controls.item.key ||
         current?.account !== controls.item.account ||
         !controls.host.isConnected ||
-        controls.host.parentElement !== containerFor(current)
+        !inPlace(current, controls.host, cell)
       ) {
         controls.remove();
+        cell?.remove();
         mounted.delete(anchor);
       }
     }
     for (const [anchor, entry] of items) {
-      let controls = mounted.get(anchor);
+      let controls = mounted.get(anchor)?.controls;
       if (!controls) {
         const item = itemFor(entry);
         if (!item || !anchor.parentElement) continue;
+        const cell = entry.gmailRow ? document.createElement("td") : null;
         controls = mountItemControls({
           item,
+          gmailRow: entry.gmailRow,
           revealOn: entry.revealOn,
           slack: Boolean(entry.slackRow),
           isCurrent: (host) => {
-            if (host.parentElement !== containerFor(entry) || !anchor.isConnected) return false;
+            if (!inPlace(entry, host, cell) || !anchor.isConnected) return false;
             const current = pageItems().find((item) => item.anchor === anchor);
             return (
               current?.key === item.key &&
@@ -201,13 +213,21 @@ function install() {
         });
         owned.add(controls.host);
         if (controls.actionHost) owned.add(controls.actionHost);
-        if (entry.slackRow) anchor.append(controls.host);
+        if (cell) {
+          cell.dataset.pantherItemControls = "";
+          cell.dataset.pantherGmailActions = "";
+          cell.style.cssText =
+            "width:86px;padding-inline:4px 8px;vertical-align:top;text-align:end;";
+          owned.add(cell);
+          cell.append(controls.host);
+          anchor.append(cell);
+        } else if (entry.slackRow) anchor.append(controls.host);
         else {
           controls.host.style.marginInline = "3px";
           if (entry.after) anchor.after(controls.host);
           else anchor.before(controls.host);
         }
-        mounted.set(anchor, controls);
+        mounted.set(anchor, { controls, cell });
       }
       if (entry.slackRow) controls.placeSlackAction(rowPart(entry.slackRow, MESSAGE_ACTIONS));
     }

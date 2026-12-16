@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+  </head>
+  <body>
+    <script>
+      function renderPreview(event) {
+        if (event.source !== parent || parent === window || typeof event.data !== "string") return;
+        window.removeEventListener("message", renderPreview);
+        document.open();
+        document.write(event.data);
+        document.close();
+      }
+      window.addEventListener("message", renderPreview);
+    </script>
+  </body>
+</html>

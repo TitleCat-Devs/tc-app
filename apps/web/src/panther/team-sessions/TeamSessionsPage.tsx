@@ -25,6 +25,7 @@ import {
 import { sessionRef, useMySessions } from "../links/itemSessionsStore";
 import { useOpenOwnedThread } from "../links/useOpenOwnedThread";
 import { usePeople } from "../people/peopleDirectory";
+import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { SessionToolbar } from "./SessionFilters";
 import { MyThreads, useMyThreads } from "./MyThreads";
 import { ShareCheckpoint } from "./CheckpointEditor";
@@ -65,6 +66,7 @@ function SessionWorkspace() {
   // Keep freeform searches out of saved panel URLs. Other workspace pages can still link a query.
   const [lastQuery, setLastQuery] = useState("");
   const query = filters.q || lastQuery;
+  const chrome = isChromeSidePanel();
   return (
     <PantherPage title="Team sessions">
       <div className="@container/sessions flex min-h-0 min-w-0 flex-1 flex-col">
@@ -72,9 +74,9 @@ function SessionWorkspace() {
           filters={filters}
           query={query}
           onSearch={setLastQuery}
-          share={searchParams.get("share")}
+          share={chrome ? null : searchParams.get("share")}
           id={searchParams.get("session")}
-          questionId={searchParams.get("question")}
+          questionId={chrome ? null : searchParams.get("question")}
           preferOriginal={searchParams.get("openOriginal") === "1"}
         />
       </div>

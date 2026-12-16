@@ -3,6 +3,7 @@ import { oauthScopeSetEquals } from "@t3tools/shared/oauthScope";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { titlecatWorkspaceScope } from "../titlecat/workspaceScope";
 import { chromeSidePanel, chromeTitlecatOrigin } from "./runtime";
 
 const adminUrl = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
@@ -20,7 +21,7 @@ export const CHROME_TITLECAT_SESSION_CHANGED = "panther:titlecat-connect-session
 interface Registration {
   readonly clientId: string;
   readonly redirectUri: string;
-  readonly scope?: typeof connectScope | typeof recordScope;
+  readonly scope?: typeof connectScope | typeof recordScope | typeof titlecatWorkspaceScope;
 }
 
 interface AccountTokens {
@@ -124,7 +125,9 @@ function publishSessionChanged() {
 
 export async function getChromeTitlecatSession() {
   const { session } = await readAccount();
-  return session ? { id: session.id, records: session.scope === recordScope } : null;
+  if (!session) return null;
+  const workspace = session.scope === titlecatWorkspaceScope;
+  return { id: session.id, workspace, records: workspace || session.scope === recordScope };
 }
 
 function base64Url(bytes: Uint8Array) {
@@ -165,7 +168,7 @@ async function registerClient(redirectUri: string): Promise<Registration> {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
-      scope: recordScope,
+      scope: titlecatWorkspaceScope,
     }),
     { json: true },
   );
@@ -173,7 +176,7 @@ async function registerClient(redirectUri: string): Promise<Registration> {
     ? Option.getOrNull(decodeRegistration(await response.json().catch(() => null)))
     : null;
   if (!registration) throw new Error("Couldn’t register Panther with TitleCat.");
-  return { clientId: registration.client_id, redirectUri, scope: recordScope };
+  return { clientId: registration.client_id, redirectUri, scope: titlecatWorkspaceScope };
 }
 
 class GrantRejected extends Schema.TaggedError<GrantRejected>()("ChromeTitlecatGrantRejected", {
@@ -274,7 +277,7 @@ export async function signInToChromeTitlecat() {
   });
   try {
     const registration =
-      existing?.redirectUri === redirectUri && existing.scope === recordScope
+      existing?.redirectUri === redirectUri && existing.scope === titlecatWorkspaceScope
         ? existing
         : await registerClient(redirectUri);
     const ready = await navigator.locks.request(storageName, async () => {
@@ -293,7 +296,7 @@ export async function signInToChromeTitlecat() {
       code_challenge: challenge,
       code_challenge_method: "S256",
       state,
-      scope: recordScope,
+      scope: titlecatWorkspaceScope,
       resource,
     }).toString();
     const callback = await identity.launchWebAuthFlow({ url: url.href, interactive: true });

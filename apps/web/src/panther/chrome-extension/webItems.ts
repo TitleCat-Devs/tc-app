@@ -2,7 +2,6 @@ import { recordId, recordLabel, parseTitlecatRecordUrl } from "../records/record
 import { capturePageUrl, titlecatCommitmentRowUrl, titlecatRecordCaptureUrl } from "./captureUrl";
 
 export const chromeItemQueryPath = "/api/panther-records/item-sessions";
-export const chromeItemSessionPath = "/api/panther-records/session";
 export const chromeItemLinksPath = "/api/panther-records/item-links";
 
 export const chromeWorkSites = [

@@ -1,6 +1,7 @@
 import type { WorkObject } from "../objects/workObject";
 
 export const chromeMicrophoneHtml = "src/panther/chrome-extension/microphone.html";
+export const chromeThreadPreviewHtml = "src/panther/chrome-extension/thread-preview.html";
 
 interface ChromeEvent<Listener> {
   addListener(listener: Listener): void;
@@ -98,7 +99,8 @@ export function isChromeProfileCapture(object: WorkObject) {
   );
 }
 
-export function isChromeWorkspacePath(pathname: string) {
+export function isChromeWorkspacePath(pathname: string, linkedSession: boolean) {
+  if (pathname === "/sessions" && linkedSession) return false;
   return /^\/(?:home|crm|mail|calendar|slack|granola|sessions|records|titlecat|titlecat-callback|browser|setup|welcome|settings\/accounts)(?:\/|$)/.test(
     pathname,
   );

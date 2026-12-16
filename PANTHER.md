@@ -83,6 +83,8 @@ With Panther Connect configured, sign in with the same TitleCat account in Panth
 and in the Chrome sidebar. Desktop registers its environment during sign-in, and Chrome
 discovers your linked environments and opens your existing TitleCat project when it is available.
 Panther Connect automatically accepts connections between devices signed in to the same TitleCat account.
+Chrome and Desktop use the same TitleCat workspace permissions. If Chrome is already signed in with
+an older grant, choose **Enable workspace access** to approve the workspace permission once.
 Sign out of TitleCat in the sidebar to disconnect Chrome from the account. See the
 [relay setup](infra/relay/README.md) for deployment.
 
@@ -98,7 +100,7 @@ add a page or selection. **Add to thread** on a supported work site sends the it
 
 The badge beside **Add to thread** opens the linked conversation or lists all linked
 conversations you can see. Your own conversation opens in the sidebar chat. A teammate’s
-published session opens in the sidebar reader. Shift-click **Add to thread** starts a fresh
+published session opens in Team Sessions inside the sidebar. Shift-click **Add to thread** starts a fresh
 draft. Switching tabs restores the conversation you added each tab to. Panther saves the
 item link when you send the message.
 

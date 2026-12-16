@@ -22,6 +22,7 @@ import { PantherVoiceHostSelection } from "../panther/chrome-extension/voiceHost
 import { ChromeSidePanelLayout } from "../panther/chrome-extension/ChromeBrowserShare";
 import { ChromeCaptureQueue } from "../panther/chrome-extension/ChromeCaptureQueue";
 import { isChromeSidePanel, isChromeWorkspacePath } from "../panther/chrome-extension/runtime";
+import { isLinkedPublication } from "../panther/chrome-extension/webItems";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -82,7 +83,13 @@ let hostedPairingPageOpened = false;
 
 export const Route = createRootRouteWithContext<PantherRouterContext>()({
   beforeLoad: async ({ location }) => {
-    if (isChromeSidePanel() && isChromeWorkspacePath(location.pathname)) {
+    if (
+      isChromeSidePanel() &&
+      isChromeWorkspacePath(
+        location.pathname,
+        "session" in location.search && isLinkedPublication(location.search.session),
+      )
+    ) {
       throw redirect({ to: "/", replace: true });
     }
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;

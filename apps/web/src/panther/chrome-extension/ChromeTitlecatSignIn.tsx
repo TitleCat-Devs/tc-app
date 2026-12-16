@@ -13,11 +13,14 @@ import { chromeSidePanel } from "./runtime";
 
 type SignInProps = {
   readonly variant?: ComponentProps<typeof Button>["variant"];
-  readonly purpose?: "records";
+  readonly purpose?: "workspace";
 };
 
 export function ChromeTitlecatSignIn(props: SignInProps) {
-  if ((!resolvePantherConnectUrl() && props.purpose !== "records") || !chromeSidePanel()?.identity)
+  if (
+    (!resolvePantherConnectUrl() && props.purpose !== "workspace") ||
+    !chromeSidePanel()?.identity
+  )
     return null;
   return <ChromeTitlecatAccountButton {...props} />;
 }
@@ -52,8 +55,10 @@ function ChromeTitlecatAccountButton({ variant = "outline", purpose }: SignInPro
     };
   }, []);
 
-  const signingOut = session !== null && session !== undefined && purpose !== "records";
-  const changeSignIn = async () => {
+  const upgrading = !!session && !session.workspace;
+  const showSignOut = !!session && purpose !== "workspace";
+  const signingOut = showSignOut && !upgrading;
+  const changeSignIn = async (signingOut: boolean) => {
     setOperation(signingOut ? "signOut" : "signIn");
     setError(null);
     try {
@@ -70,33 +75,45 @@ function ChromeTitlecatAccountButton({ variant = "outline", purpose }: SignInPro
           ? error.message
           : signingOut
             ? "Couldn’t sign out of TitleCat. Try again."
-            : purpose === "records"
-              ? "Couldn’t authorize TitleCat records. Try again."
+            : upgrading || purpose === "workspace"
+              ? "Couldn’t enable TitleCat workspace access. Try again."
               : "Couldn’t sign in with TitleCat. Try again or use a pairing link.",
       );
     }
     setOperation(null);
   };
 
-  if (session === undefined || (purpose === "records" && session?.records)) return null;
+  if (session === undefined || (purpose === "workspace" && session?.workspace)) return null;
+  const action = signingOut
+    ? "Sign out of TitleCat"
+    : upgrading
+      ? "Enable workspace access"
+      : "Sign in with TitleCat";
   return (
     <div className="space-y-2">
-      <Button
-        variant={variant}
-        disabled={operation !== null}
-        aria-busy={operation !== null}
-        onClick={() => void changeSignIn()}
-      >
-        {operation === "signOut"
-          ? "Signing out…"
-          : operation === "signIn"
+      <div className="inline-flex flex-wrap items-center gap-1">
+        <Button
+          variant={variant}
+          disabled={operation !== null}
+          aria-busy={operation !== null}
+          onClick={() => void changeSignIn(signingOut)}
+        >
+          {operation === "signIn"
             ? "Signing in…"
-            : signingOut
-              ? "Sign out of TitleCat"
-              : session
-                ? "Allow access to TitleCat records"
-                : "Sign in with TitleCat"}
-      </Button>
+            : signingOut && operation === "signOut"
+              ? "Signing out…"
+              : action}
+        </Button>
+        {showSignOut && upgrading ? (
+          <Button
+            variant="ghost"
+            disabled={operation !== null}
+            onClick={() => void changeSignIn(true)}
+          >
+            {operation === "signOut" ? "Signing out…" : "Sign out"}
+          </Button>
+        ) : null}
+      </div>
       {error && (
         <p role="alert" className="text-sm text-muted-foreground">
           {error}

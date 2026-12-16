@@ -34,6 +34,8 @@ import { toastManager } from "../../components/ui/toast";
 import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { PANTHER_PAGE_CONTENT, PageRefreshButton, TitlecatQueryView } from "../PantherPage";
+import { ChromeTitlecatSignIn } from "../chrome-extension/ChromeTitlecatSignIn";
+import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { refreshPantherSessionCapture } from "../capture/usePantherSessionCapture";
 import { HANDOVERS_KEY, QUESTIONS_KEY } from "../home/workApi";
 import { makeItemSessionPrivate, sessionRef } from "../links/itemSessionsStore";
@@ -156,6 +158,11 @@ export function SessionDetail({
           <SessionBackLink filters={filters} />
           <PageRefreshButton onClick={query.reload} />
         </div>
+        {query.status === "signed-out" && isChromeSidePanel() ? (
+          <div className={cn(PANTHER_PAGE_CONTENT, "py-4")}>
+            <ChromeTitlecatSignIn purpose="workspace" />
+          </div>
+        ) : null}
         <TitlecatQueryView state={query}>
           {(data) => {
             const { session, checkpoint, viewer, messages, nextCursor } = data;

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   EnvironmentId,
   ThreadId,
   type ScopedProjectRef,
@@ -47,7 +48,6 @@ import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { parseTitlecatRecordUrl } from "../records/recordLinks";
 import { recordItemRef, recordReferenceObject } from "../records/recordObject";
 import { readChromeTabThread } from "./panelLocation";
-import { ChromeLinkedSession } from "./ChromeLinkedSession";
 import { getChromeTitlecatSession } from "./chromeTitlecatAccount";
 import { CHROME_CAPTURE_OBJECT_KIND, type ChromeTabThread, chromeSidePanel } from "./runtime";
 import type { ChromeWebItem } from "./webItems";
@@ -73,9 +73,11 @@ interface OpenLinkedSession {
   readonly newThread: false;
 }
 
+type QueueItem = Capture | OpenLinkedSession;
+
 interface Queue {
   readonly windowId: number;
-  readonly captures: readonly (Capture | OpenLinkedSession)[];
+  readonly captures: readonly QueueItem[];
 }
 
 const ChromeLandingBlocked = createContext(false);
@@ -132,8 +134,8 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
   const [activeTabId, setActiveTabId] = useState<number | null>();
   const [failed, setFailed] = useState<string | null>(null);
   const [picked, setPicked] = useState<{ captureId: string; key: string } | null>(null);
-  const [publication, setPublication] = useState<{ id: string; tabId: number } | null>(null);
   const processing = useRef(false);
+  const tabLifetime = useRef(new AbortController());
   const attached = useRef(new Map<string, ChromeTabThread>());
   const route = useThreadRouteTarget();
   const draft = useComposerDraftStore((state) =>
@@ -156,6 +158,11 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
   const openOwnedThread = useOpenOwnedThread();
   const router = useRouter();
   const capture = queue?.captures.find(({ tabId }) => tabId === undefined || tabId === activeTabId);
+  const originalEnvironment =
+    capture?.kind === "open-linked-session" && capture.destination
+      ? EnvironmentId.make(capture.destination.environmentId)
+      : null;
+  const canReadOriginal = useEnvironmentScope(originalEnvironment, AuthOrchestrationReadScope);
   const windowId = queue?.windowId;
   const currentProject =
     threadRef && projectId ? scopeProjectRef(threadRef.environmentId, projectId) : null;
@@ -165,7 +172,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
   );
   const canAttach =
     capture?.kind === "open-linked-session"
-      ? !capture.destination || destinationProject.ready
+      ? !capture.destination || canReadOriginal || destinationProject.ready
       : capture?.newThread
         ? destinationProject.ref !== null
         : !!(target && threadRef && writable);
@@ -188,20 +195,23 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
         const key = `pantherCapture:${id}`;
         const tabs = chrome.tabs;
         let activation = 0;
-        const showTab = async (tabId: number) => {
+        const showTab = async (tabId: number, switched = false) => {
           const current = activation + 1;
           activation = current;
           setActiveTabId(undefined);
-          setPublication(null);
+          tabLifetime.current.abort();
+          tabLifetime.current = new AbortController();
           const thread = await readChromeTabThread(chrome, tabId).catch(() => null);
           if (!active || activation !== current) return;
           if (thread && router.latestLocation.pathname !== thread) {
             await router.navigate({ href: thread, replace: true }).catch(() => undefined);
+          } else if (switched && !thread && router.latestLocation.pathname === "/sessions") {
+            await router.navigate({ to: "/", replace: true }).catch(() => undefined);
           }
           if (active && activation === current) setActiveTabId(tabId);
         };
         const onActivated = ({ windowId, tabId }: { windowId: number; tabId: number }) => {
-          if (windowId === id) void showTab(tabId);
+          if (windowId === id) void showTab(tabId, true);
         };
         const showInitialTab = (tabId?: number) => {
           if (!active || activation !== 0) return;
@@ -241,6 +251,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
       });
     return () => {
       active = false;
+      tabLifetime.current.abort();
       unsubscribe?.();
     };
   }, [router]);
@@ -262,17 +273,24 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
     attached.current.delete(item.id);
   }
 
-  const applyCapture = useEffectEvent(async () => {
-    if (!capture || windowId === undefined) return false;
+  const applyCapture = useEffectEvent(async (capture: QueueItem, windowId: number) => {
     if (capture.kind === "open-linked-session") {
+      const { signal } = tabLifetime.current;
       if ((await getChromeTitlecatSession())?.id !== capture.profile) {
         await acknowledge(capture, windowId);
         return true;
       }
-      const openPublication = (id: string) => setPublication({ id, tabId: capture.tabId });
+      if (signal.aborted) return false;
+      const openPublication = async (id: string) => {
+        if (signal.aborted) return;
+        await router.navigate({
+          href: `/sessions?${new URLSearchParams({ session: id })}`,
+          replace: router.latestLocation.pathname === "/sessions",
+        });
+      };
       const { destination, publication } = capture;
       if (!destination) {
-        if (publication) openPublication(publication);
+        if (publication) await openPublication(publication);
         await acknowledge(capture, windowId);
         return true;
       }
@@ -280,10 +298,11 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
         EnvironmentId.make(destination.environmentId),
         ThreadId.make(destination.threadId),
       );
-      setPublication(null);
       await openOwnedThread(ref, {
+        signal,
         fallback: publication ? () => openPublication(publication) : null,
       });
+      if (signal.aborted) return false;
       await acknowledge(
         capture,
         windowId,
@@ -366,17 +385,18 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- deliver a Chrome capture once a writable composer is visible
   useEffect(() => {
-    if (!capture || failed === capture.id || !canAttach || processing.current) return;
+    if (!queue || !capture || failed === capture.id || !canAttach || processing.current) return;
     processing.current = true;
-    void applyCapture().then(
+    void applyCapture(capture, queue.windowId).then(
       (acknowledged) => {
         processing.current = false;
-        if (!acknowledged) return;
         setQueue(
           (current) =>
             current && {
               ...current,
-              captures: current.captures.filter(({ id }) => id !== capture.id),
+              captures: acknowledged
+                ? current.captures.filter(({ id }) => id !== capture.id)
+                : [...current.captures],
             },
         );
       },
@@ -385,7 +405,7 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
         setFailed(capture.id);
       },
     );
-  }, [canAttach, capture, failed]);
+  }, [canAttach, capture, failed, queue]);
 
   const showPicker =
     capture?.newThread &&
@@ -394,16 +414,14 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
     destinationProject.choices.length > 0;
   return (
     <ChromeLandingBlocked.Provider
-      value={queue === undefined || activeTabId === undefined || capture?.newThread === true}
+      value={
+        queue === undefined ||
+        activeTabId === undefined ||
+        capture?.newThread === true ||
+        capture?.kind === "open-linked-session"
+      }
     >
       {children}
-      {publication && publication.tabId === activeTabId ? (
-        <ChromeLinkedSession
-          key={publication.id}
-          id={publication.id}
-          onClose={() => setPublication(null)}
-        />
-      ) : null}
       {capture && windowId !== undefined && (!canAttach || failed === capture.id) ? (
         <aside
           className="fixed inset-x-3 top-12 z-30 grid gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-sm"
@@ -412,7 +430,9 @@ export function ChromeCaptureQueue({ children }: { readonly children: ReactNode 
           <div className="flex items-center gap-2">
             <p role="status" className="min-w-0 flex-1">
               {failed === capture.id
-                ? "Couldn’t add Chrome context."
+                ? capture.kind === "open-linked-session"
+                  ? "Couldn’t open the linked conversation."
+                  : "Couldn’t add Chrome context."
                 : showPicker
                   ? "Choose a project for the new draft."
                   : !destinationProject.ready

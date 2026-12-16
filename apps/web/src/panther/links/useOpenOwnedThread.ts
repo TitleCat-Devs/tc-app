@@ -4,12 +4,14 @@ import { useRouter } from "@tanstack/react-router";
 
 import { toastManager } from "../../components/ui/toast";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell } from "../../state/entities";
 import { environmentUnreachableAtom } from "../../state/presentation";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadFamilies } from "../../state/threads";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { buildThreadRouteParams, isThreadRoutePathname } from "../../threadRoutes";
+import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { usePantherNavigate } from "../panel/pantherRouter";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
@@ -76,7 +78,6 @@ export function useOpenOwnedThread() {
         ref &&
         thread &&
         !thread.deletedAt &&
-        !thread.archivedAt &&
         readEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope) &&
         !appAtomRegistry.get(environmentThreadShells.hiddenThreadKeysAtom).has(threadKey(ref))
       ) {
@@ -92,7 +93,8 @@ export function useOpenOwnedThread() {
           });
         const stopReset = release && onTitlecatSessionReset(stop);
         onOpen?.();
-        revealPantherThread(ref);
+        if (isChromeSidePanel()) useRightPanelStore.getState().close(ref);
+        else revealPantherThread(ref);
         await router
           .navigate({
             to: "/$environmentId/$threadId",

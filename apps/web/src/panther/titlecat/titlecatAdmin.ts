@@ -9,15 +9,15 @@ import {
   getChromeTitlecatSession,
   subscribeChromeTitlecatSession,
 } from "../chrome-extension/chromeTitlecatAccount";
-import { chromeItemLinksPath, chromeItemSessionPath } from "../chrome-extension/webItems";
+import { chromeItemLinksPath } from "../chrome-extension/webItems";
 import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { recordLocator } from "../records/recordLinks";
+import { titlecatWorkspaceScope as SCOPE } from "./workspaceScope";
 
 const TITLECAT_ADMIN_URL = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
 const ADMIN_BASE_URL =
   import.meta.env.VITE_TITLECAT_ADMIN_URL?.replace(/\/$/, "") ?? TITLECAT_ADMIN_URL;
 const RESOURCE = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin/mcp`;
-const SCOPE = "sessions:read workspace offline_access";
 const STORAGE_KEY = "panther:titlecat-auth";
 const PENDING_KEY = "panther:titlecat-auth-pending";
 const AGENT_CONSENT_KEY = "panther:titlecat-agent-consent";
@@ -77,10 +77,11 @@ function notifyAuthChanged(agentTools = false) {
 }
 
 const chromePanel = isChromeSidePanel();
-let chromeRecordsSession: string | null | undefined;
+const requestBaseUrl = chromePanel ? TITLECAT_ADMIN_URL : ADMIN_BASE_URL;
+let chromeSession: Awaited<ReturnType<typeof getChromeTitlecatSession>> | undefined;
 
 export function isTitlecatAuthReady() {
-  return !chromePanel || chromeRecordsSession !== undefined;
+  return !chromePanel || chromeSession !== undefined;
 }
 
 export const titlecatAuthReady = chromePanel
@@ -90,12 +91,10 @@ export const titlecatAuthReady = chromePanel
         const current = ++generation;
         const session = await getChromeTitlecatSession().catch(() => null);
         if (current !== generation) return;
-        const next = session?.records ? session.id : null;
+        const previous = titlecatSessionId();
+        chromeSession = session;
         ready();
-        if (chromeRecordsSession !== next) {
-          chromeRecordsSession = next;
-          notifyAuthChanged();
-        }
+        if (titlecatSessionId() !== previous) notifyAuthChanged();
       };
       subscribeChromeTitlecatSession(() => void refresh());
       void refresh();
@@ -104,7 +103,7 @@ export const titlecatAuthReady = chromePanel
 
 /** Stable through token rotation. A fresh interactive login invalidates queued work and cached data. */
 export function titlecatSessionId(): string | null {
-  if (chromePanel) return chromeRecordsSession ?? null;
+  if (chromePanel) return chromeSession?.records ? chromeSession.id : null;
   const auth = readJson<StoredAuth>(localStorage, STORAGE_KEY);
   if (typeof auth?.accessToken !== "string" || !auth.accessToken.trim()) return null;
   const session = auth.sessionId ?? auth.clientId;
@@ -117,7 +116,7 @@ function checkSession(sessionId: string | null): asserts sessionId is string {
 
 /** Whether this renderer holds a full TitleCat workspace session. */
 export function isTitlecatSignedIn() {
-  return !chromePanel && titlecatSessionId() !== null;
+  return chromePanel ? chromeSession?.workspace === true : titlecatSessionId() !== null;
 }
 
 /** Calls `listener` when this tab, or another tab of the same origin, signs in or out. */
@@ -786,12 +785,21 @@ async function checkChromeResponseSession(sessionId: string | null) {
 }
 
 function isChromeRecordRequest(method: string, path: string) {
-  if (method === "POST") return path === chromeItemSessionPath;
   if (method === "PUT")
     return path === "/api/panther-records/links" || path === chromeItemLinksPath;
   if (method !== "GET") return false;
   const match = /^\/api\/panther-records\/([a-z-]+)\/([a-f0-9-]+)$/i.exec(path);
   return match !== null && recordLocator(match[1] ?? null, match[2] ?? null) !== null;
+}
+
+async function requestAccessToken(sessionId: string | null, rejected?: string) {
+  checkSession(sessionId);
+  const token = chromePanel
+    ? await getChromeTitlecatAccessToken(sessionId, rejected)
+    : await accessToken(rejected);
+  checkSession(sessionId);
+  if (!token) throw signInRequired();
+  return token;
 }
 
 async function titlecatResponse(
@@ -808,8 +816,9 @@ async function titlecatResponse(
   }: TitlecatRequestOptions,
   sessionId: string | null,
 ): Promise<Response> {
-  if (chromePanel && !isChromeRecordRequest(method, path)) throw signInRequired();
-  const url = new URL(`${chromePanel ? TITLECAT_ADMIN_URL : ADMIN_BASE_URL}${path}`);
+  if (chromePanel && !isTitlecatSignedIn() && !isChromeRecordRequest(method, path))
+    throw signInRequired();
+  const url = new URL(`${requestBaseUrl}${path}`);
   url.search = new URLSearchParams(query).toString();
   let rejectedAccessToken: string | undefined;
   for (let attempt = 1; ; attempt += 1) {
@@ -821,11 +830,7 @@ async function titlecatResponse(
         async (queueWaitMs) => {
           signal?.throwIfAborted();
           checkSession(sessionId);
-          token = chromePanel
-            ? ((await getChromeTitlecatAccessToken(sessionId, rejectedAccessToken)) ?? undefined)
-            : await accessToken(rejectedAccessToken);
-          if (!token) throw signInRequired();
-          checkSession(sessionId);
+          token = await requestAccessToken(sessionId, rejectedAccessToken);
           signal?.throwIfAborted();
           finish = measure?.(queueWaitMs);
           return fetch(url, {
@@ -861,13 +866,12 @@ async function titlecatResponse(
       const error = titlecatRequestError(response.status, payload);
       if (response.status === 401 && rejectedAccessToken === undefined && token) {
         finish?.();
-        if (read || chromePanel) {
+        if (read) {
           rejectedAccessToken = token;
           continue;
         }
         signal?.throwIfAborted();
-        await accessToken(token);
-        checkSession(sessionId);
+        await requestAccessToken(sessionId, token);
         throw error;
       }
       const retryMs = titlecatRateLimited(error)
@@ -902,9 +906,10 @@ export async function openTitlecatStream(
   body?: Readonly<Record<string, string | number>> | Blob,
 ): Promise<Response> {
   const sessionId = titlecatSessionId();
-  const token = await accessToken();
+  if (chromePanel && !isTitlecatSignedIn()) throw signInRequired();
   checkSession(sessionId);
-  const response = await fetch(`${ADMIN_BASE_URL}${path}`, {
+  const token = await requestAccessToken(sessionId);
+  const response = await fetch(`${requestBaseUrl}${path}`, {
     ...(body && { method: "POST", body: body instanceof Blob ? body : JSON.stringify(body) }),
     headers: {
       Authorization: `Bearer ${token}`,
@@ -917,15 +922,16 @@ export async function openTitlecatStream(
     },
     redirect: "error",
     cache: "no-store",
+    ...(chromePanel ? { credentials: "omit" as const } : {}),
     signal,
   });
-  checkSession(sessionId);
+  if (chromePanel) await checkChromeResponseSession(sessionId);
+  else checkSession(sessionId);
   if (response.status === 401) {
     const error = titlecatRequestError(response.status, await response.json().catch(() => null));
     checkSession(sessionId);
     signal.throwIfAborted();
-    await accessToken(token);
-    checkSession(sessionId);
+    await requestAccessToken(sessionId, token);
     throw error;
   }
   return response;
@@ -949,22 +955,22 @@ export async function uploadToTitlecat(
     readonly signal?: AbortSignal;
   },
 ): Promise<void> {
-  const url = new URL(`${ADMIN_BASE_URL}${path}`);
+  if (chromePanel && !isTitlecatSignedIn()) throw signInRequired();
+  const url = new URL(`${requestBaseUrl}${path}`);
   url.search = new URLSearchParams(query).toString();
   const sessionId = titlecatSessionId();
-  const token = await accessToken();
   checkSession(sessionId);
+  const token = await requestAccessToken(sessionId);
   signal?.throwIfAborted();
   const request = new XMLHttpRequest();
   const settled = new Promise<void>((resolve, reject) => {
     request.upload.addEventListener("progress", (event) => {
       if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total);
     });
-    request.addEventListener("load", () => {
-      if (sessionId !== titlecatSessionId()) {
-        reject(signInRequired());
-        return;
-      }
+    request.addEventListener("load", () => void finish().catch(reject));
+    async function finish() {
+      if (chromePanel) await checkChromeResponseSession(sessionId);
+      else checkSession(sessionId);
       if (request.status >= 200 && request.status < 300) {
         resolve();
         return;
@@ -976,7 +982,7 @@ export async function uploadToTitlecat(
         // A proxy error page isn't JSON; keep the status message.
       }
       reject(titlecatRequestError(request.status, payload));
-    });
+    }
     request.addEventListener("error", () =>
       reject(new TypeError("The upload didn't reach TitleCat.")),
     );
@@ -993,8 +999,7 @@ export async function uploadToTitlecat(
     if (titlecatErrorStatus(error) === 401) {
       checkSession(sessionId);
       signal?.throwIfAborted();
-      await accessToken(token);
-      checkSession(sessionId);
+      await requestAccessToken(sessionId, token);
     }
     throw error;
   });

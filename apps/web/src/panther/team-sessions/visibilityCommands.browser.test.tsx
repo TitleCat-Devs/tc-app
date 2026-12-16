@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadStreamItem,
   OrchestrationV2ThreadTranscript,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
@@ -25,7 +26,7 @@ import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "../../c
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
 import { readThreadShell } from "../../state/entities";
-import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -36,6 +37,8 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import * as chromeAccount from "../chrome-extension/chromeTitlecatAccount";
+import * as chromeRuntime from "../chrome-extension/runtime";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { readLiveEvent } from "../liveEvents";
 import { isPrivateWithdrawalPending, refreshPresence } from "../links/itemSessionsStore";
@@ -75,10 +78,14 @@ vi.mock(import("../titlecat/titlecatAdmin"), async (load) => ({
   }),
 }));
 
+vi.mock(import("../chrome-extension/chromeTitlecatAccount"), { spy: true });
+vi.mock(import("../chrome-extension/runtime"), { spy: true });
+
 const visibility = (label: string) =>
   page.getByRole("switch", { name: "Thread visibility, " + label });
 const encodeTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
 const encodeBounded = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
+const encodeSnapshot = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2ThreadStreamItem));
 
 async function openChat(path: string) {
   await page.viewport(1440, 900);
@@ -991,3 +998,163 @@ it.each(linkedThreadEntries)(
   "opens linked threads from %s when an original is absent from the sidebar",
   checkLinkedThreadEntry,
 );
+
+it("opens Chrome item links in the original chat or the full Team Sessions reader", async () => {
+  const owned = { ...threadWithHistory("chrome-owned-thread", 1), olderSettled: true as const };
+  const { threadId, visibleTurnItems } = makeStreamingTimelineFixture(
+    "**Teammate finding**\n\n[Read the source](https://example.test/)",
+  );
+  const publication = "thread:" + "4".repeat(32);
+  const profile = "visibility-test";
+  const queueKey = "pantherCapture:1";
+  const tabId = 2;
+  const ownedCapture = {
+    id: "owned",
+    tabId,
+    profile,
+    kind: "open-linked-session",
+    newThread: false,
+    destination: { environmentId: ENVIRONMENT_ID, threadId: owned.id },
+  };
+  type Chrome = NonNullable<ReturnType<typeof chromeRuntime.chromeSidePanel>>;
+  type ChangeListener = Parameters<Chrome["storage"]["session"]["onChanged"]["addListener"]>[0];
+  const changes = new Set<ChangeListener>();
+  const committed = Promise.withResolvers<unknown>();
+  const send = async (message: unknown) => {
+    if (typeof message === "object" && message && "id" in message && message.id === "owned")
+      committed.resolve(message);
+    return { ok: true };
+  };
+  using _environment = installFakeEnvironment([owned]);
+  using _accounts = vi.spyOn(chromeAccount, "getChromeTitlecatSession").mockResolvedValue({
+    id: profile,
+    records: true,
+    workspace: true,
+  });
+  using _surface = vi.spyOn(chromeRuntime, "isChromeSidePanel").mockReturnValue(true);
+  using _chrome = vi.spyOn(chromeRuntime, "chromeSidePanel").mockReturnValue({
+    runtime: { id: "fixture", sendMessage: send },
+    windows: { getCurrent: async () => ({ id: 1 }) },
+    tabs: {
+      query: async () => [{ id: tabId }],
+      getCurrent: async () => undefined,
+      create: async () => {},
+      remove: async () => {},
+      onActivated: { addListener: () => {}, removeListener: () => {} },
+    },
+    storage: {
+      session: {
+        get: async (key) => (key === queueKey ? { [key]: [ownedCapture] } : {}),
+        set: async () => {},
+        onChanged: {
+          addListener: (listener) => changes.add(listener),
+          removeListener: (listener) => changes.delete(listener),
+        },
+      },
+    },
+    permissions: { request: async () => true },
+  });
+  const projection = makeThreadProjectionFixture();
+  const asset = `${threadId}-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa-html`;
+  const snapshot = encodeSnapshot({
+    kind: "snapshot",
+    snapshotSequence: 11,
+    historyCursor: null,
+    hasMoreHistory: false,
+    projection: {
+      ...projection,
+      thread: { ...projection.thread, id: threadId },
+      visibleTurnItems: visibleTurnItems.slice(3).map((row) => {
+        const { item } = row;
+        if (item.type === "assistant_message")
+          return { ...row, item: { ...item, streaming: false, status: "completed" } };
+        if (item.type === "dynamic_tool")
+          return {
+            ...row,
+            item: {
+              ...item,
+              toolName: "html_render",
+              output: { htmlRender: { attachmentId: asset, title: "Report", height: 150 } },
+            },
+          };
+        return row;
+      }),
+    },
+  });
+  const existing = vi.mocked(requestTitlecat).getMockImplementation()!;
+  await vi.mocked(requestTitlecat).withImplementation(
+    async (path, options) => {
+      if (path !== "/api/sessions/read") return existing(path, options);
+      return {
+        session: {
+          id: publication,
+          source: "thread",
+          title: "Teammate report",
+          owner: "teammate@example.test",
+          author: "teammate@example.test",
+          mine: false,
+          tool: "panther",
+          completed: true,
+          omitted: 0,
+          version: 1,
+          archiveVersion: 1,
+          following: false,
+          canRevoke: false,
+          status: "idle",
+          indexing: false,
+          updatedAt: "2026-01-01T00:00:00Z",
+          messageCount: 1,
+          offeredTo: null,
+        },
+        messages: [],
+        viewer: "employee@example.test",
+        checkpoint: null,
+        nextCursor: null,
+      };
+    },
+    async () => {
+      await vi.mocked(openTitlecatStream).withImplementation(
+        async (path, _signal, body) => {
+          if (path === "/api/sessions/thread-archive/read" && body && !(body instanceof Blob)) {
+            if (body.op === "stream" && body.id === publication)
+              return new Response(snapshot + "\n");
+            if (body.op === "attachment" && body.target === asset)
+              return new Response("<button>Open saved report</button>");
+          }
+          return new Response(null, { status: 404 });
+        },
+        async () => {
+          await using app = await openChat("/");
+          await expect.element(page.getByText(`Answer 0 for ${owned.id}.`)).toBeVisible();
+          await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+          expect(await committed.promise).toMatchObject({ destination: ownedCapture.destination });
+          expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${owned.id}`);
+
+          await act(() => {
+            for (const listener of changes)
+              listener({
+                [queueKey]: {
+                  newValue: [
+                    { ...ownedCapture, id: "teammate", destination: undefined, publication },
+                  ],
+                },
+              });
+          });
+          const finding = page.getByText("Teammate finding", { exact: true });
+          await expect.element(finding).toBeVisible();
+          expect(finding.element().tagName).toBe("STRONG");
+          await expect.element(page.getByRole("link", { name: /Read the source/ })).toBeVisible();
+          const preview = page.getByTitle("Report", { exact: true });
+          await expect
+            .element(preview)
+            .toHaveAttribute("src", `/${chromeRuntime.chromeThreadPreviewHtml}`);
+          expect(page.getByTestId("composer-editor").query()).toBeNull();
+          expect(page.getByRole("button", { name: "Open original" }).query()).toBeNull();
+          expect(app.navigation.state.location.search.session).toBe(publication);
+          await userEvent.click(page.getByRole("button", { name: "Back to conversation" }));
+          await expect.element(page.getByText(`Answer 0 for ${owned.id}.`)).toBeVisible();
+        },
+      );
+    },
+  );
+});

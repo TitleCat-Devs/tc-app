@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 describe("TitleCat session", () => {
-  it("keeps restored Chrome record grants scoped and rejects a response from a previous login", async () => {
+  it("keeps old Chrome grants scoped and uses the workspace APIs after consent", async () => {
     vi.stubGlobal(
       "window",
       Object.assign(new EventTarget(), {
@@ -56,7 +56,7 @@ describe("TitleCat session", () => {
         chrome: { runtime: { id: "panther" } },
       }),
     );
-    const stored = Promise.withResolvers<{ id: string; records: boolean }>();
+    const stored = Promise.withResolvers<{ id: string; records: boolean; workspace: boolean }>();
     const response = Promise.withResolvers<Response>();
     const requested = Promise.withResolvers<void>();
     const fetch = vi.fn((_url: URL, _init: RequestInit) => {
@@ -69,14 +69,16 @@ describe("TitleCat session", () => {
     const getChromeTitlecatSession = vi
       .spyOn(account, "getChromeTitlecatSession")
       .mockReturnValue(stored.promise);
-    vi.spyOn(account, "getChromeTitlecatAccessToken").mockResolvedValue("records-token");
+    vi.spyOn(account, "getChromeTitlecatAccessToken").mockImplementation(
+      async (id) => `${id}-token`,
+    );
     const subscribeChromeTitlecatSession = vi
       .spyOn(account, "subscribeChromeTitlecatSession")
       .mockReturnValue(() => undefined);
     const auth = await import("./titlecatAdmin");
     const { titlecatSessionEpoch } = await import("./titlecatSession");
     expect(auth.titlecatSessionId()).toBeNull();
-    stored.resolve({ id: "restored", records: true });
+    stored.resolve({ id: "restored", records: true, workspace: false });
     await auth.titlecatAuthReady;
     expect(titlecatSessionEpoch()).toBe(0);
     expect(auth.titlecatSessionId()).toBe("restored");
@@ -86,6 +88,13 @@ describe("TitleCat session", () => {
       auth.isTitlecatSignInRequired,
     );
     await expect(auth.requestTitlecat("/api/item-sessions", { method: "PUT" })).rejects.toSatisfy(
+      auth.isTitlecatSignInRequired,
+    );
+    const { signal } = new AbortController();
+    await expect(auth.openTitlecatStream("/api/events", signal)).rejects.toSatisfy(
+      auth.isTitlecatSignInRequired,
+    );
+    await expect(auth.openTitlecatStream("/api/sessions/read-live", signal, {})).rejects.toSatisfy(
       auth.isTitlecatSignInRequired,
     );
     expect(fetch).not.toHaveBeenCalled();
@@ -103,10 +112,10 @@ describe("TitleCat session", () => {
       expect.objectContaining({ pathname: "/titlecat-admin/api/panther-records/order/42" }),
       expect.objectContaining({
         credentials: "omit",
-        headers: { Authorization: "Bearer records-token" },
+        headers: { Authorization: "Bearer restored-token" },
       }),
     );
-    getChromeTitlecatSession.mockResolvedValue({ id: "legacy", records: false });
+    getChromeTitlecatSession.mockResolvedValue({ id: "workspace", records: true, workspace: true });
     response.resolve(Response.json({ record: { id: "42" } }));
     await expect(lookup).rejects.toSatisfy(auth.isTitlecatSignInRequired);
 
@@ -115,12 +124,27 @@ describe("TitleCat session", () => {
     subscribeChromeTitlecatSession.mock.calls[0]?.[0]();
     await notified.promise;
     unsubscribe();
-    expect(auth.titlecatSessionId()).toBeNull();
+    expect(auth.titlecatSessionId()).toBe("workspace");
     expect(titlecatSessionEpoch()).toBe(1);
-    await expect(auth.requestTitlecat("/api/panther-records/order/42")).rejects.toSatisfy(
-      auth.isTitlecatSignInRequired,
+    expect(auth.isTitlecatSignedIn()).toBe(true);
+
+    fetch.mockResolvedValueOnce(Response.json({ employee: "teammate@example.test" }));
+    await expect(auth.requestTitlecat("/api/identity")).resolves.toEqual({
+      employee: "teammate@example.test",
+    });
+    const shared = { id: "thread:" + "a".repeat(32), op: "stream", target: "" };
+    fetch.mockResolvedValueOnce(new Response("shared transcript"));
+    const stream = await auth.openTitlecatStream("/api/sessions/read-live", signal, shared);
+    expect(await stream.text()).toBe("shared transcript");
+    expect(fetch).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/titlecat-admin\/api\/sessions\/read-live$/),
+      expect.objectContaining({
+        body: JSON.stringify(shared),
+        credentials: "omit",
+        headers: expect.objectContaining({ Authorization: "Bearer workspace-token" }),
+        method: "POST",
+      }),
     );
-    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("refreshes once for parallel requests, since the server rejects a reused refresh token", async () => {

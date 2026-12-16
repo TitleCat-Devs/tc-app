@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
+import { chromeThreadPreviewHtml, isChromeSidePanel } from "~/panther/chrome-extension/runtime";
 
 /**
  * A visual the agent published, as the guest sees it. The server sends it with a sandbox CSP and
@@ -28,9 +29,15 @@ export function GuestHtmlRender(
   const { reference } = props;
   // Panther: an authenticated read supplies the document directly, without a guest cookie.
   const embedded = "document" in props;
+  const chromeDocument = embedded && isChromeSidePanel() ? props.document : undefined;
+  const [preview, setPreview] = useState({ document: chromeDocument, revision: 0 });
+  if (preview.document !== chromeDocument) {
+    setPreview({ document: chromeDocument, revision: preview.revision + 1 });
+  }
   const theme = useHtmlRenderTheme();
   const boxRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const deliveredPreview = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const [contentHeight, setContentHeight] = useState<number>();
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
@@ -88,12 +95,21 @@ export function GuestHtmlRender(
       }}
     >
       <iframe
+        key={preview.revision}
         ref={frameRef}
-        src={src}
-        srcDoc={embedded ? props.document : undefined}
+        src={chromeDocument === undefined ? src : `/${chromeThreadPreviewHtml}`}
+        srcDoc={embedded && chromeDocument === undefined ? props.document : undefined}
         onLoad={
           embedded
-            ? () => frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*")
+            ? ({ currentTarget }) => {
+                const frame = currentTarget.contentWindow;
+                if (!frame) return;
+                if (chromeDocument !== undefined && deliveredPreview.current !== currentTarget) {
+                  deliveredPreview.current = currentTarget;
+                  frame.postMessage(chromeDocument, "*");
+                }
+                frame.postMessage(htmlRenderThemeMessage(theme), "*");
+              }
             : undefined
         }
         referrerPolicy={embedded ? "no-referrer" : undefined}

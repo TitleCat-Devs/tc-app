@@ -1,11 +1,13 @@
 import { ArrowLeftIcon, BookmarkIcon, CircleCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { useRouter } from "@tanstack/react-router";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { PantherLink } from "../panel/pantherRouter";
 import { PersonAvatar } from "../people/PersonAvatar";
 import type { Person } from "../people/peopleDirectory";
@@ -13,6 +15,20 @@ import { sourceName, type SessionFilters } from "./teamSessions";
 import type { TeamSession } from "./teamSessionsApi";
 
 export function SessionBackLink({ filters }: { readonly filters: SessionFilters }) {
+  const router = useRouter();
+  if (isChromeSidePanel()) {
+    return (
+      <Button
+        variant="ghost-muted"
+        onClick={() => {
+          if (router.history.canGoBack()) router.history.back();
+          else void router.navigate({ to: "/", replace: true });
+        }}
+      >
+        <ArrowLeftIcon /> Back to conversation
+      </Button>
+    );
+  }
   return (
     <Button variant="ghost-muted" render={<PantherLink to="/sessions" search={{ ...filters }} />}>
       <ArrowLeftIcon /> Team sessions

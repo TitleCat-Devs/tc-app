@@ -38,6 +38,10 @@ interface ChromeExtension {
     >;
   };
   readonly storage: {
+    readonly local?: {
+      get(key: string): Promise<Record<string, unknown>>;
+      set(items: Record<string, unknown>): Promise<void>;
+    };
     readonly session: {
       get(key: string | null): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
@@ -75,6 +79,8 @@ export function chromeSidePanel(): ChromeExtension | null {
   const chrome = (window as Window & { readonly chrome?: ChromeExtension }).chrome;
   return chrome?.runtime?.id === window.location.hostname ? chrome : null;
 }
+
+export const chromeTitlecatOrigin = "https://*.titlecat.com/*";
 
 export function isChromeSidePanel(url?: URL) {
   const chrome = chromeSidePanel();

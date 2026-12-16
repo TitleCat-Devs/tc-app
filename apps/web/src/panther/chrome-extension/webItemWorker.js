@@ -13,6 +13,7 @@ import {
   chromeItemQueryPath,
   chromeWorkSites,
   isLinkedPublication,
+  slackProfilePhoto,
 } from "./webItems";
 
 const scriptId = "panther-work-items";
@@ -155,6 +156,7 @@ export async function querySiteSessions(sender, message) {
           name: session.name.slice(0, 100),
           title: session.title.slice(0, 200),
           active: session.active === true,
+          photo: slackProfilePhoto(session.photo),
           ...(owned ? { environmentId: session.environmentId, threadId: session.threadId } : {}),
           ...(publication ? { publication } : {}),
         },
@@ -178,7 +180,13 @@ function shortcutDisplay(items) {
     items: Object.fromEntries(
       Object.entries(items).map(([key, shortcuts]) => [
         key,
-        shortcuts.map(({ shortcut, name, title, active }) => ({ shortcut, name, title, active })),
+        shortcuts.map(({ shortcut, name, title, active, photo }) => ({
+          shortcut,
+          name,
+          title,
+          active,
+          photo,
+        })),
       ]),
     ),
   };

@@ -6,12 +6,15 @@ import { Button } from "../../components/ui/button";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import pantherMark from "../panther-mark-64.png";
 import { ChromeTitlecatSignIn } from "./ChromeTitlecatSignIn";
-import { chromeSidePanel } from "./runtime";
+import { chromeSidePanel, chromeTitlecatOrigin } from "./runtime";
 import { chromeWorkSites } from "./webItems";
 
 const connectionPrefix = "pantherChromeConnection:";
 const pausedKey = "pantherChromeConnectionPaused";
+const workSiteSetupKey = "pantherWorkSiteSetupHandled";
+const firstRunOrigins = [chromeTitlecatOrigin, ...chromeWorkSites];
 const isStatusKey = (key: string) => key.startsWith(connectionPrefix) || key === pausedKey;
 
 export function startChromeBrowserConnection() {
@@ -27,7 +30,7 @@ export function startChromeBrowserConnection() {
   });
 }
 
-function ChromeConnectionStatus() {
+function ChromeConnectionStatus({ siteAccess }: { readonly siteAccess: ReactNode }) {
   const thread = useThreadRouteRef();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [values, setValues] = useState<Readonly<Record<string, unknown>> | null>(null);
@@ -85,26 +88,46 @@ function ChromeConnectionStatus() {
         <MonitorUpIcon className="size-4 shrink-0" aria-hidden />
         <span className="truncate">{label}</span>
       </div>
-      <ChromeWorkSiteAccess />
+      {siteAccess}
       <ChromeTitlecatSignIn variant="ghost" />
     </div>
   );
 }
 
-function ChromeWorkSiteAccess() {
+export function ChromeSidePanelLayout({ children }: { readonly children: ReactNode }) {
+  const [setup, setSetup] = useState<"loading" | "required" | "handled">(() =>
+    chromeSidePanel()?.permissions.contains ? "loading" : "handled",
+  );
   const [needsAccess, setNeedsAccess] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   const [failed, setFailed] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the permission action in sync with Chrome settings
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe setup and optional permissions owned by this Chrome profile
   useEffect(() => {
-    const permissions = chromeSidePanel()?.permissions;
-    if (!permissions) return;
+    const chrome = chromeSidePanel();
+    if (!chrome?.permissions.contains) return;
+    const permissions = chrome.permissions;
     let active = true;
     const update = () => {
-      void permissions.contains?.({ origins: chromeWorkSites }).then(
-        (allowed) => {
-          if (active) setNeedsAccess(!allowed);
+      void Promise.all([
+        permissions.contains?.({ origins: chromeWorkSites }),
+        permissions.contains?.({ origins: firstRunOrigins }),
+        chrome.storage.local?.get(workSiteSetupKey),
+      ]).then(
+        ([workSitesAllowed, allAllowed, saved]) => {
+          if (!active) return;
+          setNeedsAccess(!workSitesAllowed);
+          setSetup((previous) =>
+            previous === "handled" || allAllowed || saved?.[workSiteSetupKey] === true
+              ? "handled"
+              : "required",
+          );
         },
-        () => undefined,
+        () => {
+          if (!active) return;
+          setSetup("handled");
+          setNeedsAccess(true);
+        },
       );
     };
     update();
@@ -116,35 +139,70 @@ function ChromeWorkSiteAccess() {
       permissions.onRemoved?.removeListener(update);
     };
   }, []);
-  if (!needsAccess) return null;
-  return (
-    <Button
-      size="xs"
-      variant="ghost"
-      onClick={() =>
-        void chromeSidePanel()
-          ?.permissions.request({ origins: chromeWorkSites })
-          .then(
-            (allowed) => {
-              setNeedsAccess(!allowed);
-              setFailed(!allowed);
-            },
-            () => setFailed(true),
-          )
-      }
-    >
+
+  const completeSetup = () => {
+    setSetup("handled");
+    setFailed(false);
+    void chromeSidePanel()
+      ?.storage.local?.set({ [workSiteSetupKey]: true })
+      .catch(() => undefined);
+  };
+
+  const enable = async () => {
+    setRequesting(true);
+    setFailed(false);
+    try {
+      const allowed = await chromeSidePanel()?.permissions.request({
+        origins: setup === "required" ? firstRunOrigins : chromeWorkSites,
+      });
+      setNeedsAccess(!allowed);
+      setFailed(!allowed);
+      if (allowed && setup === "required") completeSetup();
+    } catch {
+      setFailed(true);
+    }
+    setRequesting(false);
+  };
+
+  if (setup === "loading") return null;
+  if (setup === "required") {
+    return (
+      <main className="flex min-h-dvh items-center justify-center px-6 py-10 text-center">
+        <div className="w-full max-w-sm">
+          <img alt="" src={pantherMark} className="mx-auto mb-5 size-12 rounded-xl" />
+          <h1 className="text-xl font-semibold tracking-tight">Enable Panther on work sites</h1>
+          <p className="mt-2 text-pretty text-sm text-muted-foreground">
+            Add items to Panther and see linked threads in TitleCat, Gmail, Slack, Calendar,
+            Granola, and Sentry.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button disabled={requesting} onClick={() => void enable()}>
+              {failed ? "Try again" : "Allow site access"}
+            </Button>
+            <Button variant="ghost-muted" disabled={requesting} onClick={completeSetup}>
+              Skip for now
+            </Button>
+          </div>
+          {failed ? (
+            <p role="alert" className="mt-2 text-sm text-muted-foreground">
+              Allow access in Chrome to show Panther controls on these sites.
+            </p>
+          ) : null}
+        </div>
+      </main>
+    );
+  }
+  const siteAccess = needsAccess ? (
+    <Button size="xs" variant="ghost" disabled={requesting} onClick={() => void enable()}>
       {failed ? "Retry site access" : "Enable work sites"}
     </Button>
-  );
-}
-
-export function ChromeSidePanelLayout({ children }: { readonly children: ReactNode }) {
+  ) : null;
   return (
     <div className="flex h-dvh flex-col">
       <div className="relative min-h-0 flex-1 max-md:[&_[data-slot=sidebar-wrapper]]:[--workspace-titlebar-content-left:calc(var(--workspace-controls-left)_+_2*var(--workspace-titlebar-control-size)_+_var(--workspace-titlebar-control-gap))]! [&_[data-slot=sidebar-wrapper]]:relative [&_[data-slot=sidebar-wrapper]]:h-full! [&_[data-slot=sidebar-wrapper]]:min-h-0! [&_[data-slot=sidebar-inset]]:h-full! [&_[data-slot=sidebar-container]]:absolute! [&_[data-slot=sidebar-container]]:h-full!">
         {children}
       </div>
-      <ChromeConnectionStatus />
+      <ChromeConnectionStatus siteAccess={siteAccess} />
     </div>
   );
 }

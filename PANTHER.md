@@ -91,10 +91,10 @@ To pair directly, choose **Enter a local code**. On Panther Desktop, open
 For another machine, choose **Use a pairing link** and allow Chrome to reach the address.
 Use **Settings → Environments** to add another instance after pairing.
 
-The side panel runs Panther’s chat, draft, and activity views using the paired environment’s
-permissions. Use Chrome’s context menu to add a page or a selection. **Add to thread** on
-TitleCat records and supported work sites sends the item’s title and link. Choose **Enable
-work sites** in the sidebar for Gmail, Slack, Calendar, Granola, and Sentry.
+The first time you open the side panel, choose **Allow site access** to get Panther controls
+in TitleCat, Gmail, Slack, Calendar, Granola, and Sentry. If you skip this step, choose
+**Enable work sites** in the sidebar after connecting to Panther. Use Chrome’s context menu to
+add a page or selection. **Add to thread** on a supported work site sends the item’s title and link.
 
 The badge beside **Add to thread** opens the linked conversation or lists all linked
 conversations you can see. Your own conversation opens in the sidebar chat. A teammate’s

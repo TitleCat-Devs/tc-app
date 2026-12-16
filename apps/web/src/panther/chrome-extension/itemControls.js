@@ -20,6 +20,9 @@ sheet.replaceSync(`
   .avatar { position:relative; flex:none; display:grid; place-items:center;
     width:23px; height:23px; border-radius:50%; font:600 11px/1 system-ui;
     background:#dbeafe; color:#184a7b; }
+  .avatar img { position:absolute; inset:0; width:100%; height:100%; border-radius:inherit;
+    object-fit:cover; opacity:0; }
+  .avatar img[data-loaded] { opacity:1; }
   .avatar.active::after { content:""; position:absolute; right:-1px; bottom:0;
     width:7px; height:7px; border-radius:50%; background:#089f69; border:1px solid #fff; }
   .list { margin:0; box-sizing:border-box; width:min(300px, calc(100vw - 24px)); max-height:260px; overflow:auto;
@@ -67,6 +70,17 @@ function avatar(session) {
   node.setAttribute("aria-hidden", "true");
   node.textContent =
     Array.from(session.name.match(/\p{L}+/gu)?.[0] ?? "?")[0]?.toUpperCase() ?? "?";
+  if (session.photo) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.referrerPolicy = "no-referrer";
+    image.loading = "lazy";
+    image.onload = () => {
+      image.dataset.loaded = "";
+    };
+    image.src = session.photo;
+    node.append(image);
+  }
   return node;
 }
 

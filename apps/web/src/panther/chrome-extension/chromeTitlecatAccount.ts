@@ -3,7 +3,7 @@ import { oauthScopeSetEquals } from "@t3tools/shared/oauthScope";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { chromeSidePanel } from "./runtime";
+import { chromeSidePanel, chromeTitlecatOrigin } from "./runtime";
 
 const adminUrl = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
 const resource = `${adminUrl}/mcp`;
@@ -254,7 +254,7 @@ function codeFromCallback(callbackUrl: string | undefined, redirectUri: string, 
 export async function signInToChromeTitlecat() {
   const chrome = chromeSidePanel();
   if (!chrome?.identity) throw new Error("Chrome sign-in is unavailable.");
-  if (!(await chrome.permissions.request({ origins: ["https://*.titlecat.com/*"] }))) {
+  if (!(await chrome.permissions.request({ origins: [chromeTitlecatOrigin] }))) {
     throw new ChromeTitlecatPermissionDenied({
       message: "Allow access to TitleCat when Chrome asks, then try again.",
     });

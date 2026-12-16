@@ -18,6 +18,22 @@ export function isLinkedPublication(value: unknown): value is string {
   return typeof value === "string" && /^(?:thread|panther):[0-9a-f]{32}$/.test(value);
 }
 
+export function slackProfilePhoto(value: unknown) {
+  if (typeof value !== "string" || value.length > 512) return undefined;
+  const url = URL.parse(value);
+  if (
+    url?.protocol !== "https:" ||
+    !["avatars.slack-edge.com", "ca.slack-edge.com"].includes(url.hostname) ||
+    url.port ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    return undefined;
+  return url.href;
+}
+
 export const gmailThreadId = /^[a-f0-9]{1,16}$/;
 const emailAddress = /^[a-z0-9_.+%-]+@[a-z0-9.-]+$/i;
 const slackMessage = /^slack:([CDG][A-Z0-9]{1,31}):([1-9][0-9]{0,11})\.([0-9]{6})$/;

@@ -166,6 +166,26 @@ function install() {
   const controlSelector = "[data-panther-item-controls]";
   // An extension reload can leave controls in a document it is already open on.
   for (const host of document.querySelectorAll(controlSelector)) host.remove();
+  if (location.hostname === "mail.google.com") {
+    const rowSelector = "tr:has(> td[data-panther-gmail-actions])";
+    const style = new CSSStyleSheet();
+    // The column sits outside Gmail's flex layout so it also fits on wrapped rows.
+    style.replaceSync(`
+      ${rowSelector} {
+        position: relative; box-sizing: border-box; padding-inline-end: 98px;
+      }
+      td[data-panther-gmail-actions] {
+        position: absolute; inset-inline-end: 8px; inset-block-start: 7px;
+        display: flex; padding: 0;
+      }
+    `);
+    document.adoptedStyleSheets = [
+      ...document.adoptedStyleSheets.filter(
+        (sheet) => sheet.cssRules[0]?.selectorText !== rowSelector,
+      ),
+      style,
+    ];
+  }
   const refresh = watchLinkedSessions(() => [...mounted.values()].map(({ controls }) => controls));
   const itemFor = ({ key, account, title }) =>
     checkedWebItem(location.href, { key, account, title });
@@ -216,9 +236,6 @@ function install() {
         if (cell) {
           cell.dataset.pantherItemControls = "";
           cell.dataset.pantherGmailActions = "";
-          // Gmail uses flex order to lay out its cells, independently of DOM order.
-          cell.style.cssText =
-            "order:99;flex:none;width:86px;padding-inline:4px 8px;vertical-align:top;text-align:end;";
           owned.add(cell);
           cell.append(controls.host);
           anchor.append(cell);

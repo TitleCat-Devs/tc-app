@@ -716,7 +716,9 @@ it("leaves restarted threads untouched until the user resumes an interrupted run
   );
 });
 
-it("opens an owner's off-sidebar original from Mail and Team sessions", async () => {
+const linkedThreadEntries = ["Mail list", "Mail reader", "Team sessions"] as const;
+
+async function checkLinkedThreadEntry(entry: (typeof linkedThreadEntries)[number]) {
   const original = { ...threadWithHistory("owned-old-thread", 1), olderSettled: true as const };
   const current = threadWithHistory("current-thread", 1);
   using _environment = installFakeEnvironment([current, original]);
@@ -724,7 +726,9 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
   const missingId = "thread:" + "92".repeat(16);
   const teammateId = "thread:" + "93".repeat(16);
   const owner = "employee@example.test";
-  const email = { id: "email:county@example.test", kind: "email", title: "County inquiry" };
+  const mailId = `county-${entry.toLowerCase().replace(" ", "-")}`;
+  const messageId = `${mailId}@example.test`;
+  const email = { id: `email:${messageId}`, kind: "email", title: "County inquiry" };
   const linked = {
     owner,
     ownerName: "Employee",
@@ -790,15 +794,15 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
         if (request.path.endsWith("/profile")) return { emailAddress: owner, historyId: "1" };
         if (request.path.endsWith("/labels")) return { labels: [] };
         if (request.path.endsWith("/threads"))
-          return { threads: request.query?.q ? [] : [{ id: "abc" }] };
-        if (request.path.endsWith("/threads/abc")) {
+          return { threads: request.query?.q ? [] : [{ id: mailId }] };
+        if (request.path.endsWith(`/threads/${mailId}`)) {
           return {
-            id: "abc",
+            id: mailId,
             historyId: "1",
             messages: [
               {
                 id: "def",
-                threadId: "abc",
+                threadId: mailId,
                 internalDate: String(Date.parse("2026-03-17T19:00:00Z")),
                 labelIds: ["INBOX"],
                 payload: {
@@ -808,7 +812,7 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
                     { name: "Subject", value: email.title },
                     { name: "From", value: "county@example.test" },
                     { name: "To", value: owner },
-                    { name: "Message-ID", value: "<county@example.test>" },
+                    { name: "Message-ID", value: `<${messageId}>` },
                   ],
                 },
               },
@@ -847,92 +851,117 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
       return existing(path, options);
     },
     async () => {
-      await using app = await openChat("/mail");
+      const initialPath =
+        entry === "Team sessions" ? `/sessions?session=${encodeURIComponent(id)}` : "/mail";
+      await using app = await openChat(initialPath);
       const ref = scopeThreadRef(ENVIRONMENT_ID, original.id);
-      const more = page.getByRole("button", { name: "Show all 3 linked investigations" });
-      await expect.element(more).toBeVisible();
-      const mail = page.elementLocator(more.element().closest("li")!);
-      const time = page.elementLocator(mail.element().querySelector("time")!);
-      const add = mail.getByRole("button", { name: "Add conversation to thread" });
-      const star = mail.getByRole("button", { name: "Star", exact: true });
-      const avatar = page.elementLocator(
-        more.element().querySelector(":scope > [aria-hidden=true]")!,
-      );
-      expect(mail.getByRole("button", { name: /Open thread · You/ }).query()).toBeNull();
-      for (const width of [1440, 800]) {
-        await page.viewport(width, 900);
-        await userEvent.hover(page.elementLocator(document.body));
-        await expect.element(time).toBeVisible();
-        expect(add.query()).toBeNull();
-        const before = avatar.element().getBoundingClientRect();
-        const timestamp = time.element().getBoundingClientRect();
-        await userEvent.hover(mail.getByRole("button", { name: /County inquiry/ }));
-        await expect.element(add).toBeVisible();
-        await expect.element(time).not.toBeVisible();
-        const after = avatar.element().getBoundingClientRect();
-        const addition = add.element().getBoundingClientRect();
-        expect(after.toJSON()).toEqual(before.toJSON());
-        expect(addition.right).toBe(timestamp.right);
-        expect(star.element().getBoundingClientRect().right).toBe(addition.left);
-        expect(more.element().getBoundingClientRect().left).toBeGreaterThan(addition.right);
-      }
-      await page.viewport(1440, 900);
-      expect(readThreadShell(ref)).toBeNull();
-      await userEvent.click(avatar);
-      const investigations = page.getByRole("dialog", { name: "Linked investigations" });
-      await expect.element(investigations).toBeVisible();
-      expect(app.navigation.state.location.pathname).toBe("/mail");
-      await userEvent.click(
-        investigations
-          .getByRole("listitem")
-          .filter({ hasText: "County investigation" })
-          .getByRole("button", { name: "Open thread" }),
-      );
       const answer = page.getByText("Answer 0 for owned-old-thread.");
-      await expect.element(answer).toBeVisible();
-      expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
-
-      const openLinkedInvestigations = async () => {
-        await act(() => app.navigation.navigate({ href: "/mail?thread=abc" }));
-        const reader = page.getByRole("region", { name: "Reading pane" });
-        const heading = reader.getByRole("heading", { name: "County inquiry" });
-        await expect.element(heading).toBeVisible();
-        const titleBar = page.elementLocator(heading.element().closest("header")!);
-        const linked = titleBar.getByRole("button", { name: "Show all 3 linked investigations" });
-        expect(titleBar.getByRole("button", { name: /^Links for / }).query()).toBeNull();
-        await userEvent.click(linked.getByText("+2", { exact: true }));
-        await expect.element(investigations).toBeVisible();
-      };
-      await openLinkedInvestigations();
-      await userEvent.click(
-        investigations
-          .getByRole("listitem")
-          .filter({ hasText: "Removed original" })
-          .getByRole("button", { name: "Open thread" }),
-      );
+      const investigations = page.getByRole("dialog", { name: "Linked investigations" });
       const openOriginal = page.getByRole("button", { name: "Open original" });
-      await expect.element(openOriginal).toBeVisible();
-      expect(app.navigation.state.location.search.session).toBe(missingId);
-      await userEvent.click(openOriginal);
-      const notice = page.getByRole("dialog", { name: "Original thread unavailable" });
-      await expect.element(notice).toBeVisible();
-      await userEvent.click(notice.getByRole("button", { name: "Dismiss notification" }));
-      expect(app.navigation.state.location.search.session).toBe(missingId);
+      if (entry === "Mail list") {
+        const more = page.getByRole("button", { name: "Show all 3 linked investigations" });
+        await expect.element(more).toBeVisible();
+        const mail = page.elementLocator(more.element().closest("li")!);
+        const time = page.elementLocator(mail.element().querySelector("time")!);
+        const add = mail.getByRole("button", { name: "Add conversation to thread" });
+        const star = mail.getByRole("button", { name: "Star", exact: true });
+        const avatar = page.elementLocator(
+          more.element().querySelector(":scope > [aria-hidden=true]")!,
+        );
+        expect(mail.getByRole("button", { name: /Open thread · You/ }).query()).toBeNull();
+        for (const width of [1440, 800]) {
+          await page.viewport(width, 900);
+          await userEvent.hover(page.elementLocator(document.body));
+          await expect.element(time).toBeVisible();
+          expect(add.query()).toBeNull();
+          const before = avatar.element().getBoundingClientRect();
+          const timestamp = time.element().getBoundingClientRect();
+          await userEvent.hover(mail.getByRole("button", { name: /County inquiry/ }));
+          await expect.element(add).toBeVisible();
+          await expect.element(time).not.toBeVisible();
+          const after = avatar.element().getBoundingClientRect();
+          const addition = add.element().getBoundingClientRect();
+          expect(after.toJSON()).toEqual(before.toJSON());
+          expect(addition.right).toBe(timestamp.right);
+          expect(star.element().getBoundingClientRect().right).toBe(addition.left);
+          expect(more.element().getBoundingClientRect().left).toBeGreaterThan(addition.right);
+        }
+        await page.viewport(1440, 900);
+        expect(readThreadShell(ref)).toBeNull();
+        await userEvent.click(avatar);
+        await expect.element(investigations).toBeVisible();
+        expect(app.navigation.state.location.pathname).toBe("/mail");
+        await userEvent.click(
+          investigations
+            .getByRole("listitem")
+            .filter({ hasText: "County investigation" })
+            .getByRole("button", { name: "Open thread" }),
+        );
+        await expect.element(answer).toBeVisible();
+        expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
 
-      await openLinkedInvestigations();
-      await userEvent.click(
-        investigations
-          .getByRole("listitem")
-          .filter({ hasText: "Teammate copy" })
-          .getByRole("link", { name: "View thread" }),
-      );
-      await expect.element(page.getByText("Teammate copy", { exact: true }).first()).toBeVisible();
-      expect(openOriginal.query()).toBeNull();
-      expect(app.navigation.state.location.search.session).toBe(teammateId);
+        await act(() => app.navigation.navigate({ to: "/mail" }));
+        await expect.element(more).toBeVisible();
+        itemSessions = [linked];
+        await act(refreshPresence);
+        const mine = page.getByRole("button", {
+          name: /Open thread · You · County investigation/,
+        });
+        await expect.element(mine).toBeVisible();
+        expect(
+          page.getByRole("button", { name: "Links for County investigation" }).query(),
+        ).toBeNull();
+        expect(more.query()).toBeNull();
+        await userEvent.click(mine);
+        await expect.element(answer).toBeVisible();
+        expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
+        await act(() => app.navigation.navigate({ to: "/mail" }));
+        return;
+      }
+      if (entry === "Mail reader") {
+        const openLinkedInvestigations = async () => {
+          await act(() => app.navigation.navigate({ href: `/mail?thread=${mailId}` }));
+          const reader = page.getByRole("region", { name: "Reading pane" });
+          const heading = reader.getByRole("heading", { name: "County inquiry" });
+          await expect.element(heading).toBeVisible();
+          const titleBar = page.elementLocator(heading.element().closest("header")!);
+          const linked = titleBar.getByRole("button", {
+            name: "Show all 3 linked investigations",
+          });
+          expect(titleBar.getByRole("button", { name: /^Links for / }).query()).toBeNull();
+          await userEvent.click(linked.getByText("+2", { exact: true }));
+          await expect.element(investigations).toBeVisible();
+        };
+        await openLinkedInvestigations();
+        await userEvent.click(
+          investigations
+            .getByRole("listitem")
+            .filter({ hasText: "Removed original" })
+            .getByRole("button", { name: "Open thread" }),
+        );
+        await expect.element(openOriginal).toBeVisible();
+        expect(app.navigation.state.location.search.session).toBe(missingId);
+        await userEvent.click(openOriginal);
+        const notice = page.getByRole("dialog", { name: "Original thread unavailable" });
+        await expect.element(notice).toBeVisible();
+        await userEvent.click(notice.getByRole("button", { name: "Dismiss notification" }));
+        expect(app.navigation.state.location.search.session).toBe(missingId);
 
-      await act(() =>
-        app.navigation.navigate({ href: "/sessions?session=" + encodeURIComponent(id) }),
-      );
+        await openLinkedInvestigations();
+        await userEvent.click(
+          investigations
+            .getByRole("listitem")
+            .filter({ hasText: "Teammate copy" })
+            .getByRole("link", { name: "View thread" }),
+        );
+        await expect
+          .element(page.getByText("Teammate copy", { exact: true }).first())
+          .toBeVisible();
+        expect(openOriginal.query()).toBeNull();
+        expect(app.navigation.state.location.search.session).toBe(teammateId);
+
+        return;
+      }
       await expect.element(openOriginal).toBeVisible();
       expect(readThreadShell(ref)).toBeNull();
       await userEvent.click(openOriginal);
@@ -954,20 +983,11 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
       expect(dispatchedCommands().filter((command) => command.type === "thread.unarchive")).toEqual(
         [],
       );
-      await act(() => app.navigation.navigate({ to: "/mail" }));
-      await expect.element(more).toBeVisible();
-      itemSessions = [linked];
-      await act(refreshPresence);
-      const mine = page.getByRole("button", { name: /Open thread · You · County investigation/ });
-      await expect.element(mine).toBeVisible();
-      expect(
-        page.getByRole("button", { name: "Links for County investigation" }).query(),
-      ).toBeNull();
-      expect(more.query()).toBeNull();
-      await userEvent.click(mine);
-      await expect.element(answer).toBeVisible();
-      expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
-      await act(() => app.navigation.navigate({ to: "/mail" }));
     },
   );
-});
+}
+
+it.each(linkedThreadEntries)(
+  "opens linked threads from %s when an original is absent from the sidebar",
+  checkLinkedThreadEntry,
+);

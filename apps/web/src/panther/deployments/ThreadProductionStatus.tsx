@@ -9,23 +9,12 @@ import {
 } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@ui-sdk/react/dialog";
-import { Field, FieldLabel } from "@ui-sdk/react/field";
-import { Input } from "@ui-sdk/react/input";
 import { ChevronDownIcon, RadioTowerIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { IconAction } from "../ui/IconAction";
@@ -35,9 +24,11 @@ const production = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   execute: ({
     threadId,
     reference,
+    fallbackReference,
   }: {
     readonly threadId: ThreadId;
     readonly reference?: string;
+    readonly fallbackReference?: string;
     readonly gitActivity?: string;
   }) =>
     executeConnectedEnvironmentHttpRequest({
@@ -46,7 +37,14 @@ const production = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
       timeoutMs: 35_000,
       url: (urls) => urls.production(),
       request: ({ client, headers }) =>
-        client.production({ headers, payload: { threadId, ...(reference ? { reference } : {}) } }),
+        client.production({
+          headers,
+          payload: {
+            threadId,
+            ...(reference ? { reference } : {}),
+            ...(fallbackReference ? { fallbackReference } : {}),
+          },
+        }),
     }),
 });
 
@@ -136,103 +134,52 @@ function ProductionEvidence({ data }: { readonly data: PantherDeploymentResult }
   );
 }
 
-function TrackRevisionDialog({
-  reference,
-  pinned,
-  onTrack,
-}: {
-  readonly reference: string | undefined;
-  readonly pinned: string;
-  readonly onTrack: (url: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(pinned);
-  const valid = parsePantherDeploymentReference(draft);
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setDraft(pinned);
-        setOpen(next);
-      }}
-    >
-      <DialogTrigger render={<Button size="xs" variant="ghost-muted" />}>
-        {reference ? "Track a different revision" : "Track a revision"}
-      </DialogTrigger>
-      <DialogBackdrop className="fixed inset-0 z-50 bg-black/50" />
-      <DialogContent className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-xl border bg-popover p-5 text-popover-foreground shadow-xl">
-        <div className="space-y-1">
-          <DialogTitle className="font-semibold">Track a revision</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            Choose the revision to check for this thread. Panther saves this choice on this device.
-          </DialogDescription>
-        </div>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!valid) return;
-            onTrack(valid.url);
-            setOpen(false);
-          }}
-        >
-          <Field className="flex flex-col gap-1.5">
-            <FieldLabel className="text-sm">GitHub commit or pull request link</FieldLabel>
-            <Input
-              type="url"
-              required
-              maxLength={350}
-              value={draft}
-              onValueChange={setDraft}
-              className="h-9 min-w-0 rounded-md border bg-background px-2.5 text-sm outline-ring focus-visible:outline-2"
-            />
-          </Field>
-          <div className="flex justify-end gap-2">
-            <DialogClose render={<Button size="sm" variant="ghost-muted" />}>Cancel</DialogClose>
-            <Button type="submit" size="sm" disabled={!valid || valid.url === reference}>
-              Track
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function ThreadProductionPanel({
   threadRef,
   linked,
   gitActivity,
-  preferenceKey,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly linked: string | undefined;
   readonly gitActivity: string | undefined;
-  readonly preferenceKey: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [pinned, setPinned] = useState(
-    () => parsePantherDeploymentReference(localStorage.getItem(preferenceKey) ?? "")?.url ?? "",
+  const [selected, setSelected] = useState<string>();
+  const items = useQuietThreadProjection(open ? threadRef : null)?.projection.visibleTurnItems;
+  const lastChange = items?.findLast(
+    ({ item }) =>
+      item.completedAt !== null &&
+      ((item.type === "command_execution" && /\bgit\s+(?:commit|push)\b/.test(item.input)) ||
+        (item.type === "dynamic_tool" && /(?:^|[.:_/-])link_commits$/.test(item.toolName ?? ""))),
   );
-  const override = pinned || linked;
-  const query = useEnvironmentQuery(
+  const input = {
+    threadId: threadRef.threadId,
+    gitActivity: `${gitActivity ?? ""}:${lastChange?.item.id ?? ""}`,
+  };
+  const revisions = useEnvironmentQuery(
     open
       ? production({
           environmentId: threadRef.environmentId,
-          input: {
-            threadId: threadRef.threadId,
-            ...(override ? { reference: override } : {}),
-            ...(gitActivity ? { gitActivity } : {}),
-          },
+          input: { ...input, ...(linked ? { fallbackReference: linked } : {}) },
         })
       : null,
   );
-  const recorded = query.data?.recordedCommits ?? [];
-  const reference = override ?? query.data?.commitUrl ?? recorded[0];
-  const track = (url: string) => {
-    localStorage.setItem(preferenceKey, url);
-    setPinned(url);
-  };
+  const commits = revisions.data?.recordedCommits ?? [];
+  const latest = commits[0] ?? linked;
+  const other =
+    selected && selected !== latest && (commits.includes(selected) || selected === linked)
+      ? selected
+      : undefined;
+  const details = useEnvironmentQuery(
+    open && other
+      ? production({
+          environmentId: threadRef.environmentId,
+          input: { ...input, reference: other },
+        })
+      : null,
+  );
+  const reference = other ?? latest;
+  const query = other ? details : revisions;
   return (
     <Collapsible
       open={open}
@@ -249,86 +196,60 @@ function ThreadProductionPanel({
         data-thread-production-panel
         className="max-h-80 space-y-2.5 overflow-y-auto overscroll-contain px-2.5 pb-2.5 text-xs"
       >
-        {reference ? (
-          <div className="flex items-center justify-between gap-1">
-            <a
-              href={reference}
-              target="_blank"
-              rel="noreferrer"
-              className="min-w-0 truncate text-muted-foreground hover:underline"
-            >
-              {pinned
-                ? "Tracked revision"
-                : linked
-                  ? "Linked pull request"
-                  : "Latest recorded commit"}
-            </a>
-            <IconAction
-              label="Refresh production status"
-              toolbar
-              onClick={query.refresh}
-              disabled={query.isPending}
-            >
-              <RefreshCwIcon aria-hidden />
-            </IconAction>
-          </div>
-        ) : !query.isPending && !query.error ? (
-          <p className="text-muted-foreground">
-            No GitHub commit or pull request has been recorded for this thread.
-          </p>
-        ) : null}
-        {recorded.length > 1 || (recorded.length > 0 && linked && !pinned) ? (
+        <div className="flex items-start justify-between gap-1">
           <div className="flex flex-wrap gap-1">
-            {recorded.map((url) => (
+            {commits.map((url) => {
+              const sha = url.slice(url.lastIndexOf("/") + 1);
+              return (
+                <Button
+                  key={url}
+                  size="xs"
+                  variant="ghost-muted"
+                  aria-label={`Commit ${sha}`}
+                  aria-pressed={url === reference}
+                  title={url}
+                  onClick={() => setSelected(url)}
+                >
+                  <code>{sha.slice(0, 8)}</code>
+                </Button>
+              );
+            })}
+            {linked && (
               <Button
-                key={url}
                 size="xs"
                 variant="ghost-muted"
-                aria-pressed={url === (override ?? recorded[0])}
-                onClick={() => track(url)}
+                aria-pressed={linked === reference}
+                onClick={() => setSelected(linked)}
               >
-                {url.slice(url.lastIndexOf("/") + 1, url.lastIndexOf("/") + 9)}
+                Pull request #{linked.split("/").at(-1)}
               </Button>
-            ))}
+            )}
           </div>
-        ) : null}
-        {query.isPending && !query.data && (
+          <IconAction
+            label="Refresh production status"
+            toolbar
+            onClick={() => {
+              revisions.refresh();
+              if (other) details.refresh();
+            }}
+            disabled={query.isPending}
+          >
+            <RefreshCwIcon aria-hidden />
+          </IconAction>
+        </div>
+        {query.isPending && !query.data ? (
           <p role="status" className="text-muted-foreground">
             Checking production…
           </p>
-        )}
-        {query.error ? (
+        ) : query.error ? (
           <p role="status" className="text-muted-foreground">
             Production status is unavailable.
           </p>
+        ) : reference && query.data ? (
+          <ProductionEvidence data={query.data} />
         ) : (
-          reference && query.data && <ProductionEvidence data={query.data} />
+          <p className="text-muted-foreground">No commits or pull requests linked yet.</p>
         )}
-        <div className="flex flex-wrap gap-1">
-          <TrackRevisionDialog reference={reference} pinned={pinned} onTrack={track} />
-          {!reference && (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={query.refresh}
-              disabled={query.isPending}
-            >
-              {query.error ? "Retry" : "Refresh"}
-            </Button>
-          )}
-          {pinned && (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => {
-                localStorage.removeItem(preferenceKey);
-                setPinned("");
-              }}
-            >
-              {linked ? "Use linked pull request" : "Use latest commit"}
-            </Button>
-          )}
-        </div>
       </CollapsiblePanel>
     </Collapsible>
   );
@@ -352,11 +273,10 @@ export function ThreadProductionStatus({
       .findLast((url) => url !== undefined) ??
     parsePantherDeploymentReference(thread.linkedPullRequest?.url ?? "")?.url;
   const key = `panther:production:${threadRef.environmentId}:${threadRef.threadId}`;
-  if (!gitRepository && !linked && !localStorage.getItem(key)) return null;
+  if (!gitRepository && !linked) return null;
   return (
     <ThreadProductionPanel
       key={key}
-      preferenceKey={key}
       threadRef={threadRef}
       linked={linked}
       gitActivity={gitActivity ?? undefined}

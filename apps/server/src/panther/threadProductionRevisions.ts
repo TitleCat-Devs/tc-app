@@ -71,13 +71,17 @@ export const readThreadProductionRevisions = Effect.fn("panther.production.revis
   ) {
     const thread = yield* projections.findThread(threadId);
     if (!thread || thread.deletedAt) return [];
-    const project = Option.getOrNull(yield* projects.getShell(thread.projectId));
+    const linked = yield* projections.getThreadProductionCommitLinks(threadId);
+    const project = Option.getOrNull(
+      yield* projects.getShell(thread.projectId).pipe(Effect.orElseSucceed(Option.none)),
+    );
     const key = project?.repositoryIdentity?.canonicalKey;
     const repository = key?.startsWith("github.com/") ? key.slice("github.com/".length) : null;
-    return commitsRecordedByGit(
+    const inferred = commitsRecordedByGit(
       yield* projections.getThreadGitCommandResults(threadId),
       repository,
     );
+    return [...linked, ...inferred.filter((url) => !linked.some((full) => full.startsWith(url)))];
   },
   Effect.orElseSucceed(() => []),
 );

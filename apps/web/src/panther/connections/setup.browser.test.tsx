@@ -919,18 +919,21 @@ it.each([true, false])(
     const fixtureFetch = globalThis.fetch;
     const revision = "d".repeat(40);
     const commitUrl = `https://github.com/owner/repo/commit/${revision}`;
-    const pinnedUrl = `https://github.com/owner/repo/commit/${"e".repeat(40)}`;
+    const previousRevision = "e".repeat(40);
+    const previousUrl = `https://github.com/owner/repo/commit/${previousRevision}`;
     const checks = vi.fn();
     using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (new URL(request.url).pathname !== "/api/pull-requests/production") {
         return fixtureFetch(input, init);
       }
-      checks(await request.json());
+      const body = await request.json();
+      checks(body);
+      const older = body.reference === previousUrl;
       return Response.json({
-        revision,
-        commitUrl,
-        recordedCommits: [commitUrl],
+        revision: older ? previousRevision : revision,
+        commitUrl: older ? previousUrl : commitUrl,
+        recordedCommits: [commitUrl, previousUrl],
         checks: "passed",
         targets: [
           {
@@ -955,40 +958,37 @@ it.each([true, false])(
     expect(checks).not.toHaveBeenCalled();
     await userEvent.click(section);
     await expect.element(page.getByText("Checks passed")).toBeVisible();
-    const initialRequest = { threadId: thread.id, ...(linked ? { reference: pullUrl } : {}) };
-    expect(checks).toHaveBeenLastCalledWith(initialRequest);
-    const initialLabel = linked ? "Linked pull request" : "Latest recorded commit";
+    expect(checks).toHaveBeenLastCalledWith({
+      threadId: thread.id,
+      ...(linked ? { fallbackReference: pullUrl } : {}),
+    });
+    const latest = page.getByRole("button", { name: `Commit ${revision}` });
+    const previous = page.getByRole("button", { name: `Commit ${previousRevision}` });
+    await expect.element(latest).toHaveAttribute("aria-pressed", "true");
     await expect
-      .element(page.getByRole("link", { name: initialLabel }))
-      .toHaveAttribute("href", linked ? pullUrl : commitUrl);
-    const override = page.getByRole("button", { name: "Track a different revision" });
+      .element(page.getByRole("link", { name: revision.slice(0, 8), exact: true }))
+      .toHaveAttribute("href", commitUrl);
+    await userEvent.click(previous);
+    await expect.element(previous).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("link", { name: previousRevision.slice(0, 8), exact: true }))
+      .toHaveAttribute("href", previousUrl);
+    expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id, reference: previousUrl });
+    if (linked) {
+      const panel = document.querySelector("[data-thread-production-panel]")!;
+      await userEvent.click(
+        page.elementLocator(panel).getByRole("button", { name: "Pull request #42", exact: true }),
+      );
+      await expect
+        .element(page.getByRole("link", { name: revision.slice(0, 8), exact: true }))
+        .toHaveAttribute("href", commitUrl);
+      expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id, reference: pullUrl });
+    }
+    await userEvent.click(latest);
+    await expect.element(latest).toHaveAttribute("aria-pressed", "true");
     await expect
       .element(page.getByLabelText("GitHub commit or pull request link"))
       .not.toBeInTheDocument();
-    await userEvent.click(override);
-    const dialog = page.getByRole("dialog", { name: "Track a revision" });
-    const url = dialog.getByLabelText("GitHub commit or pull request link");
-    await expect.element(url).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(dialog).not.toBeInTheDocument();
-    await expect.element(override).toHaveFocus();
-    await userEvent.click(override);
-    await userEvent.fill(url, `${pinnedUrl}?source=thread`);
-    await userEvent.click(dialog.getByRole("button", { name: "Track", exact: true }));
-    await expect.element(page.getByText("Unconfirmed", { exact: true })).toBeVisible();
-    await expect
-      .element(page.getByRole("link", { name: "Tracked revision" }))
-      .toHaveAttribute("href", pinnedUrl);
-    expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id, reference: pinnedUrl });
-    await userEvent.click(
-      page.getByRole("button", { name: linked ? "Use linked pull request" : "Use latest commit" }),
-    );
-    await expect
-      .element(page.getByLabelText("GitHub commit or pull request link"))
-      .not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("link", { name: initialLabel }))
-      .toHaveAttribute("href", linked ? pullUrl : commitUrl);
   },
 );
 

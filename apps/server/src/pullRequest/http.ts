@@ -41,8 +41,9 @@ export const layer = HttpApiBuilder.group(
             "threadId" in args.payload
               ? yield* readThreadProductionRevisions(args.payload.threadId, projections, projects)
               : [];
+          const fallback = "threadId" in args.payload ? args.payload.fallbackReference : undefined;
           const reference = parsePantherDeploymentReference(
-            args.payload.reference ?? recordedCommits[0] ?? "",
+            args.payload.reference ?? recordedCommits[0] ?? fallback ?? "",
           );
           const commits = recordedCommits.length ? { recordedCommits } : {};
           if (!reference || !(yield* pullRequests.hasGitHubRepository(reference.repository))) {

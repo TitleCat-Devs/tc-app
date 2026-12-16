@@ -349,7 +349,7 @@ function Panel({
   );
 }
 
-it("offers manual production tracking before a pull request is linked", async () => {
+it("offers a production status refresh before commits are linked", async () => {
   using fixture = setup({
     workspaceRoot: "/work/repo",
     folder: "/work/repo",
@@ -361,7 +361,9 @@ it("offers manual production tracking before a pull request is linked", async ()
   await expect
     .element(screen.getByLabelText("GitHub commit or pull request link"))
     .not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "Track a revision" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Refresh production status" }))
+    .toBeVisible();
 });
 
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {

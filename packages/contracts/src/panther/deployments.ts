@@ -3,7 +3,11 @@ import { ThreadId } from "../baseSchemas.ts";
 
 const Reference = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(350));
 export const PantherDeploymentRequest = Schema.Union([
-  Schema.Struct({ threadId: ThreadId, reference: Schema.optionalKey(Reference) }),
+  Schema.Struct({
+    threadId: ThreadId,
+    reference: Schema.optionalKey(Reference),
+    fallbackReference: Schema.optionalKey(Reference),
+  }),
   Schema.Struct({ reference: Reference }),
 ]);
 

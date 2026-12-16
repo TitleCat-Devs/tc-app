@@ -1,3 +1,5 @@
+import { isChromeSidePanel } from "../../panther/chrome-extension/runtime";
+import { CHROME_THREAD_HOST_LABEL } from "../../panther/chrome-extension/voiceHostStatus";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -79,6 +81,7 @@ import {
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import {
   chooseAudioDestination,
+  followChromeThreadHost,
   chooseTranscriptCleanup,
   useCleanupGrant,
 } from "../../speech/voiceConsent";
@@ -142,6 +145,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const OFF = "off";
 const UNSET = "unset";
 const DEVICE = "device";
+const THREAD_HOST = "thread-host";
 const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
   auto: {
@@ -1403,6 +1407,8 @@ export function VoiceSettingsPanel() {
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
   const destination = useVoiceTranscriptionDestination();
+  const chrome = isChromeSidePanel();
+  const usesThreadHost = chrome && (destination.followThreadHost || destination.offerFirstRunSetup);
   const appleSpeechLocales = useAppleSpeechLocales();
   const appleSpeechLanguages =
     !appleSpeechLocales.includes(settings.speechLanguage) &&
@@ -1424,9 +1430,10 @@ export function VoiceSettingsPanel() {
   const localDefaultPrepared = Option.getOrNull(
     usePreparedConnection(destination.localDefaultEnvironmentId ?? null),
   );
-  const prepared = destination.cloudProvider
-    ? null
-    : (destination.prepared ?? localDefaultPrepared);
+  const prepared =
+    destination.cloudProvider || usesThreadHost
+      ? null
+      : (destination.prepared ?? localDefaultPrepared);
   const catalog = useVoiceModels(prepared);
 
   const microphoneRefreshId = useRef(0);
@@ -1478,15 +1485,17 @@ export function VoiceSettingsPanel() {
       })),
     }));
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
-  const destinationValue = destination.device
-    ? DEVICE
-    : destination.cloudProvider
-      ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
-      : destination.environmentId
-        ? JSON.stringify(["environment", destination.environmentId])
-        : destination.offerFirstRunSetup
-          ? UNSET
-          : OFF;
+  const destinationValue = usesThreadHost
+    ? THREAD_HOST
+    : destination.device
+      ? DEVICE
+      : destination.cloudProvider
+        ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
+        : destination.environmentId
+          ? JSON.stringify(["environment", destination.environmentId])
+          : destination.offerFirstRunSetup
+            ? UNSET
+            : OFF;
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
@@ -1495,6 +1504,7 @@ export function VoiceSettingsPanel() {
     (environment) => environment.environmentId === destination.environmentId,
   );
   const chosenUnsupported =
+    !usesThreadHost &&
     !destination.cloudProvider &&
     chosenEnvironment?.serverConfig != null &&
     chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true;
@@ -1567,12 +1577,14 @@ export function VoiceSettingsPanel() {
                   }
                   setPendingCloud(null);
                   const chosen = environmentChoices.find((choice) => choice.value === value);
-                  if (value === OFF) chooseAudioDestination(null);
+                  if (value === THREAD_HOST) followChromeThreadHost();
+                  else if (value === OFF) chooseAudioDestination(null);
                   else if (value === DEVICE) chooseAudioDestination({ kind: "device" });
                   else if (chosen)
                     chooseAudioDestination({
                       kind: "environment",
                       environmentId: chosen.environment.environmentId,
+                      ...(chrome ? { followThreadHost: false } : {}),
                     });
                 }}
               >
@@ -1594,17 +1606,19 @@ export function VoiceSettingsPanel() {
                         <MicOffIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
-                        {destination.device
-                          ? appleSpeechLabel
-                          : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
-                            : destination.environmentId
-                              ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                              : destinationValue === UNSET && localDefaultEnvironment
-                                ? localDefaultEnvironment.label
-                                : destination.offerFirstRunSetup
-                                  ? gt`Not set`
-                                  : gt`Off`}
+                        {usesThreadHost
+                          ? CHROME_THREAD_HOST_LABEL
+                          : destination.device
+                            ? appleSpeechLabel
+                            : destination.cloudProvider
+                              ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
+                              : destination.environmentId
+                                ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
+                                : destinationValue === UNSET && localDefaultEnvironment
+                                  ? localDefaultEnvironment.label
+                                  : destination.offerFirstRunSetup
+                                    ? gt`Not set`
+                                    : gt`Off`}
                         {destination.cloudProvider && (
                           <span className="text-muted-foreground">
                             {" via "}
@@ -1616,6 +1630,14 @@ export function VoiceSettingsPanel() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {chrome ? (
+                    <SelectItem value={THREAD_HOST}>
+                      <span className="flex items-center gap-2">
+                        <MonitorIcon aria-hidden className="size-4" />
+                        {CHROME_THREAD_HOST_LABEL}
+                      </span>
+                    </SelectItem>
+                  ) : null}
                   <SelectItem value={OFF}>
                     <span className="flex items-center gap-2">
                       <MicOffIcon aria-hidden className="size-4" />

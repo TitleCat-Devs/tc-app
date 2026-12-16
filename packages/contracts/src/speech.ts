@@ -338,6 +338,36 @@ export const EnvironmentSpeechStatus = Schema.Union([
 ]);
 export type EnvironmentSpeechStatus = typeof EnvironmentSpeechStatus.Type;
 
+export const PantherVoiceHostEngine = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["native", "apple", "off"]) }),
+  Schema.Struct({
+    kind: Schema.Literal("cloud"),
+    provider: Schema.Literals(["openai", "xai", "elevenlabs"]),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("cloud"),
+    provider: Schema.Literal("openrouter"),
+    model: CloudSpeechModelId,
+  }),
+]);
+export type PantherVoiceHostEngine = typeof PantherVoiceHostEngine.Type;
+
+export const PantherVoiceHostStatus = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("native"), status: EnvironmentSpeechStatus }),
+  Schema.Struct({
+    kind: Schema.Literal("apple"),
+    languages: Schema.Array(Schema.String),
+    defaultLanguage: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("cloud"),
+    provider: CloudSpeechProvider,
+    model: Schema.optionalKey(CloudSpeechModelId),
+  }),
+  Schema.Struct({ kind: Schema.Literal("unavailable"), reason: Schema.String }),
+]);
+export type PantherVoiceHostStatus = typeof PantherVoiceHostStatus.Type;
+
 export const EnvironmentSpeechTranscriptionResult = Schema.Struct({ text: Schema.String });
 
 export const EnvironmentSpeechAccelerationRequest = Schema.Struct({

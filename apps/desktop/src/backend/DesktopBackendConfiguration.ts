@@ -27,6 +27,7 @@ import serverPackageJson from "../../../server/package.json" with { type: "json"
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { appleSpeechHelperPath } from "../speech/AppleSpeech.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
@@ -541,7 +542,9 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
 
+    const appleHelper = appleSpeechHelperPath(environment);
     const bootstrap = {
+      ...(appleHelper ? { appleSpeechHelperPath: appleHelper } : {}),
       mode: "desktop" as const,
       noBrowser: true,
       port: backendExposure.port,

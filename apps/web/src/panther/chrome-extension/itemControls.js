@@ -16,6 +16,23 @@ sheet.replaceSync(`
   :host([data-row-hover]) .add.reveal, .controls:hover .add.reveal, .add.reveal:focus-visible { opacity:1; }
   .add.bordered { box-sizing:border-box; width:32px; height:32px;
     border:1px solid color-mix(in srgb, currentColor 23%, transparent); }
+  :host([data-slack-sessions]) { display:block; }
+  :host([data-slack-sessions]) .controls { display:flex; flex-wrap:wrap; }
+  :host([data-slack-sessions][data-has-sessions]) .controls { padding-top:5px; }
+  .slack-pill { display:inline-flex; align-items:center; gap:5px; min-width:0;
+    height:24px; padding:0 6px; border:1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border-radius:7px; font:500 11.5px/1 system-ui; }
+  .slack-pill .avatar { width:16px; height:16px; font-size:9px; }
+  .slack-pill .avatar::after { display:none; }
+  .slack-pill[data-status="working"] { background:#1d9bd121; }
+  .slack-pill[data-status="needs-you"] { background:#e2991121; }
+  .pill-name { overflow:hidden; text-overflow:ellipsis; }
+  .session-status { display:inline-flex; align-items:center; gap:4px; font-weight:600; }
+  .session-status::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .session-status[data-status="working"]::before { background:#1d9bd1; }
+  .session-status[data-status="needs-you"]::before { background:#e29911; }
+  .session-status[data-status="done"]::before { background:#16a34a; }
+  .session-status[data-status="idle"]::before { display:none; }
   .badge { font:600 11px/1 system-ui; padding:0 3px; }
   .avatar { position:relative; flex:none; display:grid; place-items:center;
     width:23px; height:23px; border-radius:50%; font:600 11px/1 system-ui;
@@ -84,9 +101,29 @@ function avatar(session) {
   return node;
 }
 
-export function mountItemControls({ item, bordered, revealOn, isCurrent, capture }) {
+function sessionStatusLabel(session) {
+  if (session.status === "working") return "Working";
+  if (session.status === "needs-you")
+    return session.name === "You" ? "Needs you" : "Waiting on owner";
+  if (session.status === "done") return "Done";
+  return "";
+}
+
+function sessionStatusElement(session) {
+  const text = sessionStatusLabel(session);
+  if (!text) return null;
+  const status = document.createElement("span");
+  status.className = "session-status";
+  status.dataset.status = session.status;
+  status.textContent = text;
+  return status;
+}
+
+export function mountItemControls({ item, bordered, revealOn, slack, isCurrent, capture }) {
   const host = document.createElement("span");
   host.dataset.pantherItemControls = "";
+  const actionHost = slack ? document.createElement("span") : null;
+  if (slack) host.dataset.slackSessions = "";
   const root = host.attachShadow({ mode: "closed" });
   root.adoptedStyleSheets = [sheet];
   const controls = document.createElement("span");
@@ -116,7 +153,13 @@ export function mountItemControls({ item, bordered, revealOn, isCurrent, capture
   list.popover = "auto";
   list.setAttribute("role", "group");
   list.setAttribute("aria-label", "Linked threads");
-  controls.append(badge, add);
+  controls.append(badge);
+  if (actionHost) {
+    actionHost.dataset.pantherItemControls = "";
+    const actionRoot = actionHost.attachShadow({ mode: "closed" });
+    actionRoot.adoptedStyleSheets = [sheet];
+    actionRoot.append(add);
+  } else controls.append(add);
   root.append(controls, list);
   let linked = [];
   let stopPosition;
@@ -127,7 +170,7 @@ export function mountItemControls({ item, bordered, revealOn, isCurrent, capture
   };
 
   add.addEventListener("click", async (event) => {
-    if (!usable(event)) return;
+    if (!usable(event) || (actionHost && !actionHost.checkVisibility())) return;
     add.disabled = true;
     try {
       const result = await chrome.runtime.sendMessage(capture(event.shiftKey));
@@ -189,6 +232,10 @@ export function mountItemControls({ item, bordered, revealOn, isCurrent, capture
       return;
     linked = sessions;
     badge.hidden = sessions.length === 0;
+    if (slack) {
+      host.toggleAttribute("data-has-sessions", sessions.length > 0);
+      for (const pill of controls.querySelectorAll(".slack-session")) pill.remove();
+    }
     if (!sessions.length) {
       if (list.matches(":popover-open")) list.hidePopover();
       list.replaceChildren();
@@ -205,10 +252,34 @@ export function mountItemControls({ item, bordered, revealOn, isCurrent, capture
     if (!multi && list.matches(":popover-open")) list.hidePopover();
     if (multi) badge.setAttribute("aria-expanded", String(list.matches(":popover-open")));
     else badge.removeAttribute("aria-expanded");
-    badge.replaceChildren(
-      avatar(first),
-      ...(multi ? [document.createTextNode("+" + (sessions.length - 1))] : []),
-    );
+    if (slack) {
+      badge.hidden = !multi;
+      badge.className = "slack-pill";
+      badge.textContent = sessions.length > 2 ? `+${sessions.length - 2} ▾` : "▾";
+      for (const session of sessions.slice(0, 2)) {
+        const status = sessionStatusElement(session);
+        const label = [session.title, session.name, status?.textContent]
+          .filter(Boolean)
+          .join(" · ");
+        const pill = button(label, "slack-pill slack-session");
+        pill.title = label;
+        pill.dataset.status = session.status;
+        const name = document.createElement("span");
+        name.className = "pill-name";
+        name.textContent = session.name;
+        pill.append(avatar(session), name);
+        if (status) pill.append(status);
+        pill.addEventListener("click", (event) => {
+          if (usable(event)) open(session);
+        });
+        controls.insertBefore(pill, badge);
+      }
+    } else {
+      badge.replaceChildren(
+        avatar(first),
+        ...(multi ? [document.createTextNode("+" + (sessions.length - 1))] : []),
+      );
+    }
     // Keep focus on the same row if a refresh arrives while the list is open.
     const focused = Array.from(list.children).indexOf(root.activeElement);
     const rows = multi
@@ -222,6 +293,8 @@ export function mountItemControls({ item, bordered, revealOn, isCurrent, capture
           name.className = "name";
           name.textContent = session.name;
           label.append(title, name);
+          const status = slack ? sessionStatusElement(session) : null;
+          if (status) label.append(status);
           row.append(avatar(session), label);
           row.addEventListener("click", (event) => {
             if (usable(event)) open(session);
@@ -235,11 +308,18 @@ export function mountItemControls({ item, bordered, revealOn, isCurrent, capture
 
   return {
     host,
+    actionHost,
+    placeSlackAction: (toolbar) => {
+      if (!actionHost) return;
+      if (toolbar === null) actionHost.remove();
+      else if (toolbar.firstElementChild !== actionHost) toolbar.prepend(actionHost);
+    },
     item,
     update,
     remove: () => {
       hover.abort();
       stopPosition?.();
+      actionHost?.remove();
       host.remove();
     },
   };

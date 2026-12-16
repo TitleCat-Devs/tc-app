@@ -29,6 +29,7 @@ import {
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import { makeVoiceHost } from "../panther/voice/VoiceHost.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
@@ -137,6 +138,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
   "voice",
   Effect.fnUntraced(function* (handlers) {
     const speech = yield* SpeechService.SpeechService;
+    const hostVoice = yield* makeVoiceHost();
     const cloud = yield* CloudSpeech.CloudSpeech;
     const openRouter = yield* OpenRouterSignIn.OpenRouterSignIn;
     const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -393,6 +395,19 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "pantherHostStatus",
+        Effect.fn("environment.voice.pantherHostStatus")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          const selected = yield* hostVoice.status(cloud);
+          return (
+            selected ?? {
+              kind: "native" as const,
+              status: yield* speech.status.pipe(mapSpeechError),
+            }
+          );
+        }),
+      )
+      .handle(
         "status",
         Effect.fn("environment.voice.status")(function* (args) {
           yield* guard(args.endpoint.identifier);
@@ -487,9 +502,11 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* speech
-            .transcribe(decoded.value.pcm, decoded.value.options)
-            .pipe(mapSpeechError);
+          const { pcm, options } = decoded.value;
+          const text =
+            args.query.engine === "apple"
+              ? yield* hostVoice.transcribeApple(pcm, options)
+              : yield* speech.transcribe(pcm, options).pipe(mapSpeechError);
           return { text };
         }),
       )

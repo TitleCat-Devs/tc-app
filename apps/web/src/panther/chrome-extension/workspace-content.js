@@ -1,12 +1,15 @@
+import {
+  MESSAGE_ACTIONS,
+  ROW_SELECTOR,
+  parseMessageId,
+  parseUrlContext,
+  rowPart,
+} from "@t3tools/shared/panther/slackMessageDom";
 import { mountItemControls, watchLinkedSessions } from "./itemControls.js";
 import { checkedWebItem, gmailThreadId } from "./webItems";
 
 const gmailRows = 'tr[role="row"], tr.zA';
 const gmailHeading = "h2.hP, h2[data-thread-perm-id]";
-const slackRows =
-  '[data-qa="message_container"], [data-msg-ts][data-msg-channel-id], [data-qa="virtual-list-item"][data-item-key]';
-const slackBodies =
-  '[data-qa="message-text"], [data-qa="message_attachment"], blockquote, .c-unfurl, .c-message_kit__attachments';
 const gmailIdAttribute = "data-legacy-thread-id";
 const gmailMessageAttribute = "data-legacy-message-id";
 const gmailMore =
@@ -84,15 +87,10 @@ function gmailItems() {
   return items;
 }
 
-function slackPart(row, selector) {
-  return [...row.querySelectorAll(selector)].find(
-    (node) => node.closest(slackRows) === row && !node.closest(slackBodies),
-  );
-}
+const slackGutter = ".c-message_kit__gutter__right";
 
 function slackItems() {
-  const path = /^\/client\/[TE][A-Z0-9]+\/([CDG][A-Z0-9]+)(?:\/|$)/.exec(location.pathname);
-  const channel = path?.[1];
+  const { channelId: channel } = parseUrlContext();
   const items = [];
   if (channel) {
     const header = document.querySelector(
@@ -106,45 +104,14 @@ function slackItems() {
         after: true,
       });
   }
-  for (const row of document.querySelectorAll(slackRows)) {
-    if (
-      row.closest(slackBodies) ||
-      row.closest('[data-qa-placeholder="true"], [data-qa-unprocessed="true"]')
-    )
-      continue;
-    const time = slackPart(
-      row,
-      '.c-timestamp, [data-qa="message_timestamp"], [data-qa="timestamp"], time[datetime]',
-    );
-    if (!time) continue;
-    const wrapper = row.closest('[data-qa="virtual-list-item"][data-item-key]');
-    const timestamps = [
-      row.getAttribute("data-msg-ts"),
-      row.getAttribute("data-ts"),
-      wrapper?.getAttribute("data-item-key"),
-    ].filter((value) => /^[1-9]\d{0,11}\.\d{6}$/.test(value ?? ""));
-    const link = time.closest("a");
-    const permalink = link && URL.parse(link.href);
-    const match = permalink?.hostname.endsWith(".slack.com")
-      ? /^\/archives\/([CDG][A-Z0-9]+)\/p([1-9]\d{0,11})(\d{6})\/?$/.exec(permalink.pathname)
-      : null;
-    const rowChannel =
-      row.getAttribute("data-msg-channel-id") ?? row.getAttribute("data-channel-id");
-    if (match) timestamps.push(match[2] + "." + match[3]);
-    const ts = timestamps[0];
-    const channelId = rowChannel ?? match?.[1] ?? channel;
-    if (
-      !channelId ||
-      !ts ||
-      timestamps.some((value) => ts !== value) ||
-      (match && match[1] !== channelId)
-    )
-      continue;
+  for (const row of document.querySelectorAll(ROW_SELECTOR)) {
+    const message = parseMessageId(row, channel);
+    if (!message) continue;
     items.push({
-      anchor: link ?? time,
-      key: `slack:${channelId}:${ts}`,
+      anchor: rowPart(row, slackGutter) ?? row,
+      key: message.key,
       title: "Slack message",
-      after: true,
+      slackRow: row,
     });
   }
   return items;
@@ -190,10 +157,14 @@ function pageItems() {
 
 function install() {
   const mounted = new Map();
+  const owned = new WeakSet();
+  const controlSelector = "[data-panther-item-controls]";
+  // An extension reload can leave controls in a document it is already open on.
+  for (const host of document.querySelectorAll(controlSelector)) host.remove();
   const refresh = watchLinkedSessions(() => [...mounted.values()]);
   const itemFor = ({ key, account, title }) =>
     checkedWebItem(location.href, { key, account, title });
-  const controlSelector = "[data-panther-item-controls]";
+  const containerFor = (entry) => (entry.slackRow ? entry.anchor : entry.anchor.parentElement);
   function sync() {
     const items = new Map(pageItems().map((entry) => [entry.anchor, entry]));
     for (const [anchor, controls] of mounted) {
@@ -202,30 +173,43 @@ function install() {
         current?.key !== controls.item.key ||
         current?.account !== controls.item.account ||
         !controls.host.isConnected ||
-        controls.host.parentElement !== anchor.parentElement
+        controls.host.parentElement !== containerFor(current)
       ) {
         controls.remove();
         mounted.delete(anchor);
       }
     }
     for (const [anchor, entry] of items) {
-      if (mounted.has(anchor)) continue;
-      const item = itemFor(entry);
-      if (!item || !anchor.parentElement) continue;
-      const controls = mountItemControls({
-        item,
-        revealOn: entry.revealOn,
-        isCurrent: (host) => {
-          if (host.parentElement !== anchor.parentElement || !anchor.isConnected) return false;
-          const current = pageItems().find((item) => item.anchor === anchor);
-          return current?.key === item.key && current.account === item.account;
-        },
-        capture: (newThread) => ({ type: "pantherCaptureItem", item, newThread }),
-      });
-      controls.host.style.marginInline = "3px";
-      if (entry.after) anchor.after(controls.host);
-      else anchor.before(controls.host);
-      mounted.set(anchor, controls);
+      let controls = mounted.get(anchor);
+      if (!controls) {
+        const item = itemFor(entry);
+        if (!item || !anchor.parentElement) continue;
+        controls = mountItemControls({
+          item,
+          revealOn: entry.revealOn,
+          slack: Boolean(entry.slackRow),
+          isCurrent: (host) => {
+            if (host.parentElement !== containerFor(entry) || !anchor.isConnected) return false;
+            const current = pageItems().find((item) => item.anchor === anchor);
+            return (
+              current?.key === item.key &&
+              current.account === item.account &&
+              (!entry.slackRow || current.slackRow === entry.slackRow)
+            );
+          },
+          capture: (newThread) => ({ type: "pantherCaptureItem", item, newThread }),
+        });
+        owned.add(controls.host);
+        if (controls.actionHost) owned.add(controls.actionHost);
+        if (entry.slackRow) anchor.append(controls.host);
+        else {
+          controls.host.style.marginInline = "3px";
+          if (entry.after) anchor.after(controls.host);
+          else anchor.before(controls.host);
+        }
+        mounted.set(anchor, controls);
+      }
+      if (entry.slackRow) controls.placeSlackAction(rowPart(entry.slackRow, MESSAGE_ACTIONS));
     }
     refresh();
   }
@@ -240,6 +224,12 @@ function install() {
     });
   }
   new MutationObserver((changes) => {
+    for (const { addedNodes } of changes) {
+      for (const node of addedNodes) {
+        if (node instanceof Element && node.matches(controlSelector) && !owned.has(node))
+          node.remove();
+      }
+    }
     if (
       changes.some(
         ({ addedNodes, removedNodes, type }) =>
@@ -258,6 +248,8 @@ function install() {
       gmailIdAttribute,
       gmailMessageAttribute,
       "data-msg-ts",
+      "data-ts",
+      "data-channel-id",
       "data-msg-channel-id",
       "data-item-key",
       "data-eventid",

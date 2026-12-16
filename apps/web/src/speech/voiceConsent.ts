@@ -72,8 +72,26 @@ export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
 }
 
-export function chooseInitialAudioDestination(destination: AudioDestination) {
-  if (readChoice() === null) chooseAudioDestination(destination);
+export function followChromeThreadHost() {
+  replaceChoice(null);
+}
+
+export function chooseChromeVoiceHost(
+  environmentId: Extract<AudioDestination, { kind: "environment" }>["environmentId"],
+  previousGrantId: string | null,
+) {
+  const saved = readChoice();
+  const current = activeChoice(saved, readSaveMarker(pendingGrant(saved)?.id));
+  if (
+    (current === null && previousGrantId === null) ||
+    (current &&
+      current !== "off" &&
+      current.id === previousGrantId &&
+      current.destination.kind === "environment" &&
+      current.destination.followThreadHost !== false)
+  ) {
+    chooseAudioDestination({ kind: "environment", environmentId, followThreadHost: true });
+  }
 }
 
 export function pendingCloudAudioChoice(

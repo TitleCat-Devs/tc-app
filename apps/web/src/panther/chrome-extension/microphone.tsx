@@ -5,7 +5,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { Button } from "../../components/ui/button";
-import { chooseInitialAudioDestination } from "../../speech/voiceConsent";
+import { chooseChromeVoiceHost } from "../../speech/voiceConsent";
 import { chromeSidePanel } from "./runtime";
 
 import "../../index.css";
@@ -13,6 +13,8 @@ import "../../index.css";
 const params = new URLSearchParams(location.search);
 const environmentId = Schema.decodeUnknownOption(EnvironmentId)(params.get("environment"));
 const environmentName = params.get("name");
+const engine = params.get("engine");
+const previousGrant = params.get("previousGrant");
 
 async function closeSetupTab() {
   const tabs = chromeSidePanel()?.tabs;
@@ -29,7 +31,7 @@ function MicrophoneSetup() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((track) => track.stop());
       if (environmentId._tag === "Some" && environmentName) {
-        chooseInitialAudioDestination({ kind: "environment", environmentId: environmentId.value });
+        chooseChromeVoiceHost(environmentId.value, previousGrant);
       }
     } catch {
       setState("failed");
@@ -46,7 +48,7 @@ function MicrophoneSetup() {
         <h1 className="text-xl font-semibold">Enable dictation in Panther</h1>
         <p className="text-sm text-muted-foreground">
           {environmentId._tag === "Some" && environmentName
-            ? `Panther will use your Chrome microphone and send audio to ${environmentName} for transcription when you dictate.`
+            ? `Panther will use your Chrome microphone and send audio to ${environmentName}${engine ? ` for transcription with ${engine}` : " for transcription"} when you dictate.`
             : "Allow Chrome to use your microphone when you dictate in Panther."}
         </p>
         {state === "failed" ? (

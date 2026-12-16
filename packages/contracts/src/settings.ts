@@ -65,6 +65,7 @@ import {
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
+  PantherVoiceHostEngine,
   SpeechAcceleration,
   SpeechCorrectionCue,
   SpeechCustomWords,
@@ -416,7 +417,11 @@ export type VoiceMicrophoneEntry = typeof VoiceMicrophoneEntry.Type;
  * the provider; an OpenRouter grant also names the exact model, since OpenRouter has no default.
  */
 export const VoiceTranscriptionDestination = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("environment"), environmentId: EnvironmentId }),
+  Schema.Struct({
+    kind: Schema.Literal("environment"),
+    environmentId: EnvironmentId,
+    followThreadHost: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({
     kind: Schema.Literal("cloud"),
     environmentId: EnvironmentId,
@@ -1497,6 +1502,7 @@ export const ServerSettings = Schema.Struct({
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
     ),
   ),
+  pantherVoiceHostEngine: Schema.optionalKey(PantherVoiceHostEngine),
   speechModelId: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
   ),
@@ -2251,6 +2257,7 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),
+  pantherVoiceHostEngine: Schema.optionalKey(PantherVoiceHostEngine),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),

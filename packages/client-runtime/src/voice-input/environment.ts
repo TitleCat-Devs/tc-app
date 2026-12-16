@@ -85,6 +85,19 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.status({ headers }),
   });
 
+export const getPantherVoiceHostStatus = (prepared: PreparedConnection) =>
+  prepared.descriptor?.capabilities.pantherVoiceHost === true
+    ? request({
+        group: "voice",
+        prepared,
+        method: "GET",
+        path: (urls) => urls.pantherHostStatus(),
+        run: ({ client, headers }) => client.pantherHostStatus({ headers }),
+      })
+    : getEnvironmentSpeechStatus(prepared).pipe(
+        Effect.map((status) => ({ kind: "native" as const, status })),
+      );
+
 export const getCloudSpeechKeys = (prepared: PreparedConnection) =>
   request({
     group: "voice",
@@ -323,17 +336,19 @@ export const transcribeEnvironmentPcm = (
   pcm: SpeechPcm,
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
+  engine?: "apple",
 ) =>
   request({
     group: "voice",
     prepared,
     method: "POST",
-    path: (urls) => urls.transcribe(),
+    path: (urls) => urls.transcribe({ query: engine === undefined ? {} : { engine } }),
     canSend,
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) =>
       client.transcribe({
         headers,
+        query: engine === undefined ? {} : { engine },
         payload: encodeSpeechPcmRequest(uploadablePcm(prepared, pcm), options),
       }),
   });

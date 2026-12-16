@@ -150,12 +150,18 @@ export async function querySiteSessions(sender, message) {
         typeof session.title !== "string"
       )
         return [];
+      const status = ["working", "needs-you", "done", "idle"].includes(session.status)
+        ? session.status
+        : session.active === true
+          ? "working"
+          : "idle";
       return [
         {
           shortcut: crypto.randomUUID(),
           name: session.name.slice(0, 100),
           title: session.title.slice(0, 200),
           active: session.active === true,
+          status,
           photo: slackProfilePhoto(session.photo),
           ...(owned ? { environmentId: session.environmentId, threadId: session.threadId } : {}),
           ...(publication ? { publication } : {}),
@@ -180,11 +186,12 @@ function shortcutDisplay(items) {
     items: Object.fromEntries(
       Object.entries(items).map(([key, shortcuts]) => [
         key,
-        shortcuts.map(({ shortcut, name, title, active, photo }) => ({
+        shortcuts.map(({ shortcut, name, title, active, status, photo }) => ({
           shortcut,
           name,
           title,
           active,
+          status,
           photo,
         })),
       ]),

@@ -251,6 +251,13 @@ To use Panther in Chrome on a Mac, choose **Set up Chrome** during onboarding or
 use **Load unpacked** once to approve the folder Panther reveals. Panther downloads updates
 while it runs, and Chrome reloads the extension when the sidebar is closed and browser work has finished.
 
+The first time you open Panther in Chrome, allow work-site access to use **Add to thread**
+and see linked sessions. You can also enable it later from the sidebar.
+
+When you dictate in Chrome, Panther uses the transcription engine on the thread’s host.
+Chrome asks for microphone access, and Panther shows where audio goes. A cloud provider
+requires its own consent. To choose another destination, open **Settings → Voice**.
+
 Use **+ → Workspace → Persistent browser** to keep a page open as you switch threads or
 projects. Drag the divider toward the left edge to close the thread and give the workspace
 the full window. Reopen the thread from the sidebar to return to the split.

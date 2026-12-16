@@ -6,6 +6,8 @@ import { chromeMicrophoneHtml, chromeSidePanel } from "./runtime";
 export async function openChromeMicrophoneSetup(destination?: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly engine?: string | null;
+  readonly previousGrantId?: string | null;
 }) {
   try {
     const chrome = chromeSidePanel();
@@ -15,6 +17,9 @@ export async function openChromeMicrophoneSetup(destination?: {
     if (destination) {
       url.searchParams.set("environment", destination.environmentId);
       url.searchParams.set("name", destination.label);
+      if (destination.engine) url.searchParams.set("engine", destination.engine);
+      if (destination.previousGrantId)
+        url.searchParams.set("previousGrant", destination.previousGrantId);
     }
     await chrome.tabs.create({ url: url.href });
   } catch {

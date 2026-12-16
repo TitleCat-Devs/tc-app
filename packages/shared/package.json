@@ -11,6 +11,7 @@
     "./panther/contextText": "./src/panther/contextText.ts",
     "./panther/workItemReferences": "./src/panther/workItemReferences.ts",
     "./panther/chromePairing": "./src/panther/chromePairing.ts",
+    "./panther/slackMessageDom": "./src/panther/slackMessageDom.ts",
     "./panther/chromeExtension": "./src/panther/chromeExtension.ts",
     "./panther/addToThread": {
       "types": "./src/panther/addToThread.ts",
@@ -708,6 +709,10 @@
     "./cloneUrl": {
       "types": "./src/cloneUrl.ts",
       "import": "./src/cloneUrl.ts"
+    },
+    "./panther/appleSpeech": {
+      "types": "./src/panther/appleSpeech.ts",
+      "import": "./src/panther/appleSpeech.ts"
     },
     "./speech": {
       "types": "./src/speech.ts",

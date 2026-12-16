@@ -16,6 +16,7 @@ import type {
   SpeechTranscriptionOptions,
   SpeechStreamText,
   EnvironmentSpeechStatus,
+  PantherVoiceHostStatus,
 } from "@t3tools/contracts";
 import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -35,6 +36,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly cloudModel?: CloudSpeechModelId | undefined;
   readonly hasAudioConsent: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
+  readonly getHostSpeechStatus?: () => PantherVoiceHostStatus | undefined;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
   readonly getStreamingEnabled: () => boolean;
   /** False when the recording's editor shows no live transcript. */
@@ -45,6 +47,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
   return createBrowserPcmCapture(input, async (options, canStream) => {
+    const hostSpeech = input.getHostSpeechStatus?.();
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
@@ -70,6 +73,7 @@ export function createBrowserVoiceInputPlatform(input: {
                 pcm,
                 recordingOptions,
                 input.hasAudioConsent,
+                hostSpeech?.kind === "apple" ? "apple" : undefined,
               ),
           { signal: transcriptionSignal },
         );
@@ -101,7 +105,21 @@ export function createBrowserVoiceInputPlatform(input: {
         transcribe: transcribeRecording,
       };
     }
-    const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
+    if (hostSpeech?.kind === "apple") {
+      return {
+        locale:
+          resolveAppleSpeechLocale(
+            hostSpeech.languages,
+            recordingOptions.speechLanguage,
+            hostSpeech.defaultLanguage ? [hostSpeech.defaultLanguage] : hostSpeech.languages,
+          ) ?? navigator.language,
+        transcribe: transcribeRecording,
+      };
+    }
+    const status =
+      hostSpeech?.kind === "native"
+        ? hostSpeech.status
+        : await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
     throwIfVoiceTranscriptionAborted(options.signal);
     onStatus?.(status);
     throwIfVoiceTranscriptionAborted(options.signal);

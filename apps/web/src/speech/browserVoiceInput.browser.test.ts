@@ -193,6 +193,72 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).toBeNull();
 });
 
+it.each(["apple", "cloud"] as const)(
+  "keeps %s audio on the client until Stop and inserts it in the draft",
+  async (engine) => {
+    using microphone = capture();
+    const uploads: Uint8Array[] = [];
+    const fetch = globalThis.fetch;
+    using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url.startsWith("blob:")) return fetch(input, init);
+      expect(request.headers.get("authorization")).toBe("Bearer audio-grant");
+      const path = request.url.slice(prepared.httpBaseUrl.length);
+      if (engine === "cloud" && path === "/api/voice/cloud/keys") {
+        return Response.json({ openai: true, xai: false });
+      }
+      expect(path).toBe(
+        engine === "apple"
+          ? "/api/voice/transcribe?engine=apple"
+          : "/api/voice/cloud/openai/transcribe",
+      );
+      uploads.push(decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer())).pcm);
+      return Response.json({ text: "Voice draft" });
+    });
+    const platform = createBrowserVoiceInputPlatform({
+      prepared,
+      ...(engine === "apple"
+        ? { getHostSpeechStatus: () => ({ kind: "apple", languages: ["en-US"] }) }
+        : { cloudProvider: "openai" }),
+      hasAudioConsent: () => true,
+      getStreamingEnabled: () => true,
+      getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      getMicrophoneId: () => "",
+      onLevel() {},
+      onText() {},
+      onError() {},
+    });
+    const commitDraft = vi.fn();
+    const controller = new VoiceInputController({
+      recorder: platform.recorder,
+      getTranscriber: () => platform.transcriber,
+      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      configureRecording: async () => {},
+      releaseRecording: async () => platform.cancelRecording(),
+      deleteRecording: platform.deleteRecording,
+      readDraft: () => ({
+        ownerKey: "original-draft",
+        text: "",
+        selection: { start: 0, end: 0 },
+        revision: 0,
+      }),
+      commitDraft,
+      onStateChange() {},
+    });
+    using _controller = { [Symbol.dispose]: () => controller.dispose() };
+    await controller.start();
+    expect(controller.currentState.phase).toBe("recording");
+    microphone.feed(new Float32Array([0.25, 0.5]));
+    expect(uploads).toHaveLength(0);
+    await controller.stop();
+    expect(uploads).toHaveLength(1);
+    expect(new Float32Array(uploads[0]?.slice().buffer ?? new ArrayBuffer(0))).toEqual(
+      new Float32Array([0.25, 0.5]),
+    );
+    expect(commitDraft).toHaveBeenCalledExactlyOnceWith("Voice draft", { start: 11, end: 11 });
+  },
+);
+
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {
   using microphone = capture();
   const feed = vi.fn();

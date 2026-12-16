@@ -79,6 +79,7 @@ export function StopGlyph() {
 type SpeechControlsProps = {
   state: VoiceInputState;
   shortcutLabel?: string | null | undefined;
+  destinationLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact" | undefined;
@@ -151,6 +152,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             {label}
             {showsShortcut ? ` (${props.shortcutLabel})` : ""}
           </div>
+          {props.destinationLabel ? <div>{props.destinationLabel}</div> : null}
           {recording ? <div>{gt`Esc discards the recording`}</div> : null}
         </>
       }

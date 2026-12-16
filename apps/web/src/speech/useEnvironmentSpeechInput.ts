@@ -3,6 +3,7 @@ import {
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  getPantherVoiceHostStatus,
   getSpeechModelDownloadOutcome,
   prewarmEnvironmentSpeech,
   selectEnvironmentSpeechModel,
@@ -14,6 +15,7 @@ import type {
   EnvironmentId,
   EnvironmentSpeechModel,
   EnvironmentSpeechStatus,
+  PantherVoiceHostStatus,
   ProjectId,
   SpeechBenchmarkTier,
 } from "@t3tools/contracts";
@@ -36,6 +38,11 @@ import {
   chromeMicrophoneReady,
   openChromeMicrophoneSetup,
 } from "../panther/chrome-extension/microphonePermission";
+import {
+  voiceHostEngineLabel,
+  voiceHostUnavailable,
+  showChromeVoiceDestinationError,
+} from "../panther/chrome-extension/voiceHostStatus";
 import { isChromeSidePanel } from "../panther/chrome-extension/runtime";
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
@@ -159,7 +166,13 @@ export function useVoiceTranscriptionDestination() {
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const followThreadHost =
+    isChromeSidePanel() &&
+    grant?.destination.kind === "environment" &&
+    grant.destination.followThreadHost !== false;
   const supported =
+    (followThreadHost &&
+      environment?.serverConfig?.environment.capabilities.pantherVoiceHost === true) ||
     environment?.serverConfig?.environment.capabilities[
       provider ? "cloudVoiceTranscription" : "voiceTranscription"
     ] === true;
@@ -174,6 +187,7 @@ export function useVoiceTranscriptionDestination() {
     ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
+    ...(followThreadHost ? { followThreadHost: true } : {}),
     grantId: grant?.id ?? null,
     label: device
       ? APPLE_SPEECH_LABEL
@@ -196,10 +210,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const draftCapabilities = draftEnvironment?.serverConfig?.environment.capabilities;
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
   const canCleanUp = useEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope);
+  const followThreadHost = destination.followThreadHost;
+  const chromeNeedsHostGrant =
+    followThreadHost && destination.environmentId !== input.environmentId;
   const chromeSetupDestination =
     input.offerSetup === "connected-environment" &&
-    destination.offerFirstRunSetup &&
-    draftCapabilities?.voiceTranscription &&
+    (destination.offerFirstRunSetup || chromeNeedsHostGrant) &&
+    (draftCapabilities?.voiceTranscription || draftCapabilities?.pantherVoiceHost) &&
     originatingConnection &&
     canCleanUp
       ? (draftEnvironment?.label ?? null)
@@ -218,6 +235,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const [status, setStatus] = useState<{
     readonly prepared: PreparedConnection;
     readonly value: EnvironmentSpeechStatus | null;
+  } | null>(null);
+  const [hostStatus, setHostStatus] = useState<{
+    readonly prepared: PreparedConnection;
+    readonly value: PantherVoiceHostStatus;
   } | null>(null);
   const [setup, setSetup] = useState(INITIAL_SETUP);
   const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
@@ -287,7 +308,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
-    if (!prepared || cloudProvider) return;
+    if (!prepared || cloudProvider || followThreadHost) return;
     let disposed = false;
     void probeSpeechStatus(prepared)
       .then((value) => {
@@ -299,7 +320,21 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return () => {
       disposed = true;
     };
-  }, [prepared, cloudProvider]);
+  }, [prepared, cloudProvider, followThreadHost]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows the engine before the user starts a Chrome recording
+  useEffect(() => {
+    if (!prepared || !followThreadHost || chromeNeedsHostGrant) return;
+    const controller = new AbortController();
+    void runEnvironmentSpeech(getPantherVoiceHostStatus(prepared), { signal: controller.signal })
+      .then((value) => {
+        if (!controller.signal.aborted) setHostStatus({ prepared, value });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [prepared, followThreadHost, chromeNeedsHostGrant]);
+  const engineLabel = voiceHostEngineLabel(
+    hostStatus?.prepared === prepared ? hostStatus.value : null,
+  );
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
   const setupModelId = setup.model?.id;
 
@@ -525,6 +560,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     },
   );
 
+  const chooseVoiceDestination = (description: string) => {
+    showChromeVoiceDestinationError(
+      description,
+      () => void navigate({ to: "/settings/voice", hash: "voice-transcription-destination" }),
+    );
+  };
+
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled) return;
     if (setup.downloading) {
@@ -532,16 +574,34 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       if (!setup.inline) setSetup((current) => ({ ...current, open: true }));
       return;
     }
-    if (!grantId) {
-      if (latestRef.current.input.offerSetup === "connected-environment") {
-        if (chromeSetupDestination !== null) {
-          await openChromeMicrophoneSetup({
-            environmentId: latestRef.current.input.environmentId,
-            label: chromeSetupDestination,
-          });
-        }
+    if (
+      latestRef.current.input.offerSetup === "connected-environment" &&
+      (!grantId || chromeNeedsHostGrant)
+    ) {
+      if (!chromeSetupDestination || !originatingConnection) {
+        chooseVoiceDestination("The thread’s host is unavailable for dictation.");
         return;
       }
+      const request = ++startRequestRef.current;
+      const owner = latestRef.current.input.ownerKey;
+      const host = await runEnvironmentSpeech(
+        getPantherVoiceHostStatus(originatingConnection),
+      ).catch(() => null);
+      if (request !== startRequestRef.current || latestRef.current.input.ownerKey !== owner) return;
+      const problem = voiceHostUnavailable(host);
+      if (problem) {
+        chooseVoiceDestination(problem);
+        return;
+      }
+      await openChromeMicrophoneSetup({
+        environmentId: latestRef.current.input.environmentId,
+        label: chromeSetupDestination,
+        engine: voiceHostEngineLabel(host),
+        previousGrantId: grantId,
+      });
+      return;
+    }
+    if (!grantId) {
       if (destination.localDefaultEnvironmentId) {
         // This press is the consent: the audio stays on this machine. Recording starts once the
         // grant's session exists, and the returned promise waits for it so a held shortcut's
@@ -562,7 +622,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
       return;
     }
-    if (!session || voiceInputBlocksSubmission(session.state)) return;
+    if (!session) {
+      if (followThreadHost)
+        chooseVoiceDestination("The thread’s host is unavailable for dictation.");
+      return;
+    }
+    if (voiceInputBlocksSubmission(session.state)) return;
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
     if (onDevice) {
@@ -600,6 +665,21 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       }
     };
 
+    if (followThreadHost) {
+      const host = await runEnvironmentSpeech(getPantherVoiceHostStatus(prepared)).catch(
+        () => null,
+      );
+      if (!stillCurrent()) return;
+      if (host) setHostStatus({ prepared, value: host });
+      const problem = voiceHostUnavailable(host);
+      if (problem) {
+        chooseVoiceDestination(problem);
+        return;
+      }
+      await session.start(createTarget(), undefined, host ?? undefined);
+      return;
+    }
+
     if (currentStatus?.supported && currentStatus.state === "missing-model") {
       // Setup must remain usable without opening the microphone.
       const latestStatus = await probeSpeechStatus(prepared, true).catch((error: unknown) => {
@@ -632,7 +712,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }, [grantId, session, prepared, status, input.ownerKey, input.disabled, start]);
 
   const destinationReady =
-    grantId === null
+    followThreadHost ||
+    (grantId === null
       ? input.offerSetup === "connected-environment"
         ? chromeSetupDestination !== null
         : Boolean(destination.localDefaultEnvironmentId) ||
@@ -640,7 +721,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       : onDevice ||
         (prepared !== null &&
           (cloudProvider !== undefined ||
-            (status?.prepared === prepared && status.value?.supported !== false)));
+            (status?.prepared === prepared && status.value?.supported !== false))));
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
@@ -652,6 +733,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
+    ...(isChromeSidePanel() && destination.label
+      ? {
+          chromeTranscriptionLabel:
+            followThreadHost && !chromeNeedsHostGrant && engineLabel
+              ? `${engineLabel} on ${destination.label}`
+              : cloudProvider || !followThreadHost
+                ? destination.label
+                : null,
+        }
+      : {}),
     setup: {
       ...setupState,
       setOpen: (open: boolean) => setSetup((current) => ({ ...current, open })),
@@ -693,7 +784,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     freezesEditor: voiceInputBlocksSubmission(state),
     start,
     prewarm: useStableCallback(() => {
-      if (!grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle") return;
+      if (
+        !grantId ||
+        !prepared ||
+        cloudProvider ||
+        onDevice ||
+        followThreadHost ||
+        state.phase !== "idle"
+      )
+        return;
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));

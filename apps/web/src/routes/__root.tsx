@@ -18,6 +18,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode }
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { WorkspaceBadges } from "../panther/panel/workspaceBadges";
 import { PantherAccess, type PantherRouterContext } from "../panther/connections/PantherAccess";
+import { PantherVoiceHostSelection } from "../panther/chrome-extension/voiceHost";
 import { ChromeSidePanelLayout } from "../panther/chrome-extension/ChromeBrowserShare";
 import { ChromeCaptureQueue } from "../panther/chrome-extension/ChromeCaptureQueue";
 import { isChromeSidePanel, isChromeWorkspacePath } from "../panther/chrome-extension/runtime";
@@ -272,6 +273,7 @@ function RootRouteView() {
     <PantherAccess>
       <RootSurface>
         <ChatGptWelcomeCoordinator />
+        {isElectron && primaryEnvironmentAuthenticated ? <PantherVoiceHostSelection /> : null}
         {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
           an activation in flight, such as the one that opens a project from Welcome. */}
         {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (

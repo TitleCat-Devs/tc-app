@@ -556,6 +556,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(desktopAppUpdate === undefined ? {} : { desktopAppUpdate }),
     desktopBrowserFd,
     desktopBrowserControlFd,
+    appleSpeechHelperPath: bootstrap?.appleSpeechHelperPath,
     resourceMonitorPath,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,

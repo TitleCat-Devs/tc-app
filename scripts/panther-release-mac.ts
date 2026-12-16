@@ -33,6 +33,7 @@ import {
   packageDigest,
   isStoreBuildChanged,
 } from "../apps/desktop/src/panther/workBrowser/storePackage.ts";
+import { planPantherReleaseRetention, RELEASE_RETENTION_TAG } from "./panther/releaseRetention.ts";
 
 const FEED_URL = PANTHER_MAC_RELEASE_URL;
 const STACK = "panther-updates";
@@ -300,6 +301,89 @@ const verifyZip = Effect.fn("release.verifyZip")(function* (zipPath: string) {
   yield* run("xcrun", ["stapler", "validate", appPath]);
 });
 
+const decodeReleaseKeys = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+const decodeChromeFeed = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
+);
+const objectTagsJson = Schema.fromJsonString(
+  Schema.Struct({
+    TagSet: Schema.Array(Schema.Struct({ Key: Schema.String, Value: Schema.String })),
+  }),
+);
+
+const readStableReleaseVersions = Effect.fn("release.readStableReleaseVersions")(function* (
+  bucket: string,
+) {
+  const [desktopFeed, chromeFeed] = yield* Effect.all(
+    [
+      aws(["s3", "cp", `s3://${bucket}/mac/latest-mac.yml`, "-", "--only-show-errors"]),
+      aws(["s3", "cp", `s3://${bucket}/mac/chrome/latest.json`, "-", "--only-show-errors"]),
+    ],
+    { concurrency: 2 },
+  );
+  const chrome = yield* decodeChromeFeed(chromeFeed);
+  const desktop = /^version:\s*(\S+)$/m.exec(desktopFeed)?.[1];
+  if (!desktop) return yield* fail("Release retention requires a valid desktop feed.");
+  return { desktop, chrome: chrome.version };
+});
+
+const maintainReleaseRetention = Effect.fn("release.maintainReleaseRetention")(function* (
+  bucket: string,
+) {
+  const versions = yield* readStableReleaseVersions(bucket);
+  const objectKeys = yield* aws([
+    "s3api",
+    "list-objects-v2",
+    "--bucket",
+    bucket,
+    "--prefix",
+    "mac/",
+    "--query",
+    "Contents[].Key",
+    "--output",
+    "json",
+  ]);
+  const keys = yield* decodeReleaseKeys(objectKeys);
+  const plan = planPantherReleaseRetention(keys, versions);
+  if (!plan) return yield* fail("Release retention requires both stable builds to be present.");
+
+  const setEligibility = Effect.fn("release.setExpirationEligibility")(function* (
+    key: string,
+    expire: boolean,
+  ) {
+    const target = ["--bucket", bucket, "--key", key];
+    const tags = yield* Schema.decodeEffect(objectTagsJson)(
+      yield* aws(["s3api", "get-object-tagging", ...target]),
+    );
+    const previous = tags.TagSet.find((tag) => tag.Key === RELEASE_RETENTION_TAG);
+    if (expire ? previous?.Value === "expire" : !previous) return;
+    const next = tags.TagSet.filter((tag) => tag.Key !== RELEASE_RETENTION_TAG);
+    if (expire) next.push({ Key: RELEASE_RETENTION_TAG, Value: "expire" });
+    yield* aws([
+      "s3api",
+      "put-object-tagging",
+      ...target,
+      "--tagging",
+      yield* Schema.encodeEffect(objectTagsJson)({ TagSet: next }),
+    ]);
+  });
+
+  yield* Effect.forEach(plan.protected, (key) => setEligibility(key, false), {
+    concurrency: 8,
+    discard: true,
+  });
+  const current = yield* readStableReleaseVersions(bucket);
+  if (current.desktop !== versions.desktop || current.chrome !== versions.chrome) {
+    return yield* fail("The stable feeds changed while checking release retention.");
+  }
+  yield* Effect.forEach(plan.expire, (key) => setEligibility(key, true), {
+    concurrency: 8,
+    discard: true,
+  });
+});
+
 export const publish = Effect.fn("release.publish")(function* (
   outputDir: string,
   files: ReadonlyArray<string>,
@@ -365,6 +449,13 @@ export const publish = Effect.fn("release.publish")(function* (
     }
   }
   yield* upload("latest-mac.yml", ["--content-type", "text/yaml", "--cache-control", "no-cache"]);
+  if (chrome) {
+    yield* maintainReleaseRetention(bucket).pipe(
+      Effect.catchCause(() =>
+        Effect.logWarning("The release is live, but updating S3 release retention failed."),
+      ),
+    );
+  }
 });
 
 const decodeChromeManifest = Schema.decodeEffect(

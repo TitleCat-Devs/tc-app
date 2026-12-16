@@ -38,14 +38,6 @@ export function newChromePairingRequest(): ChromePairingRequest {
   };
 }
 
-export function chromePairingLink(request: ChromePairingRequest) {
-  const url = new URL(`${FORK_URL_SCHEME}://app${CHROME_PAIRING_PATH}`);
-  url.searchParams.set("port", String(request.port));
-  url.searchParams.set("key", request.key);
-  url.searchParams.set("requestId", request.requestId);
-  return url.href;
-}
-
 export function readChromePairingLink(
   value: string,
   development: boolean,

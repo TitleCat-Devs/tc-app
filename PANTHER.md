@@ -81,18 +81,11 @@ script publishes the managed extension package alongside the stable app release.
 
 With Panther Connect configured, sign in with the same TitleCat account in Panther Desktop
 and in the Chrome sidebar. Desktop registers its environment during sign-in, and Chrome
-discovers your linked environments and connects to them in the background. Sign out of TitleCat
-in the sidebar to disconnect Chrome from the account. See the [relay setup](infra/relay/README.md)
-for deployment.
+discovers your linked environments and opens your existing TitleCat project when it is available.
+Sign out of TitleCat in the sidebar to disconnect Chrome from the account. See the
+[relay setup](infra/relay/README.md) for deployment.
 
-To pair directly, choose **Connect on this device** and allow local access if Chrome asks. Chrome opens Panther
-Desktop. Compare the verification codes, then approve in Panther. Chrome finds the running
-instance, pairs with its own device key, and reconnects on later opens. The request travels
-through Panther’s system link and the approved grant returns encrypted over loopback. It gives
-Chrome access to threads, agent runs, and thread attachments. You can revoke
-**Panther for Chrome** under **Settings → Sharing & access → Authorized clients**.
-
-On an older Desktop build, choose **Enter a local code**. On Panther Desktop, open
+To pair directly, choose **Enter a local code**. On Panther Desktop, open
 **Settings → Sharing & access → Authorized clients → Create link**, then copy the code.
 For another machine, choose **Use a pairing link** and allow Chrome to reach the address.
 Use **Settings → Environments** to add another instance after pairing.

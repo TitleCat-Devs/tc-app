@@ -73,7 +73,6 @@ import {
   isChromeSidePanel,
   requestPantherHostAccess,
 } from "../../panther/chrome-extension/runtime";
-import { ChromeDesktopPairing } from "../../panther/chrome-extension/ChromeDesktopPairing";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -722,9 +721,6 @@ export function AddEnvironmentDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            {open && !hideTrigger && !prefill && !routeTarget && isChromeSidePanel() && (
-              <ChromeDesktopPairing onConnected={() => handleOpenChange(false)} />
-            )}
             <div className="grid gap-3 sm:grid-cols-2">
               {renderConnectionModeCard({
                 mode: "remote",

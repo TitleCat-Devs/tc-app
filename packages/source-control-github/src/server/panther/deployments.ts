@@ -27,6 +27,7 @@ const Checks = Schema.Struct({
   ),
 });
 const Comparison = Schema.Struct({ status: Schema.String });
+const Commit = Schema.Struct({ sha: Revision });
 const Deployments = Schema.Array(
   Schema.Struct({
     id: Schema.Number,
@@ -109,7 +110,13 @@ const make = Effect.gen(function* () {
     const root = `repos/${repository}`;
     const site = `https://github.com/${repository}`;
     const pr = link.pull ? yield* json(`${root}/pulls/${link.pull}`, Pull) : null;
-    const revision = link.revision ?? (pr?.merged ? pr.merge_commit_sha : pr?.head.sha);
+    const short = link.revision !== null && link.revision.length < 40 ? link.revision : null;
+    const resolved = short ? yield* json(`${root}/commits/${short}`, Commit) : null;
+    const revision = short
+      ? resolved?.sha.toLowerCase().startsWith(short)
+        ? resolved.sha
+        : null
+      : (link.revision ?? (pr?.merged ? pr.merge_commit_sha : pr?.head.sha));
     if (!revision) return noRevision;
 
     const compare = Effect.fn("ProductionDeployments.compare")(function* (published: string) {

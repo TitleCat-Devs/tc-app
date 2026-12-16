@@ -5,6 +5,7 @@ import {
   parsePantherDeploymentReference,
   type PantherDeploymentResult,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -31,13 +32,21 @@ import { IconAction } from "../ui/IconAction";
 
 const production = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   label: "panther:production",
-  execute: (reference: string) =>
+  execute: ({
+    threadId,
+    reference,
+  }: {
+    readonly threadId: ThreadId;
+    readonly reference?: string;
+    readonly gitActivity?: string;
+  }) =>
     executeConnectedEnvironmentHttpRequest({
       group: "pullRequests",
       method: "POST",
       timeoutMs: 35_000,
       url: (urls) => urls.production(),
-      request: ({ client, headers }) => client.production({ headers, payload: { reference } }),
+      request: ({ client, headers }) =>
+        client.production({ headers, payload: { threadId, ...(reference ? { reference } : {}) } }),
     }),
 });
 
@@ -193,22 +202,37 @@ function TrackRevisionDialog({
 function ThreadProductionPanel({
   threadRef,
   linked,
+  gitActivity,
   preferenceKey,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly linked: string | undefined;
+  readonly gitActivity: string | undefined;
   readonly preferenceKey: string;
 }) {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(
     () => parsePantherDeploymentReference(localStorage.getItem(preferenceKey) ?? "")?.url ?? "",
   );
-  const reference = pinned || linked;
+  const override = pinned || linked;
   const query = useEnvironmentQuery(
-    open && reference
-      ? production({ environmentId: threadRef.environmentId, input: reference })
+    open
+      ? production({
+          environmentId: threadRef.environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            ...(override ? { reference: override } : {}),
+            ...(gitActivity ? { gitActivity } : {}),
+          },
+        })
       : null,
   );
+  const recorded = query.data?.recordedCommits ?? [];
+  const reference = override ?? query.data?.commitUrl ?? recorded[0];
+  const track = (url: string) => {
+    localStorage.setItem(preferenceKey, url);
+    setPinned(url);
+  };
   return (
     <Collapsible
       open={open}
@@ -233,7 +257,11 @@ function ThreadProductionPanel({
               rel="noreferrer"
               className="min-w-0 truncate text-muted-foreground hover:underline"
             >
-              {pinned ? "Tracked revision" : "Linked pull request"}
+              {pinned
+                ? "Tracked revision"
+                : linked
+                  ? "Linked pull request"
+                  : "Latest recorded commit"}
             </a>
             <IconAction
               label="Refresh production status"
@@ -244,11 +272,26 @@ function ThreadProductionPanel({
               <RefreshCwIcon aria-hidden />
             </IconAction>
           </div>
-        ) : (
+        ) : !query.isPending && !query.error ? (
           <p className="text-muted-foreground">
-            Link a GitHub pull request to see where it deployed.
+            No GitHub commit or pull request has been recorded for this thread.
           </p>
-        )}
+        ) : null}
+        {recorded.length > 1 || (recorded.length > 0 && linked && !pinned) ? (
+          <div className="flex flex-wrap gap-1">
+            {recorded.map((url) => (
+              <Button
+                key={url}
+                size="xs"
+                variant="ghost-muted"
+                aria-pressed={url === (override ?? recorded[0])}
+                onClick={() => track(url)}
+              >
+                {url.slice(url.lastIndexOf("/") + 1, url.lastIndexOf("/") + 9)}
+              </Button>
+            ))}
+          </div>
+        ) : null}
         {query.isPending && !query.data && (
           <p role="status" className="text-muted-foreground">
             Checking production…
@@ -259,17 +302,20 @@ function ThreadProductionPanel({
             Production status is unavailable.
           </p>
         ) : (
-          query.data && <ProductionEvidence data={query.data} />
+          reference && query.data && <ProductionEvidence data={query.data} />
         )}
         <div className="flex flex-wrap gap-1">
-          <TrackRevisionDialog
-            reference={reference}
-            pinned={pinned}
-            onTrack={(url) => {
-              localStorage.setItem(preferenceKey, url);
-              setPinned(url);
-            }}
-          />
+          <TrackRevisionDialog reference={reference} pinned={pinned} onTrack={track} />
+          {!reference && (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={query.refresh}
+              disabled={query.isPending}
+            >
+              {query.error ? "Retry" : "Refresh"}
+            </Button>
+          )}
           {pinned && (
             <Button
               size="xs"
@@ -279,7 +325,7 @@ function ThreadProductionPanel({
                 setPinned("");
               }}
             >
-              {linked ? "Use linked pull request" : "Clear tracked link"}
+              {linked ? "Use linked pull request" : "Use latest commit"}
             </Button>
           )}
         </div>
@@ -291,9 +337,11 @@ function ThreadProductionPanel({
 export function ThreadProductionStatus({
   threadRef,
   gitRepository,
+  gitActivity,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly gitRepository: boolean;
+  readonly gitActivity?: string | null;
 }) {
   const thread = useQuietThreadShell(threadRef);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
@@ -306,6 +354,12 @@ export function ThreadProductionStatus({
   const key = `panther:production:${threadRef.environmentId}:${threadRef.threadId}`;
   if (!gitRepository && !linked && !localStorage.getItem(key)) return null;
   return (
-    <ThreadProductionPanel key={key} preferenceKey={key} threadRef={threadRef} linked={linked} />
+    <ThreadProductionPanel
+      key={key}
+      preferenceKey={key}
+      threadRef={threadRef}
+      linked={linked}
+      gitActivity={gitActivity ?? undefined}
+    />
   );
 }

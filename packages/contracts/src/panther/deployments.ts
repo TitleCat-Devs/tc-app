@@ -1,8 +1,11 @@
 import * as Schema from "effect/Schema";
+import { ThreadId } from "../baseSchemas.ts";
 
-export const PantherDeploymentRequest = Schema.Struct({
-  reference: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(350)),
-});
+const Reference = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(350));
+export const PantherDeploymentRequest = Schema.Union([
+  Schema.Struct({ threadId: ThreadId, reference: Schema.optionalKey(Reference) }),
+  Schema.Struct({ reference: Reference }),
+]);
 
 const DeploymentState = Schema.Literals([
   "unknown",
@@ -17,6 +20,7 @@ const DeploymentState = Schema.Literals([
 export const PantherDeploymentResult = Schema.Struct({
   revision: Schema.NullOr(Schema.String),
   commitUrl: Schema.NullOr(Schema.String),
+  recordedCommits: Schema.optionalKey(Schema.Array(Schema.String)),
   checks: Schema.Literals(["unknown", "checking", "passed", "failed"]),
   targets: Schema.Array(
     Schema.Struct({
@@ -37,7 +41,7 @@ export function parsePantherDeploymentReference(reference: string) {
     /^\/([\w-]+\/[\w.-]+)\/(commit|pull)\/([\da-f]+)\/?$/i.exec(url.pathname) ?? [];
   if (!repository || !value || repository.split("/").some((part) => part === "." || part === ".."))
     return null;
-  if (kind === "commit" && /^[a-f0-9]{40}$/i.test(value)) {
+  if (kind === "commit" && /^[a-f0-9]{7,40}$/i.test(value)) {
     const revision = value.toLowerCase();
     return {
       repository,

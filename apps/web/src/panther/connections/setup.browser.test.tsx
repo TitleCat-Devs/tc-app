@@ -5,12 +5,14 @@ import {
   type WorkBrowserState,
   type PreviewSessionSnapshot,
   type PantherChromeExtensionState,
+  type VcsStatusStreamEvent,
   ProjectId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -874,88 +876,121 @@ it("finishes onboarding on General when the browser can't check personal GitHub 
   await expect.element(page.getByRole("menuitem", { name: "Clone TitleCat" })).toBeVisible();
 });
 
-it("tracks a thread's exact production revision and clears the tracking link", async () => {
-  await page.viewport(1440, 900);
-  using _storage = stubGlobal("localStorage", createMemoryStorage());
-  completeSetup();
-  const pullUrl = "https://github.com/owner/repo/pull/42";
-  const thread = {
-    ...threadWithHistory("release", 1),
-    pullRequests: [
-      {
-        host: "github.com",
-        repository: "owner/repo",
-        number: 42,
-        url: pullUrl,
-        source: "manual" as const,
-        linkedAt: "2026-12-16T00:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      },
-    ],
-  };
-  using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-  const fixtureFetch = globalThis.fetch;
-  const revision = "d".repeat(40);
-  const commitUrl = `https://github.com/owner/repo/commit/${revision}`;
-  const checks = vi.fn();
-  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init);
-    if (new URL(request.url).pathname !== "/api/pull-requests/production") {
-      return fixtureFetch(input, init);
-    }
-    checks(await request.json());
-    return Response.json({
-      revision,
-      commitUrl,
-      checks: "passed",
-      targets: [
-        { name: "Web", state: "live", revision, url: "https://github.com/owner/repo/deployments" },
-        { name: "CRM", state: "unknown", revision: null, url: null },
-      ],
+it.each([true, false])(
+  "tracks a thread's production revision with linked PR = %s",
+  async (linked) => {
+    await page.viewport(1440, 900);
+    using _storage = stubGlobal("localStorage", createMemoryStorage());
+    completeSetup();
+    const pullUrl = "https://github.com/owner/repo/pull/42";
+    const thread = {
+      ...threadWithHistory("release", 1),
+      pullRequests: linked
+        ? [
+            {
+              host: "github.com",
+              repository: "owner/repo",
+              number: 42,
+              url: pullUrl,
+              source: "manual" as const,
+              linkedAt: "2026-12-16T00:00:00.000Z",
+              snapshot: null,
+              stack: null,
+            },
+          ]
+        : [],
+    };
+    using _environment = installFakeEnvironment([thread]);
+    using _git = answerRpc(WS_METHODS.subscribeVcsStatus, () =>
+      Stream.succeed({
+        _tag: "snapshot",
+        local: {
+          isRepo: true,
+          hasPrimaryRemote: true,
+          isDefaultRef: true,
+          refName: "main",
+          hasWorkingTreeChanges: false,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+        },
+        remote: null,
+      } satisfies VcsStatusStreamEvent),
+    );
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const fixtureFetch = globalThis.fetch;
+    const revision = "d".repeat(40);
+    const commitUrl = `https://github.com/owner/repo/commit/${revision}`;
+    const pinnedUrl = `https://github.com/owner/repo/commit/${"e".repeat(40)}`;
+    const checks = vi.fn();
+    using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname !== "/api/pull-requests/production") {
+        return fixtureFetch(input, init);
+      }
+      checks(await request.json());
+      return Response.json({
+        revision,
+        commitUrl,
+        recordedCommits: [commitUrl],
+        checks: "passed",
+        targets: [
+          {
+            name: "Web",
+            state: "live",
+            revision,
+            url: "https://github.com/owner/repo/deployments",
+          },
+          { name: "CRM", state: "unknown", revision: null, url: null },
+        ],
+      });
     });
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-  await expect.element(page.getByText("release: question 0")).toBeVisible();
-  const toggle = page.getByRole("button", { name: "Toggle thread details panel" });
-  if (toggle.query()?.getAttribute("aria-pressed") !== "true") await userEvent.click(toggle);
-  const section = page.getByRole("button", { name: "Production status" });
-  expect(checks).not.toHaveBeenCalled();
-  await userEvent.click(section);
-  await expect.element(page.getByText("Checks passed")).toBeVisible();
-  expect(checks).toHaveBeenLastCalledWith({ reference: pullUrl });
-  const override = page.getByRole("button", { name: "Track a different revision" });
-  await expect
-    .element(page.getByLabelText("GitHub commit or pull request link"))
-    .not.toBeInTheDocument();
-  await userEvent.click(override);
-  const dialog = page.getByRole("dialog", { name: "Track a revision" });
-  const url = dialog.getByLabelText("GitHub commit or pull request link");
-  await expect.element(url).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(override).toHaveFocus();
-  await userEvent.click(override);
-  await userEvent.fill(url, `${commitUrl}?source=thread`);
-  await userEvent.click(dialog.getByRole("button", { name: "Track", exact: true }));
-  await expect.element(page.getByText("Unconfirmed", { exact: true })).toBeVisible();
-  await expect
-    .element(page.getByRole("link", { name: "Tracked revision" }))
-    .toHaveAttribute("href", commitUrl);
-  expect(checks).toHaveBeenLastCalledWith({ reference: commitUrl });
-  await userEvent.click(page.getByRole("button", { name: "Use linked pull request" }));
-  await expect
-    .element(page.getByLabelText("GitHub commit or pull request link"))
-    .not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("link", { name: "Linked pull request" }))
-    .toHaveAttribute("href", pullUrl);
-});
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect.element(page.getByText("release: question 0")).toBeVisible();
+    const toggle = page.getByRole("button", { name: "Toggle thread details panel" });
+    if (toggle.query()?.getAttribute("aria-pressed") !== "true") await userEvent.click(toggle);
+    const section = page.getByRole("button", { name: "Production status" });
+    expect(checks).not.toHaveBeenCalled();
+    await userEvent.click(section);
+    await expect.element(page.getByText("Checks passed")).toBeVisible();
+    const initialRequest = { threadId: thread.id, ...(linked ? { reference: pullUrl } : {}) };
+    expect(checks).toHaveBeenLastCalledWith(initialRequest);
+    const initialLabel = linked ? "Linked pull request" : "Latest recorded commit";
+    await expect
+      .element(page.getByRole("link", { name: initialLabel }))
+      .toHaveAttribute("href", linked ? pullUrl : commitUrl);
+    const override = page.getByRole("button", { name: "Track a different revision" });
+    await expect
+      .element(page.getByLabelText("GitHub commit or pull request link"))
+      .not.toBeInTheDocument();
+    await userEvent.click(override);
+    const dialog = page.getByRole("dialog", { name: "Track a revision" });
+    const url = dialog.getByLabelText("GitHub commit or pull request link");
+    await expect.element(url).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(override).toHaveFocus();
+    await userEvent.click(override);
+    await userEvent.fill(url, `${pinnedUrl}?source=thread`);
+    await userEvent.click(dialog.getByRole("button", { name: "Track", exact: true }));
+    await expect.element(page.getByText("Unconfirmed", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Tracked revision" }))
+      .toHaveAttribute("href", pinnedUrl);
+    expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id, reference: pinnedUrl });
+    await userEvent.click(
+      page.getByRole("button", { name: linked ? "Use linked pull request" : "Use latest commit" }),
+    );
+    await expect
+      .element(page.getByLabelText("GitHub commit or pull request link"))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("link", { name: initialLabel }))
+      .toHaveAttribute("href", linked ? pullUrl : commitUrl);
+  },
+);
 
 it("checks Slack approval separately from local sign-in and retries missing permissions in the same profile", async () => {
   using fixture = connectionFixture();

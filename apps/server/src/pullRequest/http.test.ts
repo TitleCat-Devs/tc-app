@@ -18,6 +18,9 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { ProductionDeployments } from "@t3tools/source-control-github/server/panther/deployments";
 
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { commitsRecordedByGit } from "../panther/threadProductionRevisions.ts";
+import { ProjectService } from "../project/ProjectService.ts";
 import * as PullRequestHttp from "./http.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 
@@ -49,6 +52,8 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
             diff: () => Effect.succeed(currentDiff),
           }),
         ),
+        Layer.provide(Layer.mock(ProjectService)({})),
+        Layer.provide(Layer.mock(ProjectionStoreV2)({})),
         Layer.provide(
           Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
             Effect.suspend(() =>
@@ -103,3 +108,32 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
     }),
   ),
 );
+
+it("records local commit output and exact direct pushes without matching arbitrary hashes", () => {
+  const full = "e492034cc".padEnd(40, "1");
+  expect(
+    commitsRecordedByGit(
+      [
+        {
+          input: 'sha=$(git commit-tree "$tree" -p "$base"); git push origin "$sha:main"',
+          output: `To git@github.com:Owner/Repo.git\n   12c567891..e492034cc  ${full} -> main`,
+        },
+        { input: "git commit -m change", output: "[main e492034] change" },
+        { input: "git commit -m first", output: "[main (root-commit) 12c567891] first" },
+        { input: "git log", output: "[main ffffffff] unrelated history" },
+        {
+          input: "git push",
+          output: "To git@gitlab.com:Owner/Repo.git\n   abcdef0..abcdef1  HEAD -> main",
+        },
+        {
+          input: "git push",
+          output: "To git@github.com:Owner/Repo.git\n ! [rejected] main -> main",
+        },
+      ],
+      "owner/repo",
+    ),
+  ).toEqual([
+    `https://github.com/owner/repo/commit/${full}`,
+    "https://github.com/owner/repo/commit/12c567891",
+  ]);
+});

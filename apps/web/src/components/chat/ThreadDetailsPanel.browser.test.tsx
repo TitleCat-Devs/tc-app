@@ -349,7 +349,7 @@ function Panel({
   );
 }
 
-it("explains production status before a pull request is linked", async () => {
+it("offers manual production tracking before a pull request is linked", async () => {
   using fixture = setup({
     workspaceRoot: "/work/repo",
     folder: "/work/repo",
@@ -358,9 +358,6 @@ it("explains production status before a pull request is linked", async () => {
   await using screen = await render(<Panel fixture={fixture} isGitRepo />);
 
   await screen.getByRole("button", { name: "Production status" }).click();
-  await expect
-    .element(screen.getByText("Link a GitHub pull request to see where it deployed."))
-    .toBeVisible();
   await expect
     .element(screen.getByLabelText("GitHub commit or pull request link"))
     .not.toBeInTheDocument();

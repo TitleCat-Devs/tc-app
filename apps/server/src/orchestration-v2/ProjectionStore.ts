@@ -721,6 +721,12 @@ export interface ProjectionStoreV2Shape {
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly getThreadGitCommandResults: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly input: string; readonly output: string }>,
+    ProjectionStoreV2Error
+  >;
   /** Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`. */
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
@@ -8194,6 +8200,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+
+    const getThreadGitCommandResults: ProjectionStoreV2Shape["getThreadGitCommandResults"] = (
+      threadId,
+    ) =>
+      sql<{ input: string; output: string }>`
+        SELECT substr(json_extract(payload_json, '$.input'), 1, 32768) AS input,
+          substr(json_extract(payload_json, '$.output'), -65536) AS output
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND type = 'command_execution'
+          AND status IN ('completed', 'failed', 'interrupted')
+          AND json_type(payload_json, '$.output') = 'text'
+          AND (instr(json_extract(payload_json, '$.input'), 'git commit') > 0
+            OR instr(json_extract(payload_json, '$.input'), 'git push') > 0)
+        ORDER BY ordinal DESC, turn_item_id DESC
+        LIMIT 100
+      `.pipe(Effect.mapError(controlReadError(threadId)));
     // Tool output reaches the export unchanged, so the bytes of its text, also inside a structured
     // result, are a floor for the export. Other stored bytes are not: decoding drops fields. A
     // rolled back run is the only way the export hides a tool row, and rows a fork inherits only
@@ -12315,6 +12337,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunCardRecords: readOnReader(getRunCardRecords),
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
+      getThreadGitCommandResults: readOnReader(getThreadGitCommandResults),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),

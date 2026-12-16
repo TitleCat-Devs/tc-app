@@ -334,7 +334,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
               <PantherThreadLinkedItems threadRef={activeThreadRef} />
               {props.isServerThread && (
-                <ThreadProductionStatus threadRef={activeThreadRef} gitRepository={folderIsRepo} />
+                <ThreadProductionStatus
+                  threadRef={activeThreadRef}
+                  gitRepository={folderIsRepo}
+                  gitActivity={props.workspaceMutationId}
+                />
               )}
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}

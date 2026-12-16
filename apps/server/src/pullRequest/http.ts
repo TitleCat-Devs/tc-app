@@ -9,6 +9,9 @@ import { ProductionDeployments } from "@t3tools/source-control-github/server/pan
 
 import { annotateEnvironmentRequest, requireEnvironmentScope } from "../auth/http.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { readThreadProductionRevisions } from "../panther/threadProductionRevisions.ts";
+import { ProjectService } from "../project/ProjectService.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 
 // Large patches benefit from HTTP compression and flow control.
@@ -18,6 +21,8 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const pullRequests = yield* PullRequestService.PullRequestService;
     const production = yield* ProductionDeployments;
+    const projections = yield* ProjectionStoreV2;
+    const projects = yield* ProjectService;
     return handlers
       .handle(
         "diff",
@@ -32,11 +37,27 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.pullRequests.production")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const reference = parsePantherDeploymentReference(args.payload.reference);
+          const recordedCommits =
+            "threadId" in args.payload
+              ? yield* readThreadProductionRevisions(args.payload.threadId, projections, projects)
+              : [];
+          const reference = parsePantherDeploymentReference(
+            args.payload.reference ?? recordedCommits[0] ?? "",
+          );
+          const commits = recordedCommits.length ? { recordedCommits } : {};
           if (!reference || !(yield* pullRequests.hasGitHubRepository(reference.repository))) {
-            return { revision: null, commitUrl: null, checks: "unknown" as const, targets: [] };
+            return {
+              revision: null,
+              commitUrl: null,
+              checks: "unknown" as const,
+              targets: [],
+              ...commits,
+            };
           }
-          return yield* production.read(reference.url).pipe(traceLocalHandlerWork);
+          return {
+            ...(yield* production.read(reference.url).pipe(traceLocalHandlerWork)),
+            ...commits,
+          };
         }),
       );
   }),

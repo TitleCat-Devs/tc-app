@@ -83,7 +83,8 @@ it("inspects an email link only on demand and returns to the same report after a
   using _storage = stubGlobal("localStorage", storage);
   changeAccount(storage, "reader");
   const requests: unknown[] = [];
-  using _fetch = stubGlobal("fetch", async (_url: URL, init?: RequestInit) => {
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    if (url.pathname.endsWith("/api/item-sessions/query")) return Response.json({ sessions: [] });
     const request = JSON.parse(String(init?.body));
     requests.push(request);
     if (request.path === `/panther-records/commitment/${id}`) {

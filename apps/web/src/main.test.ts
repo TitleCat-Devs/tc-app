@@ -3,7 +3,11 @@ import { expect, it, vi } from "vite-plus/test";
 vi.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
 vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
-vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
+vi.mock("./panther/chrome-extension/panelLocation", () => ({
+  restoreChromePanelThread: async () => {},
+}));
+const render = vi.hoisted(() => vi.fn());
+vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render }) } }));
 
 // Boots the entry in a fresh page that shares the tab's sessionStorage, as a reload does.
 async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
@@ -20,8 +24,10 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
   vi.stubGlobal("window", page);
   vi.stubGlobal("document", { getElementById: () => ({}) });
   try {
+    render.mockClear();
     const { boot } = await import("./bootstrap");
     await boot;
+    expect(render).toHaveBeenCalledTimes(1);
     page.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
     return reload;
   } finally {

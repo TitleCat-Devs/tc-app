@@ -47,6 +47,7 @@ function setup(result: HelperOutput, kernelRelease = "25.0.0") {
   const layer = AppleSpeech.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.succeed(HostProcess.Platform, "darwin"),
         Layer.succeed(HostProcess.KernelRelease, kernelRelease),
         Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
           platform: "darwin",

@@ -145,6 +145,7 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
         }),
         Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {
+          withLinkLock: (_key, effect) => effect,
           prepareDeprovision: () => Effect.succeed(null),
           deprovision: ({ environmentId }) =>
             Effect.sync(() => {

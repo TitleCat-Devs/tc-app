@@ -28,6 +28,7 @@ import {
   type RelayManagedEndpointRuntimeConfig,
   RelayOkResponse,
 } from "@t3tools/contracts/relay";
+import { PANTHER_CONNECT_URL } from "@t3tools/shared/forkBrand";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   decodeRelayJwt,
@@ -1889,9 +1890,13 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.catch(internalError("issue-credential")),
       );
+      // Panther's relay has already verified the linked TitleCat account and bound it to this key.
+      const verifiedPantherAccount =
+        normalizeRelayIssuer(relayIssuer) === PANTHER_CONNECT_URL &&
+        /^titlecat:[1-9]\d*$/u.test(proof.sub);
       const issued = yield* environmentAuth.issueConnectCredential({
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
-        requireApproval: settings.requireConnectDeviceApproval,
+        requireApproval: settings.requireConnectDeviceApproval && !verifiedPantherAccount,
       });
       const responsePayload = {
         iss: `t3-env:${environmentId}`,

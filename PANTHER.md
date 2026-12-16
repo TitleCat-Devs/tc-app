@@ -82,6 +82,7 @@ script publishes the managed extension package alongside the stable app release.
 With Panther Connect configured, sign in with the same TitleCat account in Panther Desktop
 and in the Chrome sidebar. Desktop registers its environment during sign-in, and Chrome
 discovers your linked environments and opens your existing TitleCat project when it is available.
+Panther Connect automatically accepts connections between devices signed in to the same TitleCat account.
 Sign out of TitleCat in the sidebar to disconnect Chrome from the account. See the
 [relay setup](infra/relay/README.md) for deployment.
 

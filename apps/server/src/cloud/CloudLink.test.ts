@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
+import { PANTHER_CONNECT_URL } from "@t3tools/shared/forkBrand";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -51,6 +52,8 @@ const withService = <A, E>(
     readonly relayFails?: boolean;
     readonly failActivityRead?: boolean;
     readonly failHoldRead?: boolean;
+    readonly requireDeviceApproval?: boolean;
+    readonly linkedAccount?: string;
     readonly holdFirstRelayCall?: {
       readonly started: () => void;
       readonly released: Promise<void>;
@@ -77,7 +80,7 @@ const withService = <A, E>(
       [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, encode("false")],
       [PUBLISH_AGENT_ACTIVITY_SECRET, encode("false")],
       [CLOUD_MINT_PUBLIC_KEY, encode(cloudMintKeys.publicKey)],
-      [CLOUD_LINKED_USER_ID, encode("cloud-user-1")],
+      [CLOUD_LINKED_USER_ID, encode(options.linkedAccount ?? "cloud-user-1")],
     ]);
     const relayCalls: Array<boolean> = [];
     const connectCredentialRequests: Array<
@@ -98,7 +101,9 @@ const withService = <A, E>(
       { preconnect: () => {} },
     );
     const layerDependencies = Layer.mergeAll(
-      ServerSettings.ServerSettingsService.layerTest(),
+      ServerSettings.ServerSettingsService.layerTest({
+        requireConnectDeviceApproval: options.requireDeviceApproval ?? false,
+      }),
       Layer.mock(ServerSecretStore.ServerSecretStore)({
         get: (name) =>
           (options.failActivityRead && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
@@ -256,6 +261,46 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
       assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
       assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
     }),
+  ),
+);
+
+it.effect("admits a new key for the linked TitleCat account through the Panther relay", () =>
+  withService(
+    { requireDeviceApproval: true, linkedAccount: "titlecat:123" },
+    ({ mintCredential, connectCredentialRequests, stored }) =>
+      Effect.gen(function* () {
+        const mint = (issuer: string, subject: string, nonce: string) =>
+          signRelayJwt({
+            privateKey: cloudMintKeys.privateKey,
+            typ: RELAY_MINT_REQUEST_TYP,
+            payload: {
+              iss: issuer,
+              aud: "t3-env:environment-1",
+              sub: subject,
+              jti: nonce,
+              iat: 0,
+              exp: 60,
+              environmentId: "environment-1",
+              clientProofKeyThumbprint: "new-device",
+              cnf: { jkt: "new-device" },
+              nonce,
+              scope: ["environment:connect"],
+            },
+          }).pipe(
+            Effect.provide(NodePlatformCrypto.layerSignature),
+            Effect.flatMap((proof) => mintCredential({ proof })),
+          );
+        stored.set(RELAY_URL_SECRET, encode(PANTHER_CONNECT_URL));
+        yield* mint(PANTHER_CONNECT_URL, "titlecat:124", "different-account").pipe(Effect.flip);
+        assert.isEmpty(connectCredentialRequests);
+        yield* mint(PANTHER_CONNECT_URL, "titlecat:123", "same-account");
+        stored.set(RELAY_URL_SECRET, encode("https://relay.test"));
+        yield* mint("https://relay.test", "titlecat:123", "another-relay");
+        assert.deepEqual(connectCredentialRequests, [
+          { proofKeyThumbprint: "new-device", requireApproval: false },
+          { proofKeyThumbprint: "new-device", requireApproval: true },
+        ]);
+      }),
   ),
 );
 

@@ -4,6 +4,7 @@ import {
   decodeTitlecatResponse,
   requestTitlecat,
   titlecatErrorStatus,
+  type TitlecatRequestOptions,
 } from "../titlecat/titlecatAdmin";
 import { reloadSharedTitlecatQueries } from "../useTitlecatQuery";
 
@@ -88,11 +89,13 @@ async function readWork<A>(
   schema: Schema.Codec<A>,
   signal: AbortSignal | undefined,
   query?: Readonly<Record<string, string>>,
+  priority?: TitlecatRequestOptions["priority"],
 ) {
   try {
     const response = await requestTitlecat<unknown>(path, {
       ...(query ? { query } : {}),
       ...(signal ? { signal } : {}),
+      ...(priority ? { priority } : {}),
     });
     return decodeTitlecatResponse(schema, response, "TitleCat work");
   } catch (error) {
@@ -110,14 +113,21 @@ export function fetchWork(
     readonly companyId?: string;
   },
   signal?: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
 ): Promise<WorkPage | null> {
   const { view, page = 1, perPage = 25, companyId } = filters;
-  return readWork("/api/work", WorkPage, signal, {
-    view,
-    page: String(page),
-    perPage: String(perPage),
-    ...(companyId ? { companyId } : {}),
-  });
+  return readWork(
+    "/api/work",
+    WorkPage,
+    signal,
+    {
+      view,
+      page: String(page),
+      perPage: String(perPage),
+      ...(companyId ? { companyId } : {}),
+    },
+    priority,
+  );
 }
 
 export function fetchAutomation(signal: AbortSignal) {

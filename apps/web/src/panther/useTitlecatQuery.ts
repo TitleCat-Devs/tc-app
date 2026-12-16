@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react
 import {
   isTitlecatSignedIn,
   isTitlecatSignInRequired,
+  promoteTitlecatRequests,
   subscribeTitlecatAuth,
   titlecatErrorStatus,
 } from "./titlecat/titlecatAdmin";
@@ -272,6 +273,7 @@ export function useSharedTitlecatQuery<A>(
   key: string,
   load: (signal: AbortSignal) => Promise<A>,
   enabled = true,
+  interactive = false,
 ): TitlecatQueryState<A> & { readonly reload: () => void } {
   const signedIn = useTitlecatSignedIn();
   const generation = useSyncExternalStore(subscribeShared, () => sharedGenerations.get(key) ?? 0);
@@ -284,6 +286,13 @@ export function useSharedTitlecatQuery<A>(
     if (!enabled || !signedIn || epoch !== titlecatSessionEpoch()) return;
     const current = sharedEntries.get(key);
     if (
+      interactive &&
+      current?.epoch === epoch &&
+      current.generation === generation &&
+      current.inFlight
+    )
+      promoteTitlecatRequests(current.controller.signal);
+    if (
       current?.epoch === epoch &&
       current.generation === generation &&
       current.state.status !== "loading" &&
@@ -294,7 +303,7 @@ export function useSharedTitlecatQuery<A>(
       return;
     }
     startShared(key, generation, (signal) => loadLatest(signal));
-  }, [key, generation, epoch, signedIn, enabled]);
+  }, [key, generation, epoch, signedIn, enabled, interactive]);
 
   // Every view passes the same `load` for a key, so its entry holds an A.
   const state = (

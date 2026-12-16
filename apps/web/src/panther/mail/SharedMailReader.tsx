@@ -90,7 +90,8 @@ export function SharedMailReader({
   const panel = usePantherPanelHost();
   const thread = useSharedMailPages(
     `shared-mail-thread:${account.mailbox}:${threadId}`,
-    (signal, page) => fetchSharedThread(account.mailbox, threadId, signal, page),
+    (signal, page) =>
+      fetchSharedThread(account.mailbox, threadId, signal, page, undefined, "interactive"),
     (current, older) => ({
       ...current,
       messages: mergeMailPages(older.messages, current.messages),
@@ -294,7 +295,7 @@ function ExpandedMail({
   onReply,
 }: SharedMessageProps) {
   const body = useTitlecatQuery(`shared-mail:${account.mailbox}:${message.id}`, (signal) =>
-    fetchSharedBody(account.mailbox, message.id, signal, "html"),
+    fetchSharedBody(account.mailbox, message.id, signal, "html", "interactive"),
   );
   const canAttach = offerSingle && body.status === "ready";
   return (

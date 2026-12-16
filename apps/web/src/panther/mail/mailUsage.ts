@@ -68,15 +68,48 @@ interface Metrics {
   throttles: number;
   elapsedMs: number;
   maxMs: number;
+  queueWaitMs: number;
+  maxQueueWaitMs: number;
+}
+
+export interface MailCacheMetrics {
+  readonly summaryHits: {
+    memory: number;
+    disk: number;
+    history: number;
+    network: number;
+  };
+  readonly readerOpens: {
+    memory: number;
+    disk: number;
+    network: number;
+  };
+  readonly headStart: {
+    hydrated: number;
+    timedOut: number;
+    skipped: number;
+  };
+  historyPages: number;
+}
+
+function emptyCacheMetrics(): MailCacheMetrics {
+  return {
+    summaryHits: { memory: 0, disk: 0, history: 0, network: 0 },
+    readerOpens: { memory: 0, disk: 0, network: 0 },
+    headStart: { hydrated: 0, timedOut: 0, skipped: 0 },
+    historyPages: 0,
+  };
 }
 
 const totals = new Map<Operation, Metrics>();
 const minute: { at: number; cost: number }[] = [];
+let cacheMetrics = emptyCacheMetrics();
 let pausedUntil = 0;
 
 export function resetMailUsage() {
   minute.length = 0;
   totals.clear();
+  cacheMetrics = emptyCacheMetrics();
   pausedUntil = 0;
 }
 
@@ -95,19 +128,48 @@ export function mailUsageSnapshot() {
   return Array.from(totals, ([operation, metrics]) => ({ operation, ...metrics }));
 }
 
-export function measureMailAttempt(operation: Operation) {
+export function mailCacheMetricsSnapshot(): MailCacheMetrics {
+  return {
+    summaryHits: { ...cacheMetrics.summaryHits },
+    readerOpens: { ...cacheMetrics.readerOpens },
+    headStart: { ...cacheMetrics.headStart },
+    historyPages: cacheMetrics.historyPages,
+  };
+}
+
+export function recordSummaryHit(source: keyof MailCacheMetrics["summaryHits"]) {
+  cacheMetrics.summaryHits[source]++;
+}
+
+export function recordReaderOpen(source: keyof MailCacheMetrics["readerOpens"]) {
+  cacheMetrics.readerOpens[source]++;
+}
+
+export function recordCacheHeadStart(outcome: keyof MailCacheMetrics["headStart"]) {
+  cacheMetrics.headStart[outcome]++;
+}
+
+export function recordHistoryPage() {
+  cacheMetrics.historyPages++;
+}
+
+export function measureMailAttempt(operation: Operation, queueWaitMs = 0) {
   const metrics = totals.get(operation) ?? {
     attempts: 0,
     estimatedUnits: 0,
     throttles: 0,
     elapsedMs: 0,
     maxMs: 0,
+    queueWaitMs: 0,
+    maxQueueWaitMs: 0,
   };
   totals.set(operation, metrics);
   const started = performance.now();
   const cost = units[operation];
   metrics.attempts++;
   metrics.estimatedUnits += cost;
+  metrics.queueWaitMs += queueWaitMs;
+  metrics.maxQueueWaitMs = Math.max(metrics.maxQueueWaitMs, queueWaitMs);
   if (cost) {
     const at = Date.now();
     trim(at);

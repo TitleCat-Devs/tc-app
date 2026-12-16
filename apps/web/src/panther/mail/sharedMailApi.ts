@@ -168,18 +168,31 @@ function mailId(id: string) {
   return id;
 }
 
-export function fetchSharedAccounts(signal: AbortSignal) {
-  return crmRequest("GET", "/shared-mail/accounts", SharedAccounts, { signal });
+export function fetchSharedAccounts(
+  signal: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
+) {
+  return crmRequest("GET", "/shared-mail/accounts", SharedAccounts, { signal, priority });
 }
 
-export async function fetchSharedMail(account: SharedMailbox, signal: AbortSignal, page?: string) {
+export async function fetchSharedMail(
+  account: SharedMailbox,
+  signal: AbortSignal,
+  page?: string,
+  priority?: TitlecatRequestOptions["priority"],
+) {
   const { mailbox, folder, search } = account;
   const list =
     folder === "drafts"
-      ? await supportRequest("", SharedList, { signal, query: page ? { page } : {} })
+      ? await supportRequest("", SharedList, {
+          signal,
+          query: page ? { page } : {},
+          ...(priority ? { priority } : {}),
+        })
       : await crmRequest("GET", "/shared-mail/threads", SharedList, {
           query: { mailbox, folder, search: search || undefined, page },
           signal,
+          priority,
         }).catch((error: unknown) => {
           if (titlecatErrorStatus(error) === 422 && !page) {
             if (mailbox === "crm") {
@@ -223,10 +236,12 @@ export async function fetchSharedThread(
   signal: AbortSignal,
   page?: string,
   include?: "text",
+  priority?: TitlecatRequestOptions["priority"],
 ) {
   const result = await crmRequest("GET", `/shared-mail/threads/${mailId(threadId)}`, SharedThread, {
     query: { mailbox, page, include },
     signal,
+    priority,
   });
   if (result.id !== threadId) throw new Error("This conversation is unavailable.");
   return result;
@@ -237,10 +252,12 @@ export async function fetchSharedBody(
   messageId: string,
   signal: AbortSignal,
   include?: "html",
+  priority?: TitlecatRequestOptions["priority"],
 ) {
   return crmRequest("GET", `/shared-mail/messages/${mailId(messageId)}`, SharedBody, {
     query: { mailbox, include },
     signal,
+    priority,
   });
 }
 
@@ -265,6 +282,7 @@ export async function fetchSharedImage(
     {
       query: source === "activity" ? { image } : { mailbox: source.mailbox, image },
       signal,
+      priority: "interactive",
     },
   );
   return result.image;

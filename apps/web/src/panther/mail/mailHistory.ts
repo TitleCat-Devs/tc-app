@@ -1,5 +1,6 @@
 import { getMailHistory } from "./gmailApi";
 import { applyLabelChange, newerRevision, type ThreadSummary } from "./mailModel";
+import { recordHistoryPage } from "./mailUsage";
 import { titlecatProviderStatus, titlecatRateLimited } from "../titlecat/titlecatAdmin";
 
 interface Candidate {
@@ -18,6 +19,7 @@ export async function changedLabels(
   listing: readonly ThreadId[],
   known: ReadonlyMap<string, ThreadSummary>,
   signal: AbortSignal,
+  priority?: "background" | "interactive",
 ) {
   const resolved = new Map<string, ThreadSummary>();
   if (!start) return resolved;
@@ -39,14 +41,18 @@ export async function changedLabels(
 
   let pageToken: string | undefined;
   const tokens = new Set<string>();
-  // Bound catch-up for a long-offline device. Only rows not verified here need metadata.
-  for (let page = 0; page < 32 && candidates.size; page++) {
-    const result = await getMailHistory(start, pageToken, signal).catch((error: unknown) => {
-      signal.throwIfAborted();
-      const status = titlecatProviderStatus(error);
-      if (titlecatRateLimited(error) || status === 401 || status === 403) throw error;
-      return undefined;
-    });
+  // Bound serial catch-up so long-idle devices fall back to metadata fetches instead of stalling.
+  const maxPages = Math.min(5, Math.max(1, Math.ceil(candidates.size / 3)));
+  for (let page = 0; page < maxPages && candidates.size; page++) {
+    recordHistoryPage();
+    const result = await getMailHistory(start, pageToken, signal, priority).catch(
+      (error: unknown) => {
+        signal.throwIfAborted();
+        const status = titlecatProviderStatus(error);
+        if (titlecatRateLimited(error) || status === 401 || status === 403) throw error;
+        return undefined;
+      },
+    );
     if (!result) break;
     for (const event of result.history ?? []) {
       for (const { message } of [

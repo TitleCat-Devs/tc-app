@@ -636,8 +636,8 @@ export interface TitlecatRequestOptions {
   /** A rejected label edit may retry on a definite rate limit, never on a lost response. */
   readonly retryRateLimit?: boolean;
   readonly priority?: "background" | "interactive";
-  /** A local timing hook per attempt, with backoff duration only on a definite throttle. */
-  readonly measure?: () => (retryMs?: number) => void;
+  /** A local timing hook per attempt, with queue wait and backoff duration only on a definite throttle. */
+  readonly measure?: (queueWaitMs: number) => (retryMs?: number) => void;
 }
 
 // The admin server rate-limits each employee, so Panther pages share a small in-flight budget
@@ -645,7 +645,13 @@ export interface TitlecatRequestOptions {
 const MAX_IN_FLIGHT = 6;
 const MAX_ATTEMPTS = 3;
 let inFlight = 0;
-const waiting: Array<{ priority: number; start: () => void }> = [];
+interface QueuedRequest {
+  priority: number;
+  readonly signal: AbortSignal | undefined;
+  readonly start: () => void;
+}
+const waiting: QueuedRequest[] = [];
+const interactiveSignals = new WeakSet<AbortSignal>();
 
 function scheduleRequests() {
   while (waiting.length && inFlight < MAX_IN_FLIGHT) {
@@ -656,18 +662,59 @@ function scheduleRequests() {
   }
 }
 
-async function withSlot<A>(
-  run: () => Promise<A>,
+/** A visible reader gets interactive priority for the rest of a shared read. */
+export function promoteTitlecatRequests(signal: AbortSignal) {
+  interactiveSignals.add(signal);
+  let promoted = false;
+  for (const waiter of waiting) {
+    if (waiter.signal === signal && waiter.priority > 0) {
+      waiter.priority = 0;
+      promoted = true;
+    }
+  }
+  if (!promoted) return;
+  waiting.sort((a, b) => a.priority - b.priority);
+  scheduleRequests();
+}
+
+function requestPriority(
   priority: TitlecatRequestOptions["priority"],
+  signal: AbortSignal | undefined,
+) {
+  return signal && interactiveSignals.has(signal) ? "interactive" : priority;
+}
+
+async function withSlot<A>(
+  run: (queueWaitMs: number) => Promise<A>,
+  priority: TitlecatRequestOptions["priority"],
+  signal: AbortSignal | undefined,
 ): Promise<A> {
-  const rank = priority === "interactive" ? 0 : priority === "background" ? 2 : 1;
-  await new Promise<void>((start) => {
-    waiting.push({ priority: rank, start });
+  signal?.throwIfAborted();
+  const resolved = requestPriority(priority, signal);
+  const rank = resolved === "interactive" ? 0 : resolved === "background" ? 2 : 1;
+  const queuedAt = performance.now();
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      const index = waiting.indexOf(entry);
+      if (index !== -1) waiting.splice(index, 1);
+      reject(signal?.reason);
+    };
+    const entry: QueuedRequest = {
+      priority: rank,
+      signal,
+      start: () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      },
+    };
+    waiting.push(entry);
     waiting.sort((a, b) => a.priority - b.priority);
+    signal?.addEventListener("abort", onAbort, { once: true });
     scheduleRequests();
   });
+  const queueWaitMs = Math.max(0, performance.now() - queuedAt);
   try {
-    return await run();
+    return await run(queueWaitMs);
   } finally {
     inFlight--;
     scheduleRequests();
@@ -767,29 +814,33 @@ async function titlecatResponse(
     let token: string | undefined;
     let finish: ReturnType<NonNullable<TitlecatRequestOptions["measure"]>> | undefined;
     try {
-      response = await withSlot(async () => {
-        signal?.throwIfAborted();
-        checkSession(sessionId);
-        token = chromePanel
-          ? ((await getChromeTitlecatAccessToken(sessionId, rejectedAccessToken)) ?? undefined)
-          : await accessToken(rejectedAccessToken);
-        if (!token) throw signInRequired();
-        checkSession(sessionId);
-        signal?.throwIfAborted();
-        finish = measure?.();
-        return fetch(url, {
-          method,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-          },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          ...(signal === undefined ? {} : { signal }),
-          redirect: "error",
-          cache: "no-store",
-          ...(chromePanel ? { credentials: "omit", referrerPolicy: "no-referrer" } : {}),
-        });
-      }, priority);
+      response = await withSlot(
+        async (queueWaitMs) => {
+          signal?.throwIfAborted();
+          checkSession(sessionId);
+          token = chromePanel
+            ? ((await getChromeTitlecatAccessToken(sessionId, rejectedAccessToken)) ?? undefined)
+            : await accessToken(rejectedAccessToken);
+          if (!token) throw signInRequired();
+          checkSession(sessionId);
+          signal?.throwIfAborted();
+          finish = measure?.(queueWaitMs);
+          return fetch(url, {
+            method,
+            headers: {
+              Authorization: `Bearer ${token}`,
+              ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            ...(signal === undefined ? {} : { signal }),
+            redirect: "error",
+            cache: "no-store",
+            ...(chromePanel ? { credentials: "omit", referrerPolicy: "no-referrer" } : {}),
+          });
+        },
+        priority,
+        signal,
+      );
       checkSession(sessionId);
     } catch (error) {
       finish?.();
@@ -824,7 +875,7 @@ async function titlecatResponse(
       if (
         (read || retryRateLimit) &&
         attempt < MAX_ATTEMPTS &&
-        priority !== "background" &&
+        requestPriority(priority, signal) !== "background" &&
         retryMs !== undefined &&
         retryMs < 61_000
       ) {

@@ -1,6 +1,7 @@
 import { mapLimit } from "../mapLimit";
-import { cacheReady, clearCacheKeys } from "../persistedCache";
+import { clearCacheKeys } from "../persistedCache";
 import {
+  promoteTitlecatRequests,
   titlecatErrorCode,
   titlecatErrorStatus,
   titlecatProviderStatus,
@@ -25,9 +26,16 @@ import {
 } from "./gmailApi";
 import { type MailDisk, openMailDisk, purgeMailDisk } from "./mailDisk";
 import { changedLabels } from "./mailHistory";
-import { canPrefetchMail, resetMailUsage } from "./mailUsage";
+import {
+  canPrefetchMail,
+  recordCacheHeadStart,
+  recordReaderOpen,
+  recordSummaryHit,
+  resetMailUsage,
+} from "./mailUsage";
 import {
   belongsInView,
+  isUnread,
   type MailView,
   type ThreadPage,
   newerRevision,
@@ -58,14 +66,28 @@ const SENT: MailView = { kind: "label", labelId: "SENT" };
 const DRAFTS: MailView = { kind: "label", labelId: "DRAFT" };
 const PREFETCHED_THREADS = 8;
 const KEPT_SUMMARIES = 2_000;
+const CACHE_HEAD_START_MS = 1_500;
+const STARTUP_PROFILE_REUSE_MS = 1_500;
 const readAheadStarts: number[] = [];
+
+interface MailboxProfile {
+  readonly email: string;
+  readonly historyId: string;
+  readonly signal: AbortSignal;
+}
+type MailPriority = "background" | "interactive";
+type MailRead = { readonly signal: AbortSignal; readonly priority?: MailPriority | undefined };
 
 // Gmail bumps the mailbox's historyId on every change, so a list or the folder counts read at the
 // current historyId are still current and a refresh can skip them for one cheap profile call.
 const syncedAt = new Map<string, string>();
 // The newest summary read for each thread, reused while its historyId is unchanged.
 const summaries = new Map<string, ThreadSummary>();
-const inFlight = new Map<string, { historyId: string; version: number; result: Promise<void> }>();
+const restoredPages = new WeakSet<ThreadPage>();
+const inFlight = new Map<
+  string,
+  { historyId: string; version: number; result: Promise<void>; signal: AbortSignal }
+>();
 const metadataReads = new Map<string, Promise<ThreadSummary>>();
 const bodyReads = new Map<string, ReturnType<typeof startBodyRead>>();
 const watched = new Set<MailView>();
@@ -80,9 +102,12 @@ let queuedLabels:
     }
   | undefined;
 let foldersReadAt: number | undefined;
-let profileRequest: Promise<{ readonly email: string; readonly historyId: string }> | null = null;
+let profileRequest: { signal: AbortSignal; result: Promise<MailboxProfile> } | undefined;
+let startupProfile: { profile: MailboxProfile; reuseUntil: number } | "pending" | undefined;
 let mailbox = new AbortController();
 let disk: MailDisk | undefined;
+let cacheOpening: Promise<MailDisk | undefined> | undefined;
+let cacheHeadStart: Promise<void> | undefined;
 let cacheRequest: Promise<void> | undefined;
 let cacheAgain = false;
 let cacheGeneration = 0;
@@ -99,8 +124,11 @@ export function mailboxSignal() {
 function forgetMailbox() {
   mailbox.abort();
   mailbox = new AbortController();
-  profileRequest = null;
+  profileRequest = undefined;
+  startupProfile = undefined;
   disk = undefined;
+  cacheOpening = undefined;
+  cacheHeadStart = undefined;
   cacheRequest = undefined;
   cacheAgain = false;
   diskReads.clear();
@@ -162,26 +190,41 @@ export function clearPersonalMailbox() {
 }
 
 /** The Gmail account and its current historyId; callers at the same moment share one request. */
-export function currentMailbox() {
-  if (profileRequest) return profileRequest;
-  const signal = mailboxSignal();
-  const request = cacheReady
-    .then(() => {
-      signal.throwIfAborted();
-      return getProfile(signal);
-    })
+export function currentMailbox(priority?: MailPriority, fresh = true) {
+  if (profileRequest) {
+    if (priority === "interactive") promoteTitlecatRequests(profileRequest.signal);
+    return profileRequest.result;
+  }
+  if (
+    !fresh &&
+    startupProfile &&
+    startupProfile !== "pending" &&
+    performance.now() < startupProfile.reuseUntil
+  ) {
+    return Promise.resolve(startupProfile.profile);
+  }
+  const signal = AbortSignal.any([mailboxSignal()]);
+  const request = (async () => {
+    if (!fresh && cacheOpening) await waitForMailCacheOpen();
+    signal.throwIfAborted();
+    return getProfile(signal, priority);
+  })()
     .then(({ emailAddress: email, historyId }) => {
       signal.throwIfAborted();
       const known = readMailAccount();
       if (known !== undefined && known !== email) dropPersonalMailbox();
       if (known !== email) writeMailAccount(email);
-      return { email, historyId };
+      const profile = { email, historyId, signal: mailboxSignal() };
+      if (startupProfile === "pending") {
+        startupProfile = { profile, reuseUntil: performance.now() + STARTUP_PROFILE_REUSE_MS };
+      }
+      return profile;
     })
     .catch((error: unknown) => failedRead(signal, error))
     .finally(() => {
-      if (profileRequest === request) profileRequest = null;
+      if (profileRequest?.result === request) profileRequest = undefined;
     });
-  profileRequest = request;
+  profileRequest = { signal, result: request };
   return request;
 }
 
@@ -281,14 +324,61 @@ async function openCache(login: string, signal: AbortSignal) {
   for (const [index, view] of [INBOX, SENT].entries()) {
     const current = readThreadList(email, view);
     const page = pages[index];
+    for (const row of page?.threads ?? []) {
+      if (row.itemIds !== undefined && !row.labelIds.includes("DRAFT")) rememberSummary(row);
+    }
     if (current) void store.savePage(current).catch(() => undefined);
-    else if (page) writeThreadList(email, page);
+    else if (page) {
+      restoredPages.add(page);
+      writeThreadList(email, page);
+    }
   }
   return store;
 }
 
+function ensureCacheOpen(login: string, signal: AbortSignal) {
+  if (disk) return Promise.resolve(disk);
+  if (cacheOpening) return cacheOpening;
+  const opening = openCache(login, signal).finally(() => {
+    if (cacheOpening === opening) cacheOpening = undefined;
+  });
+  cacheOpening = opening;
+  return opening;
+}
+
+/** Gives an in-flight encrypted cache open a bounded head start before direct Gmail reads. */
+function waitForMailCacheOpen() {
+  const opening = cacheOpening;
+  if (!opening || disk) return;
+  if (cacheHeadStart) return cacheHeadStart;
+  const signal = mailboxSignal();
+  signal.throwIfAborted();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cacheHeadStart = new Promise<"hydrated" | "timedOut" | "skipped">((resolve, reject) => {
+    const finish = (value: "hydrated" | "timedOut" | "skipped") => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => finish("timedOut"), CACHE_HEAD_START_MS);
+    void opening.then(
+      (store) => finish(store ? "hydrated" : "skipped"),
+      () => finish("skipped"),
+    );
+  }).then((outcome) => {
+    signal.throwIfAborted();
+    recordCacheHeadStart(outcome);
+  });
+  return cacheHeadStart;
+}
+
 async function catchUp(login: string, signal: AbortSignal) {
-  const store = disk ?? (await openCache(login, signal));
+  const store = disk ?? (await ensureCacheOpen(login, signal));
   if (!store) return;
   let cursor = await store.cursor();
   const visited = new Set<string>();
@@ -320,12 +410,12 @@ async function catchUp(login: string, signal: AbortSignal) {
   for (const id of expired) forgetBody(store.email, id);
 }
 
-export function syncMailCache(): Promise<void> {
+export function syncMailCache(followUp = true): Promise<void> {
   const login = titlecatSessionId();
   if (!login || typeof indexedDB === "undefined" || !globalThis.crypto?.subtle)
     return Promise.resolve();
   if (cacheRequest) {
-    cacheAgain = true;
+    cacheAgain ||= followUp;
     return cacheRequest;
   }
   const signal = mailboxSignal();
@@ -352,23 +442,42 @@ export function syncMailCache(): Promise<void> {
   return request;
 }
 
+export function mailViewProfile() {
+  if (!readMailAccount()) {
+    startupProfile ??= "pending";
+    void syncMailCache(false);
+  }
+  return currentMailbox("interactive", false);
+}
+
 function readSummary(
   email: string,
   thread: { readonly id: string; readonly historyId?: string },
   signal: AbortSignal,
-  folder?: "TRASH" | "SPAM",
+  folder: "TRASH" | "SPAM" | undefined,
+  priority: MailPriority | undefined,
+  checkedDisk: boolean,
 ) {
   const key = JSON.stringify([thread.id, thread.historyId, version, folder]);
   const pending = metadataReads.get(key);
   if (pending) return pending;
   const started = version;
   const lookup = async () => {
-    const row = folder ? undefined : await disk?.summary(thread.id).catch(() => undefined);
+    const row =
+      folder || checkedDisk ? undefined : await disk?.summary(thread.id).catch(() => undefined);
     signal.throwIfAborted();
-    const summary =
-      row && thread.historyId && row.historyId === thread.historyId
-        ? row
-        : summarizeThread(await getThreadMetadata(thread.id, signal), email, folder);
+    let summary: ThreadSummary;
+    if (row && thread.historyId && row.historyId === thread.historyId) {
+      recordSummaryHit("disk");
+      summary = row;
+    } else {
+      recordSummaryHit("network");
+      summary = summarizeThread(
+        await getThreadMetadata(thread.id, signal, priority),
+        email,
+        folder,
+      );
+    }
     signal.throwIfAborted();
     if (!folder && started === version) rememberSummary(summary);
     return summary;
@@ -389,10 +498,11 @@ function excludedFolder(view: MailView) {
 async function loadPage(
   email: string,
   view: MailView,
+  read: MailRead,
   pageToken?: string,
   restart = false,
 ): Promise<Omit<ThreadPage, "fetchedAt"> | undefined> {
-  const signal = mailboxSignal();
+  const { signal, priority } = read;
   const started = version;
   const previous = readThreadList(email, view);
   // Only list IDs across the loaded window. Gmail can change page boundaries even when the
@@ -413,6 +523,7 @@ async function loadPage(
         ...(token ? { pageToken: token } : {}),
       },
       signal,
+      priority,
     );
     signal.throwIfAborted();
     if (started !== version) return;
@@ -423,28 +534,53 @@ async function loadPage(
   const listing = [...ids.values()];
   const folder = excludedFolder(view);
   const known = folder ? new Map(previous?.threads.map((row) => [row.id, row])) : summaries;
+  const cached = new Map<string, ThreadSummary>();
+  for (const { id, historyId } of listing) {
+    const row = known.get(id);
+    if (historyId && historyId === row?.historyId) {
+      cached.set(id, row);
+      recordSummaryHit("memory");
+    }
+  }
+  const activeDisk = folder ? undefined : disk;
+  const checkedDisk = activeDisk !== undefined;
+  if (activeDisk) {
+    await Promise.all(
+      listing.map(async ({ id, historyId }) => {
+        if (!historyId || cached.has(id)) return;
+        const row = await activeDisk.summary(id).catch(() => undefined);
+        if (row && row.historyId === historyId) {
+          cached.set(id, row);
+          if (started === version) rememberSummary(row);
+          recordSummaryHit("disk");
+        }
+      }),
+    );
+    signal.throwIfAborted();
+    if (started !== version) return;
+  }
   const patched = await changedLabels(
     pageToken || restart ? undefined : previous?.verifiedHistoryId,
-    listing,
-    known,
+    listing.filter((row) => !cached.has(row.id)),
+    new Map(previous?.threads.map((row) => [row.id, row])),
     signal,
+    priority,
   );
   signal.throwIfAborted();
   if (started !== version) return;
-  const cached = new Map(patched);
-  for (const { id, historyId } of listing) {
-    const row = known.get(id);
-    if (historyId && historyId === row?.historyId) cached.set(id, row);
+  for (const [id, row] of patched) {
+    cached.set(id, row);
+    recordSummaryHit("history");
   }
   // When a cleanup replaces the entire window, start a new page instead of fetching
   // hundreds of unseen conversations before anything can render.
   if (limit > 25 && listing.length - cached.size > 25) {
-    return loadPage(email, view, undefined, true);
+    return loadPage(email, view, read, undefined, true);
   }
   const threads = await mapLimit(listing, 4, async (thread) => {
     signal.throwIfAborted();
     const row = cached.get(thread.id);
-    if (!row) return readSummary(email, thread, signal, folder);
+    if (!row) return readSummary(email, thread, signal, folder, priority, checkedDisk);
     if (!folder && started === version && patched.has(row.id)) rememberSummary(row);
     return row;
   });
@@ -456,7 +592,12 @@ async function loadPage(
   };
 }
 
-async function refreshList(email: string, view: MailView, historyId: string): Promise<void> {
+async function refreshList(
+  email: string,
+  view: MailView,
+  historyId: string,
+  read: MailRead,
+): Promise<void> {
   const previous = readThreadList(email, view);
   for (const thread of excludedFolder(view) ? [] : (previous?.threads ?? [])) {
     if (thread.itemIds === undefined || summaries.has(thread.id)) continue;
@@ -464,17 +605,22 @@ async function refreshList(email: string, view: MailView, historyId: string): Pr
     rememberSummary(thread);
   }
   const started = version;
-  const fresh = await loadPage(email, view);
+  const fresh = await loadPage(email, view, read);
   const current = readThreadList(email, view);
   if (!fresh || started !== version) {
     if (!current && [...watched].some((open) => JSON.stringify(open) === JSON.stringify(view))) {
-      await refreshList(email, view, historyId);
+      await refreshList(email, view, historyId, read);
     }
     return;
   }
-  if (current !== previous && current && current.threads.length > (previous?.threads.length ?? 0)) {
-    // The user paged forward or a new message arrived while Gmail was listing IDs.
-    return refreshList(email, view, historyId);
+  if (current !== previous && current) {
+    const freshRevisions = new Map(fresh.threads.map((row) => [row.id, row.historyId]));
+    const pagedForward =
+      !restoredPages.has(current) && current.threads.length > (previous?.threads.length ?? 0);
+    const newerRows = current.threads.some((row) =>
+      newerRevision(row.historyId, freshRevisions.get(row.id) ?? historyId),
+    );
+    if (pagedForward || newerRows) return refreshList(email, view, historyId, read);
   }
   const next = verifiedPage(current, { ...fresh, verifiedHistoryId: historyId }, Date.now());
   if (next !== current) {
@@ -497,7 +643,7 @@ async function syncCounts(
     if (started !== version) return;
     if (id !== "INBOX" && !watched.size) throw new DOMException("Mail closed", "AbortError");
     try {
-      counts.set(id, await countUnreadThreads(id, signal));
+      counts.set(id, await countUnreadThreads(id, signal, "background"));
     } catch (error) {
       if (needsGmailConnection(error)) throw error;
       failure = error;
@@ -519,7 +665,7 @@ async function syncCounts(
 async function syncFolders(email: string, historyId: string) {
   const signal = mailboxSignal();
   const started = version;
-  const all = await listLabels(signal);
+  const all = await listLabels(signal, "background");
   signal.throwIfAborted();
   if (started !== version) return;
   const labels = new Map(all.map((label) => [label.id, label]));
@@ -541,7 +687,8 @@ async function unlessCurrent(
   key: string,
   historyId: string,
   force: boolean,
-  run: () => Promise<void>,
+  run: (read: MailRead) => Promise<void>,
+  priority?: MailPriority,
 ): Promise<void> {
   const synced = syncedAt.get(key);
   if (!force && synced && !newerRevision(historyId, synced)) return;
@@ -551,14 +698,17 @@ async function unlessCurrent(
     if (
       running.version === version &&
       (running.historyId === historyId || (!force && newerRevision(running.historyId, historyId)))
-    )
+    ) {
+      if (priority === "interactive") promoteTitlecatRequests(running.signal);
       return running.result;
+    }
     await running.result.catch(() => undefined);
     signal.throwIfAborted();
-    return unlessCurrent(key, historyId, force, run);
+    return unlessCurrent(key, historyId, force, run, priority);
   }
   const started = version;
-  const result = run()
+  const read = { signal: priority ? AbortSignal.any([signal]) : signal, priority };
+  const result = run(read)
     .then(() => {
       if (!signal.aborted && started === version) syncedAt.set(key, historyId);
     })
@@ -566,7 +716,7 @@ async function unlessCurrent(
     .finally(() => {
       if (!signal.aborted) inFlight.delete(key);
     });
-  inFlight.set(key, { historyId, version: started, result });
+  inFlight.set(key, { historyId, version: started, result, signal: read.signal });
   return result;
 }
 
@@ -575,23 +725,29 @@ async function unlessCurrent(
  * it was last read unless `force`. Resolves to the account's address.
  */
 export async function refreshMailView(view: MailView, force = false) {
-  return syncView(await currentMailbox(), view, "visible", force);
+  const account = await currentMailbox("interactive", force);
+  if (startupProfile && startupProfile !== "pending" && startupProfile.profile === account)
+    startupProfile = undefined;
+  return syncView(account, view, "visible", force);
 }
 
 // Fetching metadata for 150 conversations in unopened folders can exhaust the minute's Gmail quota.
 async function syncView(
-  account: Awaited<ReturnType<typeof currentMailbox>>,
+  account: MailboxProfile,
   view: MailView,
   mode: "visible" | "background" | "drafts",
   force = false,
 ) {
   const { email, historyId } = account;
+  account.signal.throwIfAborted();
   if (readMailAccount() !== email) return email;
+  const priority = mode === "visible" ? "interactive" : "background";
   const list = unlessCurrent(
     `list:${email}:${JSON.stringify(view)}`,
     historyId,
     force || !readThreadList(email, view),
-    () => refreshList(email, view, historyId),
+    (read) => refreshList(email, view, historyId, read),
+    priority,
   );
   // Label edits already patch counts. Don't recount every folder on every Gmail push.
   const folders =
@@ -649,6 +805,7 @@ export function changeThreadLabels(threadId: string, change: Parameters<typeof m
 /** A completed mutation can overtake a list read, even at the same Gmail history ID. */
 export function invalidateMailSync(threadId?: string) {
   version++;
+  startupProfile = undefined;
   syncedAt.clear();
   if (threadId) summaries.delete(threadId);
 }
@@ -670,7 +827,12 @@ export async function loadMoreThreads(email: string, view: MailView) {
   const initial = readThreadList(email, view);
   const token = initial?.nextPageToken;
   if (!token) return;
-  const next = await loadPage(email, view, token);
+  const next = await loadPage(
+    email,
+    view,
+    { signal: mailboxSignal(), priority: "interactive" },
+    token,
+  );
   const latest = readThreadList(email, view);
   if (
     !next ||
@@ -744,9 +906,14 @@ export async function openReaderThread(
   const current = AbortSignal.any([mailboxSignal(), signal]);
   current.throwIfAborted();
   if (row?.id === threadId) {
+    const existing = readThreadBody(email, threadId);
     const cached = await warmBody(email, row, current, true);
-    if (cached) return cached;
+    if (cached) {
+      recordReaderOpen(cached === existing ? "memory" : "disk");
+      return cached;
+    }
   }
+  recordReaderOpen("network");
   return loadThreadBody(email, threadId, current);
 }
 
@@ -760,7 +927,7 @@ function startBodyRead(key: string, email: string, threadId: string, background:
   const read = async () => {
     // On startup the list can show the previous Google account while its profile is being checked.
     if (profileRequest) {
-      await profileRequest;
+      await profileRequest.result;
       signal.throwIfAborted();
     }
     const cached = readThreadBody(email, threadId);
@@ -797,7 +964,7 @@ function startBodyRead(key: string, email: string, threadId: string, background:
       if (bodyReads.get(key)?.controller === controller) bodyReads.delete(key);
       controller.abort();
     });
-  return { controller, readers, result };
+  return { controller, signal, readers, result };
 }
 
 /** Reader, inbox prefetch and Add to thread share a read until the last caller leaves. */
@@ -816,6 +983,7 @@ export async function loadThreadBody(
   bodyReads.set(key, read);
   const reader = { onProgress, speculative };
   read.readers.add(reader);
+  if (!speculative) promoteTitlecatRequests(read.signal);
   const cancelled = Promise.withResolvers<never>();
   const cancel = () => cancelled.reject(current.reason);
   current.addEventListener("abort", cancel, { once: true });
@@ -878,23 +1046,27 @@ function refreshBackgroundFolders() {
 /** Only the inbox badge needs background refresh. Open folders revalidate on demand. */
 export async function syncMailInBackground(historyId?: string) {
   const started = mailboxSignal();
-  await cacheReady;
-  started.throwIfAborted();
   const known = readMailAccount();
   const mailbox =
     historyId !== undefined && known !== undefined
-      ? { email: known, historyId }
-      : await currentMailbox();
+      ? { email: known, historyId, signal: started }
+      : await currentMailbox("background", false);
   const views = new Map([...watched].map((view) => [JSON.stringify(view), view]));
   views.set(JSON.stringify(INBOX), INBOX);
-  const signal = mailboxSignal();
+  const { signal } = mailbox;
   const inboxOnly = !refreshBackgroundFolders();
   await Promise.all([...views.values()].map((view) => syncView(mailbox, view, "background")));
   signal.throwIfAborted();
   const { email, historyId: revision } = mailbox;
   if (inboxOnly) {
     const counted = new Set<string>();
-    if (readThreadList(email, INBOX)?.nextPageToken) counted.add("INBOX");
+    const inbox = readThreadList(email, INBOX);
+    if (
+      inbox?.nextPageToken &&
+      (watched.size > 0 || !inbox.threads.some((row) => isUnread(row.labelIds)))
+    ) {
+      counted.add("INBOX");
+    }
     const folders = readMailFolders();
     if (watched.size && folders?.email === email) {
       // Clear existing user-label badges promptly even if a bulk cleanup touched no inbox rows.

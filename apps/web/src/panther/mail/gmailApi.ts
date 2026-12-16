@@ -137,7 +137,11 @@ const MailChanges = Schema.Struct({
 export type MailChanges = typeof MailChanges.Type;
 
 export async function mailCacheProfile(signal: AbortSignal) {
-  const page = await requestTitlecat("/api/mail/sync", { query: { profile: "1" }, signal });
+  const page = await requestTitlecat("/api/mail/sync", {
+    query: { profile: "1" },
+    signal,
+    priority: "interactive",
+  });
   return decodeTitlecatResponse(MailCacheProfile, page, "Gmail cache access");
 }
 
@@ -145,8 +149,7 @@ export async function mailChanges(cursor: string | undefined, signal: AbortSigna
   const page = await requestTitlecat("/api/mail/sync", {
     query: cursor ? { cursor } : {},
     signal,
-    priority: "background",
-    measure: () => measureMailAttempt("sync.page"),
+    measure: (queueWaitMs) => measureMailAttempt("sync.page", queueWaitMs),
   });
   const result = decodeTitlecatResponse(MailChanges, page, "Gmail changes");
   if (!result.cursor || (result.more && result.cursor === cursor)) throw incompleteThread();
@@ -157,14 +160,14 @@ export async function mailChanges(cursor: string | undefined, signal: AbortSigna
   return result;
 }
 
-export function getProfile(signal?: AbortSignal) {
-  return gmail("/profile", Profile, { signal });
+export function getProfile(signal?: AbortSignal, priority?: "background" | "interactive") {
+  return gmail("/profile", Profile, { signal, ...(priority ? { priority } : {}) });
 }
 
 const LabelList = Schema.Struct({ labels: Schema.optionalKey(Schema.Array(GmailLabel)) });
 
-export async function listLabels(signal?: AbortSignal) {
-  const result = await gmail("/labels", LabelList, { signal });
+export async function listLabels(signal?: AbortSignal, priority?: "background" | "interactive") {
+  const result = await gmail("/labels", LabelList, { signal, ...(priority ? { priority } : {}) });
   return result.labels ?? [];
 }
 
@@ -173,9 +176,11 @@ const LabelCount = Schema.Struct({ id: Schema.String, threadsUnread: Schema.Numb
 export async function countUnreadThreads(
   labelId: string,
   signal?: AbortSignal,
+  priority?: "background" | "interactive",
 ): Promise<UnreadCount> {
   const result = await gmail(`/labels/${id(labelId)}`, LabelCount, {
     signal,
+    ...(priority ? { priority } : {}),
     query: { fields: "id,threadsUnread" },
   });
   if (
@@ -217,10 +222,18 @@ export function getMailHistory(
   startHistoryId: string,
   pageToken: string | undefined,
   signal: AbortSignal,
+  priority?: "background" | "interactive",
 ) {
   return gmail("/history", HistoryPage, {
     signal,
-    query: { startHistoryId, ...(pageToken ? { pageToken } : {}) },
+    ...(priority ? { priority } : {}),
+    query: {
+      startHistoryId,
+      maxResults: 500,
+      fields:
+        "historyId,nextPageToken,history(id,messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds))",
+      ...(pageToken ? { pageToken } : {}),
+    },
   });
 }
 
@@ -232,9 +245,14 @@ interface ThreadListQuery {
   readonly includeSpamTrash?: boolean;
 }
 
-export function listThreads(query: ThreadListQuery, signal?: AbortSignal) {
+export function listThreads(
+  query: ThreadListQuery,
+  signal?: AbortSignal,
+  priority?: "background" | "interactive",
+) {
   return gmail("/threads", ThreadPage, {
     signal,
+    ...(priority ? { priority } : {}),
     query: {
       maxResults: query.maxResults ?? 25,
       fields: "threads(id,historyId),nextPageToken",
@@ -246,9 +264,14 @@ export function listThreads(query: ThreadListQuery, signal?: AbortSignal) {
   });
 }
 
-export function getThreadMetadata(threadId: string, signal?: AbortSignal) {
+export function getThreadMetadata(
+  threadId: string,
+  signal?: AbortSignal,
+  priority?: "background" | "interactive",
+) {
   return gmail(`/threads/${id(threadId)}`, GmailThread, {
     signal,
+    ...(priority ? { priority } : {}),
     query: {
       format: "metadata",
       metadataHeaders: ["From", "To", "Subject", "Date", "Message-ID", "References"],
@@ -433,7 +456,7 @@ export async function getAttachment(messageId: string, attachmentId: string, sig
   const result = await gmail(
     `/messages/${id(messageId)}/attachments/${id(attachmentId)}`,
     Attachment,
-    { signal },
+    { signal, priority: "interactive" },
   );
   const data = result.data ?? "";
   if (!completeData(data, result.size)) throw new Error("Gmail returned an incomplete attachment.");

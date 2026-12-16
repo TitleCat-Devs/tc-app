@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { MAIL_FOCUS_GAP_MS } from "./backgroundSync";
 import { createSseParser, readLiveEvent, type SseMessage } from "./liveEvents";
 import { createLiveRouter, type LiveActions } from "./liveRouting";
 
@@ -154,5 +155,10 @@ describe("createLiveRouter", () => {
     expect(actions.syncMail).toHaveBeenCalledExactlyOnceWith(null);
     expect(actions.syncCalendar).toHaveBeenCalledOnce();
     expect(actions.syncTeamInbox).toHaveBeenCalledOnce();
+  });
+
+  it("stretches Mail focus refresh gap while the live feed is connected", () => {
+    expect(MAIL_FOCUS_GAP_MS(true)).toBe(120_000);
+    expect(MAIL_FOCUS_GAP_MS(false)).toBe(15_000);
   });
 });

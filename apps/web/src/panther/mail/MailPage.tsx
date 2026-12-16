@@ -48,7 +48,7 @@ import { MailSectionNav, type MailAccountsQuery } from "./MailSectionNav";
 import { MailErrorState, MailPaneSkeleton } from "./MailStates";
 import { removeDraftFromCache, useMailAccount } from "./mailStore";
 import {
-  currentMailbox,
+  mailViewProfile,
   loadThreadBody,
   changeThreadLabels,
   mailboxSignal,
@@ -78,7 +78,7 @@ function PersonalMail({ accounts }: { readonly accounts: MailAccountsQuery }) {
   const account = useMailAccount();
   const connection = useSyncExternalStore(subscribeMailboxConnection, mailboxConnectionVersion);
   const profile = useTitlecatQuery(`gmail-profile:${connection}`, () =>
-    currentMailbox().then(
+    mailViewProfile().then(
       ({ email }) => ({ email, error: null }),
       (error: unknown) => {
         if (needsGmailConnection(error)) return { email: null, error };

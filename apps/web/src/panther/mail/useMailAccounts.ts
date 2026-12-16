@@ -7,7 +7,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useBackgroundRefresh } from "../backgroundRefresh";
 import { errorMessage } from "../errorMessage";
 import { usePantherLocation, usePantherPanelHost } from "../panel/pantherRouter";
-import { titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import { titlecatErrorStatus, type TitlecatRequestOptions } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
   evictVolatileTitlecatQuery,
@@ -71,10 +71,13 @@ function rememberPage(account: SharedMailbox) {
   }
 }
 
-async function checkAccounts(signal: AbortSignal): Promise<MailAccess> {
+async function checkAccounts(
+  signal: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
+): Promise<MailAccess> {
   let result: SharedAccounts;
   try {
-    result = await fetchSharedAccounts(signal);
+    result = await fetchSharedAccounts(signal, priority);
   } catch (error) {
     signal.throwIfAborted();
     const status = titlecatErrorStatus(error);
@@ -98,11 +101,16 @@ async function checkAccounts(signal: AbortSignal): Promise<MailAccess> {
   return access;
 }
 
-export async function readSharedPage(account: SharedMailbox, signal: AbortSignal, cursor?: string) {
+export async function readSharedPage(
+  account: SharedMailbox,
+  signal: AbortSignal,
+  cursor?: string,
+  priority: TitlecatRequestOptions["priority"] = "interactive",
+) {
   if (!allowed(account)) throw new Error("Refresh access to this mailbox.");
   rememberPage(account);
   try {
-    const page = await fetchSharedMail(account, signal, cursor);
+    const page = await fetchSharedMail(account, signal, cursor, priority);
     signal.throwIfAborted();
     return page;
   } catch (error) {
@@ -122,8 +130,12 @@ export async function readSharedPage(account: SharedMailbox, signal: AbortSignal
   }
 }
 
-async function firstPage(account: SharedMailbox, signal: AbortSignal) {
-  return { signal, page: await readSharedPage(account, signal) };
+async function firstPage(
+  account: SharedMailbox,
+  signal: AbortSignal,
+  priority: TitlecatRequestOptions["priority"] = "interactive",
+) {
+  return { signal, page: await readSharedPage(account, signal, undefined, priority) };
 }
 
 // Foreground reads bypass the queue. One speculative read leaves the other provider slots free.
@@ -153,7 +165,7 @@ async function drain() {
         readers.has(key)
       )
         continue;
-      await prefetchSharedTitlecatQuery(key, (signal) => firstPage(account, signal));
+      await prefetchSharedTitlecatQuery(key, (signal) => firstPage(account, signal, "background"));
     }
   } finally {
     if (running === epoch) running = undefined;
@@ -215,23 +227,34 @@ export function usePreloadTeammates(matches: readonly string[]) {
 export function useMailAccounts() {
   const { searchParams } = usePantherLocation();
   const active = useMailActive();
-  const query = useSharedTitlecatQuery(ACCOUNTS, checkAccounts, active);
+  const route = searchParams.get("mailbox")?.toLowerCase();
+  const query = useSharedTitlecatQuery(
+    ACCOUNTS,
+    (signal) => checkAccounts(signal, route ? "interactive" : "background"),
+    active,
+    !!route,
+  );
   const accounts = query.status === "ready" ? query.data : undefined;
   // Don't unmount an unsaved Support editor just because a background window slept.
   const openedAt = useNowAfter(null);
   const expired = accounts && openedAt - accounts.checkedAt >= 2 * RECHECK_MS;
   const available = !!accounts;
   const supportAddress = accounts?.support;
-  const route = searchParams.get("mailbox")?.toLowerCase();
   const teammate =
     route && accounts?.accounts.some((email) => email.toLowerCase() === route) ? route : null;
   const support = route === "support";
   const preload = active && !expired && !searchParams.get("q");
+  const focusGapMs = route ? 15_000 : RECHECK_MS;
   useBackgroundRefresh(
-    () => prefetchSharedTitlecatQuery(ACCOUNTS, checkAccounts, 15_000),
+    () =>
+      prefetchSharedTitlecatQuery(
+        ACCOUNTS,
+        (signal) => checkAccounts(signal, "background"),
+        focusGapMs,
+      ),
     RECHECK_MS,
     active && query.status !== "signed-out",
-    15_000,
+    focusGapMs,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the visible mailbox determines which other shared folders are worth fetching
   useEffect(() => {
@@ -258,17 +281,21 @@ export function useRefreshSharedMailList(account: SharedMailbox, showingFirst: b
   const active = useMailActive();
   useBackgroundRefresh(
     () =>
-      prefetchSharedTitlecatQuery(pageKey(account), (signal) => firstPage(account, signal), 15_000),
+      prefetchSharedTitlecatQuery(
+        pageKey(account),
+        (signal) => firstPage(account, signal, "background"),
+        30_000,
+      ),
     RECHECK_MS,
     active && showingFirst,
-    15_000,
+    30_000,
   );
 }
 
 export function useSharedMailFirstPage(account: SharedMailbox) {
   const key = pageKey(account);
   const active = useMailActive();
-  const state = useSharedTitlecatQuery(key, (signal) => firstPage(account, signal), active);
+  const state = useSharedTitlecatQuery(key, (signal) => firstPage(account, signal), active, true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- protects mounted readers and their pagination cursors from cache eviction
   useEffect(() => {
     readers.set(key, (readers.get(key) ?? 0) + 1);

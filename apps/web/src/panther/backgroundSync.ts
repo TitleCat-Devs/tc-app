@@ -32,8 +32,10 @@ const routeLiveEvent = createLiveRouter({
   syncTeamInbox: reloadTeamInbox,
 });
 
-async function syncPersonalMail() {
-  await Promise.allSettled([syncMailCache(), syncMailInBackground()]);
+export const MAIL_FOCUS_GAP_MS = (live: boolean) => (live ? LIVE_MAIL_MS : 15_000);
+
+export async function syncPersonalMail() {
+  await Promise.allSettled([syncMailCache(false), syncMailInBackground()]);
 }
 
 function routeEvent(event: LiveEvent) {
@@ -55,8 +57,12 @@ function routeEvent(event: LiveEvent) {
 function onFeedConnected(reconnected: boolean) {
   refreshPresence();
   // The rail already loads the inbox on sign-in. Only catch up after a gap in the stream.
-  if (reconnected) refreshTeamThreads();
-  if (reconnected) routeLiveEvent({ kind: "change", notice: { source: "team-inbox" } });
+  if (reconnected) {
+    refreshTeamThreads();
+    routeLiveEvent({ kind: "change", notice: { source: "team-inbox" } });
+    routeLiveEvent({ kind: "change", notice: { source: "gmail-cache" } });
+    routeLiveEvent({ kind: "change", notice: { source: "gmail", historyId: null } });
+  }
 }
 
 /**
@@ -69,7 +75,12 @@ export function useWorkspaceBackgroundSync() {
   useLiveEvents(signedIn, routeEvent, onFeedConnected);
   // Focus can bounce between Electron and its guests. On a healthy stream the
   // change notices still update immediately while focus refreshes are less frequent.
-  useBackgroundRefresh(syncPersonalMail, live ? LIVE_MAIL_MS : MAIL_MS, signedIn, 15_000);
+  useBackgroundRefresh(
+    syncPersonalMail,
+    live ? LIVE_MAIL_MS : MAIL_MS,
+    signedIn,
+    MAIL_FOCUS_GAP_MS(live),
+  );
   useBackgroundRefresh(
     prefetchHomeCalendar,
     live ? LIVE_CALENDAR_MS : CALENDAR_MS,

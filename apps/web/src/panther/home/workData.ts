@@ -84,7 +84,8 @@ type Reader = "page" | "badge";
 
 export function useHomeWork(view: WorkView, page: number, reader: Reader = "page") {
   const key = workQueryKey(view, page);
-  const state = useWorkQuery(key, (signal) => fetchWork({ view, page }, signal));
+  const priority = reader === "badge" ? "background" : undefined;
+  const state = useWorkQuery(key, (signal) => fetchWork({ view, page }, signal, priority));
   useRefreshWork(
     key,
     reader === "page" &&
@@ -128,10 +129,12 @@ function useSessionInbox<A>(
 }
 
 export function useHomeHandovers(reader: Reader = "page") {
+  const priority = reader === "badge" ? "background" : undefined;
   return useSessionInbox(HANDOVERS_KEY, reader, async (signal) => {
     const { sessions, viewer, total } = await listTeamSessions(
       { source: "panther", handovers: true, limit: 3 },
       signal,
+      priority,
     );
     return {
       total,
@@ -150,8 +153,13 @@ export function useHomeHandovers(reader: Reader = "page") {
 
 export function useHomeQuestions(cursor: number, reader: Reader = "page") {
   const key = cursor === 0 ? QUESTIONS_KEY : `${QUESTIONS_KEY}:${cursor}`;
+  const priority = reader === "badge" ? "background" : undefined;
   return useSessionInbox(key, reader, async (signal) => {
-    const { questions, nextCursor } = await listTeamQuestions({ cursor, limit: 3 }, signal);
+    const { questions, nextCursor } = await listTeamQuestions(
+      { cursor, limit: 3 },
+      signal,
+      priority,
+    );
     return {
       items: questions.map(({ id, sessionId, title, status, asker, owner, updatedAt }) => ({
         id,

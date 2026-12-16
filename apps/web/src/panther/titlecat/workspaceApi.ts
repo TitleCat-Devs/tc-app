@@ -5,6 +5,7 @@ import { gmailOperation, measureMailAttempt } from "../mail/mailUsage";
 import {
   decodeTitlecatResponse,
   requestTitlecat,
+  type TitlecatRequestOptions,
   unreadableTitlecatResponse,
 } from "./titlecatAdmin";
 
@@ -35,7 +36,7 @@ export async function workspaceRequest<A>(
     ...(priority ? { priority } : {}),
     ...(operation
       ? {
-          measure: () => measureMailAttempt(operation),
+          measure: (queueWaitMs) => measureMailAttempt(operation, queueWaitMs),
           ...(request.method && request.method !== "GET"
             ? { priority: "interactive" as const }
             : {}),
@@ -163,6 +164,7 @@ const decodeAttentionPage = Schema.decodeUnknownOption(AttentionPage);
 export async function fetchAttention(
   query: { readonly filterBy?: string; readonly cursor?: number; readonly limit?: number } = {},
   signal?: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
 ): Promise<AttentionPage> {
   const response = await requestTitlecat<unknown>("/api/attention", {
     query: {
@@ -172,6 +174,7 @@ export async function fetchAttention(
       limit: String(query.limit ?? 25),
     },
     ...(signal === undefined ? {} : { signal }),
+    ...(priority === undefined ? {} : { priority }),
   });
   // Home persists this page. Strip extra CRM people, history and draft fields before caching.
   return Option.getOrThrowWith(decodeAttentionPage(response), () =>

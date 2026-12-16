@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { listKitProposals } from "../crm/crmApi";
 import { readCache, subscribeCache, useCacheLoaded, writeCache } from "../persistedCache";
-import { isTitlecatNotConnected } from "../titlecat/titlecatAdmin";
+import { isTitlecatNotConnected, type TitlecatRequestOptions } from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import { fetchAttention, workspaceRequest, type AttentionPage } from "../titlecat/workspaceApi";
 import {
@@ -63,10 +63,13 @@ function queuePage(open?: AttentionPage, waiting?: AttentionPage) {
   };
 }
 
-async function fetchAttentionGroups(signal: AbortSignal) {
+async function fetchAttentionGroups(
+  signal: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
+) {
   const [open, waiting] = await Promise.allSettled([
-    fetchAttention({ limit: ATTENTION_PAGE_SIZE }, signal),
-    fetchAttention({ filterBy: "waiting", limit: ATTENTION_PAGE_SIZE }, signal),
+    fetchAttention({ limit: ATTENTION_PAGE_SIZE }, signal, priority),
+    fetchAttention({ filterBy: "waiting", limit: ATTENTION_PAGE_SIZE }, signal, priority),
   ]);
   if (open.status === "rejected" && waiting.status === "rejected") throw open.reason;
   const page = queuePage(
@@ -101,7 +104,7 @@ export const CALENDAR_EVENT_FIELDS =
   "id,iCalUID,status,summary,description,location,htmlLink,hangoutLink,organizer(email,displayName),start(dateTime,date),end(dateTime,date),attendees(email,displayName,self,resource,responseStatus),conferenceData(entryPoints(entryPointType,uri))";
 
 // Today and tomorrow, so Next up can show tomorrow's first meeting once today's are over.
-function fetchCalendarEvents(signal: AbortSignal) {
+function fetchCalendarEvents(signal: AbortSignal, priority?: TitlecatRequestOptions["priority"]) {
   const now = new Date();
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const endOfTomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
@@ -118,12 +121,13 @@ function fetchCalendarEvents(signal: AbortSignal) {
         fields: `items(${CALENDAR_EVENT_FIELDS})`,
       },
       signal,
+      ...(priority ? { priority } : {}),
     }).then((response) => response.items ?? []),
   );
 }
 
-function fetchKitSuggestions(signal: AbortSignal) {
-  return listKitProposals(undefined, signal);
+function fetchKitSuggestions(signal: AbortSignal, priority?: TitlecatRequestOptions["priority"]) {
+  return listKitProposals(undefined, signal, priority);
 }
 
 export const useHomeCalendarEvents = () =>
@@ -198,17 +202,27 @@ export function useHomeUnseen(showingNeeds: boolean) {
 export async function refreshHomeInBackground() {
   refreshInboxInBackground();
   await Promise.all([
-    prefetchSharedTitlecatQuery(ATTENTION_KEY, fetchAttentionGroups),
-    prefetchSharedTitlecatQuery(KIT_KEY, fetchKitSuggestions, 15 * 60_000),
+    prefetchSharedTitlecatQuery(ATTENTION_KEY, (signal) =>
+      fetchAttentionGroups(signal, "background"),
+    ),
+    prefetchSharedTitlecatQuery(
+      KIT_KEY,
+      (signal) => fetchKitSuggestions(signal, "background"),
+      15 * 60_000,
+    ),
   ]);
 }
 
 export function prefetchHomeCalendar() {
-  return prefetchSharedTitlecatQuery(CALENDAR_KEY, fetchCalendarEvents, 15_000);
+  return prefetchSharedTitlecatQuery(
+    CALENDAR_KEY,
+    (signal) => fetchCalendarEvents(signal, "background"),
+    15_000,
+  );
 }
 
 export function refreshHomeCalendar() {
-  refreshSharedTitlecatQuery(CALENDAR_KEY, fetchCalendarEvents);
+  refreshSharedTitlecatQuery(CALENDAR_KEY, (signal) => fetchCalendarEvents(signal, "background"));
 }
 
 export function reloadHomeAttention() {

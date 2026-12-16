@@ -262,6 +262,7 @@ it("reuses authorized first pages and drops shared rows and cursors on revocatio
   const pending = Promise.withResolvers<void>();
   const oldCursor = Promise.withResolvers<void>();
   const denied = Promise.withResolvers<void>();
+  const readPriorities = new Map<string, string | undefined>();
   let user = "First";
   request.mockImplementation(async (path, options) => {
     const body = options?.body as {
@@ -274,7 +275,9 @@ it("reuses authorized first pages and drops shared rows and cursors on revocatio
       return { accounts: staff, support: allowed ? support : null };
     const { mailbox, folder, page } = body.query;
     const subject = `${user} ${mailbox} ${folder}`;
-    reads.push(`${mailbox} ${folder}${page ? " next" : ""}`);
+    const entry = `${mailbox} ${folder}${page ? " next" : ""}`;
+    reads.push(entry);
+    if (!readPriorities.has(entry)) readPriorities.set(entry, options?.priority);
     if (reads.length === 6) warmed.resolve();
     if (mailbox === staff[0] && folder === "sent") filters.resolve();
     if (!allowed && mailbox === support) {
@@ -318,6 +321,8 @@ it("reuses authorized first pages and drops shared rows and cursors on revocatio
   expect(reads).toHaveLength(6);
   expect(reads).toContain(`${support} inbox`);
   expect(reads[0]).toBe("crm all");
+  expect(readPriorities.get("crm all")).toBe("interactive");
+  expect(readPriorities.get(`${support} inbox`)).toBe("background");
   await userEvent.click(screen.getByRole("button", { name: `CRM mail for ${staff[0]}` }));
   await expect.element(subject(`First ${staff[0]} all`)).toBeVisible();
   await filters.promise;

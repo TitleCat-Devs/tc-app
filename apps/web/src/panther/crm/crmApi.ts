@@ -5,7 +5,11 @@
 import * as Schema from "effect/Schema";
 
 import { titlecatSiteUrl } from "../records/recordLinks";
-import { decodeTitlecatResponse, requestTitlecat } from "../titlecat/titlecatAdmin";
+import {
+  decodeTitlecatResponse,
+  requestTitlecat,
+  type TitlecatRequestOptions,
+} from "../titlecat/titlecatAdmin";
 
 type CrmMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type CrmQueryValue = string | number | boolean | ReadonlyArray<string | number>;
@@ -32,9 +36,10 @@ export async function crmRequest<A>(
     readonly query?: CrmQuery;
     readonly body?: unknown;
     readonly signal?: AbortSignal | undefined;
+    readonly priority?: TitlecatRequestOptions["priority"];
   },
 ): Promise<A> {
-  const { query, body, signal } = options;
+  const { query, body, signal, priority } = options;
   const response = await requestTitlecat<unknown>("/api/crm", {
     method: "POST",
     body: {
@@ -45,6 +50,7 @@ export async function crmRequest<A>(
     },
     read: method === "GET",
     ...(signal === undefined ? {} : { signal }),
+    ...(priority === undefined ? {} : { priority }),
   });
   return decodeTitlecatResponse(schema, response, `CRM ${method} ${path}`);
 }
@@ -704,10 +710,15 @@ export type CrmKitProposal = typeof CrmKitProposal.Type;
 const KitProposalsResponse = Schema.Struct({ proposals: Schema.Array(CrmKitProposal) });
 
 /** Pending proposals for one company, or across every company when `companyId` is undefined. */
-export function listKitProposals(companyId: string | undefined, signal?: AbortSignal) {
+export function listKitProposals(
+  companyId: string | undefined,
+  signal?: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
+) {
   return crmRequest("GET", "/kit-proposals", KitProposalsResponse, {
     query: { companyId, status: "pending" },
     signal,
+    priority,
   });
 }
 

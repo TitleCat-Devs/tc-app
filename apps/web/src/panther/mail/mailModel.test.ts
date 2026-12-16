@@ -446,6 +446,195 @@ describe("Gmail conversation reads", () => {
     expect(metadata).toBe(0);
   });
 
+  it("assigns interactive priority to visible mail, background priority to badges, and skips closed-mail INBOX counts when page 1 is unread", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const priorities: { path: string; priority: string | undefined }[] = [];
+    let unread = true;
+    let historyId = "1";
+    request.mockImplementation(async (_, options) => {
+      const { path } = options!.body as { path: string };
+      priorities.push({ path, priority: options?.priority });
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId };
+      if (path.endsWith("/labels"))
+        return {
+          labels: [
+            { id: "INBOX", name: "INBOX", type: "system" },
+            { id: "Work", name: "Work", type: "user" },
+          ],
+        };
+      if (path.includes("/labels/")) return { id: path.split("/").at(-1)!, threadsUnread: 3 };
+      if (path.endsWith("/threads"))
+        return { threads: [{ id: "t1", historyId }], nextPageToken: "more" };
+      return {
+        id: "t1",
+        historyId,
+        messages: [
+          { id: "m1", threadId: "t1", labelIds: unread ? ["INBOX", "UNREAD"] : ["INBOX"] },
+        ],
+      };
+    });
+
+    const stop = watchMailView(inbox);
+    await refreshMailView(inbox);
+    stop();
+    expect(new Map(priorities.map((call) => [call.path, call.priority]))).toEqual(
+      new Map([
+        ["/gmail/v1/users/me/profile", "interactive"],
+        ["/gmail/v1/users/me/threads", "interactive"],
+        ["/gmail/v1/users/me/threads/t1", "interactive"],
+        ["/gmail/v1/users/me/labels", "background"],
+        ["/gmail/v1/users/me/labels/INBOX", "background"],
+        ["/gmail/v1/users/me/labels/Work", "background"],
+      ]),
+    );
+
+    // With Mail closed (no watched views) and page 1 already unread, skip recounting INBOX.
+    priorities.length = 0;
+    historyId = "2";
+    await syncMailInBackground();
+    expect(priorities.every((call) => call.priority === "background")).toBe(true);
+    expect(priorities.some((call) => call.path.endsWith("/labels/INBOX"))).toBe(false);
+
+    // Once page 1 has no unread rows, still recount INBOX to detect older unread pages.
+    priorities.length = 0;
+    unread = false;
+    historyId = "3";
+    await syncMailInBackground();
+    expect(priorities.some((call) => call.path.endsWith("/labels/INBOX"))).toBe(true);
+  });
+
+  it("caps serial Gmail history pages and requests 500 records per page with minimal fields", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    let historyId = "1";
+    const historyQueries: unknown[] = [];
+    let metadataCalls = 0;
+    const ids = Array.from({ length: 20 }, (_, i) => `h-${i}`);
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as {
+        path: string;
+        query?: { pageToken?: string; maxResults?: number; fields?: string };
+      };
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId };
+      if (path.endsWith("/labels")) return { labels: [] };
+      if (path.endsWith("/threads")) return { threads: ids.map((id) => ({ id, historyId })) };
+      if (path.endsWith("/history")) {
+        historyQueries.push(query);
+        const page = Number(query?.pageToken ?? 0) + 1;
+        return { historyId, history: [], nextPageToken: String(page) };
+      }
+      metadataCalls++;
+      const id = path.split("/").at(-1)!;
+      return { id, historyId, messages: [{ id: "m-" + id, threadId: id, labelIds: ["INBOX"] }] };
+    });
+
+    await refreshMailView(inbox);
+    metadataCalls = 0;
+    historyId = "999";
+    await refreshMailView(inbox);
+
+    expect(historyQueries).toHaveLength(5);
+    expect(historyQueries[0]).toMatchObject({
+      startHistoryId: "1",
+      maxResults: 500,
+      fields: expect.stringContaining("labelsAdded"),
+    });
+    expect(metadataCalls).toBe(20);
+  });
+
+  it("verifies new Inbox rows when only older summaries from Sent are available", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const sent = { kind: "label", labelId: "SENT" } as const;
+    let moved = false;
+    const ids = ["a", "b"];
+    const metadata: string[] = [];
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as {
+        path: string;
+        query?: { labelIds?: string[] };
+      };
+      if (path.endsWith("/profile"))
+        return { emailAddress: email, historyId: moved ? "110" : "100" };
+      if (path.endsWith("/labels")) return { labels: [] };
+      if (path.endsWith("/threads"))
+        return {
+          threads:
+            moved || query?.labelIds?.includes("SENT")
+              ? ids.map((id) => ({ id, historyId: moved ? "110" : "10" }))
+              : [],
+        };
+      if (path.endsWith("/history"))
+        return {
+          historyId: "110",
+          history: [
+            {
+              id: "110",
+              labelsAdded: ids.map((id) => ({
+                message: { id: "m-" + id, threadId: id },
+                labelIds: ["INBOX"],
+              })),
+            },
+          ],
+        };
+      const id = path.split("/").at(-1)!;
+      metadata.push(id);
+      return {
+        id,
+        historyId: moved ? "110" : "10",
+        messages: [{ id: "m-" + id, threadId: id, labelIds: moved ? ["INBOX"] : ["UNREAD"] }],
+      };
+    });
+
+    await refreshMailView(sent);
+    await refreshMailView(inbox);
+    metadata.length = 0;
+    moved = true;
+    await refreshMailView(inbox);
+
+    expect(metadata).toEqual(ids);
+    expect(readThreadList(email, inbox)?.threads.map((row) => row.labelIds)).toEqual([
+      ["INBOX"],
+      ["INBOX"],
+    ]);
+  });
+
+  it("keeps a short Inbox's next page when pagination overlaps a refresh", async () => {
+    const inbox = { kind: "label", labelId: "INBOX" } as const;
+    const refreshQueued = Promise.withResolvers<void>();
+    const releaseRefresh = Promise.withResolvers<void>();
+    let reads = 0;
+    const threads = ["first", "second", "third"].map((id) => ({ id, historyId: "1" }));
+    request.mockImplementation(async (_, options) => {
+      const { path, query } = options!.body as { path: string; query?: { pageToken?: string } };
+      if (path.endsWith("/profile")) return { emailAddress: email, historyId: "1" };
+      if (path.endsWith("/labels")) return { labels: [] };
+      if (path.endsWith("/threads")) {
+        if (query?.pageToken === "more") return { threads: threads.slice(1) };
+        if (++reads === 2) {
+          refreshQueued.resolve();
+          await releaseRefresh.promise;
+        }
+        return reads > 2 ? { threads } : { threads: threads.slice(0, 1), nextPageToken: "more" };
+      }
+      const id = path.split("/").at(-1)!;
+      return { id, historyId: "1", messages: [{ id, threadId: id, labelIds: ["INBOX"] }] };
+    });
+
+    await refreshMailView(inbox);
+    const refreshing = refreshMailView(inbox, true);
+    await refreshQueued.promise;
+    try {
+      await loadMoreThreads(email, inbox);
+    } finally {
+      releaseRefresh.resolve();
+    }
+    await refreshing;
+
+    expect(reads).toBe(3);
+    expect(readThreadList(email, inbox)?.threads.map((row) => row.id)).toEqual(
+      threads.map((row) => row.id),
+    );
+  });
+
   it("matches the primary Gmail address and rechecks a selected alias before sending", async () => {
     writeMailAccount(email);
     const signal = new AbortController().signal;

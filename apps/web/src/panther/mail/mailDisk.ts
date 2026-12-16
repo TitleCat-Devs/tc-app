@@ -246,6 +246,20 @@ export async function openMailDisk(
     reset = false,
     trimming = false,
   ) {
+    const removedIds = new Set(removed);
+    const prunedPages =
+      !reset && removedIds.size
+        ? await Promise.all(
+            (["INBOX", "SENT"] as const).map(async (label) => {
+              const saved = await state<ThreadPage>(label).catch(() => undefined);
+              if (!saved?.threads.some((row) => removedIds.has(row.id))) return undefined;
+              const remaining = saved.threads.filter((row) => !removedIds.has(row.id));
+              // Only recent rows are stored, so a pruned page cannot prove the mailbox is empty.
+              if (!remaining.length) return { label, sealed: null };
+              return { label, sealed: await seal(label, { ...saved, threads: remaining }) };
+            }),
+          )
+        : [];
     const [rows, deleted, next] = await Promise.all([
       Promise.all(threads.map((thread) => prepare(thread, opened, reset || trimming))),
       Promise.all(removed.map(idFor)),
@@ -271,9 +285,10 @@ export async function openMailDisk(
         index.delete(id);
         bodies.delete(id);
       }
-      if (removed.length) {
-        stateStore.delete("INBOX");
-        stateStore.delete("SENT");
+      for (const update of prunedPages) {
+        if (!update) continue;
+        if (update.sealed) stateStore.put(update.sealed, update.label);
+        else stateStore.delete(update.label);
       }
       // A killed process or quota failure must never advance past a body it did not save.
       if (next) stateStore.put(next, "cursor");

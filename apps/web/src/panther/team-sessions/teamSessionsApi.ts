@@ -4,7 +4,12 @@ import * as Schema from "effect/Schema";
 
 import { MessageView, VisualId } from "../capture/threadPresentation";
 import { containsLikelySecret, isPrivateMarker } from "../capture/capturePrivacy";
-import { requestTitlecat, titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import {
+  requestTitlecat,
+  titlecatErrorCode,
+  titlecatErrorStatus,
+  type TitlecatRequestOptions,
+} from "../titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 
 const summaryFields = {
@@ -129,7 +134,11 @@ async function post<A>(
   operation: string,
   body: unknown,
   schema: Schema.Codec<A>,
-  options?: { readonly read: true; readonly signal: AbortSignal | undefined },
+  options?: {
+    readonly read: true;
+    readonly signal: AbortSignal | undefined;
+    readonly priority?: TitlecatRequestOptions["priority"];
+  },
 ) {
   const controller = new AbortController();
   const unsubscribe = onTitlecatSessionReset(() => controller.abort());
@@ -144,6 +153,7 @@ async function post<A>(
       body,
       read: options?.read ?? false,
       signal,
+      ...(options?.priority ? { priority: options.priority } : {}),
     });
     signal.throwIfAborted();
     return Option.getOrThrowWith(Schema.decodeUnknownOption(schema)(result), invalidSession);
@@ -165,8 +175,12 @@ export interface SessionSearch {
   readonly limit?: number;
 }
 
-export async function listTeamSessions(input: SessionSearch, signal?: AbortSignal) {
-  const result = await post("search", input, SearchResult, { read: true, signal });
+export async function listTeamSessions(
+  input: SessionSearch,
+  signal?: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
+) {
+  const result = await post("search", input, SearchResult, { read: true, signal, priority });
   for (const session of result.sessions)
     verifySession(session, input.source, undefined, result.viewer);
   return result;
@@ -383,8 +397,9 @@ function verifyParticipants(item: TeamQuestionSummary, viewer: string, session?:
 export async function listTeamQuestions(
   { cursor = 0, limit = 5 }: { readonly cursor?: number; readonly limit?: number } = {},
   signal?: AbortSignal,
+  priority?: TitlecatRequestOptions["priority"],
 ) {
-  const page = await post("questions", { cursor, limit }, Inbox, { read: true, signal });
+  const page = await post("questions", { cursor, limit }, Inbox, { read: true, signal, priority });
   for (const item of page.questions) {
     verifyParticipants(item, page.viewer);
     const incoming = item.owner === page.viewer && item.status === "open";

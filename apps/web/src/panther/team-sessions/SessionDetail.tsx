@@ -137,6 +137,7 @@ export function SessionDetail({
 
   return (
     <div
+      data-readonly-thread-find-region
       className={cn("min-h-0 flex-1", source === "panther" ? "overflow-y-auto" : "flex flex-col")}
     >
       <div

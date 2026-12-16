@@ -24,6 +24,7 @@ interface ThreadFindBarProps {
   /** Whether the label shows the outcome of `navigationId`: a count or a failure. */
   readonly settled: boolean;
   readonly focusRequestId: number;
+  readonly newestFirst?: boolean;
   readonly onQueryChange: (query: string) => void;
   readonly onNext: () => void;
   readonly onPrevious: () => void;
@@ -126,18 +127,18 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt`Previous match`}
+            aria-label={props.newestFirst ? gt`Next match` : gt`Previous match`}
             disabled={navigationDisabled}
-            onClick={props.onPrevious}
+            onClick={props.newestFirst ? props.onNext : props.onPrevious}
           >
             <ChevronUpIcon />
           </Button>
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt`Next match`}
+            aria-label={props.newestFirst ? gt`Previous match` : gt`Next match`}
             disabled={navigationDisabled}
-            onClick={props.onNext}
+            onClick={props.newestFirst ? props.onPrevious : props.onNext}
           >
             <ChevronDownIcon />
           </Button>

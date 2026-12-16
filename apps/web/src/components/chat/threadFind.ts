@@ -4,6 +4,7 @@ import type {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
 export type ThreadFindPositionReader = (query: string) => ThreadFindStart | undefined;
@@ -53,6 +54,16 @@ export interface ThreadFindMatch {
   readonly entryId: string;
   readonly runId: RunId | null;
   readonly occurrence: number;
+}
+
+export function isReadOnlyThreadFindTarget(root: Element, target: EventTarget | null): boolean {
+  return (
+    root.checkVisibility() &&
+    isElementOfAnyWindow(target) &&
+    !target.closest("[role=dialog], [role=alertdialog]") &&
+    (target === root.ownerDocument.body ||
+      root.closest("[data-readonly-thread-find-region]")?.contains(target) === true)
+  );
 }
 
 function clampThreadFindIndex(index: number, total: number): number {

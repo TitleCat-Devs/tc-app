@@ -294,6 +294,7 @@ export function ConnectedTeamThread({
       }}
     >
       <ReadOnlyThreadTimeline
+        enableFind
         threadKey={"team-" + encodeURIComponent(id)}
         projection={projection}
         turnItemSource={reader.source}

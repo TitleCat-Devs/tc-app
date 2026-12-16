@@ -22,6 +22,7 @@ import {
   readPantherDraftContextRecords,
 } from "../panel/pantherComposerContextStore";
 import { createMemoryStorage } from "../../lib/storage";
+import { isMacPlatform } from "../../lib/utils";
 import { useQuietThreadProjection } from "../../state/entities";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { CheckpointExcerpts } from "../capture/CheckpointExcerpts";
@@ -910,6 +911,69 @@ it("reads live T3 results in place as a teammate and withdraws the visual with t
   } finally {
     window.removeEventListener("message", onMessage);
   }
+});
+
+it("finds phrases across every shared history page, starting with the newest match", async () => {
+  const local = createMemoryStorage();
+  local.setItem("panther:titlecat-auth", JSON.stringify({ clientId: "test", accessToken: "test" }));
+  using _storage = stubGlobal("localStorage", local);
+  const thread = {
+    ...shared,
+    source: "thread",
+    id: `thread:${"7".repeat(32)}`,
+    title: "Transcript search",
+    completed: true,
+    omitted: 0,
+    offeredTo: null,
+    historyVersion: 1,
+  };
+  const turns = ["Oldest", "Middle", "Newest"].map((label, index) => ({
+    id: String(index),
+    role: "assistant",
+    timestamp: null,
+    truncated: false,
+    text: `${label} target phrase.`,
+  }));
+  const reads: Array<string | number> = [];
+  using _fetch = stubGlobal("fetch", async (url: URL, init?: RequestInit) => {
+    if (!url.pathname.endsWith("/api/sessions/read")) return Response.json({}, { status: 404 });
+    const { endingAt } = JSON.parse(String(init?.body));
+    reads.push(endingAt);
+    const end = endingAt === "latest" ? turns.length : Number(endingAt);
+    return Response.json({
+      session: thread,
+      viewer: sender,
+      checkpoint: null,
+      messages: turns.slice(end - 1, end),
+      nextCursor: end - 1 || null,
+    });
+  });
+  await using screen = await render(
+    <div className="flex h-[740px] flex-col">
+      <TeamSessionsPage />
+    </div>,
+    { router: `/sessions?session=${thread.id}` },
+  );
+  await expect.element(screen.getByText(turns[2]!.text)).toBeVisible();
+  expect(reads).toEqual(["latest"]);
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${modifier}>}f{/${modifier}}`);
+  const find = screen.getByRole("searchbox", { name: "Find in thread" });
+  await expect.element(find).toHaveFocus();
+  await userEvent.fill(find, "target phrase");
+  await expect.element(screen.getByText("1/3", { exact: true }).last()).toBeVisible();
+  expect(reads).toEqual(["latest", 2, 1]);
+  const activeText = () =>
+    [...(CSS.highlights.get("t3-thread-find-active") ?? [])].map(
+      (range) => range.startContainer.parentElement?.textContent,
+    );
+  await vi.waitFor(() => expect(activeText()).toEqual([turns[2]!.text]));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(activeText()).toEqual([turns[1]!.text]));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(activeText()).toEqual([turns[0]!.text]));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(find).not.toBeInTheDocument();
 });
 
 it("keeps all loaded turns when a public reply arrives during pagination and clears them on withdrawal", async () => {

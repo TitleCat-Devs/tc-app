@@ -21,7 +21,10 @@ import type { ChatFileAttachment } from "~/types";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ScrollToEndButton } from "./TimelineOverlays";
+import { ThreadFindBar } from "./ThreadFindBar";
+import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import type { TimelineRow, TurnItemSource } from "./timelineRowContext";
+import { useReadOnlyThreadFind } from "./useReadOnlyThreadFind";
 import { useTimelineFollow } from "./useTimelineFollow";
 
 // The timeline needs an environment id to key its rows. No environment answers to this one, so a
@@ -42,6 +45,7 @@ export function ReadOnlyThreadTimeline(props: {
   readonly threadKey: string;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
+  readonly enableFind?: boolean;
   /** Where expanded rows read an item's detail. */
   readonly turnItemSource: TurnItemSource;
   /** Preview URLs for the messages' attachments, keyed by attachment id. */
@@ -57,10 +61,18 @@ export function ReadOnlyThreadTimeline(props: {
 }) {
   const { threadKey, projection } = props;
   const listRef = useRef<LegendListRef | null>(null);
+  const findRoot = useRef<HTMLDivElement | null>(null);
   const { resolvedTheme } = useTheme();
   // The rest is what ChatView derives from the same projection.
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
   const items = projectQuestionHistory(projection);
+  const find = useReadOnlyThreadFind(
+    findRoot,
+    props.enableFind === true,
+    items,
+    props.historyControls,
+    resolvedTheme,
+  );
   const entries = useIncrementalTimelineEntries(threadKey, {
     visibleTurnItems: items,
     optimisticMessages: NO_OPTIMISTIC_MESSAGES,
@@ -93,44 +105,52 @@ export function ReadOnlyThreadTimeline(props: {
   });
   return (
     <>
-      <div className="relative min-h-0 flex-1">
+      <div
+        ref={findRoot}
+        data-readonly-thread-find={props.enableFind ? "" : undefined}
+        className="relative min-h-0 flex-1"
+      >
+        <ThreadFindBar {...find.bar} newestFirst />
         <SideThreadsOpenContext value={false}>
-          <MessagesTimeline
-            listRef={listRef}
-            timelineEntries={entries}
-            isWorking={isWorking}
-            activeTurnStartedAt={workStartedAt}
-            latestRun={activityRun}
-            runningRunId={runningRunId}
-            turnDiffSummaries={NO_TURN_DIFFS}
-            runs={projection.runs}
-            routeThreadKey={threadKey}
-            onOpenThread={ignore}
-            supportsConversationRollback={false}
-            onRevertToTurnCount={ignore}
-            isRevertingCheckpoint={false}
-            onImageExpand={props.onImageExpand}
-            onFileOpen={props.onFileOpen}
-            onFileDownload={props.onFileOpen}
-            renderHtmlRender={props.renderHtmlRender}
-            turnItemSource={props.turnItemSource}
-            historyControls={props.historyControls}
-            activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
-            markdownCwd={undefined}
-            resolvedTheme={resolvedTheme}
-            timestampFormat="locale"
-            workspaceRoot={undefined}
-            anchorMessageId={null}
-            onAnchorReady={ignore}
-            onAnchorSizeChanged={ignore}
-            contentInsetEndAdjustment={0}
-            emptyPlaceholderInset={0}
-            liveFollowEnabled={follow.timelineLiveFollowEnabled}
-            onIsAtEndChange={follow.onIsAtEndChangeStable}
-            onViewportAttach={follow.attachTimelineViewport}
-            onFooterGrow={follow.onTimelineFooterGrowStable}
-            footer={props.renderFooter?.(items) ?? null}
-          />
+          <ThreadFindTimelineContext value={null}>
+            <MessagesTimeline
+              listRef={listRef}
+              timelineEntries={entries}
+              isWorking={isWorking}
+              activeTurnStartedAt={workStartedAt}
+              latestRun={activityRun}
+              runningRunId={runningRunId}
+              turnDiffSummaries={NO_TURN_DIFFS}
+              runs={projection.runs}
+              routeThreadKey={threadKey}
+              onOpenThread={ignore}
+              supportsConversationRollback={false}
+              onRevertToTurnCount={ignore}
+              isRevertingCheckpoint={false}
+              onImageExpand={props.onImageExpand}
+              onFileOpen={props.onFileOpen}
+              onFileDownload={props.onFileOpen}
+              renderHtmlRender={props.renderHtmlRender}
+              turnItemSource={props.turnItemSource}
+              historyControls={props.historyControls}
+              {...find.timeline}
+              activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
+              markdownCwd={undefined}
+              resolvedTheme={resolvedTheme}
+              timestampFormat="locale"
+              workspaceRoot={undefined}
+              anchorMessageId={null}
+              onAnchorReady={ignore}
+              onAnchorSizeChanged={ignore}
+              contentInsetEndAdjustment={0}
+              emptyPlaceholderInset={0}
+              liveFollowEnabled={follow.timelineLiveFollowEnabled}
+              onIsAtEndChange={follow.onIsAtEndChangeStable}
+              onViewportAttach={follow.attachTimelineViewport}
+              onFooterGrow={follow.onTimelineFooterGrowStable}
+              footer={props.renderFooter?.(items) ?? null}
+            />
+          </ThreadFindTimelineContext>
         </SideThreadsOpenContext>
         {follow.showScrollToBottom ? (
           <ScrollToEndButton

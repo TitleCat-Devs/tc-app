@@ -275,6 +275,7 @@ function SavedThread({
     } catch (failure) {
       const status = titlecatErrorStatus(failure);
       const code = titlecatErrorCode(failure);
+      setError("Couldn’t load earlier messages. Try again.");
       if (
         status === 401 ||
         status === 403 ||
@@ -283,8 +284,6 @@ function SavedThread({
         code === "unavailable"
       ) {
         onChanged();
-      } else {
-        setError("Couldn’t load earlier messages. Try again.");
       }
     }
   }
@@ -313,6 +312,7 @@ function SavedThread({
       }}
     >
       <ReadOnlyThreadTimeline
+        enableFind
         threadKey={projection.thread.id}
         projection={projection}
         historyControls={

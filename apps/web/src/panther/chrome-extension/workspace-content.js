@@ -216,8 +216,9 @@ function install() {
         if (cell) {
           cell.dataset.pantherItemControls = "";
           cell.dataset.pantherGmailActions = "";
+          // Gmail uses flex order to lay out its cells, independently of DOM order.
           cell.style.cssText =
-            "width:86px;padding-inline:4px 8px;vertical-align:top;text-align:end;";
+            "order:99;flex:none;width:86px;padding-inline:4px 8px;vertical-align:top;text-align:end;";
           owned.add(cell);
           cell.append(controls.host);
           anchor.append(cell);

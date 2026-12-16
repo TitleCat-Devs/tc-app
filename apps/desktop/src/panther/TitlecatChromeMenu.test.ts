@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 it.effect(
-  "opens Slack permalinks in the preferred browser and flips the destination for Command-click",
+  "routes ordinary commit links and Slack permalinks through the same browser choices",
   () =>
     Effect.gen(function* () {
       const url = "https://titlecat.slack.com/archives/C0123456789/p1712345678000100?thread_ts=1.2";
@@ -74,7 +74,22 @@ it.effect(
           );
       const click = { type: "click", alternate: false };
       const commandClick = { type: "click", alternate: true };
-      assert.strictEqual(yield* request("chrome", click, "https://outside.example/"), "cancelled");
+      const commit = "https://github.com/acme/app/commit/" + "a".repeat(40);
+      assert.strictEqual(
+        yield* request("chrome", click, "https://outside.example/oauth/authorize"),
+        "cancelled",
+      );
+      assert.strictEqual(yield* request("chrome", click, "https://localhost:3000"), "cancelled");
+      assert.strictEqual(yield* request("persistent", commandClick, commit), "opened");
+      assert.strictEqual(yield* request("chrome", commandClick, commit), "opened");
+      assert.strictEqual(
+        yield* request(
+          "chrome",
+          { type: "menu", position: { x: 10, y: 10 }, source: "mouse" },
+          commit,
+        ),
+        "opened",
+      );
       assert.strictEqual(yield* request("chrome", click), "opened");
       assert.strictEqual(yield* request("persistent", commandClick), "opened");
       assert.strictEqual(yield* request("persistent", click), "opened");
@@ -83,17 +98,42 @@ it.effect(
         yield* request("chrome", { type: "menu", position: { x: 10, y: 10 }, source: "mouse" }),
         "opened",
       );
+      showContextMenu.mockReturnValueOnce(Effect.succeedSome("link-to-thread"));
+      assert.strictEqual(
+        yield* request(
+          "chrome",
+          {
+            type: "menu",
+            position: { x: 10, y: 10 },
+            source: "mouse",
+            contextActions: ["open-in-preview", "link-to-thread"],
+          },
+          "https://github.com/acme/app/pull/42",
+        ),
+        "link-to-thread",
+      );
+      assert.deepStrictEqual(
+        showContextMenu.mock.lastCall?.[0].items.map((item) => item.label),
+        [
+          "Open in Google Chrome (default)",
+          "Open in Persistent browser (⌘-click)",
+          "Open in integrated browser",
+          "Link to thread",
+          "Copy Link",
+        ],
+      );
       assert.deepStrictEqual(
         launch.mock.calls.map(([, args]) => args),
         [
+          ["-b", "com.google.Chrome", commit],
           ["-b", "com.google.Chrome", url],
           ["-b", "com.google.Chrome", url],
         ],
       );
-      assert.deepStrictEqual(
-        send.mock.calls,
-        Array.from({ length: 3 }, () => ["panther:open-web-link", url, "persistent-browser"]),
-      );
+      assert.deepStrictEqual(send.mock.calls, [
+        ...Array.from({ length: 2 }, () => ["panther:open-web-link", commit, "persistent-browser"]),
+        ...Array.from({ length: 3 }, () => ["panther:open-web-link", url, "persistent-browser"]),
+      ]);
       assert.deepStrictEqual(
         showContextMenu.mock.calls[0]?.[0].items.map((item) => item.label),
         ["Open in Google Chrome (default)", "Open in Persistent browser (⌘-click)", "Copy Link"],

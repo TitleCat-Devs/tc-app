@@ -921,28 +921,46 @@ it.each([true, false])(
     const commitUrl = `https://github.com/owner/repo/commit/${revision}`;
     const previousRevision = "e".repeat(40);
     const previousUrl = `https://github.com/owner/repo/commit/${previousRevision}`;
+    const openExternalWebLink = vi.fn<NonNullable<WorkBrowserBridge["openExternalWebLink"]>>(
+      async () => "opened",
+    );
     const checks = vi.fn();
     using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
-      if (new URL(request.url).pathname !== "/api/pull-requests/production") {
+      if (new URL(request.url).pathname !== "/api/panther/production") {
         return fixtureFetch(input, init);
       }
-      const body = await request.json();
-      checks(body);
-      const older = body.reference === previousUrl;
+      checks(await request.json());
+      if (linked && checks.mock.calls.length === 1) return Response.json({ commits: [] });
       return Response.json({
-        revision: older ? previousRevision : revision,
-        commitUrl: older ? previousUrl : commitUrl,
-        recordedCommits: [commitUrl, previousUrl],
-        checks: "passed",
-        targets: [
+        commits: [
           {
-            name: "Web",
-            state: "live",
-            revision,
-            url: "https://github.com/owner/repo/deployments",
+            url: commitUrl,
+            replacedBy: null,
+            evidence: {
+              revision,
+              commitUrl,
+              checks: "passed",
+              targets: [
+                {
+                  name: "Web",
+                  state: "live",
+                  revision,
+                  url: "https://github.com/owner/repo/deployments",
+                },
+              ],
+            },
           },
-          { name: "CRM", state: "unknown", revision: null, url: null },
+          {
+            url: previousUrl,
+            replacedBy: linked ? commitUrl : null,
+            evidence: {
+              revision: previousRevision,
+              commitUrl: previousUrl,
+              checks: "passed",
+              targets: [],
+            },
+          },
         ],
       });
     });
@@ -950,42 +968,62 @@ it.each([true, false])(
       createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
     );
     await router.load();
+    using _bridge = localBrowserFixture(openExternalWebLink);
     await using _app = await render(<AppRoot router={router} />, { router: false });
     await expect.element(page.getByText("release: question 0")).toBeVisible();
-    const toggle = page.getByRole("button", { name: "Toggle thread details panel" });
-    if (toggle.query()?.getAttribute("aria-pressed") !== "true") await userEvent.click(toggle);
-    const section = page.getByRole("button", { name: "Production status" });
-    expect(checks).not.toHaveBeenCalled();
-    await userEvent.click(section);
-    await expect.element(page.getByText("Checks passed")).toBeVisible();
-    expect(checks).toHaveBeenLastCalledWith({
-      threadId: thread.id,
-      ...(linked ? { fallbackReference: pullUrl } : {}),
+    const dot = page.getByRole("button", {
+      name: linked ? "Production status. 1 live" : "Production status. 1 live · 1 unconfirmed",
     });
-    const latest = page.getByRole("button", { name: `Commit ${revision}` });
-    const previous = page.getByRole("button", { name: `Commit ${previousRevision}` });
-    await expect.element(latest).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .element(page.getByRole("link", { name: revision.slice(0, 8), exact: true }))
-      .toHaveAttribute("href", commitUrl);
-    await userEvent.click(previous);
-    await expect.element(previous).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .element(page.getByRole("link", { name: previousRevision.slice(0, 8), exact: true }))
-      .toHaveAttribute("href", previousUrl);
-    expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id, reference: previousUrl });
     if (linked) {
-      const panel = document.querySelector("[data-thread-production-panel]")!;
       await userEvent.click(
-        page.elementLocator(panel).getByRole("button", { name: "Pull request #42", exact: true }),
+        page.getByRole("button", { name: "Production status. No commits linked yet" }),
       );
-      await expect
-        .element(page.getByRole("link", { name: revision.slice(0, 8), exact: true }))
-        .toHaveAttribute("href", commitUrl);
-      expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id, reference: pullUrl });
+      await userEvent.click(page.getByRole("button", { name: "Refresh production status" }));
+      await expect.element(dot).toBeVisible();
+    } else {
+      await userEvent.click(dot);
     }
-    await userEvent.click(latest);
-    await expect.element(latest).toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByText("Checks passed").first()).toBeVisible();
+    expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id });
+    const commit = page.getByRole("link", { name: revision.slice(0, 8), exact: true }).first();
+    await expect.element(commit).toHaveAttribute("href", commitUrl);
+    const previousLink = page.getByRole("link", {
+      name: previousRevision.slice(0, 8),
+      exact: true,
+    });
+    await expect.element(previousLink).toHaveAttribute("href", previousUrl);
+    if (linked) expect(previousLink.element().parentElement?.textContent).toContain("→");
+    await userEvent.click(commit);
+    await userEvent.keyboard("{Meta>}");
+    try {
+      await userEvent.click(commit);
+    } finally {
+      await userEvent.keyboard("{/Meta}");
+    }
+    await commit.click({ button: "right" });
+    expect(openExternalWebLink).toHaveBeenNthCalledWith(1, {
+      url: commitUrl,
+      action: { type: "click", alternate: false },
+    });
+    expect(openExternalWebLink).toHaveBeenNthCalledWith(2, {
+      url: commitUrl,
+      action: { type: "click", alternate: true },
+    });
+    expect(openExternalWebLink).toHaveBeenNthCalledWith(3, {
+      url: commitUrl,
+      action: {
+        type: "menu",
+        source: "mouse",
+        position: { x: expect.any(Number), y: expect.any(Number) },
+      },
+    });
+    await expect.element(page.getByRole("dialog", { name: "Production status" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dot).toHaveAttribute("aria-expanded", "false");
+    await expect.element(dot).toHaveFocus();
+    await expect
+      .element(page.getByRole("dialog", { name: "Production status" }))
+      .not.toBeInTheDocument();
     await expect
       .element(page.getByLabelText("GitHub commit or pull request link"))
       .not.toBeInTheDocument();
@@ -1334,7 +1372,7 @@ it("releases the previous employee’s Slack view without signing out the next e
   expect(importWebAppCookies).not.toHaveBeenCalled();
 });
 
-function localBrowserFixture() {
+function localBrowserFixture(openExternalWebLink?: WorkBrowserBridge["openExternalWebLink"]) {
   const snapshot: WorkBrowserState = {
     address: "",
     active: 1,
@@ -1363,6 +1401,7 @@ function localBrowserFixture() {
     return true;
   });
   const workBrowser: WorkBrowserBridge = {
+    ...(openExternalWebLink ? { openExternalWebLink } : {}),
     send,
     subscribe(key, onState) {
       publish.set(key, onState);
@@ -1383,6 +1422,7 @@ function localBrowserFixture() {
     onTrackpadScrollEnd: () => () => {},
     onNotificationBadgeClear: () => () => {},
     getLocalEnvironmentEnabled: () => true,
+    getWindowZoomFactor: () => 1,
     getClientPlatform: () => "darwin",
     getPreferredSystemLanguages: () => ["en-US"],
     getWebAppSignInStatus: async () => ({ google: false, slack: false }),
@@ -1398,13 +1438,13 @@ function localBrowserFixture() {
   };
 }
 
-it("saves the default browser for Slack links on this device", async () => {
+it("saves the default browser for external links on this device", async () => {
   using _account = connectionFixture();
   using browser = localBrowserFixture();
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   using _restore = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
   await using screen = await render(<AccountsSettings />, { router: "/settings/accounts" });
-  const choice = screen.getByRole("radiogroup", { name: "Open Slack links in" });
+  const choice = screen.getByRole("radiogroup", { name: "Open external links in" });
   await expect.element(choice.getByRole("radio", { name: "Persistent browser" })).toBeChecked();
   const chrome = choice.getByRole("radio", { name: "Google Chrome" });
   await userEvent.click(chrome);

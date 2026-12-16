@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 
 import type { TurnItemSource } from "../../components/chat/timelineRowContext";
 import { randomUUID } from "../../lib/utils";
+import { parseSharedPacket } from "../capture/sharedQuotes";
 import { readArchivePacket } from "../capture/threadArchiveApi";
 import { openTitlecatStream } from "../titlecat/titlecatAdmin";
 import type { ThreadReadNotice } from "./threadReadNotice";
@@ -27,12 +28,10 @@ class ThreadReadFailure extends Schema.TaggedError<ThreadReadFailure>()("ThreadR
 }) {}
 const failed = (message: string) => new ThreadReadFailure({ message });
 
-const decodeItem = Schema.decodeUnknownSync(Schema.fromJsonString(OrchestrationV2ThreadStreamItem));
+const decodeItem = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
 const decodePage = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
 const decodeDetail = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
-const decodeFrame = Schema.decodeUnknownSync(
-  Schema.fromJsonString(OrchestrationV2CommandOutputFrame),
-);
+const decodeFrame = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2CommandOutputFrame));
 
 function lines(response: Response) {
   return Stream.fromReadableStream({
@@ -80,6 +79,33 @@ export function readTeamThread(
     return response;
   }
 
+  let snapshotSequence: number | null = null;
+  let archivedSequence: number | null = null;
+  const historyCache = new Map<string, OrchestrationV2ThreadHistoryPage>();
+  const loadPage = async (cursor: string, signal: AbortSignal) => {
+    const cached = historyCache.get(cursor);
+    if (cached) return cached;
+    const page = decodePage(
+      parseSharedPacket(await (await request("history", cursor, signal)).text()),
+    );
+    return archivedSequence === null ? page : { ...page, snapshotSequence: archivedSequence };
+  };
+  async function* searchHistory(cursor: string, signal: AbortSignal) {
+    const sequence = snapshotSequence;
+    let next: string | null = cursor;
+    while (next !== null) {
+      signal.throwIfAborted();
+      const page = await loadPage(next, signal);
+      signal.throwIfAborted();
+      if (sequence !== snapshotSequence) return;
+      historyCache.set(next, page);
+      // A late match can reuse recent pages without retaining the whole transcript.
+      if (historyCache.size > 4) historyCache.delete(historyCache.keys().next().value!);
+      yield page.items;
+      next = page.nextCursor !== next ? page.nextCursor : null;
+    }
+  }
+
   const commandLines = (target: string) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -99,7 +125,8 @@ export function readTeamThread(
     const [itemId] = JSON.parse(key) as [string, string];
     return Atom.make(
       Effect.tryPromise({
-        try: async (signal) => decodeDetail(await (await request("item", itemId, signal)).json()),
+        try: async (signal) =>
+          decodeDetail(parseSharedPacket(await (await request("item", itemId, signal)).text())),
         catch: () => failed("Couldn’t load this item."),
       }),
     ).pipe(Atom.setIdleTTL(0));
@@ -107,7 +134,7 @@ export function readTeamThread(
   const commands = Atom.family((itemId: string) =>
     Atom.make(
       commandLines(itemId).pipe(
-        Stream.map((line) => decodeFrame(line)),
+        Stream.map((line) => decodeFrame(parseSharedPacket(line))),
         Stream.scan(() => EMPTY_COMMAND_OUTPUT, applyCommandOutputFrame),
         Stream.filter((view) => view !== EMPTY_COMMAND_OUTPUT),
       ),
@@ -122,6 +149,7 @@ export function readTeamThread(
     readId,
     archiveVersion,
     source,
+    searchHistory,
     async attachment(target: string, signal: AbortSignal) {
       return Effect.runPromise(
         transfers.withPermits(1)(
@@ -135,22 +163,30 @@ export function readTeamThread(
     },
     async follow(update: (view: LinkedThreadView) => void, current: () => LinkedThreadView | null) {
       const response = await request("stream", "");
-      const saved = archiveVersion === undefined ? null : decodeItem(await response.text());
+      const saved =
+        archiveVersion === undefined ? null : decodeItem(parseSharedPacket(await response.text()));
       if (saved && saved.kind !== "snapshot") throw failed("Missing thread snapshot.");
+      archivedSequence = saved?.snapshotSequence ?? null;
       const previous = current();
       return Effect.runPromise(
         followLinkedThread({
           // followLinkedThread stops serving history when its item stream ends.
-          items: saved
+          items: (saved
             ? Stream.make(saved).pipe(Stream.concat(Stream.never))
-            : lines(response).pipe(Stream.map((line) => decodeItem(line))),
+            : lines(response).pipe(Stream.map((line) => decodeItem(parseSharedPacket(line))))
+          ).pipe(
+            Stream.tap((item) =>
+              Effect.sync(() => {
+                if (item.kind === "snapshot") {
+                  historyCache.clear();
+                  snapshotSequence = item.snapshotSequence;
+                }
+              }),
+            ),
+          ),
           historyPage: (cursor) =>
             Effect.tryPromise({
-              try: async (signal) => {
-                const page = decodePage(await (await request("history", cursor, signal)).json());
-                // Stored pages omit the changing sequence so unchanged bytes can be reused.
-                return saved ? { ...page, snapshotSequence: saved.snapshotSequence } : page;
-              },
+              try: (signal) => loadPage(cursor, signal),
               catch: () => failed("Couldn’t load earlier turns."),
             }),
           // Each reader has its own authorized cursor chain, even at the same sequence.

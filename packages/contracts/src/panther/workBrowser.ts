@@ -74,6 +74,18 @@ export interface WorkBrowserCommitment {
 
 export type WorkBrowserCommandResult = boolean | "cancelled" | "stale";
 
+const BrowserLinkContextAction = Schema.Literals([
+  "open-in-preview",
+  "link-to-thread",
+  "unlink-from-thread",
+]);
+export type BrowserLinkContextAction = typeof BrowserLinkContextAction.Type;
+export const WorkBrowserLinkResult = Schema.Union([
+  Schema.Literals(["opened", "unavailable", "cancelled"]),
+  BrowserLinkContextAction,
+]);
+export type WorkBrowserLinkResult = typeof WorkBrowserLinkResult.Type;
+
 export const WorkBrowserSlackLinkRequest = Schema.Struct({
   url: Schema.String,
   action: Schema.Union([
@@ -82,6 +94,9 @@ export const WorkBrowserSlackLinkRequest = Schema.Struct({
       type: Schema.Literal("menu"),
       position: Schema.Struct({ x: Schema.Number, y: Schema.Number }),
       source: Schema.Literals(["mouse", "keyboard"]),
+      contextActions: Schema.optionalKey(
+        Schema.Array(BrowserLinkContextAction).check(Schema.isMaxLength(3)),
+      ),
     }),
   ]),
 });
@@ -89,6 +104,7 @@ export type WorkBrowserSlackLinkRequest = typeof WorkBrowserSlackLinkRequest.Typ
 
 export interface WorkBrowserBridge {
   onLink?: (listener: (url: string, destination?: "persistent-browser") => void) => () => void;
+  openExternalWebLink?: (request: WorkBrowserSlackLinkRequest) => Promise<WorkBrowserLinkResult>;
   openSlackLink?: (
     request: WorkBrowserSlackLinkRequest,
   ) => Promise<"opened" | "unavailable" | "cancelled">;

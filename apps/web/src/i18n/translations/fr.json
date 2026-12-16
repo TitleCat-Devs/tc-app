@@ -18706,6 +18706,8 @@
   "d7034d415686736e": "Publier l’activité des agents sur les clients mobiles",
   "27a7289166eacd48": "Conserve les requêtes webhook jusqu’à 24 heures pendant que cet environnement est hors ligne, puis les livre. Désactivé : T3 Connect se contente de transférer les requêtes et ne stocke rien.",
   "5f669fd5872b89f4": "Conserver les requêtes webhook pendant que cet environnement est hors ligne",
+  "7c009dc31281a7ba": "Approbation des appareils TitleCat",
+  "48a94ec68d2e7e00": "Les appareils connectés au même compte TitleCat se connectent automatiquement. Les appareils dont l’accès a été révoqué doivent être approuvés explicitement pour se reconnecter.",
   "3d1d92c9a884cd2a": "Exiger l’approbation des nouveaux appareils T3 Connect",
   "3bcb3fc1a1c35db7": "Votre session n’est pas autorisée à gérer l’accès.",
   "02e1b594e2acb6ed": "T3 Connect",

@@ -136,11 +136,13 @@ const browserTestProject = {
       "@ui-sdk/react/dialog",
       "@ui-sdk/react/field",
       "@ui-sdk/react/input",
+      "@ui-sdk/react/popover",
       "@ui-sdk/react/progress",
       "@ui-sdk/react/radio",
       "@ui-sdk/react/segmented-control",
       "@ui-sdk/react/tabs",
       "@ui-sdk/react/toolbar",
+      "@ui-sdk/react/tooltip",
       "effect/testing",
       "react/compiler-runtime",
       "saxes",
@@ -474,7 +476,9 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     define: {
-      "import.meta.env.VITE_PANTHER_CONNECT_URL": JSON.stringify(configuredPantherRelayUrl),
+      "import.meta.env.VITE_PANTHER_CONNECT_BUNDLE_VALUE": JSON.stringify(
+        `panther-connect-runtime=${configuredPantherRelayUrl}`,
+      ),
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),

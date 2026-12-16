@@ -1340,11 +1340,16 @@ export const make = Effect.gen(function* () {
     proofKeyThumbprint,
     requireApproval,
   }: Parameters<EnvironmentAuth["Service"]["issueConnectCredential"]>[0]) {
+    const revoked = yield* bootstrapCredentials
+      .isConnectDeviceRevoked(proofKeyThumbprint)
+      .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
     const mustWait =
-      requireApproval &&
-      !(yield* bootstrapCredentials
-        .isConnectDeviceTrusted(proofKeyThumbprint)
-        .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause }))));
+      revoked ||
+      (requireApproval &&
+        !(yield* bootstrapCredentials
+          .isConnectDeviceTrusted(proofKeyThumbprint)
+          .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })))));
+
     if (mustWait) {
       const pending = yield* bootstrapCredentials
         .findPendingConnect(proofKeyThumbprint)

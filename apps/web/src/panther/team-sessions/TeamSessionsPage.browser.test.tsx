@@ -664,7 +664,8 @@ it("replays the native timeline offline, follows a returning owner and drops sav
             item: {
               ...reply,
               ordinal: 9,
-              text: text + "\n\n![Preview](" + savedPath + ")",
+              text:
+                text + "\n\nA search marker in the latest reply.\n\n![Preview](" + savedPath + ")",
               streaming: false,
               status: "completed",
             },
@@ -675,7 +676,17 @@ it("replays the native timeline offline, follows a returning owner and drops sav
   const history = (snapshotSequence: number) =>
     encodeHistory({
       snapshotSequence,
-      items: rows.slice(0, 3),
+      items: rows.slice(0, 3).map((row, index) =>
+        index === 0 && (row.item.type === "user_message" || row.item.type === "assistant_message")
+          ? {
+              ...row,
+              item: {
+                ...row.item,
+                text: row.item.text + "\n\nA search marker in older history.",
+              },
+            }
+          : row,
+      ),
       nextCursor: null,
       hasMoreHistory: false,
     });
@@ -738,7 +749,17 @@ it("replays the native timeline offline, follows a returning owner and drops sav
     { router: "/sessions?session=" + id },
   );
   await expect.element(screen.getByText("Saved answer 1")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Load earlier turns" }));
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${modifier}>}f{/${modifier}}`);
+  const nativeFind = screen.getByRole("searchbox", { name: "Find in thread" });
+  await userEvent.fill(nativeFind, "search marker");
+  await expect.element(screen.getByText("1/2", { exact: true }).last()).toBeVisible();
+  await expect
+    .element(screen.getByText("A search marker in older history."))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("A search marker in older history.")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
   await expect.element(screen.getByText("Inspect")).toBeVisible();
   await expect.element(screen.getByRole("img", { name: "Generated image" })).toBeVisible();
   await vi.waitFor(() =>

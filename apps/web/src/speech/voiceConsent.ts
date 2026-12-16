@@ -72,6 +72,10 @@ export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
 }
 
+export function chooseInitialAudioDestination(destination: AudioDestination) {
+  if (readChoice() === null) chooseAudioDestination(destination);
+}
+
 export function pendingCloudAudioChoice(
   destination: Extract<VoiceTranscriptionDestination, { kind: "cloud" }>,
 ) {

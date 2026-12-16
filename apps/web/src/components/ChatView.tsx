@@ -4072,6 +4072,9 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
+              productionGitRepository={
+                isGitRepo === true || activeProject?.repositoryIdentity != null
+              }
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null

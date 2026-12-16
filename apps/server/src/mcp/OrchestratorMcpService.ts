@@ -1,3 +1,4 @@
+import { delegatedProductionLinks } from "../panther/delegatedProduction.ts";
 import {
   CommandId,
   ProviderDriverKind,
@@ -4079,10 +4080,14 @@ const make = Effect.gen(function* () {
       }
       const earlierPosition =
         timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+      // Panther: hand commit links back only to the authenticated delegating environment.
+      const productionLinks =
+        input.itemId === undefined ? yield* delegatedProductionLinks(scope, target.thread) : [];
       return {
         thread,
         recentRuns,
         items,
+        ...(productionLinks.length > 0 ? { pantherProductionLinks: productionLinks } : {}),
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),

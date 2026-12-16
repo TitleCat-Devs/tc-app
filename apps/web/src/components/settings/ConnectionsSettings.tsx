@@ -1,3 +1,4 @@
+import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -817,7 +818,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     useState<ConnectDeviceRevokeRequest | null>(null);
   // With approval off a revoked T3 Connect device signs straight back in, so offer to turn it
   // on. Older servers have no such setting, and revoking there goes ahead as before.
+  const connectLink = useCloudLinkState(accessEnvironmentId);
   const connectApprovalOff =
+    connectLink.data?.remembersRevokedDeviceKeys !== true &&
     accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval === false;
   const requestConnectRevoke = (title: string, revoke: () => Promise<void>) => {
     if (connectApprovalOff && canWriteAccess) setPendingConnectRevoke({ title, revoke });

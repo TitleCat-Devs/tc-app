@@ -1,3 +1,5 @@
+import { publishQuotes } from "../panther/capture/sharedQuotes";
+import { installBrowserLinkRouting } from "../panther/panel/browserLinkRouting";
 import {
   DEFAULT_READ_ALOUD_SETTINGS,
   EnvironmentId,
@@ -231,7 +233,7 @@ it("shows comments on shared quotes and reveals only excerpts from visible repli
     suffix: "",
     comment: "Please run the next batch.",
   };
-  const text = [
+  const raw = [
     serializeAssistantCitation(quote),
     serializeAssistantCitation({
       ...quote,
@@ -240,6 +242,9 @@ it("shows comments on shared quotes and reveals only excerpts from visible repli
       comment: "Keep it on hold.",
     }),
   ].join("\n\n");
+  const text = await publishQuotes(raw, async (citation) =>
+    citation.threadId === threadId ? "The **next batch** is ready." : null,
+  );
   await using screen = await render(
     <TeamTranscriptContext
       value={{
@@ -248,7 +253,6 @@ it("shows comments on shared quotes and reveals only excerpts from visible repli
         ready: new Set(),
         images: new Set(),
         untimed: new Set(),
-        quoteSources: { threadId, replies: new Map([[messageId, "The **next batch** is ready."]]) },
       }}
     >
       <ChatMarkdown cwd={undefined} text={text} />
@@ -560,6 +564,35 @@ it.each(["app", "system"] as const)(
     expect(popup).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noopener,noreferrer");
   },
 );
+
+it("routes ordinary external anchors on the page even when they have no React handler", async () => {
+  const openExternalWebLink = vi.fn(async (_request: unknown) => "opened");
+  using _bridge = stubGlobal("desktopBridge", { workBrowser: { openExternalWebLink } });
+  using _routing = { [Symbol.dispose]: installBrowserLinkRouting(document) };
+  const url = "https://github.com/acme/app/commit/" + "a".repeat(40);
+  await using screen = await render(<a href={url}>Production commit</a>);
+  const link = screen.getByRole("link", { name: "Production commit" });
+  await userEvent.click(link);
+  await userEvent.keyboard("{Meta>}");
+  try {
+    await userEvent.click(link);
+  } finally {
+    await userEvent.keyboard("{/Meta}");
+  }
+  await link.click({ button: "right" });
+  expect(openExternalWebLink.mock.calls.map(([request]) => request)).toEqual([
+    { url, action: { type: "click", alternate: false } },
+    { url, action: { type: "click", alternate: true } },
+    {
+      url,
+      action: {
+        type: "menu",
+        source: "mouse",
+        position: { x: expect.any(Number), y: expect.any(Number) },
+      },
+    },
+  ]);
+});
 
 it("sends Slack reply links to the desktop browser chooser with the original gesture", async () => {
   setup();

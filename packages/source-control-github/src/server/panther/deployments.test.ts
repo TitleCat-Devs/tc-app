@@ -12,7 +12,7 @@ const older = "c".repeat(40);
 const repo = "repos/owner/repo";
 const reference = "https://github.com/owner/repo/pull/42";
 
-function read(responses: Record<string, unknown>) {
+function withGitHub(responses: Record<string, unknown>) {
   const api = Layer.succeed(GitHubRest, {
     credential: () => Effect.die("Unexpected credential lookup"),
     appCredential: () => Effect.die("Unexpected app credential lookup"),
@@ -25,8 +25,12 @@ function read(responses: Record<string, unknown>) {
         invalidUtf8: false,
       } satisfies GitHubRestResponse),
   });
+  return layer.pipe(Layer.provide([api, FetchHttpClient.layer]));
+}
+
+function read(responses: Record<string, unknown>) {
   return Effect.flatMap(ProductionDeployments, (service) => service.read(reference)).pipe(
-    Effect.provide(layer.pipe(Layer.provide([api, FetchHttpClient.layer]))),
+    Effect.provide(withGitHub(responses)),
   );
 }
 
@@ -52,6 +56,35 @@ it.effect("separates checks on the squash merge commit from production evidence"
       targets: [],
     });
   }),
+);
+
+it.effect("keeps the original commits when they are already in the merge ancestry", () =>
+  Effect.gen(function* () {
+    const service = yield* ProductionDeployments;
+    expect(yield* service.pullRevision("owner/repo", "42")).toEqual({
+      revision,
+      replaced: [older, descendant],
+    });
+    expect(yield* service.pullRevision("owner/repo", "43")).toEqual({
+      revision,
+      replaced: [],
+    });
+  }).pipe(
+    Effect.provide(
+      withGitHub({
+        [`${repo}/pulls/42`]: { merged: true, merge_commit_sha: revision, head: { sha: older } },
+        [`${repo}/pulls/42/commits?per_page=100`]: [{ sha: descendant }, { sha: older }],
+        [`${repo}/compare/${older}...${revision}?per_page=1`]: { status: "diverged" },
+        [`${repo}/pulls/43`]: {
+          merged: true,
+          merge_commit_sha: revision,
+          head: { sha: descendant },
+        },
+        [`${repo}/pulls/43/commits?per_page=100`]: [{ sha: descendant }],
+        [`${repo}/compare/${descendant}...${revision}?per_page=1`]: { status: "ahead" },
+      }),
+    ),
+  ),
 );
 
 it.effect("tracks a verified descendant and a rollback independently by target", () =>

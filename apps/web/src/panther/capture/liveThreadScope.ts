@@ -1,9 +1,15 @@
-import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentCommand,
+  executeAtomQuery,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   turnItemDetailRevision,
   turnItemOutputImages,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
+  type AssistantCitation,
   type AssetResource,
   type ChatAttachment,
   type OrchestrationV2ConversationMessage,
@@ -19,6 +25,10 @@ import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Option from "effect/Option";
 
+import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
+
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { publishQuotes, scrubUnverifiedQuotes } from "./sharedQuotes";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import {
@@ -38,10 +48,14 @@ const credentials =
 // keep the exact wire representation used by the linked-thread reducer.
 export function encodeTeamPacket(packet: unknown) {
   return JSON.stringify(packet, (key, value: unknown) => {
-    if (key === "guestShare" || key === "appIconDataUrl") return undefined;
+    if (key === "guestShare" || key === "appIconDataUrl" || /t3-citation:/i.test(key))
+      return undefined;
     if (credentials.test(key) && value != null) return "[redacted]";
     if (typeof value !== "string") return value;
-    return publicDisplayText(value, noAttachments);
+    return publicDisplayText(
+      /t3-citation:/i.test(value) ? scrubUnverifiedQuotes(value) : value,
+      noAttachments,
+    );
   });
 }
 
@@ -102,6 +116,18 @@ function sharedItem(item: OrchestrationV2TurnItem) {
   return item;
 }
 
+const quoteSource = createEnvironmentCommand(connectionAtomRuntime, {
+  label: "panther:quote-source",
+  execute: (payload: Pick<AssistantCitation, "threadId" | "messageId">) =>
+    executeConnectedEnvironmentHttpRequest({
+      group: "pantherTranscript",
+      method: "POST",
+      timeoutMs: 8_000,
+      url: (urls) => urls.quoteSource(),
+      request: ({ client, headers }) => client.quoteSource({ headers, payload }),
+    }),
+});
+
 // The viewer can name only records and cursors we actually sent on this subscription.
 // Paths and the machine to fetch them from never come from the inbound request.
 export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
@@ -111,6 +137,33 @@ export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
   const assets = new Map<string, AssetResource>();
   const attachmentSizes = new Map<string, number>();
   const cursors = new Set<string>();
+  const quotes = new Map<string, { readonly text: string }>();
+  const shareText = (text: string, signal: AbortSignal) =>
+    publishQuotes(text, async (citation) => {
+      if (citation.environmentId !== environmentId || citation.threadId !== threadId) return null;
+      const cached = quotes.get(citation.messageId);
+      if (cached) return cached.text;
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        quoteSource,
+        {
+          environmentId,
+          input: { threadId, messageId: citation.messageId },
+        },
+        { signal, reportFailure: false, reportDefect: false },
+      );
+      if (result._tag !== "Success" || typeof result.value !== "string") return null;
+      if (quotes.size < 256) quotes.set(citation.messageId, { text: result.value });
+      return result.value;
+    });
+  const sanitizeMessage = async <T extends { readonly text: string }>(
+    message: T,
+    signal: AbortSignal,
+  ) =>
+    message.text.includes("t3-citation:")
+      ? { ...message, text: await shareText(message.text, signal) }
+      : message;
+
   const rememberFile = (file: ChatAttachment) => {
     if (!attachmentKey(threadId, file.id)) return;
     attachmentSizes.set(file.id, file.sizeBytes);
@@ -179,12 +232,15 @@ export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
     const full = result.value.item;
     if (!full || full.id !== itemId || full.type !== item.type || current !== generation)
       throw new Error("Missing or mismatched thread detail");
-    return remember(full);
+    const safe = remember(full);
+    return safe.type === "user_message" ? sanitizeMessage(safe, signal) : safe;
   };
   // T3's compact output keeps HTML references but omits image_gen's savedPath.
   // The Markdown renderer needs that verified path before an inspector is opened.
   const presented = (original: OrchestrationV2TurnItem, signal: AbortSignal) => {
     const item = remember(original);
+    if (item.type === "user_message" && item.text.includes("t3-citation:"))
+      return sanitizeMessage(item, signal);
     if (
       item.type !== "dynamic_tool" ||
       item.toolName !== "image_gen.imagegen" ||
@@ -205,6 +261,18 @@ export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
   ) => {
     const current = generation;
     const included = [];
+    for (const row of rows) {
+      if (
+        row.visibility === "local" &&
+        row.sourceThreadId === threadId &&
+        row.item.threadId === threadId &&
+        row.item.type === "assistant_message" &&
+        !row.item.streaming &&
+        quotes.size < 256
+      ) {
+        quotes.set(row.item.messageId, { text: row.item.text });
+      }
+    }
     for (const row of rows) {
       if (row.visibility !== "local") continue;
       if (row.sourceThreadId !== threadId || row.sourceItemId !== row.item.id)
@@ -236,12 +304,14 @@ export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
           throw new Error("Wrong thread snapshot");
         generation++;
         items.clear();
+        quotes.clear();
         assets.clear();
         attachmentSizes.clear();
         commands.clear();
         cursors.clear();
         if (historyCursor) cursors.add(historyCursor);
         const visibleTurnItems = await visible(projection.visibleTurnItems, signal);
+        const visibleById = new Map(visibleTurnItems.map(({ item }) => [item.id, item]));
         const messageIds = new Set(
           visibleTurnItems.flatMap(({ item }) =>
             item.type === "user_message" || item.type === "assistant_message"
@@ -258,10 +328,12 @@ export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
             visibleTurnItems,
             turnItems: projection.turnItems
               .filter((item) => local(item) && items.has(item.id))
-              .map(sharedItem),
-            messages: projection.messages
-              .filter((message) => local(message) && messageIds.has(message.id))
-              .map(sharedMessage),
+              .map((item) => visibleById.get(item.id) ?? sharedItem(item)),
+            messages: await Promise.all(
+              projection.messages
+                .filter((message) => local(message) && messageIds.has(message.id))
+                .map((message) => sanitizeMessage(sharedMessage(message), signal)),
+            ),
             runs,
             attempts: projection.attempts.filter((attempt) => runIds.has(attempt.runId)),
             nodes: projection.nodes.filter(local),
@@ -286,7 +358,13 @@ export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
         }
         if (event.type === "message.updated") {
           if (!local(event.payload)) throw new Error("Wrong thread message");
-          return { ...packet, event: { ...event, payload: sharedMessage(event.payload) } };
+          return {
+            ...packet,
+            event: {
+              ...event,
+              payload: await sanitizeMessage(sharedMessage(event.payload), signal),
+            },
+          };
         }
       }
       return packet;
@@ -300,7 +378,11 @@ export function liveThreadScope({ environmentId, threadId }: ScopedThreadRef) {
         ...page,
         items: await visible(page.items, signal),
         ...(page.messages && {
-          messages: page.messages.filter(local).map(sharedMessage),
+          messages: await Promise.all(
+            page.messages
+              .filter(local)
+              .map((message) => sanitizeMessage(sharedMessage(message), signal)),
+          ),
         }),
         ...(page.subagents && { subagents: page.subagents.filter(local) }),
       };

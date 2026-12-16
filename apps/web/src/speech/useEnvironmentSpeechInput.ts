@@ -32,6 +32,11 @@ import {
   useClientSettingsHydrated,
   useEnvironmentSettings,
 } from "../hooks/useSettings";
+import {
+  chromeMicrophoneReady,
+  openChromeMicrophoneSetup,
+} from "../panther/chrome-extension/microphonePermission";
+import { isChromeSidePanel } from "../panther/chrome-extension/runtime";
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
@@ -102,7 +107,7 @@ type HookInput = {
    * Until a destination is chosen, voice input is offered and its first gesture opens Voice
    * settings. False hides it instead, for editors whose draft would not survive the navigation.
    */
-  readonly offerSetup?: boolean | undefined;
+  readonly offerSetup?: boolean | "connected-environment" | undefined;
   /** The editor shows a first-use model download beside its mic, so setup skips the dialog. */
   readonly inlineSetup?: boolean | undefined;
   /** False for editors that show neither the level nor live text, sparing them the many updates a second. */
@@ -187,10 +192,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const grantId = destination.grantId;
   const cloudProvider = destination.cloudProvider;
   const cloudModel = destination.cloudModel;
-  const draftCapabilities = useEnvironment(input.environmentId)?.serverConfig?.environment
-    .capabilities;
+  const draftEnvironment = useEnvironment(input.environmentId);
+  const draftCapabilities = draftEnvironment?.serverConfig?.environment.capabilities;
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
   const canCleanUp = useEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope);
+  const chromeSetupDestination =
+    input.offerSetup === "connected-environment" &&
+    destination.offerFirstRunSetup &&
+    draftCapabilities?.voiceTranscription &&
+    originatingConnection &&
+    canCleanUp
+      ? (draftEnvironment?.label ?? null)
+      : null;
   const cleanupPrepared =
     canCleanUp &&
     (draftCapabilities?.voiceTranscription || draftCapabilities?.cloudVoiceTranscription)
@@ -520,6 +533,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!grantId) {
+      if (latestRef.current.input.offerSetup === "connected-environment") {
+        if (chromeSetupDestination !== null) {
+          await openChromeMicrophoneSetup({
+            environmentId: latestRef.current.input.environmentId,
+            label: chromeSetupDestination,
+          });
+        }
+        return;
+      }
       if (destination.localDefaultEnvironmentId) {
         // This press is the consent: the audio stays on this machine. Recording starts once the
         // grant's session exists, and the returned promise waits for it so a held shortcut's
@@ -548,16 +570,20 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!prepared) return;
-    if (cloudProvider) {
-      await session.start(createTarget());
-      return;
-    }
-    setSetup(INITIAL_SETUP);
     const stillCurrent = () =>
       request === startRequestRef.current &&
       latestRef.current.session === session &&
       latestRef.current.input.ownerKey === owner &&
       !latestRef.current.input.disabled;
+    if (isChromeSidePanel()) {
+      const ready = await chromeMicrophoneReady();
+      if (!ready || !stillCurrent()) return;
+    }
+    if (cloudProvider) {
+      await session.start(createTarget());
+      return;
+    }
+    setSetup(INITIAL_SETUP);
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       setStatus({ prepared, value: latestStatus });
@@ -607,8 +633,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const destinationReady =
     grantId === null
-      ? Boolean(destination.localDefaultEnvironmentId) ||
-        (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
+      ? input.offerSetup === "connected-environment"
+        ? chromeSetupDestination !== null
+        : Boolean(destination.localDefaultEnvironmentId) ||
+          (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
       : onDevice ||
         (prepared !== null &&
           (cloudProvider !== undefined ||

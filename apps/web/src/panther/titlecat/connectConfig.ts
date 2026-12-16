@@ -1,5 +1,6 @@
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 
 export function resolvePantherConnectUrl(): string | null {
-  return normalizeSecureRelayUrl(import.meta.env.VITE_PANTHER_CONNECT_URL ?? "");
+  const setting = import.meta.env.VITE_PANTHER_CONNECT_BUNDLE_VALUE ?? "";
+  return normalizeSecureRelayUrl(setting.replace(/^panther-connect-runtime=/, ""));
 }

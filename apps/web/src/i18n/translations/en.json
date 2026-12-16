@@ -18386,6 +18386,8 @@
   "d7034d415686736e": "Publish agent activity to mobile clients",
   "27a7289166eacd48": "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T3 Connect only forwards requests and stores nothing.",
   "5f669fd5872b89f4": "Hold webhook requests while this environment is offline",
+  "7c009dc31281a7ba": "TitleCat device approval",
+  "48a94ec68d2e7e00": "Devices signed in to the same TitleCat account connect automatically. Revoked devices require explicit approval to reconnect.",
   "3d1d92c9a884cd2a": "Require approval for new T3 Connect devices",
   "3bcb3fc1a1c35db7": "Your session does not have permission to manage access.",
   "02e1b594e2acb6ed": "T3 Connect",

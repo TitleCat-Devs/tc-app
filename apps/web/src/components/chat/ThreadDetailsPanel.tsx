@@ -55,7 +55,6 @@ import {
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
 import { PantherThreadLinkedItems } from "../../panther/links/PantherThreadLinkedItems";
-import { ThreadProductionStatus } from "../../panther/deployments/ThreadProductionStatus";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -333,13 +332,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
               <PantherThreadLinkedItems threadRef={activeThreadRef} />
-              {props.isServerThread && (
-                <ThreadProductionStatus
-                  threadRef={activeThreadRef}
-                  gitRepository={folderIsRepo}
-                  gitActivity={props.workspaceMutationId}
-                />
-              )}
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

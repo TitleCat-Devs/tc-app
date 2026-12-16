@@ -272,6 +272,9 @@ export class PairingGrantStore extends Context.Service<
     readonly approveConnectRequest: (
       pairingLinkId: string,
     ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
+    readonly isConnectDeviceRevoked: (
+      proofKeyThumbprint: string,
+    ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly isConnectDeviceTrusted: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
@@ -832,14 +835,14 @@ const make = Effect.gen(function* () {
   const revokeConnectDevicesExcept: PairingGrantStore["Service"]["revokeConnectDevicesExcept"] =
     Effect.fn("PairingGrantStore.revokeConnectDevicesExcept")(function* (keepProofKeyThumbprint) {
       // "Revoke all others" promises every other way in is gone, so unspent codes go too.
+      const removed = yield* connectDevices
+        .removeAllExcept(keepProofKeyThumbprint)
+        .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
       yield* revokeUnspentLinks({
         proofKeyThumbprint: null,
         keepProofKeyThumbprint,
         includeUnbound: true,
       });
-      const removed = yield* connectDevices
-        .removeAllExcept(keepProofKeyThumbprint)
-        .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
       if (removed > 0) yield* emitConnectDevicesChanged;
       return removed;
     });
@@ -850,6 +853,11 @@ const make = Effect.gen(function* () {
     recordConnectRequestClient,
     approveConnectRequest,
     isConnectDeviceTrusted,
+    isConnectDeviceRevoked: Effect.fn("PairingGrantStore.isConnectDeviceRevoked")((key: string) =>
+      connectDevices
+        .isRevoked(key)
+        .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause }))),
+    ),
     trustConnectDevice,
     listConnectDevices,
     revokeConnectDevice,

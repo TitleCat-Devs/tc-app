@@ -1,13 +1,13 @@
 import type { ContextMenuSource } from "@t3tools/contracts";
 
 // Menus opened by openContextMenuFromKeyboard; a script-made event cannot keep button -1.
-const keyboardContextMenus = new WeakSet<Event>();
+const keyboardContextMenus = new WeakSet<object>();
 
 // Chromium uses no button for keyboard context menus and zero clicks for keyboard activation.
 export function contextMenuSourceOf(
   event: Pick<MouseEvent, "type" | "button" | "detail"> & { readonly nativeEvent?: Event },
 ): ContextMenuSource {
-  if (event.nativeEvent !== undefined && keyboardContextMenus.has(event.nativeEvent)) {
+  if (keyboardContextMenus.has(event.nativeEvent ?? event)) {
     return "keyboard";
   }
   return (event.type === "click" ? event.detail === 0 : event.button === -1) ? "keyboard" : "mouse";

@@ -32,6 +32,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
+import { ThreadProductionStatus } from "../../panther/deployments/ThreadProductionStatus";
 import { scratchLabel } from "../../panther/project/scratchLabel";
 import { ShareSessionButton } from "../../panther/team-sessions/ShareSessionButton";
 import { useProjects } from "../../state/entities";
@@ -62,6 +63,7 @@ interface ChatHeaderProps {
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
+  productionGitRepository?: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
@@ -88,6 +90,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadTitle,
   activeThreadLinkOrigin,
   isServerThread,
+  productionGitRepository,
   activeProject,
   parentThreadLink,
   onOpenThread,
@@ -450,6 +453,12 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread && productionGitRepository !== undefined ? (
+        <ThreadProductionStatus
+          threadRef={activeThreadRef}
+          gitRepository={productionGitRepository}
+        />
+      ) : null}
       {canOperateThread ? (
         <ShareSessionButton threadRef={activeThreadRef} draft={!isServerThread} />
       ) : null}

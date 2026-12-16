@@ -349,23 +349,6 @@ function Panel({
   );
 }
 
-it("offers a production status refresh before commits are linked", async () => {
-  using fixture = setup({
-    workspaceRoot: "/work/repo",
-    folder: "/work/repo",
-    repo: { currentBranch: "feature", refs: [] },
-  });
-  await using screen = await render(<Panel fixture={fixture} isGitRepo />);
-
-  await screen.getByRole("button", { name: "Production status" }).click();
-  await expect
-    .element(screen.getByLabelText("GitHub commit or pull request link"))
-    .not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Refresh production status" }))
-    .toBeVisible();
-});
-
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";
   const draftId = DraftId.make("multi-model-draft");

@@ -36,6 +36,23 @@ export const PantherDeploymentResult = Schema.Struct({
   ),
 });
 
+export const PantherProductionLinkEvent = Schema.Struct({
+  type: Schema.Literal("production-links.updated"),
+  threadId: ThreadId,
+});
+export type PantherProductionLinkEvent = typeof PantherProductionLinkEvent.Type;
+
+export const PantherThreadProduction = Schema.Struct({
+  commits: Schema.Array(
+    Schema.Struct({
+      url: Schema.String,
+      replacedBy: Schema.NullOr(Schema.String),
+      evidence: PantherDeploymentResult,
+    }),
+  ),
+});
+export type PantherThreadProduction = typeof PantherThreadProduction.Type;
+
 export type PantherDeploymentResult = typeof PantherDeploymentResult.Type;
 
 export function parsePantherDeploymentReference(reference: string) {

@@ -1549,6 +1549,12 @@ const make = Effect.gen(function* () {
       relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
       relayIssuer: Option.isSome(relayIssuer) ? bytesToString(relayIssuer.value) : null,
       managedTunnelActive: Option.isSome(endpointRuntimeConfig),
+      sameAccountAutoApproval:
+        Option.isSome(cloudUserId) &&
+        Option.isSome(relayIssuer) &&
+        normalizeRelayIssuer(bytesToString(relayIssuer.value)) === PANTHER_CONNECT_URL &&
+        /^titlecat:[1-9]\d*$/u.test(bytesToString(cloudUserId.value)),
+      remembersRevokedDeviceKeys: true,
       publishAgentActivity: Option.isSome(publishAgentActivity)
         ? bytesToString(publishAgentActivity.value) === "true"
         : false,

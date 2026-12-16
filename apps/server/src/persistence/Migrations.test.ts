@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
+import upstream136 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
@@ -39,6 +40,34 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect.each(["fresh", "stable Panther", "upstream"] as const)(
+    "installs the Panther ledger on %s and preserves upstream migration 136",
+    (source) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        if (source !== "fresh") yield* runMigrations({ toMigrationInclusive: 135 });
+        if (source === "stable Panther") {
+          yield* sql`CREATE TABLE panther_production_commit_links (
+            thread_id TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY (thread_id, url)
+          )`;
+          yield* sql`INSERT INTO panther_production_commit_links VALUES ('thread', 'https://github.com/acme/app/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')`;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (136, 'PantherProductionCommitLinks')`;
+        }
+        if (source === "upstream") {
+          yield* upstream136;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (136, 'DropUnusedNodeAndTurnItemIndexes')`;
+        }
+        yield* runMigrations();
+        assert.deepStrictEqual((yield* history).at(-1), [136, "DropUnusedNodeAndTurnItemIndexes"]);
+        assert.lengthOf(yield* sql`SELECT id FROM panther_migrations`, 4);
+        assert.lengthOf(
+          yield* sql`SELECT url FROM panther_production_commit_links WHERE thread_id = 'thread'`,
+          source === "stable Panther" ? 1 : 0,
+        );
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

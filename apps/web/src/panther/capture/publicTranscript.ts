@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 
 import { WORK_OBJECT_KIND } from "../objects/workObject";
 import { threadPresentation, type MessageView } from "./threadPresentation";
+import { scrubUnverifiedQuotes } from "./sharedQuotes";
 import { clip, publicTranscriptText } from "./publicTranscriptText";
 
 const MAX_BYTES = Math.floor(3.8 * 1024 * 1024);
@@ -71,7 +72,7 @@ function finishedReply(item: AssistantMessage) {
 function plainPrompt(item: UserMessage, attached: ReadonlySet<string>) {
   const prompt = item.text.trim();
   if (!isAttachmentOnlyBootstrapPrompt(prompt)) {
-    const text = publicTranscriptText(prompt, attached);
+    const text = publicTranscriptText(scrubUnverifiedQuotes(prompt), attached);
     if (text) return text;
   }
   const records = item.context?.records ?? [];
@@ -162,7 +163,7 @@ function projectMessage(item: UserMessage | AssistantMessage, attached: Readonly
   const full =
     item.type === "user_message"
       ? plainPrompt(item, attached)
-      : publicTranscriptText(item.text, attached);
+      : publicTranscriptText(scrubUnverifiedQuotes(item.text), attached);
   if (!full) return;
   const text = clip(full, MAX_TEXT);
   return {

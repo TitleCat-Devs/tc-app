@@ -22,7 +22,12 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { PantherMailWritingRequest, PantherMailWritingResult } from "./panther/mail.ts";
-import { PantherDeploymentRequest, PantherDeploymentResult } from "./panther/deployments.ts";
+import {
+  PantherDeploymentRequest,
+  PantherDeploymentResult,
+  PantherThreadProduction,
+  PantherProductionLinkEvent,
+} from "./panther/deployments.ts";
 
 import {
   AuthAccessTokenResult,
@@ -66,6 +71,7 @@ import {
   DpopFailureReason,
   AuthSessionId,
   ForwardCompatibleOptional,
+  MessageId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -591,6 +597,8 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   relayUrl: Schema.NullOr(Schema.String),
   relayIssuer: Schema.NullOr(Schema.String),
   managedTunnelActive: Schema.optional(Schema.Boolean),
+  sameAccountAutoApproval: Schema.optional(Schema.Boolean),
+  remembersRevokedDeviceKeys: Schema.optional(Schema.Boolean),
   publishAgentActivity: Schema.Boolean,
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
   linkRevoked: Schema.optional(Schema.Boolean),
@@ -899,12 +907,6 @@ class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").a
       EnvironmentScopeRequiredError,
       EnvironmentInternalError,
     ],
-  }).middleware(EnvironmentAuthenticatedAuth),
-  HttpApiEndpoint.post("production", "/api/pull-requests/production", {
-    headers: OptionalBearerHeaders,
-    payload: PantherDeploymentRequest,
-    success: PantherDeploymentResult,
-    error: [EnvironmentAuthInvalidError, EnvironmentScopeRequiredError, EnvironmentInternalError],
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
 
@@ -1291,6 +1293,42 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
         payload: PantherMailWritingRequest,
         success: PantherMailWritingResult,
         error: EnvironmentScopedOperationErrors,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    ),
+  )
+  .add(
+    HttpApiGroup.make("pantherTranscript").add(
+      HttpApiEndpoint.post("quoteSource", "/api/panther/transcript/quote-source", {
+        headers: OptionalBearerHeaders,
+        payload: Schema.Struct({ threadId: ThreadId, messageId: MessageId }),
+        success: Schema.NullOr(Schema.String),
+        error: EnvironmentScopedOperationErrors,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    ),
+  )
+  .add(
+    HttpApiGroup.make("pantherProduction").add(
+      HttpApiEndpoint.post("read", "/api/panther/production", {
+        headers: OptionalBearerHeaders,
+        payload: Schema.Struct({ threadId: ThreadId }),
+        success: PantherThreadProduction,
+        error: EnvironmentScopedOperationErrors,
+      }).middleware(EnvironmentAuthenticatedAuth),
+      HttpApiEndpoint.get("changes", "/api/panther/production/:threadId/changes", {
+        headers: OptionalBearerHeaders,
+        params: Schema.Struct({ threadId: ThreadId }),
+        success: Schema.NullOr(PantherProductionLinkEvent),
+        error: EnvironmentScopedOperationErrors,
+      }).middleware(EnvironmentAuthenticatedAuth),
+      HttpApiEndpoint.post("legacy", "/api/pull-requests/production", {
+        headers: OptionalBearerHeaders,
+        payload: PantherDeploymentRequest,
+        success: PantherDeploymentResult,
+        error: [
+          EnvironmentAuthInvalidError,
+          EnvironmentScopeRequiredError,
+          EnvironmentInternalError,
+        ],
       }).middleware(EnvironmentAuthenticatedAuth),
     ),
   )

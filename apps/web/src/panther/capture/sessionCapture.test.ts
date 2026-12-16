@@ -15,10 +15,15 @@ import {
   projectComposerContextForProvider,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  createAssistantTextSelector,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { parseSharedPacket, publishQuotes } from "./sharedQuotes";
 import { workObjectRecord } from "../objects/workObject";
 import { containsLikelySecret, hasShareablePrompt } from "./capturePrivacy";
 import { checkpointReplies } from "./checkpointReplies";
@@ -552,6 +557,36 @@ describe("Public Panther transcripts", () => {
         }),
       ).toEqual(projected);
     }
+  });
+
+  it("publishes an older eligible quote and strips unrelated text and credential values", async () => {
+    const source = "Earlier reply. The result is ready.";
+    const secret = "sample-secret-value";
+    const quoted = (text: string, from: string, comment = "Check this again") =>
+      serializeAssistantCitation({
+        version: 1,
+        environmentId: shared.environmentId,
+        threadId: ThreadId.make(from),
+        messageId: MessageId.make("old-source"),
+        ...createAssistantTextSelector(text, 0, text.length)!,
+        comment,
+      });
+    const outside = quoted("A different thread's private excerpt", "unrelated");
+    const own = quoted("The result is ready", shared.threadId);
+    const key = quoted(secret, shared.threadId);
+    const current = await publishQuotes([outside, own, key].join("\n"), async (citation) => {
+      if (citation.threadId !== shared.threadId) return null;
+      return citation.text === secret ? `password: ${secret}` : source;
+    });
+    expect(current).toContain("> The result is ready");
+    expect(current).toContain("Check this again");
+    expect(current).not.toContain("private excerpt");
+    expect(current).not.toContain(secret);
+    expect(current).not.toContain("t3-citation:");
+    const old = JSON.stringify(parseSharedPacket(JSON.stringify({ text: outside })));
+    expect(old).toContain("Check this again");
+    expect(old).not.toContain("private excerpt");
+    expect(old).not.toContain("t3-citation:");
   });
 
   it("removes the provider envelope and unresolved chips without losing surrounding text", () => {

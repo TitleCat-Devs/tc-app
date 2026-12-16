@@ -8,6 +8,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 
 import { AuthClientMetadata } from "@t3tools/contracts";
 
+import { connectRevocations } from "../panther/connectRevocations.ts";
 import { type AuthPairingLinkRepositoryError, PersistenceSqlError } from "./Errors.ts";
 
 export const AuthConnectDeviceRecord = Schema.Struct({
@@ -46,6 +47,7 @@ export class AuthConnectDeviceRepository extends Context.Service<
     readonly trustFromActiveConnectRequest: (
       input: typeof TrustFromActiveConnectRequestInput.Type,
     ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
+    readonly isRevoked: (key: string) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
     readonly isTrusted: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
@@ -68,6 +70,7 @@ const sqlError = (operation: string) => (cause: unknown) =>
 /** @public */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const revocations = connectRevocations(sql);
 
   const trustRow = SqlSchema.void({
     Request: TrustInput,
@@ -152,10 +155,18 @@ export const make = Effect.gen(function* () {
 
   const trustFromActiveConnectRequest: AuthConnectDeviceRepository["Service"]["trustFromActiveConnectRequest"] =
     (input) =>
-      trustFromActiveConnectRequestRows(input).pipe(
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError(sqlError("AuthConnectDeviceRepository.trustFromActiveConnectRequest")),
-      );
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [row] = yield* trustFromActiveConnectRequestRows(input);
+            if (!row) return false;
+            yield* revocations.clear(row.proofKeyThumbprint);
+            return true;
+          }),
+        )
+        .pipe(
+          Effect.mapError(sqlError("AuthConnectDeviceRepository.trustFromActiveConnectRequest")),
+        );
 
   const isTrusted: AuthConnectDeviceRepository["Service"]["isTrusted"] = (proofKeyThumbprint) =>
     isTrustedRow({ proofKeyThumbprint }).pipe(
@@ -171,23 +182,39 @@ export const make = Effect.gen(function* () {
     );
 
   const remove: AuthConnectDeviceRepository["Service"]["remove"] = (proofKeyThumbprint) =>
-    removeRows({ proofKeyThumbprint }).pipe(
-      Effect.map((rows) => rows.length > 0),
-      Effect.mapError(sqlError("AuthConnectDeviceRepository.remove")),
-    );
+    sql
+      .withTransaction(
+        revocations
+          .remember(proofKeyThumbprint)
+          .pipe(Effect.andThen(removeRows({ proofKeyThumbprint }))),
+      )
+      .pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(sqlError("AuthConnectDeviceRepository.remove")),
+      );
 
   const removeAllExcept: AuthConnectDeviceRepository["Service"]["removeAllExcept"] = (
     keepProofKeyThumbprint,
   ) =>
-    removeAllExceptRows({ keepProofKeyThumbprint }).pipe(
-      Effect.map((rows) => rows.length),
-      Effect.mapError(sqlError("AuthConnectDeviceRepository.removeAllExcept")),
-    );
+    sql
+      .withTransaction(
+        revocations
+          .rememberAllExcept(keepProofKeyThumbprint)
+          .pipe(Effect.andThen(removeAllExceptRows({ keepProofKeyThumbprint }))),
+      )
+      .pipe(
+        Effect.map((rows) => rows.length),
+        Effect.mapError(sqlError("AuthConnectDeviceRepository.removeAllExcept")),
+      );
 
   return {
     trust,
     trustFromActiveConnectRequest,
     isTrusted,
+    isRevoked: (key) =>
+      revocations
+        .isRevoked(key)
+        .pipe(Effect.mapError(sqlError("AuthConnectDeviceRepository.isRevoked"))),
     list,
     remove,
     removeAllExcept,

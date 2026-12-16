@@ -56,13 +56,34 @@ export interface ThreadFindMatch {
   readonly occurrence: number;
 }
 
+const findPointers = new WeakMap<Document, Element>();
+
+export function trackReadOnlyFindPointer(doc: Document) {
+  const pointer = (event: PointerEvent) => {
+    if (isElementOfAnyWindow(event.target)) findPointers.set(doc, event.target);
+  };
+  doc.addEventListener("pointerdown", pointer, true);
+  return () => {
+    doc.removeEventListener("pointerdown", pointer, true);
+    findPointers.delete(doc);
+  };
+}
+
 export function isReadOnlyThreadFindTarget(root: Element, target: EventTarget | null): boolean {
-  return (
-    root.checkVisibility() &&
-    isElementOfAnyWindow(target) &&
-    !target.closest("[role=dialog], [role=alertdialog]") &&
-    (target === root.ownerDocument.body ||
-      root.closest("[data-readonly-thread-find-region]")?.contains(target) === true)
+  const hidden = '[hidden], [inert], [aria-hidden="true"], [data-workspace-unavailable="true"]';
+  if (
+    !root.checkVisibility() ||
+    root.closest(hidden) ||
+    !isElementOfAnyWindow(target) ||
+    target.closest("[role=dialog], [role=alertdialog]")
+  )
+    return false;
+  const region = root.closest("[data-readonly-thread-find-region]");
+  if (target !== root.ownerDocument.body) return region?.contains(target) === true;
+  const pointer = findPointers.get(root.ownerDocument);
+  if (pointer?.isConnected && !pointer.closest(hidden)) return region?.contains(pointer) === true;
+  return ![...root.ownerDocument.querySelectorAll("[data-chat-header]")].some(
+    (header) => header.checkVisibility() && !header.closest(hidden),
   );
 }
 

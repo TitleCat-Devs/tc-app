@@ -602,6 +602,14 @@ export type OrchestratorMcpThreadTimelineItem = typeof OrchestratorMcpThreadTime
 
 export const OrchestratorMcpThreadReadResult = Schema.Struct({
   thread: OrchestratorMcpThreadDetail,
+  pantherProductionLinks: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        url: Schema.String.check(Schema.isMaxLength(350)),
+        replacedBy: Schema.NullOr(Schema.String.check(Schema.isMaxLength(350))),
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
   recentRuns: Schema.Array(OrchestratorMcpThreadRun),
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
   nextPosition: Schema.NullOr(NonNegativeInt),

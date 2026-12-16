@@ -18500,6 +18500,8 @@
   "d7034d415686736e": "Publicera agentaktivitet till mobilklienter",
   "27a7289166eacd48": "Behåll webhook-begäranden i upp till 24 timmar medan miljön är offline och leverera dem sedan. Av: T3 Connect vidarebefordrar bara begäranden och lagrar ingenting.",
   "5f669fd5872b89f4": "Håll kvar webhook-begäranden medan miljön är offline",
+  "7c009dc31281a7ba": "Godkännande av TitleCat-enheter",
+  "48a94ec68d2e7e00": "Enheter som är inloggade på samma TitleCat-konto ansluts automatiskt. Enheter vars åtkomst har återkallats måste godkännas uttryckligen för att kunna anslutas igen.",
   "3d1d92c9a884cd2a": "Kräv godkännande för nya T3 Connect-enheter",
   "3bcb3fc1a1c35db7": "Din session har inte behörighet att hantera åtkomst.",
   "02e1b594e2acb6ed": "T3 Connect",

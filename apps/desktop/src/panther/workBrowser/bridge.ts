@@ -26,6 +26,7 @@ export function workBrowserBridge(
   let pending: { url: string; until: number } | null = null;
   return {
     workBrowser: {
+      openExternalWebLink: (request) => ipc.invoke(PANTHER_OPEN_SLACK_LINK_CHANNEL, request),
       openSlackLink: (request) => ipc.invoke(PANTHER_OPEN_SLACK_LINK_CHANNEL, request),
       onLink: (open) => {
         const receive = (_event: unknown, url: unknown, destination: unknown) => {

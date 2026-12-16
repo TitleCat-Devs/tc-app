@@ -2,13 +2,21 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import {
   isReadOnlyThreadFindTarget,
+  trackReadOnlyFindPointer,
   stepThreadFindIndex,
   type ThreadFindMatch,
 } from "./threadFind";
@@ -53,28 +61,110 @@ function findRows(
   return { count, rows };
 }
 
+export interface ReadOnlyHistoryFind {
+  readonly cursor: string | null;
+  readonly scan: (
+    cursor: string,
+    signal: AbortSignal,
+  ) => AsyncIterable<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>;
+}
+
+async function scanHistory(
+  scan: ReturnType<ReadOnlyHistoryFind["scan"]>,
+  query: string,
+  theme: "dark" | "light",
+  update: (rows: ReturnType<typeof findRows>["rows"], done?: boolean, failed?: boolean) => void,
+) {
+  const rows: ReturnType<typeof findRows>["rows"] = [];
+  update([]);
+  try {
+    for await (const page of scan) {
+      rows.push(...findRows(page, query, theme).rows);
+      update([...rows]);
+    }
+    update(rows, true);
+  } catch {
+    update(rows, false, true);
+  }
+}
+
 export function useReadOnlyThreadFind(
   root: RefObject<HTMLDivElement | null>,
   enabled: boolean,
   items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   history: MessagesTimelineHistoryControls | undefined,
   theme: "dark" | "light",
+  earlier?: ReadOnlyHistoryFind,
 ) {
   const view = useOwnerWindow();
   const restore = useRef<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(0);
-  const [state, setState] = useState({ query: "", index: 0, navigationId: 0 });
+  const [state, setState] = useState({
+    query: "",
+    selected: null as ThreadFindMatch | null,
+    navigationId: 0,
+  });
   const query = open ? normalizeThreadSearchQuery(state.query) : "";
+  const scanQuery = useDeferredValue(query);
   const searching = enabled && query.length > 0;
-  const { count, rows } = searching ? findRows(items, query, theme) : { count: 0, rows: [] };
-  const index = state.index < count ? state.index : 0;
+  const scan = earlier?.scan;
+  const cursor = earlier?.cursor ?? null;
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const [pages, setPages] = useState<{
+    query: string;
+    cursor: string;
+    rows: ReturnType<typeof findRows>["rows"];
+    done: boolean;
+    failed: boolean;
+    attempt: number;
+  } | null>(null);
+  const loaded = searching ? findRows(items, query, theme) : { count: 0, rows: [] };
+  const relevant =
+    pages?.query === query && pages.cursor === cursor && pages.attempt === searchAttempt
+      ? pages
+      : null;
+  const loadedIds = new Set(loaded.rows.map(({ entryId }) => entryId));
+  const rows = [...loaded.rows];
+  let count = loaded.count;
+  for (const row of relevant?.rows ?? []) {
+    if (loadedIds.has(row.entryId)) continue;
+    loadedIds.add(row.entryId);
+    rows.push({ ...row, start: count });
+    count += row.hits;
+  }
+  const current = state.selected;
+  const pinned =
+    current &&
+    rows.find(({ entryId, hits }) => entryId === current.entryId && hits > current.occurrence);
+  const index = pinned ? pinned.start + pinned.hits - 1 - current.occurrence : 0;
   const row = rows.find(({ start, hits }) => index >= start && index < start + hits);
-  const counting = searching && history?.hasMoreHistory === true && !history.error;
-  const error = searching && !!history?.error;
   const match = row
     ? { entryId: row.entryId, runId: row.runId, occurrence: row.hits - 1 - (index - row.start) }
     : null;
+  if (searching && match && !current) setState({ ...state, selected: match });
+
+  const counting =
+    searching &&
+    (scan
+      ? cursor !== null && relevant?.done !== true && relevant?.failed !== true
+      : history?.hasMoreHistory === true && !history.error);
+  const error = searching && (!!history?.error || relevant?.failed === true);
+  const jumpMissing =
+    match !== null && !loaded.rows.some(({ entryId }) => entryId === match.entryId);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- search authorized history windows separately from the rendered timeline
+  useEffect(() => {
+    if (!enabled || !scanQuery || !scan || !cursor) return;
+    const controller = new AbortController();
+    const update = (rows: ReturnType<typeof findRows>["rows"], done = false, failed = false) => {
+      if (!controller.signal.aborted)
+        setPages({ query: scanQuery, cursor, rows, done, failed, attempt: searchAttempt });
+    };
+    void scanHistory(scan(cursor, controller.signal), scanQuery, theme, update);
+    return () => controller.abort();
+  }, [enabled, scanQuery, cursor, scan, theme, searchAttempt]);
+
   const close = () => {
     setOpen(false);
     restore.current?.focus();
@@ -88,7 +178,8 @@ export function useReadOnlyThreadFind(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- route the find shortcut while this session is on screen
   useEffect(() => {
     if (!enabled) return;
-    return registerCommands(
+    const cleanup = trackReadOnlyFindPointer(view.document);
+    const unregister = registerCommands(
       {
         "chat.find": (event) => {
           event.preventDefault();
@@ -107,19 +198,30 @@ export function useReadOnlyThreadFind(
         onKeyDown: (event) => closeFromKey(event),
       },
     );
+    return () => {
+      cleanup();
+      unregister();
+    };
   }, [enabled, root, view]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- continue the session's authorized older-page reads while a search is open
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fill in the selected row on demand before the existing timeline can scroll to it
   useEffect(() => {
-    if (counting && history && !history.loading) history.onLoadEarlier();
-  }, [counting, history]);
+    if ((jumpMissing || (!scan && counting)) && history && !history.loading && !history.error) {
+      history.onLoadEarlier();
+    }
+  }, [counting, history, jumpMissing, scan]);
 
-  const step = (direction: 1 | -1) =>
+  const step = (direction: 1 | -1) => {
+    const next = stepThreadFindIndex(index, count, direction);
+    const row = rows.find(({ start, hits }) => next >= start && next < start + hits);
     setState((previous) => ({
       ...previous,
-      index: stepThreadFindIndex(previous.index < count ? previous.index : 0, count, direction),
+      selected: row
+        ? { entryId: row.entryId, runId: row.runId, occurrence: row.hits - 1 - (next - row.start) }
+        : null,
       navigationId: previous.navigationId + 1,
     }));
+  };
   return {
     timeline: {
       findOpen: enabled && open,
@@ -141,10 +243,13 @@ export function useReadOnlyThreadFind(
       onQueryChange: (value: string) =>
         setState((previous) => ({
           query: value,
-          index: 0,
+          selected: null,
           navigationId: previous.navigationId + 1,
         })),
-      onRetry: () => history?.onLoadEarlier(),
+      onRetry: () => {
+        if (relevant?.failed) setSearchAttempt((value) => value + 1);
+        else history?.onLoadEarlier();
+      },
       onClose: close,
       onNext: () => step(1),
       onPrevious: () => step(-1),

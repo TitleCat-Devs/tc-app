@@ -18605,6 +18605,8 @@
   "d7034d415686736e": "Publicar la actividad de agentes en los clientes móviles",
   "27a7289166eacd48": "Guarda las solicitudes de webhook hasta 24 horas mientras este entorno está sin conexión y después las entrega. Desactivado: T3 Connect solo reenvía las solicitudes y no guarda nada.",
   "5f669fd5872b89f4": "Retener las solicitudes de webhook mientras este entorno está sin conexión",
+  "7c009dc31281a7ba": "Aprobación de dispositivos de TitleCat",
+  "48a94ec68d2e7e00": "Los dispositivos con sesión iniciada en la misma cuenta de TitleCat se conectan automáticamente. Los dispositivos con acceso revocado necesitan aprobación explícita para volver a conectarse.",
   "3d1d92c9a884cd2a": "Exigir aprobación para nuevos dispositivos de T3 Connect",
   "3bcb3fc1a1c35db7": "Tu sesión no tiene permiso para gestionar el acceso.",
   "02e1b594e2acb6ed": "T3 Connect",

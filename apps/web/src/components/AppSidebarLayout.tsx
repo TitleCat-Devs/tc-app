@@ -67,6 +67,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { PantherWorkspaceRail, workspaceRailWidth } from "../panther/PantherWorkspaceNav";
+import { ChromeNewThreadButton } from "../panther/chrome-extension/ChromeNewThreadButton";
 import { isChromeSidePanel } from "../panther/chrome-extension/runtime";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -417,6 +418,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
           side="bottom"
         />
       ) : null}
+      {showSidebar && isChromeSidePanel() ? <ChromeNewThreadButton /> : null}
     </div>
   );
 }

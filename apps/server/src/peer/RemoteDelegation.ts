@@ -1,3 +1,4 @@
+import { importDelegatedProduction } from "../panther/delegatedProduction.ts";
 import {
   CommandId,
   type EnvironmentId,
@@ -704,6 +705,10 @@ const make = Effect.gen(function* () {
         maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
         afterPosition,
       });
+      if (afterPosition === 0 && read.pantherProductionLinks?.length) {
+        // Panther: return the peer's structured commit links to the thread that ran the task.
+        yield* importDelegatedProduction(scope.thread.threadId, read.pantherProductionLinks);
+      }
       run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
       reply =
         read.items.findLast(

@@ -204,10 +204,7 @@ import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
 import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { openSlackWorkspaceLink } from "../panther/panel/pantherSurface";
-import {
-  handleSlackMessageLinkClick,
-  handleSlackMessageLinkMenu,
-} from "../panther/slack/slackMessageLinks";
+import { handleBrowserLinkClick, handleBrowserLinkMenu } from "../panther/panel/browserLinkRouting";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
@@ -1639,7 +1636,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               return;
             }
             if (event.defaultPrevented) return;
-            if (handleSlackMessageLinkClick(event, href)) return;
+            if (handleBrowserLinkClick(event, href)) return;
             // Panther: Older desktop builds route Slack links through the workspace.
             if (!event.altKey && openSlackWorkspaceLink(href)) {
               event.preventDefault();
@@ -1693,36 +1690,51 @@ const CHAT_MARKDOWN_COMPONENTS = {
           onKeyDown={(event) => {
             if (href && faviconHost) openContextMenuFromKeyboard(event);
           }}
+          data-browser-link-context={faviconHost ? "" : undefined}
           onContextMenu={(event) => {
             if (!href || !faviconHost) return;
-            if (handleSlackMessageLinkMenu(event, href)) return;
+            const threadLinkAction: "link-to-thread" | "unlink-from-thread" | undefined =
+              !canOperateHost
+                ? undefined
+                : linkedThreadPullRequestFor(href) !== null
+                  ? "unlink-from-thread"
+                  : resolveThreadPullRequest(href) === null
+                    ? undefined
+                    : "link-to-thread";
+            const openInPreview = async (target: string) => {
+              const result = await openExternalLinkInPreview(target);
+              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                reportMarkdownActionFailure(
+                  { operation: "open-link-in-preview", target },
+                  result.cause,
+                );
+              }
+            };
+            if (
+              handleBrowserLinkMenu(event, href, {
+                actions: [
+                  ...(canOpenInPreview ? ["open-in-preview" as const] : []),
+                  ...(threadLinkAction ? [threadLinkAction] : []),
+                ],
+                select: async (action) => {
+                  if (action === "open-in-preview") await openInPreview(href);
+                  else await updateThreadPullRequestLink(href, action === "link-to-thread");
+                },
+              })
+            )
+              return;
             event.preventDefault();
             event.stopPropagation();
             const api = readLocalApi();
             if (!api) return;
             const source = contextMenuSourceOf(event);
-            const threadLinkAction = !canOperateHost
-              ? undefined
-              : linkedThreadPullRequestFor(href) !== null
-                ? "unlink-from-thread"
-                : resolveThreadPullRequest(href) === null
-                  ? undefined
-                  : "link-to-thread";
             void showExternalLinkContextMenu({
               href,
               canOpenInPreview,
               threadLinkAction,
               position: { x: event.clientX, y: event.clientY },
               showContextMenu: (items, position) => api.contextMenu.show(items, position, source),
-              openInPreview: async (target) => {
-                const result = await openExternalLinkInPreview(target);
-                if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                  reportMarkdownActionFailure(
-                    { operation: "open-link-in-preview", target },
-                    result.cause,
-                  );
-                }
-              },
+              openInPreview,
               openExternal: (target) => openExternalLink(target),
               copyLink: (target) =>
                 writeTextToClipboard(target, {

@@ -43,6 +43,10 @@ import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import * as ChromeShareAuthorization from "./panther/ChromeShareAuthorization.ts";
+import * as ProductionCommitStore from "./panther/ProductionCommitStore.ts";
+import * as ProductionHttp from "./panther/productionHttp.ts";
+import * as ThreadProduction from "./panther/ThreadProduction.ts";
+import * as SharedTranscriptHttp from "./panther/sharedTranscriptHttp.ts";
 import * as ChromeShareHttp from "./panther/chromeShareHttp.ts";
 import {
   exemptLongUploadsFromRequestTimeout,
@@ -980,16 +984,13 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
-      Layer.provide(
-        PullRequestHttp.layer.pipe(
-          Layer.provide(ProductionDeployments.layerWithDependencies),
-          Layer.provide(SourceControlRateLimit.layer),
-        ),
-      ),
+      Layer.provide(PullRequestHttp.layer),
+      Layer.provide(ProductionHttp.layer),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(MailHttp.layer),
       Layer.provide(ChromeShareHttp.ticketLayer),
+      Layer.provide(SharedTranscriptHttp.layer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
@@ -1051,8 +1052,18 @@ const layerMakeRoutes = Layer.mergeAll(
       HandoffImport.layer,
     ).pipe(Layer.provideMerge(HandoffGit.layer)),
   ),
-  // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
-  Layer.provide(layerPullRequestService),
+  Layer.provide(
+    ThreadProduction.layer.pipe(
+      Layer.provideMerge(ProductionCommitStore.layer),
+      Layer.provide(
+        ProductionDeployments.layerWithDependencies.pipe(
+          Layer.provide(SourceControlRateLimit.layer),
+        ),
+      ),
+      // Share the service so HTTP and WS clients invalidate each other's cached patches.
+      Layer.provideMerge(layerPullRequestService),
+    ),
+  ),
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
   // The same activity instance RunExecutionService reports to, by layer memoization.

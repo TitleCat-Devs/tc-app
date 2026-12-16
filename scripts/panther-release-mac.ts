@@ -230,6 +230,8 @@ const stageTitlecat = Effect.fn("release.stageTitlecat")(function* (repository: 
   return directory;
 });
 
+const expectedWebConnect = `panther-connect-runtime=${PANTHER_CONNECT_URL}`;
+
 /** Every file the packaged app's boot entry requires is inside its app.asar. */
 const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPath: string) {
   const path = yield* Path.Path;
@@ -247,6 +249,25 @@ const verifyEntryFiles = Effect.fn("release.verifyEntryFiles")(function* (appPat
     "titlecat-rows-preload.cjs",
     "granola-sw-preload.cjs",
   ].filter((name) => !files.has(`/apps/desktop/dist-electron/${name}`));
+  const webBundles = [...files].filter((file) =>
+    /^\/apps\/server\/dist\/client\/assets\/[^/]+\.js$/.test(file),
+  );
+  if (!webBundles.some((file) => extractFile(asar, file.slice(1)).includes(expectedWebConnect))) {
+    return yield* fail("The packaged Panther web client has no stable Connect configuration.");
+  }
+  const serverBundles = [...files].filter(
+    (file) =>
+      file.startsWith("/apps/server/dist/") &&
+      !file.startsWith("/apps/server/dist/client/") &&
+      file.endsWith(".mjs"),
+  );
+  if (
+    !serverBundles.some((file) =>
+      extractFile(asar, file.slice(1)).includes(`t3-connect-runtime=${PANTHER_CONNECT_URL}`),
+    )
+  ) {
+    return yield* fail("The packaged Panther server has no stable Connect relay.");
+  }
   yield* checkTitlecat(path.join(appPath, "Contents/Resources/panther-titlecat"));
   if (required.length === 0 || missing.length > 0) {
     return yield* fail(
@@ -342,6 +363,7 @@ const decodeChromeManifest = Schema.decodeEffect(
     Schema.Struct({
       version: Schema.String,
       key: Schema.optional(Schema.String),
+      permissions: Schema.Array(Schema.String),
     }),
   ),
 );
@@ -374,19 +396,31 @@ const buildChromeExtension = Effect.fn("release.buildChromeExtension")(function*
       env: { PANTHER_CHROME_VERSION: version, VITE_PANTHER_CONNECT_URL: PANTHER_CONNECT_URL },
     },
   );
+  const archive = chromeExtensionArchive(version);
+  const zipPath = path.join(directory, archive);
+  yield* run("/usr/bin/zip", ["-qr", zipPath, "."], { cwd: built });
+  const extracted = path.join(directory, "verify-extension");
+  yield* run("ditto", ["-x", "-k", zipPath, extracted]);
   const manifest = yield* decodeChromeManifest(
-    yield* fs.readFileString(path.join(built, "manifest.json")),
+    yield* fs.readFileString(path.join(extracted, "manifest.json")),
   );
   if (
     manifest.version !== version ||
     manifest.key !== FORK_CHROME_EXTENSION_PUBLIC_KEY ||
-    !(yield* fs.exists(path.join(built, "worker.js")))
+    !manifest.permissions.includes("identity") ||
+    !(yield* fs.exists(path.join(extracted, "worker.js")))
   ) {
     return yield* fail("The Chrome extension package is missing its release identity or worker.");
   }
-  const archive = chromeExtensionArchive(version);
-  const zipPath = path.join(directory, archive);
-  yield* run("/usr/bin/zip", ["-qr", zipPath, "."], { cwd: built });
+  const assets = path.join(extracted, "assets");
+  const bundles = (yield* fs.readDirectory(assets)).filter((file) => file.endsWith(".js"));
+  const configured = yield* Effect.findFirst(bundles, (file) =>
+    fs
+      .readFileString(path.join(assets, file))
+      .pipe(Effect.map((bundle) => bundle.includes(expectedWebConnect))),
+  );
+  if (Option.isNone(configured))
+    return yield* fail("The Chrome archive has no stable Connect configuration.");
   const info = yield* fs.stat(zipPath);
   if (info.size > BigInt(maxChromeArchiveBytes))
     return yield* fail("The Chrome extension archive is too large.");
@@ -495,6 +529,7 @@ const command = Command.make(
             ...passkeyEnv,
             T3CODE_DESKTOP_UPDATE_URL: FEED_URL,
             T3CODE_RELAY_URL: PANTHER_CONNECT_URL,
+            VITE_T3CODE_RELAY_URL: PANTHER_CONNECT_URL,
             VITE_PANTHER_CONNECT_URL: PANTHER_CONNECT_URL,
             PANTHER_TITLECAT_EXTENSION_DIR: extension,
             APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,

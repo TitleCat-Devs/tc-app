@@ -151,6 +151,7 @@ import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { isChromeSidePanel } from "../../panther/chrome-extension/runtime";
 import { ComposerRecordLinks } from "../../panther/records/ComposerRecordLinks";
 import { selectVisibilityCommand } from "../../panther/team-sessions/visibilityCommands";
 import {
@@ -2263,7 +2264,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
-    offerSetup: false,
+    offerSetup: isChromeSidePanel() ? "connected-environment" : false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft

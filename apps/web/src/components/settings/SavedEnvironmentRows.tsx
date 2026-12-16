@@ -919,7 +919,12 @@ function ConfiguredCloudLinkRow({
           }
         />
       ) : null}
-      {managedTunnelActive && connectDeviceApproval ? (
+      {managedTunnelActive && cloudLinkState.data?.sameAccountAutoApproval ? (
+        <SettingsRow
+          title={gt`TitleCat device approval`}
+          description={gt`Devices signed in to the same TitleCat account connect automatically. Revoked devices require explicit approval to reconnect.`}
+        />
+      ) : managedTunnelActive && connectDeviceApproval ? (
         <SettingsRow
           title={setting("connect-device-approval").title}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}

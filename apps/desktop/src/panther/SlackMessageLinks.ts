@@ -1,8 +1,7 @@
-import { WorkBrowserSlackLinkRequest } from "@t3tools/contracts";
-import { slackWorkspaceUrl } from "@t3tools/shared/panther/workspaceLink";
+import { WorkBrowserLinkResult, WorkBrowserSlackLinkRequest } from "@t3tools/contracts";
+import { browserChoiceUrl } from "@t3tools/shared/panther/workspaceLink";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
@@ -18,12 +17,18 @@ import {
 import { launchGoogleChrome } from "./TitlecatChromeMenu.ts";
 import { isWorkspaceLinkHost, openWorkspaceLink } from "./WorkspaceLinks.ts";
 
+const contextActionLabels = {
+  "open-in-preview": "Open in integrated browser",
+  "link-to-thread": "Link to thread",
+  "unlink-from-thread": "Unlink from thread",
+} as const;
+
 export const openSlackMessageLink = DesktopIpc.makeIpcMethod({
   channel: PANTHER_OPEN_SLACK_LINK_CHANNEL,
   payload: WorkBrowserSlackLinkRequest,
-  result: Schema.Literals(["opened", "unavailable", "cancelled"]),
+  result: WorkBrowserLinkResult,
   handler: Effect.fn("panther.openSlackMessageLink")(function* ({ url, action }, event) {
-    const link = slackWorkspaceUrl(url);
+    const link = browserChoiceUrl(url);
     if (!link) return "cancelled";
     const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
     const windows = yield* ElectronWindow.ElectronWindow;
@@ -34,6 +39,7 @@ export const openSlackMessageLink = DesktopIpc.makeIpcMethod({
     if (frame !== event?.senderFrame || frame.detached) return "cancelled";
 
     const preferred = yield* defaultSlackLinkDestination;
+    const contextActions = action.type === "menu" ? [...new Set(action.contextActions)] : [];
     let destination: string | null;
     if (action.type === "menu") {
       const owner = Option.getOrNull(yield* windows.focusedMainOrFirst);
@@ -42,7 +48,11 @@ export const openSlackMessageLink = DesktopIpc.makeIpcMethod({
       destination = Option.getOrNull(
         yield* menu.showContextMenu({
           window: owner,
-          items: [...slackLinkDestinationMenu(preferred), { id: "copy", label: "Copy Link" }],
+          items: [
+            ...slackLinkDestinationMenu(preferred),
+            ...contextActions.map((id) => ({ id, label: contextActionLabels[id] })),
+            { id: "copy", label: "Copy Link" },
+          ],
           position: Option.some(action.position),
           source: Option.some(action.source),
         }),
@@ -63,6 +73,8 @@ export const openSlackMessageLink = DesktopIpc.makeIpcMethod({
       return openWorkspaceLink(host, link.href, platform, "persistent-browser")
         ? "opened"
         : "cancelled";
+    const contextAction = contextActions.find((id) => id === destination);
+    if (contextAction) return contextAction;
     if (destination === "copy") {
       const shell = yield* ElectronShell.ElectronShell;
       yield* shell.copyText(url);

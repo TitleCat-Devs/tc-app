@@ -8,7 +8,11 @@ export * from "./acpRegistry.ts";
 export * from "./auth.ts";
 export * from "./environment.ts";
 export * from "./environmentHttp.ts";
-export type { PantherDeploymentResult } from "./panther/deployments.ts";
+export type {
+  PantherDeploymentResult,
+  PantherThreadProduction,
+  PantherProductionLinkEvent,
+} from "./panther/deployments.ts";
 export { parsePantherDeploymentReference } from "./panther/deployments.ts";
 export * from "./panther/chromeShare.ts";
 export * from "./panther/mail.ts";

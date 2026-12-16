@@ -79,6 +79,14 @@ const noRevision: PantherDeploymentResult = {
 export class ProductionDeployments extends Context.Service<
   ProductionDeployments,
   {
+    readonly resolveCommit: (reference: string) => Effect.Effect<string | null>;
+    readonly pullRevision: (
+      repository: string,
+      pull: string,
+    ) => Effect.Effect<{
+      readonly revision: string;
+      readonly replaced: ReadonlyArray<string>;
+    } | null>;
     readonly read: (reference: string) => Effect.Effect<PantherDeploymentResult>;
   }
 >()("@t3tools/source-control-github/server/panther/deployments/ProductionDeployments") {}
@@ -102,6 +110,45 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => null),
   );
+
+  const resolveCommit = Effect.fn("ProductionDeployments.resolveCommit")(function* (
+    reference: string,
+  ) {
+    const link = parsePantherDeploymentReference(reference);
+    if (!link?.revision) return null;
+    const commit = yield* json(`repos/${link.repository}/commits/${link.revision}`, Commit);
+    return commit?.sha.toLowerCase().startsWith(link.revision) ? commit.sha.toLowerCase() : null;
+  });
+
+  const pullRevision = Effect.fn("ProductionDeployments.pullRevision")(function* (
+    repository: string,
+    pull: string,
+  ) {
+    const root = `repos/${repository}/pulls/${pull}`;
+    const pullRequest = yield* json(root, Pull);
+    if (!pullRequest) return null;
+    if (!pullRequest.merged || !pullRequest.merge_commit_sha) {
+      return { revision: pullRequest.head.sha, replaced: [] };
+    }
+    const revision = pullRequest.merge_commit_sha.toLowerCase();
+    const [commits, relation] = yield* Effect.all(
+      [
+        json(`${root}/commits?per_page=100`, Schema.Array(Commit)),
+        json(
+          `repos/${repository}/compare/${pullRequest.head.sha}...${revision}?per_page=1`,
+          Comparison,
+        ),
+      ],
+      { concurrency: 2 },
+    );
+    const replaced =
+      relation?.status === "diverged" || relation?.status === "behind"
+        ? [...new Set([pullRequest.head.sha, ...(commits?.map(({ sha }) => sha) ?? [])])].filter(
+            (sha) => sha !== revision,
+          )
+        : [];
+    return { revision, replaced };
+  });
 
   const read = Effect.fn("ProductionDeployments.read")(function* (reference: string) {
     const link = parsePantherDeploymentReference(reference);
@@ -147,7 +194,7 @@ const make = Effect.gen(function* () {
         [...groups].slice(0, 8),
         ([name, group]) =>
           Effect.gen(function* () {
-            const [latest, previous] = group.sort((a, b) => b.id - a.id);
+            const [latest, ...previous] = group.sort((a, b) => b.id - a.id);
             if (!latest) return unknown(name);
             const url = `${site}/deployments`;
             const [history, relation] = yield* Effect.all(
@@ -166,16 +213,16 @@ const make = Effect.gen(function* () {
                 return { ...evidence, state: "queued" } as const;
               if (status === "error" || status === "failure")
                 return { ...evidence, state: "failed" } as const;
-            } else if (status === "success" && relation === "behind" && previous) {
-              const [old, contained] = yield* Effect.all(
-                [
-                  json(`${root}/deployments/${previous.id}/statuses?per_page=10`, Statuses),
-                  compare(previous.sha),
-                ],
-                { concurrency: 2 },
-              );
-              if (includes(contained) && old?.some(({ state }) => state === "success")) {
-                return { ...evidence, state: "rolled_back" } as const;
+            } else if (status === "success" && (relation === "behind" || relation === "diverged")) {
+              for (const deployment of previous) {
+                if (!includes(yield* compare(deployment.sha))) continue;
+                const old = yield* json(
+                  `${root}/deployments/${deployment.id}/statuses?per_page=10`,
+                  Statuses,
+                );
+                if (old?.some(({ state }) => state === "success")) {
+                  return { ...evidence, state: "rolled_back" } as const;
+                }
               }
             }
             return { ...evidence, state: "unknown" } as const;
@@ -224,6 +271,7 @@ const make = Effect.gen(function* () {
       const comparisons = new Map<string, string>();
       return yield* Effect.forEach(jobs, ({ name, job }) =>
         Effect.gen(function* () {
+          let latest: { url: string; revision: string } | null = null;
           for (const attempt of attempts) {
             const target = attempt.jobs.find(
               ({ name, conclusion }) => name === job && conclusion !== "skipped",
@@ -233,7 +281,21 @@ const make = Effect.gen(function* () {
             const relation = comparisons.get(published) ?? (yield* compare(published));
             comparisons.set(published, relation);
             const url = `${site}/actions/runs/${attempt.run.id}`;
-            if (!includes(relation)) return { ...unknown(name, url), revision: published };
+            if (latest) {
+              if (includes(relation) && target.conclusion === "success") {
+                return { name, ...latest, state: "rolled_back" } satisfies Target;
+              }
+              continue;
+            }
+            if (!includes(relation)) {
+              if (
+                target.conclusion !== "success" ||
+                (relation !== "behind" && relation !== "diverged")
+              )
+                return { ...unknown(name, url), revision: published };
+              latest = { url, revision: published };
+              continue;
+            }
             const state =
               target.conclusion === "success"
                 ? "verified"
@@ -246,7 +308,9 @@ const make = Effect.gen(function* () {
                       : "unknown";
             return { name, url, revision: published, state } satisfies Target;
           }
-          return unknown(name);
+          return latest
+            ? { ...unknown(name, latest.url), revision: latest.revision }
+            : unknown(name);
         }),
       );
     });
@@ -287,16 +351,10 @@ const make = Effect.gen(function* () {
       revision,
       commitUrl: `${site}/commit/${revision}`,
       checks: checkState,
-      targets: [
-        ...(mac ? [mac] : []),
-        ...targets,
-        ...titlecat,
-        ...plugin,
-        ...(isTitlecat ? [unknown("CRM"), unknown("Email service")] : []),
-      ],
+      targets: [...(mac ? [mac] : []), ...targets, ...titlecat, ...plugin],
     } satisfies PantherDeploymentResult;
   });
-  return ProductionDeployments.of({ read });
+  return ProductionDeployments.of({ read, resolveCommit, pullRevision });
 });
 
 export const layer = Layer.effect(ProductionDeployments, make);

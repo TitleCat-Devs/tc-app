@@ -24,7 +24,7 @@ import { ScrollToEndButton } from "./TimelineOverlays";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import type { TimelineRow, TurnItemSource } from "./timelineRowContext";
-import { useReadOnlyThreadFind } from "./useReadOnlyThreadFind";
+import { useReadOnlyThreadFind, type ReadOnlyHistoryFind } from "./useReadOnlyThreadFind";
 import { useTimelineFollow } from "./useTimelineFollow";
 
 // The timeline needs an environment id to key its rows. No environment answers to this one, so a
@@ -46,6 +46,7 @@ export function ReadOnlyThreadTimeline(props: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
   readonly enableFind?: boolean;
+  readonly earlierFind?: ReadOnlyHistoryFind;
   /** Where expanded rows read an item's detail. */
   readonly turnItemSource: TurnItemSource;
   /** Preview URLs for the messages' attachments, keyed by attachment id. */
@@ -72,6 +73,7 @@ export function ReadOnlyThreadTimeline(props: {
     items,
     props.historyControls,
     resolvedTheme,
+    props.earlierFind,
   );
   const entries = useIncrementalTimelineEntries(threadKey, {
     visibleTurnItems: items,

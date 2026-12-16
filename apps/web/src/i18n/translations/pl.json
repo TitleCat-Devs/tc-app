@@ -20048,6 +20048,8 @@
   "d7034d415686736e": "Publikuj aktywność agenta do klientów mobilnych",
   "27a7289166eacd48": "Przechowuj żądania webhooków do 24 godzin, gdy to środowisko jest offline, a następnie je dostarczaj. Wyłączone: T3 Connect tylko przekazuje żądania i nic nie przechowuje.",
   "5f669fd5872b89f4": "Wstrzymuj żądania webhooków, gdy to środowisko jest offline",
+  "7c009dc31281a7ba": "Zatwierdzanie urządzeń TitleCat",
+  "48a94ec68d2e7e00": "Urządzenia zalogowane na to samo konto TitleCat łączą się automatycznie. Urządzenia, którym cofnięto dostęp, wymagają wyraźnej zgody na ponowne połączenie.",
   "3d1d92c9a884cd2a": "Wymagaj zatwierdzenia nowych urządzeń T3 Connect",
   "3bcb3fc1a1c35db7": "Twoja sesja nie ma uprawnień do zarządzania dostępem.",
   "02e1b594e2acb6ed": "T3 Connect",

@@ -198,7 +198,11 @@ function ConfiguredConnectOnboardingDialog() {
     if (isApplying) return;
     // Onboarding only turns approval on; turning it off stays in Settings. Publishing waits
     // for the save, so a failed save cannot leave the machine reachable without approval.
-    if (requireDeviceApproval && !deviceApprovalRequired) {
+    if (
+      !linkStateData?.sameAccountAutoApproval &&
+      requireDeviceApproval &&
+      !deviceApprovalRequired
+    ) {
       setIsApplying(true);
       const saved = await new Promise<boolean>((resolve) =>
         updatePrimarySettings(
@@ -281,7 +285,9 @@ function ConfiguredConnectOnboardingDialog() {
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
               requireDeviceApproval={
-                canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
+                canRequireDeviceApproval && !linkStateData?.sameAccountAutoApproval
+                  ? requireDeviceApproval || deviceApprovalRequired
+                  : null
               }
               requireDeviceApprovalLocked={deviceApprovalRequired}
               onRequireDeviceApprovalChange={setRequireDeviceApproval}

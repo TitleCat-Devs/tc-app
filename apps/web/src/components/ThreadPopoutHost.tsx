@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { installBrowserLinkRouting } from "../panther/panel/browserLinkRouting";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
@@ -138,8 +139,17 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   useEffect(() => {
     if (gone) closeThreadPopout(threadRef);
   }, [gone, threadRef]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
-  useEffect(() => startPopoutWindow(popout.window), [popout.window]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes, focus and browser routing
+  useEffect(() => {
+    const stopWindow = startPopoutWindow(popout.window);
+    const stopLinks = window.desktopBridge?.workBrowser?.openExternalWebLink
+      ? installBrowserLinkRouting(popout.window.document)
+      : undefined;
+    return () => {
+      stopLinks?.();
+      stopWindow();
+    };
+  }, [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
 
   if (gone) return null;

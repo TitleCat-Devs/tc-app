@@ -241,7 +241,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect(yield* serverAuth.listConnectDevices()).toEqual([]);
           const afterRevoke = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
-            requireApproval: true,
+            requireApproval: false,
           });
           expect((yield* exchange(afterRevoke.credential).pipe(Effect.flip))._tag).toBe(
             "ServerAuthConnectApprovalPendingError",

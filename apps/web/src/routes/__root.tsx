@@ -1,3 +1,4 @@
+import { installBrowserLinkRouting } from "../panther/panel/browserLinkRouting";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -161,7 +162,11 @@ function RootRouteNotFoundView() {
 }
 
 function RootSurface({ children }: { readonly children: ReactNode }) {
-  // Keep notifications across workspace navigation, but discard them when employee access ends.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- route external anchor activations from every Panther surface
+  useEffect(() => {
+    if (!window.desktopBridge?.workBrowser?.openExternalWebLink) return;
+    return installBrowserLinkRouting(document);
+  }, []);
   return (
     <ToastProvider>
       <AnchoredToastProvider>

@@ -3,6 +3,8 @@ import {
   TITLECAT_ADMIN_HOSTNAME,
   TITLECAT_SLACK_HOSTNAME,
 } from "../forkBrand.ts";
+import { isWildcardHost } from "../hostClassification.ts";
+import { isLoopbackHost } from "../preview.ts";
 
 const SLACK_ARCHIVE_PATH = /^\/(?:archives|messages)\/([CDG][A-Z0-9]{1,31})(?:\/(p\d{7,18}))?\/?$/;
 const SLACK_CLIENT_PATH = /^\/client(?:\/[TE][A-Z0-9]{1,31}(?:\/[^/]+(?:\/.*)?)?)?\/?$/;
@@ -54,6 +56,20 @@ export function slackWorkspaceUrl(address: string): URL | null {
   return (url.hostname === "slack.com" || workspaceHost) && url.pathname === "/app_redirect"
     ? url
     : null;
+}
+
+export function browserChoiceUrl(address: string): URL | null {
+  const url = workspaceUrl(address);
+  if (
+    !url ||
+    isLoopbackHost(url.hostname) ||
+    isWildcardHost(url.hostname) ||
+    url.hostname === "meet.google.com" ||
+    /\/(?:oauth2?|authorize|sso|saml|signin|sign-in|login)(?:\/|$)/i.test(url.pathname)
+  )
+    return null;
+  const internal = workspaceLink(url);
+  return internal && internal.section !== "slack" ? null : url;
 }
 
 // Only stable app destinations belong in panel state. Leave full web addresses in the native browser.

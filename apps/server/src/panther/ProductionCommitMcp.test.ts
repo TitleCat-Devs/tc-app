@@ -14,20 +14,27 @@ import {
 } from "../mcp/McpToolAccess.testkit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { ProductionCommitStore, layer as storeLayer } from "./ProductionCommitStore.ts";
+import { ThreadProduction } from "./ThreadProduction.ts";
+import { parsePantherDeploymentReference } from "@t3tools/contracts";
 import { handlers, toolkit } from "./ProductionCommitMcp.ts";
 
 const services = Layer.mergeAll(
   liveThreadsLayer,
-  ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layerDigest),
-    Layer.provide(Sqlite.layerMemory),
-  ),
-);
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  storeLayer,
+  Layer.succeed(ThreadProduction, {
+    published: (url) => Effect.succeed(parsePantherDeploymentReference(url)?.url ?? null),
+    read: () => Effect.die("This test only links revisions"),
+    legacyRead: () => Effect.die("This test only links revisions"),
+  }),
+).pipe(Layer.provide(Sqlite.layerMemory));
 
 it.effect(
   "links multiple validated revisions to their calling thread and keeps retries idempotent",
   () =>
     Effect.gen(function* () {
+      const store = yield* ProductionCommitStore;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threadId = ThreadId.make("production-commit-thread");
       const thread = idleThreadProjection(liveThreadShell(threadId)).thread;
@@ -65,7 +72,15 @@ it.effect(
         invalidUrls: [invalid],
       });
       yield* link;
-      expect(yield* projections.getThreadProductionCommitLinks(threadId)).toEqual([last, first]);
-      expect(yield* projections.getThreadProductionCommitLinks(ThreadId.make("other"))).toEqual([]);
+      expect((yield* store.list(threadId)).map(({ url }) => url)).toEqual([last, first]);
+      expect(yield* store.list(ThreadId.make("other"))).toEqual([]);
+      yield* store.update(threadId, [], [last], []);
+      yield* store.update(threadId, [last], [], [{ oldUrl: first, newUrl: last }], false);
+      expect(yield* store.list(threadId)).toEqual([{ url: first, replacedBy: null }]);
+      yield* store.update(threadId, [last], [], [{ oldUrl: first, newUrl: last }]);
+      expect(yield* store.list(threadId)).toEqual([
+        { url: last, replacedBy: null },
+        { url: first, replacedBy: last },
+      ]);
     }).pipe(Effect.provide(services)),
 );

@@ -1,5 +1,7 @@
 import type { WorkObject } from "../objects/workObject";
 
+export const chromeMicrophoneHtml = "src/panther/chrome-extension/microphone.html";
+
 interface ChromeEvent<Listener> {
   addListener(listener: Listener): void;
   removeListener(listener: Listener): void;
@@ -10,6 +12,7 @@ type SessionChange = Readonly<Record<string, { readonly newValue?: unknown }>>;
 interface ChromeExtension {
   readonly runtime: {
     readonly id: string;
+    getURL?(path: string): string;
     sendMessage(message: unknown): Promise<unknown>;
   };
   readonly identity?: {
@@ -21,6 +24,11 @@ interface ChromeExtension {
   };
   readonly windows: {
     getCurrent(): Promise<{ readonly id?: number }>;
+  };
+  readonly tabs?: {
+    create(properties: { readonly url: string }): Promise<unknown>;
+    getCurrent(): Promise<{ readonly id?: number } | undefined>;
+    remove(tabId: number): Promise<void>;
   };
   readonly storage: {
     readonly session: {

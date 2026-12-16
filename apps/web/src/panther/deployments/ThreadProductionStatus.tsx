@@ -1,20 +1,36 @@
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
-import { createEnvironmentQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
+  environmentSessionGenerationAtom,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
-  parsePantherDeploymentReference,
   type PantherDeploymentResult,
+  type PantherThreadProduction,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
-import { ChevronDownIcon, RadioTowerIcon, RefreshCwIcon } from "lucide-react";
-import { useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  createPopoverController,
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@ui-sdk/react/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
+import { RefreshCwIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { OpenPopupRegistration, PopupActionsProvider } from "../../components/ui/open-popups";
+import { usePortalContainer } from "../../components/ui/portal-container";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { IconAction } from "../ui/IconAction";
@@ -23,29 +39,31 @@ const production = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   label: "panther:production",
   execute: ({
     threadId,
-    reference,
-    fallbackReference,
   }: {
     readonly threadId: ThreadId;
-    readonly reference?: string;
-    readonly fallbackReference?: string;
-    readonly gitActivity?: string;
+    readonly linkedRevision?: string | undefined;
   }) =>
     executeConnectedEnvironmentHttpRequest({
-      group: "pullRequests",
+      group: "pantherProduction",
       method: "POST",
-      timeoutMs: 35_000,
-      url: (urls) => urls.production(),
-      request: ({ client, headers }) =>
-        client.production({
-          headers,
-          payload: {
-            threadId,
-            ...(reference ? { reference } : {}),
-            ...(fallbackReference ? { fallbackReference } : {}),
-          },
-        }),
+      timeoutMs: 65_000,
+      url: (urls) => urls.read(),
+      request: ({ client, headers }) => client.read({ headers, payload: { threadId } }),
     }),
+});
+
+const watchLinks = createEnvironmentCommand(connectionAtomRuntime, {
+  label: "panther:production-links",
+  execute: (threadId: ThreadId) => {
+    const params = { threadId };
+    return executeConnectedEnvironmentHttpRequest({
+      group: "pantherProduction",
+      method: "GET",
+      timeoutMs: 35_000,
+      url: (urls) => urls.changes({ params }),
+      request: ({ client, headers }) => client.changes({ params, headers }),
+    });
+  },
 });
 
 const stateText: Record<PantherDeploymentResult["targets"][number]["state"], string> = {
@@ -71,24 +89,14 @@ function ProductionEvidence({ data }: { readonly data: PantherDeploymentResult }
   }
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-1 text-muted-foreground">
-        <a
-          href={data.commitUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="font-mono underline underline-offset-2"
-        >
-          {data.revision.slice(0, 8)}
-        </a>
-        <a
-          href={`${data.commitUrl}/checks`}
-          target="_blank"
-          rel="noreferrer"
-          className="hover:underline"
-        >
-          {checkText[data.checks]}
-        </a>
-      </div>
+      <a
+        href={`${data.commitUrl}/checks`}
+        target="_blank"
+        rel="noreferrer"
+        className="text-muted-foreground hover:underline"
+      >
+        {checkText[data.checks]}
+      </a>
       {data.targets.length ? (
         <ul className="divide-y divide-border">
           {data.targets.map(({ name, state, revision, url }) => (
@@ -134,152 +142,222 @@ function ProductionEvidence({ data }: { readonly data: PantherDeploymentResult }
   );
 }
 
-function ThreadProductionPanel({
-  threadRef,
-  linked,
-  gitActivity,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly linked: string | undefined;
-  readonly gitActivity: string | undefined;
-}) {
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<string>();
-  const items = useQuietThreadProjection(open ? threadRef : null)?.projection.visibleTurnItems;
-  const lastChange = items?.findLast(
-    ({ item }) =>
-      item.completedAt !== null &&
-      ((item.type === "command_execution" && /\bgit\s+(?:commit|push)\b/.test(item.input)) ||
-        (item.type === "dynamic_tool" && /(?:^|[.:_/-])link_commits$/.test(item.toolName ?? ""))),
-  );
-  const input = {
-    threadId: threadRef.threadId,
-    gitActivity: `${gitActivity ?? ""}:${lastChange?.item.id ?? ""}`,
-  };
-  const revisions = useEnvironmentQuery(
-    open
-      ? production({
-          environmentId: threadRef.environmentId,
-          input: { ...input, ...(linked ? { fallbackReference: linked } : {}) },
-        })
-      : null,
-  );
-  const commits = revisions.data?.recordedCommits ?? [];
-  const latest = commits[0] ?? linked;
-  const other =
-    selected && selected !== latest && (commits.includes(selected) || selected === linked)
-      ? selected
-      : undefined;
-  const details = useEnvironmentQuery(
-    open && other
-      ? production({
-          environmentId: threadRef.environmentId,
-          input: { ...input, reference: other },
-        })
-      : null,
-  );
-  const reference = other ?? latest;
-  const query = other ? details : revisions;
-  return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className="border-t border-border/60"
-      data-thread-details-block
-    >
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-start text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-        <RadioTowerIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="flex-1">Production status</span>
-        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 group-aria-expanded:rotate-180" />
-      </CollapsibleTrigger>
-      <CollapsiblePanel
-        data-thread-production-panel
-        className="max-h-80 space-y-2.5 overflow-y-auto overscroll-contain px-2.5 pb-2.5 text-xs"
-      >
-        <div className="flex items-start justify-between gap-1">
-          <div className="flex flex-wrap gap-1">
-            {commits.map((url) => {
-              const sha = url.slice(url.lastIndexOf("/") + 1);
-              return (
-                <Button
-                  key={url}
-                  size="xs"
-                  variant="ghost-muted"
-                  aria-label={`Commit ${sha}`}
-                  aria-pressed={url === reference}
-                  title={url}
-                  onClick={() => setSelected(url)}
-                >
-                  <code>{sha.slice(0, 8)}</code>
-                </Button>
-              );
-            })}
-            {linked && (
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                aria-pressed={linked === reference}
-                onClick={() => setSelected(linked)}
-              >
-                Pull request #{linked.split("/").at(-1)}
-              </Button>
-            )}
-          </div>
-          <IconAction
-            label="Refresh production status"
-            toolbar
-            onClick={() => {
-              revisions.refresh();
-              if (other) details.refresh();
-            }}
-            disabled={query.isPending}
-          >
-            <RefreshCwIcon aria-hidden />
-          </IconAction>
-        </div>
-        {query.isPending && !query.data ? (
-          <p role="status" className="text-muted-foreground">
-            Checking production…
-          </p>
-        ) : query.error ? (
-          <p role="status" className="text-muted-foreground">
-            Production status is unavailable.
-          </p>
-        ) : reference && query.data ? (
-          <ProductionEvidence data={query.data} />
-        ) : (
-          <p className="text-muted-foreground">No commits or pull requests linked yet.</p>
-        )}
-      </CollapsiblePanel>
-    </Collapsible>
-  );
+type Tone = "live" | "pending" | "failed" | "unknown";
+
+function commitTone(evidence: PantherDeploymentResult): Tone {
+  const states = evidence.targets.map(({ state }) => state);
+  if (states.some((state) => state === "failed" || state === "rolled_back")) return "failed";
+  const live = states.filter((state) => state === "verified" || state === "live").length;
+  if (states.length > 0 && live === states.length) return "live";
+  if (
+    live > 0 ||
+    evidence.checks === "checking" ||
+    states.some((state) => state === "queued" || state === "deploying")
+  )
+    return "pending";
+  return "unknown";
 }
+
+function productionSummary(commits: PantherThreadProduction["commits"]) {
+  const current = commits.filter(({ replacedBy }) => !replacedBy);
+  const counts = { live: 0, pending: 0, failed: 0, unknown: 0 };
+  let partiallyLiveTargets = 0;
+  for (const { evidence } of current) {
+    const tone = commitTone(evidence);
+    counts[tone]++;
+    if (tone !== "live") {
+      partiallyLiveTargets += evidence.targets.filter(
+        ({ state }) => state === "live" || state === "verified",
+      ).length;
+    }
+  }
+  const tone: Tone = counts.failed
+    ? "failed"
+    : counts.pending || (counts.live && counts.unknown)
+      ? "pending"
+      : counts.live
+        ? "live"
+        : "unknown";
+  const text = [
+    counts.live && `${counts.live} live`,
+    counts.pending && `${counts.pending} waiting or deploying`,
+    counts.failed && `${counts.failed} failed or rolled back`,
+    counts.unknown && `${counts.unknown} unconfirmed`,
+    partiallyLiveTargets &&
+      `${partiallyLiveTargets} ${partiallyLiveTargets === 1 ? "target" : "targets"} live on remaining commits`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return { tone, text: text || "No commits linked yet" };
+}
+
+const toneClass: Record<Tone, string> = {
+  live: "bg-success-foreground",
+  pending: "bg-warning-foreground",
+  failed: "bg-destructive",
+  unknown: "bg-muted-foreground",
+};
+
+const shortSha = (url: string) => url.split("/").at(-1)?.slice(0, 8);
 
 export function ThreadProductionStatus({
   threadRef,
   gitRepository,
-  gitActivity,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly gitRepository: boolean;
-  readonly gitActivity?: string | null;
 }) {
+  const [controller] = useState(() => createPopoverController());
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const popupActions = useRef(controller);
+  const container = usePortalContainer();
   const thread = useQuietThreadShell(threadRef);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
-  if (!allowed || !thread) return null;
-  const linked =
-    visibleThreadPullRequests(thread.pullRequests ?? [])
-      .map(({ url }) => parsePantherDeploymentReference(url)?.url)
-      .findLast((url) => url !== undefined) ??
-    parsePantherDeploymentReference(thread.linkedPullRequest?.url ?? "")?.url;
-  const key = `panther:production:${threadRef.environmentId}:${threadRef.threadId}`;
-  if (!gitRepository && !linked) return null;
+  const result = useEnvironmentQuery(
+    allowed
+      ? production({
+          environmentId: threadRef.environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            linkedRevision: [
+              thread?.linkedPullRequest?.url,
+              ...(thread?.pullRequests?.map(({ url }) => url) ?? []),
+            ].join("|"),
+          },
+        })
+      : null,
+  );
+  const refresh = useEffectEvent(result.refresh);
+  const sessionGeneration = useAtomValue(
+    environmentSessionGenerationAtom(connectionAtomRuntime, threadRef.environmentId),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- production may roll out independently of thread updates
+  useEffect(() => {
+    if (!allowed) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [allowed]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to committed link changes from this thread's environment
+  useEffect(() => {
+    if (!allowed || sessionGeneration === 0) return;
+    const controller = new AbortController();
+    void (async () => {
+      while (!controller.signal.aborted) {
+        const event = await runAtomCommand(
+          appAtomRegistry,
+          watchLinks,
+          {
+            environmentId: threadRef.environmentId,
+            input: threadRef.threadId,
+          },
+          { signal: controller.signal, reportFailure: false, reportDefect: false },
+        );
+        if (event._tag !== "Success") return;
+        if (event.value?.type === "production-links.updated") refresh();
+      }
+    })();
+    return () => controller.abort();
+  }, [allowed, sessionGeneration, threadRef.environmentId, threadRef.threadId]);
+
+  const commits = result.data?.commits ?? [];
+  if (!allowed || (!gitRepository && commits.length === 0)) return null;
+  const { tone, text } = productionSummary(commits);
+  const status = result.error
+    ? "Production status is unavailable"
+    : result.isPending && !result.data
+      ? "Checking production…"
+      : text;
+
   return (
-    <ThreadProductionPanel
-      key={key}
-      threadRef={threadRef}
-      linked={linked}
-      gitActivity={gitActivity ?? undefined}
-    />
+    <Popover controller={controller} onOpenChange={setPopoverOpen} container={container ?? null}>
+      <Tooltip disabled={popoverOpen}>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              aria-label={`Production status. ${status}`}
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  className="shrink-0 [-webkit-app-region:no-drag]"
+                />
+              }
+            />
+          }
+        >
+          <span aria-hidden className={`size-2 rounded-full ${toneClass[tone]}`} />
+        </TooltipTrigger>
+        <TooltipContent
+          side="bottom"
+          className="rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+        >
+          {status}
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent
+        align="start"
+        sideOffset={4}
+        collisionPadding={8}
+        className="dropdown-glass max-h-(--available-height) w-80 max-w-(--available-width) overflow-y-auto rounded-lg px-3 py-2 text-popover-foreground shadow-lg outline-none [-webkit-app-region:no-drag]"
+      >
+        <PopupActionsProvider value={popupActions}>
+          <OpenPopupRegistration />
+        </PopupActionsProvider>
+        <div className="flex items-center justify-between gap-2">
+          <PopoverTitle className="text-sm leading-none font-semibold">
+            Production status
+          </PopoverTitle>
+          <IconAction
+            toolbar
+            label="Refresh production status"
+            onClick={result.refresh}
+            disabled={result.isPending}
+          >
+            <RefreshCwIcon aria-hidden />
+          </IconAction>
+        </div>
+        <PopoverDescription className="text-xs text-muted-foreground">{status}</PopoverDescription>
+        <ul className="max-h-80 divide-y divide-border overflow-y-auto text-xs">
+          {commits.map(({ url, replacedBy, evidence }) => (
+            <li key={url} className="space-y-2 py-2">
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className={`size-2 rounded-full ${toneClass[commitTone(evidence)]}`}
+                />
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono hover:underline"
+                >
+                  {shortSha(url)}
+                </a>
+                {replacedBy && (
+                  <span className="text-muted-foreground">
+                    →{" "}
+                    <a
+                      href={replacedBy}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono hover:underline"
+                    >
+                      {shortSha(replacedBy)}
+                    </a>
+                  </span>
+                )}
+                <span className="ms-auto text-muted-foreground">
+                  {url.split("/").slice(3, 5).join("/")}
+                </span>
+              </div>
+              <ProductionEvidence data={evidence} />
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }

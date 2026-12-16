@@ -18672,6 +18672,8 @@
   "d7034d415686736e": "Agentenaktivität an mobile Clients veröffentlichen",
   "27a7289166eacd48": "Webhook-Anfragen bis zu 24 Stunden zurückhalten, solange diese Umgebung offline ist, und sie dann zustellen. Aus: T3 Connect leitet Anfragen nur weiter und speichert nichts.",
   "5f669fd5872b89f4": "Webhook-Anfragen zurückhalten, solange diese Umgebung offline ist",
+  "7c009dc31281a7ba": "TitleCat-Gerätefreigabe",
+  "48a94ec68d2e7e00": "Geräte, die mit demselben TitleCat-Konto angemeldet sind, verbinden sich automatisch. Geräte mit widerrufenem Zugriff müssen vor dem erneuten Verbinden ausdrücklich freigegeben werden.",
   "3d1d92c9a884cd2a": "Genehmigung für neue T3-Connect-Geräte verlangen",
   "3bcb3fc1a1c35db7": "Deine Sitzung hat keine Berechtigung, den Zugriff zu verwalten.",
   "02e1b594e2acb6ed": "T3 Connect",

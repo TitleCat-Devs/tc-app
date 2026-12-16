@@ -115,6 +115,7 @@
       // fixtures run under node. The Chrome build starts its scripts by filename.
       "entry": [
         "src/epubPreviewMain.tsx!",
+        "src/panther/chrome-extension/microphone.tsx!",
         "src/panther/chrome-extension/titlecat-content.js!",
         "src/panther/chrome-extension/worker.js!",
         "scripts/warm-dep-cache.ts",

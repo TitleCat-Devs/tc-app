@@ -5,6 +5,7 @@ import {
   TITLECAT_ADMIN_HOSTNAME,
 } from "@t3tools/shared/forkBrand";
 import { isChromeVersion } from "@t3tools/shared/panther/chromeExtension";
+import { chromeMicrophoneHtml } from "../../src/panther/chrome-extension/runtime";
 
 const source = "src/panther/chrome-extension";
 export const chromeSidePanelHtml = `${source}/sidepanel.html`;
@@ -17,6 +18,7 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
   return {
     name: "panther:chrome-extension",
     apply: "build",
+    config: () => ({ build: { rolldownOptions: { input: [chromeMicrophoneHtml] } } }),
     generateBundle() {
       this.emitFile({
         type: "asset",

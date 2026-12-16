@@ -39,6 +39,7 @@ import {
   type ComposeRequest,
   createPersonalDraft,
   type DraftConflict,
+  draftFiles,
   isDraftConflict,
   type PersonalFields,
 } from "./personalDraft";
@@ -505,7 +506,8 @@ export function MailComposer({
     !request.seed.subject &&
     !request.seed.text &&
     !request.draftMessageId;
-  const files = fields.attachments.filter((file) => !file.contentId);
+  const autoFocus = !original.autoOpenedInline && !request.helpWrite;
+  const files = draftFiles(fields);
   const remote = conflict?.remote;
   const discardButton = (
     <IconAction label="Discard draft" destructive disabled={busy} onClick={() => void discard()}>
@@ -564,7 +566,10 @@ export function MailComposer({
                 })}
                 <p className="font-medium">{remote.request.seed.subject}</p>
                 <p className="whitespace-pre-wrap">{remote.request.seed.text}</p>
-                {remote.request.attachments.map((file) => (
+                {draftFiles({
+                  attachments: remote.request.attachments,
+                  html: remote.request.seed.html,
+                }).map((file) => (
                   <p key={file.key}>{file.filename}</p>
                 ))}
               </div>
@@ -646,14 +651,14 @@ export function MailComposer({
               key={request.key}
               fields={fields}
               readOnly={busy}
-              autoFocus={!request.helpWrite && request.seed.to.length === 0}
+              autoFocus={autoFocus && request.seed.to.length === 0}
               onChange={edit}
               myEmail={request.myEmail}
             />
             <ComposerField
               label="Subject"
               value={fields.subject}
-              autoFocus={!request.helpWrite && focusSubject}
+              autoFocus={autoFocus && focusSubject}
               readOnly={busy}
               onChange={(value) => edit({ subject: value })}
             />
@@ -669,7 +674,7 @@ export function MailComposer({
             key={request.key}
             fields={fields}
             readOnly={busy}
-            autoFocus={!request.helpWrite && request.seed.to.length > 0 && !focusSubject}
+            autoFocus={autoFocus && request.seed.to.length > 0 && !focusSubject}
             onChange={edit}
             onError={setError}
             placement={request.placement}

@@ -159,62 +159,66 @@ function MailRowEnd({
 
   return (
     <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-2 @xl/threads:gap-3">
-      <div className="contents @max-md/threads:pointer-coarse:flex @max-md/threads:pointer-coarse:flex-col-reverse @max-md/threads:pointer-coarse:items-center">
-        {itemId && <ItemPresence itemId={itemId} className="relative" compact maxVisible={1} />}
-        <span
-          id={timeId}
-          className={cn(
-            "pointer-events-none flex items-center gap-1.5",
-            progress && "sr-only",
-            (actions || onAddToThread) &&
-              "not-pointer-coarse:group-has-focus-visible/row:sr-only not-pointer-coarse:group-hover/row:sr-only",
-            unread ? "font-medium text-info-foreground" : "text-muted-foreground",
-          )}
-        >
-          <MailTime timestamp={timestamp} />
-          {starred && (
-            <StarIcon
-              aria-label="Starred"
-              className="size-4 fill-warning text-warning pointer-coarse:hidden"
-            />
-          )}
-        </span>
-      </div>
-      {actions || onAddToThread ? (
-        <div
-          className={cn(
-            "relative items-center whitespace-nowrap group-has-focus-visible/row:flex group-hover/row:flex pointer-coarse:flex pointer-coarse:gap-2 sm:pointer-coarse:gap-3",
-            progress ? "flex" : "hidden",
-          )}
-        >
-          {progress && (
-            <span className="inline-flex items-center gap-1 text-muted-foreground text-xs tabular-nums">
-              {progress.total > 0 && progress.loaded < progress.total ? (
-                <span
-                  role="progressbar"
-                  aria-label="Loading conversation"
-                  aria-valuenow={progress.loaded}
-                  aria-valuemax={progress.total}
-                >
-                  {progress.loaded}/{progress.total}
-                </span>
-              ) : (
-                <span role="status">{progress.total ? "Preparing…" : "Loading…"}</span>
-              )}
-            </span>
-          )}
+      <div className="flex items-center pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+        {progress ? (
+          <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground text-xs tabular-nums">
+            {progress.total > 0 && progress.loaded < progress.total ? (
+              <span
+                role="progressbar"
+                aria-label="Loading conversation"
+                aria-valuenow={progress.loaded}
+                aria-valuemax={progress.total}
+              >
+                {progress.loaded}/{progress.total}
+              </span>
+            ) : (
+              <span role="status">{progress.total ? "Preparing…" : "Loading…"}</span>
+            )}
+          </span>
+        ) : actions ? (
+          <div className="relative hidden items-center whitespace-nowrap group-has-focus-visible/row:flex group-hover/row:flex pointer-coarse:flex pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+            {actions}
+          </div>
+        ) : null}
+        <div className="pointer-events-none grid items-center justify-items-end pointer-coarse:flex pointer-coarse:gap-1 @max-md/threads:pointer-coarse:flex-col">
+          <span
+            id={timeId}
+            className={cn(
+              "col-start-1 row-start-1 flex items-center gap-1.5",
+              progress && "hidden",
+              onAddToThread &&
+                "not-pointer-coarse:group-has-focus-visible/row:hidden not-pointer-coarse:group-hover/row:hidden",
+              unread ? "font-medium text-info-foreground" : "text-muted-foreground",
+            )}
+          >
+            <MailTime timestamp={timestamp} />
+            {starred && (
+              <StarIcon
+                aria-label="Starred"
+                className="size-4 fill-warning text-warning group-has-focus-visible/row:invisible group-hover/row:invisible pointer-coarse:hidden"
+              />
+            )}
+          </span>
           {onAddToThread && (
-            <IconAction
-              label={progress ? "Cancel loading conversation" : "Add conversation to thread"}
-              tooltip={progress ? undefined : ADD_TO_THREAD_TOOLTIP}
-              onClick={(event) => void attach(event.shiftKey)}
+            <div
+              className={cn(
+                "pointer-events-auto col-start-1 row-start-1",
+                !progress &&
+                  "invisible group-has-focus-visible/row:visible group-hover/row:visible pointer-coarse:visible",
+              )}
             >
-              {progress ? <XIcon /> : <AddToThreadIcon />}
-            </IconAction>
+              <IconAction
+                label={progress ? "Cancel loading conversation" : "Add conversation to thread"}
+                tooltip={progress ? undefined : ADD_TO_THREAD_TOOLTIP}
+                onClick={(event) => void attach(event.shiftKey)}
+              >
+                {progress ? <XIcon /> : <AddToThreadIcon />}
+              </IconAction>
+            </div>
           )}
-          {!progress && actions}
         </div>
-      ) : null}
+      </div>
+      {itemId && <ItemPresence itemId={itemId} className="relative" compact maxVisible={1} />}
     </div>
   );
 }

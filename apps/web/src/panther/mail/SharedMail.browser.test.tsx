@@ -53,6 +53,7 @@ import {
   patchCachedThread,
   readMailAccount,
   readThreadBody,
+  updateMailFolders,
   writeMailAccount,
   writeThreadBody,
   writeThreadList,
@@ -1281,7 +1282,7 @@ it("loads a Gmail reply body stored separately and edits only the existing draft
   });
 });
 
-it("opens a short reply with a missing signature image in the editor and sends untouched MIME unchanged", async () => {
+it("keeps quoted images out of the attachment list and sends an untouched Gmail draft unchanged", async () => {
   const message = parseMessage({
     id: "revision-1",
     threadId: "gmail-thread",
@@ -1298,8 +1299,25 @@ it("opens a short reply with a missing signature image in the editor and sends u
         {
           mimeType: "text/html",
           body: {
-            data: btoa('All done.<div class="gmail_signature"><img src="cid:signature"></div>'),
+            data: btoa(
+              'All done.<div class="gmail_signature"><img src="cid:signature"></div>' +
+                '<div class="gmail_quote">Earlier reply <img src="cid:old-photo"></div>',
+            ),
           },
+        },
+        {
+          mimeType: "image/png",
+          filename: "image.png",
+          headers: [
+            { name: "Content-ID", value: "<old-photo>" },
+            { name: "Content-Disposition", value: 'attachment; filename="image.png"' },
+          ],
+          body: { attachmentId: "quote", size: 12 },
+        },
+        {
+          mimeType: "image/png",
+          filename: "image.png",
+          body: { attachmentId: "added", size: 92 },
         },
         {
           mimeType: "application/pdf",
@@ -1326,6 +1344,9 @@ it("opens a short reply with a missing signature image in the editor and sends u
     .element(screen.getByRole("button", { name: "Remove blind@example.org from Bcc" }))
     .toBeVisible();
   await expect.element(screen.getByText("report.pdf")).toBeVisible();
+  const attachments = screen.getByRole("list", { name: "Attachments" });
+  expect(attachments.getByText("image.png", { exact: true }).elements()).toHaveLength(1);
+  await expect.element(attachments.getByText("92 B", { exact: true })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
   await vi.waitFor(() => expect(onSent).toHaveBeenCalledOnce());
   const writes = request.mock.calls.filter(([, options]) => options?.read === false);
@@ -1713,6 +1734,134 @@ it("reopens the current Gmail body even while the draft list and cached body agr
   await act(() => list.resolve({ threads: [{ id }] }));
   await expect.element(body).toHaveValue("Revised locally");
   expect(screen.getByRole("button", { name: "Save as new draft" }).elements()).toHaveLength(0);
+  await screen.unmount();
+  clearPersonalMailbox();
+});
+
+it("opens the current Gmail reply inline when reading a CRM conversation", async () => {
+  const { request } = setup();
+  await page.viewport(960, 600);
+  const email = "me@example.org";
+  const id = "aabbcc";
+  const subject = "County correspondence";
+  const sent = Array.from({ length: 6 }, (_, index) => ({
+    id: "sent-" + index,
+    threadId: id,
+    labelIds: index === 0 ? ["INBOX", "Label_1"] : ["INBOX"],
+    payload: {
+      headers: [
+        { name: "Subject", value: subject },
+        { name: "From", value: `Sender ${index + 1} <sender@example.org>` },
+        { name: "Message-ID", value: `<mail-${index}@example.org>` },
+      ],
+      mimeType: "multipart/related",
+      parts: [
+        {
+          mimeType: "text/html",
+          body: { data: btoa(`<p>Message ${index + 1}</p><img src="cid:test-photo">`) },
+        },
+        {
+          mimeType: "image/png",
+          filename: "image.png",
+          headers: [{ name: "Content-ID", value: "<test-photo>" }],
+          body: { attachmentId: "test-photo" },
+        },
+      ],
+    },
+  }));
+  const draftMessage = (revision: string, text: string) => ({
+    id: revision,
+    threadId: id,
+    labelIds: ["DRAFT"],
+    payload: {
+      headers: [
+        { name: "Subject", value: subject },
+        { name: "To", value: "sender@example.org" },
+      ],
+      mimeType: "text/plain",
+      body: { data: btoa(text) },
+    },
+  });
+  const cached = { id, historyId: "1", messages: [...sent, draftMessage("rev1", "Old draft")] };
+  const draft = { id: "draft", message: draftMessage("rev2", "Current Gmail reply") };
+  const current = { ...cached, historyId: "2", messages: [...sent, draft.message] };
+  const label = { id: "Label_1", name: "CRM", type: "user" } as const;
+  writeMailAccount(email);
+  updateMailFolders(email, (folders) => ({ ...folders, labels: new Map([[label.id, label]]) }));
+  writeThreadBody(email, cached);
+  vi.mocked(queryItemSessions).mockResolvedValue([
+    {
+      owner: "ana@example.org",
+      ownerName: "Ana",
+      mine: false,
+      private: false,
+      status: "idle",
+      updatedAt: "2026-03-04T12:34:56Z",
+      title: null,
+      publicThreadId: "thread:" + "a".repeat(32),
+      publicThreadTitle: "Check county",
+      threadId: null,
+      environmentId: null,
+      items: [{ kind: "email", id: "email:mail-0@example.org", title: subject }],
+    },
+  ]);
+  request.mockImplementation(async (route, options) => {
+    if (route === "/api/crm") return { accounts: [], support: null };
+    const { path } = options!.body as { path: string };
+    if (path.endsWith("/profile")) return { emailAddress: email, historyId: "2" };
+    if (path.endsWith("/labels")) return { labels: [label] };
+    if (path.endsWith("/settings/sendAs")) return { sendAs: [] };
+    if (path.endsWith("/threads")) return { threads: [{ id }] };
+    if (path.endsWith("/threads/" + id)) return current;
+    if (path.endsWith("/drafts")) return { drafts: [draft] };
+    if (path.endsWith("/attachments/test-photo"))
+      return {
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==",
+      };
+    throw new Error("Unexpected request");
+  });
+  await using screen = await render(
+    <div className="flex h-svh overflow-hidden">
+      <SidebarProvider>
+        <MailPage />
+      </SidebarProvider>
+    </div>,
+    { router: "/mail?thread=" + id },
+  );
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  const body = screen.getByRole("textbox", { name: "Message" });
+  await expect.element(body).toHaveValue("Current Gmail reply");
+  expect(document.activeElement).not.toBe(body.element());
+  for (const index of [1, 5, 6])
+    await expect.element(button(new RegExp(`Sender ${index}`))).toBeVisible();
+  expect(button(/Sender 2/).query()).toBeNull();
+  const images = () =>
+    [...document.querySelectorAll<HTMLIFrameElement>('iframe[title="Message body"]')].filter(
+      (frame) => frame.contentDocument?.querySelector("img[src]"),
+    );
+  await vi.waitFor(() => expect(images()).toHaveLength(1));
+  expect(button("Show images").query()).toBeNull();
+  await userEvent.click(button("Show 3 earlier messages"));
+  await userEvent.click(button(/Sender 2/));
+  await vi.waitFor(() => expect(images()).toHaveLength(2));
+  expect(button("Show images").query()).toBeNull();
+  const heading = screen.getByRole("heading", { name: subject, exact: true });
+  const linked = screen.getByRole("link", { name: "Open thread · Ana · Check county" });
+  await expect.element(linked).toBeVisible();
+  const top = heading.element().getBoundingClientRect().top;
+  const linkedTop = linked.element().getBoundingClientRect().top;
+  const draftTop = body.element().getBoundingClientRect().top;
+  body.element().scrollIntoView();
+  expect(body.element().getBoundingClientRect().top).toBeLessThan(draftTop);
+  expect(heading.element().getBoundingClientRect().top).toBe(top);
+  expect(linked.element().getBoundingClientRect().top).toBe(linkedTop);
+
+  await clickButton(button("Close"));
+  await expect.element(button("Edit draft")).toBeVisible();
+  expect(body.query()).toBeNull();
+  expect(
+    request.mock.calls.filter(([route, options]) => route === "/api/workspace" && !options?.read),
+  ).toEqual([]);
   await screen.unmount();
   clearPersonalMailbox();
 });
@@ -2431,8 +2580,14 @@ it("shows one linked thread in both Gmail views when only replies are accessible
     rechecking.resolve();
     return rechecked.promise;
   });
-  await userEvent.click(screen.getByRole("button", { name: /County inquiry/ }));
-  await expect.element(linked.getByText("Ana", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByText("County inquiry", { exact: true }));
+  await expect
+    .element(
+      screen.getByRole("region", { name: "Reading pane" }).getByRole("link", {
+        name: "Open thread · Ana · Check county",
+      }),
+    )
+    .toBeVisible();
   await expect.element(linked).toBeVisible();
   await rechecking.promise;
   expect(query).toHaveBeenCalledTimes(2);
@@ -2753,7 +2908,7 @@ it("expires Kit’s case-specific pause without a new request and hides it on a 
 const response = "Hi Lee,\n\nWe can add that county on Friday.";
 
 it.each(["support", "crm"])(
-  "renders safe HTML and loads referenced %s images after consent",
+  "renders safe HTML and follows the %s reader's image policy",
   async (route) => {
     const { request, draft } = setup();
     const mailbox = route === "crm" ? route : "support@example.org";
@@ -2810,18 +2965,30 @@ it.each(["support", "crm"])(
     const body = () => frame()?.contentDocument;
     await vi.waitFor(() => expect(body()?.querySelector("b")?.textContent).toBe("See the file."));
     expect(body()?.querySelector("a")?.href).toBe("https://app.titlecat.com/tc/42");
-    expect(body()?.querySelector("img[src],script")).toBeNull();
+    expect(body()?.querySelector("script")).toBeNull();
     expect(screen.getByText("Fallback").query()).toBeNull();
     expect(screen.getByText("Logo.png").query()).toBeNull();
     await expect.element(screen.getByText("Report.pdf")).toBeVisible();
-    expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[1]?.[1]?.body).toMatchObject({ query: { mailbox, include: "html" } });
-    await userEvent.click(screen.getByRole("button", { name: "Show images" }));
+    const showImages = screen.getByRole("button", { name: "Show images" });
+    if (route === "support") {
+      expect(body()?.querySelector("img[src]")).toBeNull();
+      expect(request).toHaveBeenCalledTimes(2);
+      await userEvent.click(showImages);
+    } else {
+      expect(showImages.query()).toBeNull();
+    }
     await vi.waitFor(() => expect(body()?.querySelectorAll("img[src]")).toHaveLength(2));
     expect(body()?.querySelector("img")?.src).toBe(image);
     await vi.waitFor(() => expect(body()?.querySelector("img")?.naturalWidth).toBe(1));
     expect(body()?.body.style.color).toBe("rgb(48, 28, 34)");
-    const summary = body()!.querySelector("summary")!;
+    const summary = await vi.waitFor(() => {
+      const document = body();
+      expect(document?.readyState).toBe("complete");
+      const quote = document?.querySelector("summary");
+      expect(quote).toBeTruthy();
+      return quote!;
+    });
     const before = frame().offsetHeight;
     summary.click();
     await vi.waitFor(() => expect(frame().offsetHeight).toBeGreaterThan(before + 120));

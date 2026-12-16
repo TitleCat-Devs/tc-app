@@ -392,13 +392,13 @@ function SessionAvatar({
   currentItemId,
   size,
   showName,
-  overflow,
+  showDetails,
 }: {
   readonly session: ItemSession;
   readonly currentItemId: string | null;
   readonly size: "sm" | "md";
   readonly showName: boolean;
-  readonly overflow: boolean;
+  readonly showDetails: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const display = useInvestigationDisplay(session);
@@ -446,7 +446,7 @@ function SessionAvatar({
   return (
     <>
       {direct ? <SharedTooltipTrigger label={label} side="bottom" render={direct} /> : null}
-      {!direct || (!overflow && (display.thread || (publicThreadId && checkpointId))) ? (
+      {!direct || (showDetails && (display.thread || (publicThreadId && checkpointId))) ? (
         <Popover open={open} onOpenChange={setOpen}>
           <SharedTooltipTrigger
             label={direct ? "Thread links" : label}
@@ -486,10 +486,14 @@ function SessionOverflow({
   sessions,
   itemId,
   hidden,
+  preview,
+  className,
 }: {
   readonly sessions: ReadonlyArray<ItemSession>;
   readonly itemId: ItemSessionIds;
   readonly hidden: number;
+  readonly preview?: ItemSession | undefined;
+  readonly className?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -499,11 +503,17 @@ function SessionOverflow({
           <button
             type="button"
             aria-label={`Show all ${sessions.length} linked investigations`}
-            className="min-h-6 min-w-6 shrink-0 rounded px-1 text-muted-foreground text-xs tabular-nums outline-ring hover:bg-accent hover:text-foreground focus-visible:outline-2"
+            className={cn(
+              "flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1.5 rounded px-1 text-muted-foreground text-xs tabular-nums outline-ring hover:bg-accent hover:text-foreground focus-visible:outline-2",
+              className,
+            )}
           />
         }
       >
-        +{hidden}
+        <span>+{hidden}</span>
+        {preview && (
+          <OwnerAvatar session={preview} size="sm" status={sessionDisplay(preview).status} />
+        )}
       </PopoverTrigger>
       <PopoverPopup align="end" width="lg" padding="none" touchBackdrop>
         <div className="flex items-center gap-2 border-b px-4 py-3">
@@ -538,6 +548,17 @@ export function ItemPresence({
   if (sessions.length === 0) return null;
   const shown = sessions.slice(0, maxVisible);
   const hidden = sessions.length - shown.length;
+  if (maxVisible === 1 && hidden > 0) {
+    return (
+      <SessionOverflow
+        sessions={sessions}
+        itemId={itemId}
+        hidden={hidden}
+        preview={shown[0]}
+        className={className}
+      />
+    );
+  }
   return (
     <div className={cn("flex min-w-0 items-center", compact ? "gap-1" : "gap-2", className)}>
       <div className="flex min-w-0 items-center gap-1">
@@ -548,7 +569,7 @@ export function ItemPresence({
             currentItemId={matchedItemId(session, itemId)}
             size={compact ? "sm" : "md"}
             showName={!compact && sessions.length === 1}
-            overflow={hidden > 0}
+            showDetails={maxVisible !== 1 && hidden === 0}
           />
         ))}
       </div>

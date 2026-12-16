@@ -25,6 +25,7 @@ import {
   sendDraft,
   updateDraft,
 } from "./gmailApi";
+import { inlinePhotoIds, splitDraftQuote } from "./mailBody";
 import { removeDraftFromCache } from "./mailStore";
 import { mailboxSignal } from "./mailSync";
 import { validateGmailSender } from "./mailWritingApi";
@@ -48,6 +49,8 @@ export interface ComposeAttachment {
   readonly source?: {
     readonly messageId: string;
     readonly attachmentId?: string;
+    /** A file part can carry a Content-ID while retaining its attachment disposition. */
+    readonly contentId?: string;
     readonly data?: string;
   };
 }
@@ -59,6 +62,7 @@ export interface ComposeRequest {
   readonly placement: "inline" | "standalone";
   readonly seed: ComposeSeed;
   readonly attachments: readonly ComposeAttachment[];
+  readonly autoOpenedInline?: boolean;
   readonly helpWrite?: boolean;
   readonly replyQuote?: string;
   readonly draftMessageId?: string;
@@ -99,9 +103,23 @@ export function remoteAttachments(
       source: {
         messageId: message.id,
         ...(attachment.attachmentId ? { attachmentId: attachment.attachmentId } : {}),
+        ...(attachment.contentId && !attachment.inline ? { contentId: attachment.contentId } : {}),
         ...(attachment.data !== undefined ? { data: attachment.data } : {}),
       },
     }));
+}
+
+export function draftFiles({ attachments, html }: Pick<PersonalFields, "attachments" | "html">) {
+  const files = attachments.filter((file) => !file.contentId);
+  if (!files.some((file) => file.source?.contentId)) return files;
+  const quote = splitDraftQuote(html);
+  if (!quote) return files;
+  const quoted = inlinePhotoIds(quote.quoted);
+  const authored = inlinePhotoIds(quote.body);
+  return files.filter(({ source }) => {
+    const id = source?.contentId;
+    return !id || !quoted.has(id) || authored.has(id);
+  });
 }
 
 function openDraft(

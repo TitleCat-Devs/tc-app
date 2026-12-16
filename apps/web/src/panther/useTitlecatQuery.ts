@@ -37,6 +37,7 @@ function failedState(error: unknown): TitlecatQueryState<never> {
 export function useTitlecatQuery<A>(
   key: string,
   load: (signal: AbortSignal) => Promise<A>,
+  enabled = true,
 ): TitlecatQueryState<A> & { readonly reload: () => void } {
   const [generation, setGeneration] = useState(0);
   const signedIn = useTitlecatSignedIn();
@@ -46,12 +47,13 @@ export function useTitlecatQuery<A>(
     readonly key: string;
     readonly state: TitlecatQueryState<A>;
   } | null>(null);
+  if (!enabled && loaded) setLoaded(null);
 
   const loadLatest = useEffectEvent(load);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches remote TitleCat/Google/Slack data for the current key
   useEffect(() => {
-    if (!signedIn) return;
+    if (!enabled || !signedIn) return;
     const controller = new AbortController();
     loadLatest(controller.signal)
       .then((data) => {
@@ -62,7 +64,7 @@ export function useTitlecatQuery<A>(
         if (!controller.signal.aborted) setLoaded({ key: requestKey, state: failedState(error) });
       });
     return () => controller.abort();
-  }, [requestKey, signedIn]);
+  }, [requestKey, signedIn, enabled]);
 
   const state: TitlecatQueryState<A> = !signedIn
     ? { status: "signed-out" }

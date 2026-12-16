@@ -38,7 +38,7 @@ import {
 import { act, render } from "../../../test/render";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { readLiveEvent } from "../liveEvents";
-import { isPrivateWithdrawalPending } from "../links/itemSessionsStore";
+import { isPrivateWithdrawalPending, refreshPresence } from "../links/itemSessionsStore";
 import { hostThreadRead } from "../capture/hostThreadRead";
 import { setPublication, forgetPublication } from "../capture/publicThreads";
 import { ConnectedTeamThread } from "./ConnectedTeamThread";
@@ -757,6 +757,7 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
       publicThreadId: teammateId,
     },
   ];
+  let itemSessions = sessions;
   const published = sessions.map((session) => ({
     id: session.publicThreadId,
     title: session.publicThreadTitle,
@@ -798,8 +799,11 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
               {
                 id: "def",
                 threadId: "abc",
+                internalDate: String(Date.parse("2026-03-17T19:00:00Z")),
                 labelIds: ["INBOX"],
                 payload: {
+                  mimeType: "text/plain",
+                  body: { data: btoa("Could you check this county?") },
                   headers: [
                     { name: "Subject", value: email.title },
                     { name: "From", value: "county@example.test" },
@@ -812,7 +816,7 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
           };
         }
       }
-      if (path === "/api/item-sessions/query") return { sessions };
+      if (path === "/api/item-sessions/query") return { sessions: itemSessions };
       if (path === "/api/sessions/search") {
         const { source } = options!.body as { source: string };
         // Search responses may omit IDs. The authorized read supplies them on click.
@@ -845,22 +849,61 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
     async () => {
       await using app = await openChat("/mail");
       const ref = scopeThreadRef(ENVIRONMENT_ID, original.id);
-      const mine = page.getByRole("button", { name: /Open thread · You · County investigation/ });
-      await expect.element(mine).toBeVisible();
+      const more = page.getByRole("button", { name: "Show all 3 linked investigations" });
+      await expect.element(more).toBeVisible();
+      const mail = page.elementLocator(more.element().closest("li")!);
+      const time = page.elementLocator(mail.element().querySelector("time")!);
+      const add = mail.getByRole("button", { name: "Add conversation to thread" });
+      const star = mail.getByRole("button", { name: "Star", exact: true });
+      const avatar = page.elementLocator(
+        more.element().querySelector(":scope > [aria-hidden=true]")!,
+      );
+      expect(mail.getByRole("button", { name: /Open thread · You/ }).query()).toBeNull();
+      for (const width of [1440, 800]) {
+        await page.viewport(width, 900);
+        await userEvent.hover(page.elementLocator(document.body));
+        await expect.element(time).toBeVisible();
+        expect(add.query()).toBeNull();
+        const before = avatar.element().getBoundingClientRect();
+        const timestamp = time.element().getBoundingClientRect();
+        await userEvent.hover(mail.getByRole("button", { name: /County inquiry/ }));
+        await expect.element(add).toBeVisible();
+        await expect.element(time).not.toBeVisible();
+        const after = avatar.element().getBoundingClientRect();
+        const addition = add.element().getBoundingClientRect();
+        expect(after.toJSON()).toEqual(before.toJSON());
+        expect(addition.right).toBe(timestamp.right);
+        expect(star.element().getBoundingClientRect().right).toBe(addition.left);
+        expect(more.element().getBoundingClientRect().left).toBeGreaterThan(addition.right);
+      }
+      await page.viewport(1440, 900);
       expect(readThreadShell(ref)).toBeNull();
-      await userEvent.click(mine);
+      await userEvent.click(avatar);
+      const investigations = page.getByRole("dialog", { name: "Linked investigations" });
+      await expect.element(investigations).toBeVisible();
+      expect(app.navigation.state.location.pathname).toBe("/mail");
+      await userEvent.click(
+        investigations
+          .getByRole("listitem")
+          .filter({ hasText: "County investigation" })
+          .getByRole("button", { name: "Open thread" }),
+      );
       const answer = page.getByText("Answer 0 for owned-old-thread.");
       await expect.element(answer).toBeVisible();
       expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
 
       const openLinkedInvestigations = async () => {
-        await act(() => app.navigation.navigate({ to: "/mail" }));
-        await userEvent.click(
-          page.getByRole("button", { name: "Show all 3 linked investigations" }),
-        );
-        return page.getByRole("dialog", { name: "Linked investigations" });
+        await act(() => app.navigation.navigate({ href: "/mail?thread=abc" }));
+        const reader = page.getByRole("region", { name: "Reading pane" });
+        const heading = reader.getByRole("heading", { name: "County inquiry" });
+        await expect.element(heading).toBeVisible();
+        const titleBar = page.elementLocator(heading.element().closest("header")!);
+        const linked = titleBar.getByRole("button", { name: "Show all 3 linked investigations" });
+        expect(titleBar.getByRole("button", { name: /^Links for / }).query()).toBeNull();
+        await userEvent.click(linked.getByText("+2", { exact: true }));
+        await expect.element(investigations).toBeVisible();
       };
-      const investigations = await openLinkedInvestigations();
+      await openLinkedInvestigations();
       await userEvent.click(
         investigations
           .getByRole("listitem")
@@ -911,6 +954,19 @@ it("opens an owner's off-sidebar original from Mail and Team sessions", async ()
       expect(dispatchedCommands().filter((command) => command.type === "thread.unarchive")).toEqual(
         [],
       );
+      await act(() => app.navigation.navigate({ to: "/mail" }));
+      await expect.element(more).toBeVisible();
+      itemSessions = [linked];
+      await act(refreshPresence);
+      const mine = page.getByRole("button", { name: /Open thread · You · County investigation/ });
+      await expect.element(mine).toBeVisible();
+      expect(
+        page.getByRole("button", { name: "Links for County investigation" }).query(),
+      ).toBeNull();
+      expect(more.query()).toBeNull();
+      await userEvent.click(mine);
+      await expect.element(answer).toBeVisible();
+      expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
       await act(() => app.navigation.navigate({ to: "/mail" }));
     },
   );

@@ -42,7 +42,7 @@ import { MailComposer, type MailComposerHandle } from "./MailComposer";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { gmailThreadRef, type MailLabelNode, mailLabelTree, shortLabelName } from "./mailModel";
 import { loadThreadBody } from "./mailSync";
-import { ReaderContent, ReaderToolbar, ToolbarButton } from "./MailReaderLayout";
+import { ReaderContent, ReaderMessages, ReaderToolbar, ToolbarButton } from "./MailReaderLayout";
 import { displayName, parseMessage, type ParsedMessage } from "./mime";
 import type { ComposeRequest } from "./personalDraft";
 import { isSentryMail, sentryIssueFromMail } from "./sentryIssue";
@@ -134,28 +134,20 @@ export function MailReader({
   const { searchParams } = usePantherLocation();
   const drafts = !searchParams.get("q") && searchParams.get("label") === "DRAFT";
   const inbox = !searchParams.get("q") && (searchParams.get("label") || "INBOX") === "INBOX";
-  const visible = messages.filter(
-    (message) => !(message.labelIds.includes("DRAFT") && hiddenDraftIds.has(message.id)),
+  const visibleDrafts = messages.filter(
+    (message) => message.labelIds.includes("DRAFT") && !hiddenDraftIds.has(message.id),
   );
-  const sent = visible.filter((message) => !message.labelIds.includes("DRAFT"));
+  const sent = messages.filter((message) => !message.labelIds.includes("DRAFT"));
   const labelIds = new Set(messages.flatMap((message) => message.labelIds));
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+  const [initialUnread] = useState(
     () =>
       new Set(
-        sent
-          .filter(
-            (message, index) => index === sent.length - 1 || message.labelIds.includes("UNREAD"),
-          )
-          .map((message) => message.id),
+        sent.filter((message) => message.labelIds.includes("UNREAD")).map((message) => message.id),
       ),
   );
-  const toggle = (id: string) =>
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const [expansion, setExpansion] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const wasUnread = (message: ParsedMessage) =>
+    initialUnread.has(message.id) || message.labelIds.includes("UNREAD");
 
   const subject = messages[0]?.subject || "(no subject)";
   const trashed = labelIds.has("TRASH");
@@ -240,7 +232,7 @@ export function MailReader({
           >
             <OctagonAlertIcon />
           </ToolbarButton>
-          {trashed || (drafts && (composer || visible.length - sent.length !== 1)) ? null : (
+          {trashed || (drafts && (composer || visibleDrafts.length !== 1)) ? null : (
             <ToolbarButton
               label={drafts ? "Discard draft" : "Move to Trash"}
               command="panther.mail.trash"
@@ -307,6 +299,7 @@ export function MailReader({
       </ReaderToolbar>
       <ReaderContent
         imageKey={JSON.stringify(["gmail", myEmail, thread.id])}
+        showImagesByDefault={shownLabels.some((label) => label.name === "CRM")}
         subject={subject}
         conversationId={itemIds.length ? itemIds : null}
         labels={shownLabels.map((label) => (
@@ -337,47 +330,53 @@ export function MailReader({
           </>
         }
       >
-        <div className="divide-y divide-border">
-          {visible.map((message) =>
-            message.labelIds.includes("DRAFT") ? (
-              <div key={message.id} className="flex min-h-14 items-center gap-3 py-3">
-                <SenderAvatar address={message.from} />
-                <span className="font-medium text-destructive-foreground text-sm">Draft</span>
-                <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
-                  {message.to.map(displayName).join(", ") || message.snippet}
-                </span>
-                <IconAction label="Edit draft" onClick={() => onEditDraft(message)}>
-                  <PencilIcon />
-                </IconAction>
-              </div>
-            ) : (
+        <ReaderMessages
+          messages={sent}
+          keepVisible={wasUnread}
+          renderMessage={(message) => {
+            const expanded =
+              expansion.get(message.id) ?? (lastSent === message || wasUnread(message));
+            return (
               <MailMessageView
                 key={message.id}
                 message={message}
                 myEmail={myEmail}
                 myEmails={myEmails}
-                expanded={expanded.has(message.id)}
-                onToggle={() => toggle(message.id)}
+                expanded={expanded}
+                onToggle={() =>
+                  setExpansion((current) => new Map(current).set(message.id, !expanded))
+                }
                 onReply={
                   sent.length > 1 || !replyTo || inlineComposer
                     ? (mode) => onReply(mode, message)
                     : undefined
                 }
-              >
-                {sent.length > 1 && (
-                  <div className="mt-3">
+                addToThread={
+                  sent.length > 1 && (
                     <MailAgentActions
                       single
                       personal
                       links={[]}
                       load={(signal) => loadForThread(signal, message.id)}
                     />
-                  </div>
-                )}
-              </MailMessageView>
-            ),
-          )}
-        </div>
+                  )
+                }
+              />
+            );
+          }}
+        />
+        {visibleDrafts.map((message) => (
+          <div key={message.id} className="flex min-h-14 items-center gap-3 border-t py-3">
+            <SenderAvatar address={message.from} />
+            <span className="font-medium text-destructive-foreground text-sm">Draft</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
+              {message.to.map(displayName).join(", ") || message.snippet}
+            </span>
+            <IconAction label="Edit draft" onClick={() => onEditDraft(message)}>
+              <PencilIcon />
+            </IconAction>
+          </div>
+        ))}
         {inlineComposer ? (
           <MailComposer
             key={inlineComposer.key}

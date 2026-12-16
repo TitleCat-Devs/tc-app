@@ -1,6 +1,13 @@
 import type { KeybindingCommand } from "@t3tools/contracts";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Toolbar, ToolbarButton as ToolbarItem } from "@ui-sdk/react/toolbar";
-import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, ImageIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ImageIcon,
+} from "lucide-react";
 import { createContext, type ReactNode, useState } from "react";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 
@@ -125,6 +132,7 @@ export const MailImageContext = createContext<{
 
 export function ReaderContent({
   imageKey,
+  showImagesByDefault = false,
   subject,
   conversationId,
   labels,
@@ -132,6 +140,7 @@ export function ReaderContent({
   children,
 }: {
   readonly imageKey: string;
+  readonly showImagesByDefault?: boolean;
   readonly subject: string;
   readonly conversationId: ItemSessionIds;
   readonly labels?: ReactNode;
@@ -139,7 +148,8 @@ export function ReaderContent({
   readonly children: ReactNode;
 }) {
   const panel = usePantherPanelHost();
-  const [showImages, setShowImages] = useState(() => threadsShowingImages.has(imageKey));
+  const [imagesRevealed, setImagesRevealed] = useState(() => threadsShowingImages.has(imageKey));
+  const showImages = showImagesByDefault || imagesRevealed;
   const [blockedImages, setBlockedImages] = useState<ReadonlySet<string>>(() => new Set());
   const reportBlockedImages = (messageId: string, blocked: boolean) =>
     setBlockedImages((current) => {
@@ -151,29 +161,84 @@ export function ReaderContent({
     });
   const revealImages = () => {
     threadsShowingImages.add(imageKey);
-    setShowImages(true);
+    setImagesRevealed(true);
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className={`${PANTHER_PAGE_CONTENT} pt-4 pb-8 @lg/reader:pt-6`}>
-        <header className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b pb-3 @lg/reader:pb-4">
-          <div className="flex min-h-8 min-w-0 grow basis-40 flex-wrap items-center gap-x-2 gap-y-1.5">
-            <h2 className="min-w-0 text-balance text-lg leading-snug font-semibold tracking-tight wrap-anywhere @lg/reader:text-xl">
-              {subject || "(no subject)"}
-            </h2>
-            {labels}
-            {panel?.active !== false && conversationId && <ItemPresence itemId={conversationId} />}
-          </div>
-          <div className="ms-auto flex max-w-full flex-wrap items-center gap-1 empty:hidden pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
-            {actions}
-            {!showImages && blockedImages.size > 0 ? (
-              <ShowMailImages onClick={revealImages} />
-            ) : null}
-          </div>
-        </header>
-        <MailImageContext value={{ showImages, reportBlockedImages }}>{children}</MailImageContext>
+    <>
+      <header
+        className={`${PANTHER_PAGE_CONTENT} flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b py-3`}
+      >
+        <div className="flex min-h-8 min-w-0 grow basis-40 flex-wrap items-center gap-x-2 gap-y-1.5">
+          <h2 className="min-w-0 text-balance text-lg leading-snug font-semibold tracking-tight wrap-anywhere @lg/reader:text-xl">
+            {subject || "(no subject)"}
+          </h2>
+          {labels}
+        </div>
+        <div className="ms-auto flex max-w-full flex-wrap items-center gap-1 empty:hidden pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+          {actions}
+          {!showImages && blockedImages.size > 0 ? <ShowMailImages onClick={revealImages} /> : null}
+          {panel?.active !== false && conversationId && (
+            <ItemPresence itemId={conversationId} compact maxVisible={1} className="shrink-0" />
+          )}
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={`${PANTHER_PAGE_CONTENT} pb-8`}>
+          <MailImageContext value={{ showImages, reportBlockedImages }}>
+            {children}
+          </MailImageContext>
+        </div>
       </div>
+    </>
+  );
+}
+
+export function ReaderMessages<Message>({
+  messages,
+  keepVisible,
+  renderMessage,
+  children,
+}: {
+  readonly messages: readonly Message[];
+  readonly keepVisible?: (message: Message) => boolean;
+  readonly renderMessage: (message: Message) => ReactNode;
+  readonly children?: ReactNode;
+}) {
+  const firstKept = keepVisible
+    ? messages.findIndex((message, i) => i > 0 && keepVisible(message))
+    : -1;
+  const middleEnd = Math.min(messages.length - 2, firstKept === -1 ? messages.length : firstKept);
+  const hidden = messages.slice(1, Math.max(1, middleEnd));
+  return (
+    <div className="divide-y divide-border">
+      {children}
+      {hidden.length < 2 ? (
+        messages.map(renderMessage)
+      ) : (
+        <>
+          {messages.slice(0, 1).map(renderMessage)}
+          <Collapsible>
+            <div className="py-2">
+              <CollapsibleTrigger
+                className="group/earlier"
+                render={<Button size="sm-pill" variant="outline" />}
+              >
+                {({ open }) => (
+                  <>
+                    {open ? "Hide" : "Show"} {hidden.length} earlier messages
+                    <ChevronDownIcon className="group-aria-expanded/earlier:rotate-180" />
+                  </>
+                )}
+              </CollapsibleTrigger>
+            </div>
+            <CollapsiblePanel className="divide-y divide-border border-t">
+              {hidden.map(renderMessage)}
+            </CollapsiblePanel>
+          </Collapsible>
+          {messages.slice(middleEnd).map(renderMessage)}
+        </>
+      )}
     </div>
   );
 }

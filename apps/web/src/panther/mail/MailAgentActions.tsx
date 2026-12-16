@@ -108,6 +108,16 @@ export function MailAgentActions({
     setProgress(null);
   };
 
+  const attach = (
+    <IconAction
+      label={label}
+      tooltip={ADD_TO_THREAD_TOOLTIP}
+      aria-description={`${description} Attachments are listed by name.`}
+      onClick={(event) => void run("attach", event.shiftKey)}
+    >
+      <AddToThreadIcon />
+    </IconAction>
+  );
   return (
     <div className={single || staffOnly ? "flex flex-wrap items-center gap-2" : "contents"}>
       {active && !single && conversation && <ItemPresence itemId={conversation.id} compact />}
@@ -130,14 +140,13 @@ export function MailAgentActions({
         </>
       ) : (
         <>
-          <IconAction
-            label={label}
-            tooltip={ADD_TO_THREAD_TOOLTIP}
-            aria-description={`${description} Attachments are listed by name.`}
-            onClick={(event) => void run("attach", event.shiftKey)}
-          >
-            <AddToThreadIcon />
-          </IconAction>
+          {single ? (
+            <div className="pointer-events-none opacity-0 group-has-focus-visible/email:pointer-events-auto group-has-focus-visible/email:opacity-100 group-hover/email:pointer-events-auto group-hover/email:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+              {attach}
+            </div>
+          ) : (
+            attach
+          )}
           {staffOnly && <span className="text-muted-foreground text-xs">Staff messages only</span>}
           {helpWrite && (
             <IconAction

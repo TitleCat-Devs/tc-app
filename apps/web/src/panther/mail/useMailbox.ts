@@ -77,7 +77,7 @@ export function useMailbox({
   const latestBody = useThreadBody(myEmail, threadId);
   // A background deletion, refresh or hot-set eviction must not unmount an unsaved reply.
   const [editingBody, setEditingBody] = useState<typeof latestBody>();
-  const body = editing && editingBody?.id === threadId && editingBody ? editingBody : latestBody;
+  const body = latestBody ?? (editing && editingBody?.id === threadId ? editingBody : undefined);
   if (editingBody !== (editing ? body : undefined)) setEditingBody(editing ? body : undefined);
   const folders = useMailFolders();
   const [loadingMore, setLoadingMore] = useState(false);

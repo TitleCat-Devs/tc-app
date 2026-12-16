@@ -201,20 +201,23 @@ function MailClient({
         "Mail");
 
   const drafts = messages.filter((message) => message.labelIds.includes("DRAFT"));
-  const onlyDraft = drafts.length === 1 ? drafts[0] : undefined;
-  const autoDraft =
-    compose === null &&
-    view.kind === "label" &&
-    view.labelId === "DRAFT" &&
-    detail !== undefined &&
-    onlyDraft !== undefined &&
-    dismissedDraftThread !== detail.id &&
-    !hiddenDraftIds.has(onlyDraft.id)
-      ? draftRequest(onlyDraft, messages, myEmail)
-      : null;
+  const hasDeliveredMail = messages.length > drafts.length;
+  const openingDraftsFolder = view.kind === "label" && view.labelId === "DRAFT";
+  const draftToOpen =
+    hasDeliveredMail || (openingDraftsFolder && drafts.length === 1) ? drafts.at(-1) : undefined;
   // Keep the original editor mounted when a background read reports a replacement message ID.
-  if (autoDraft) setCompose(autoDraft);
-  const activeCompose = compose ?? autoDraft;
+  if (
+    compose === null &&
+    detail &&
+    draftToOpen &&
+    dismissedDraftThread !== detail.id &&
+    !hiddenDraftIds.has(draftToOpen.id)
+  ) {
+    setCompose({
+      ...draftRequest(draftToOpen, messages, myEmail),
+      ...(hasDeliveredMail ? { autoOpenedInline: true } : {}),
+    });
+  }
 
   const setSearch = (next: {
     readonly label?: string | undefined;
@@ -242,7 +245,7 @@ function MailClient({
   const closeComposer = (reason?: "navigate") => {
     clearComposer();
     if (reason === "navigate") return;
-    if (activeCompose?.placement === "standalone" && activeCompose.draftMessageId) {
+    if (compose?.placement === "standalone" && compose.draftMessageId) {
       setSearch({ label: search.label, q: search.q });
     } else if (detail) mailbox.reloadDetail();
   };
@@ -471,7 +474,7 @@ function MailClient({
   usePageRefresh(refresh);
 
   const onComposerSaved = (draft: { readonly message?: { readonly id: string } }) => {
-    hideDrafts(activeCompose?.draftMessageId, draft.message?.id);
+    hideDrafts(compose?.draftMessageId, draft.message?.id);
   };
 
   const onSent = () => {
@@ -493,7 +496,7 @@ function MailClient({
               ? { "panther.mail.archive": current.archive }
               : {}),
             "panther.mail.trash": () => {
-              if (editor.current) editor.current.discard();
+              if (editor.current && !compose?.autoOpenedInline) editor.current.discard();
               else current.trash();
             },
             "panther.mail.star": current.toggleStar,
@@ -519,7 +522,7 @@ function MailClient({
 
   if (mailbox.list.status === "error" && isTitlecatSignInRequired(mailbox.list.error)) return null;
 
-  const standalone = activeCompose?.placement === "standalone" ? activeCompose : null;
+  const standalone = compose?.placement === "standalone" ? compose : null;
   const threadIndex = threadId ? threads.findIndex((thread) => thread.id === threadId) : -1;
   const hasMore = mailbox.list.status === "ready" && mailbox.list.data.nextPageToken !== undefined;
   const previousThread = threadIndex > 0 ? threads[threadIndex - 1] : undefined;
@@ -583,11 +586,11 @@ function MailClient({
               labels={labels}
               myEmail={myEmail}
               myEmails={myEmails}
-              composer={activeCompose}
+              composer={compose}
               editorRef={editor}
               hiddenDraftIds={
-                activeCompose?.draftMessageId
-                  ? new Set([...hiddenDraftIds, activeCompose.draftMessageId])
+                compose?.draftMessageId
+                  ? new Set([...hiddenDraftIds, compose.draftMessageId])
                   : hiddenDraftIds
               }
               actions={actionsFor(detail.id)}

@@ -124,7 +124,7 @@ export function MessageDisclosure({
       render={<article />}
       open={expanded}
       onOpenChange={onToggle}
-      className="py-3 @lg/reader:py-4"
+      className="group/email py-3 @lg/reader:py-4"
     >
       <header className="flex items-start gap-1 pointer-coarse:gap-2">
         <CollapsibleTrigger className="group/message grid min-h-11 min-w-0 flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-start gap-x-1.5 gap-y-0.5 rounded-md text-start outline-ring hover:bg-accent/40 focus-visible:outline-2 @sm/reader:gap-x-2.5 @lg/reader:gap-x-3">
@@ -172,7 +172,11 @@ export function MessageDisclosure({
             className="col-start-4 row-start-1 mt-0.5 size-4 text-muted-foreground group-aria-expanded/message:rotate-180 group-hover/message:text-foreground"
           />
         </CollapsibleTrigger>
-        {actions}
+        {actions && (
+          <div className="-mt-1 flex max-w-[65%] flex-wrap items-center justify-end gap-1 pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
+            {actions}
+          </div>
+        )}
       </header>
       <CollapsiblePanel className="mt-3">{children}</CollapsiblePanel>
     </Collapsible>
@@ -180,7 +184,7 @@ export function MessageDisclosure({
 }
 
 export function MailMessageView({
-  children,
+  addToThread,
   message,
   myEmail,
   myEmails,
@@ -188,7 +192,7 @@ export function MailMessageView({
   onToggle,
   onReply,
 }: {
-  readonly children?: ReactNode;
+  readonly addToThread?: ReactNode;
   readonly message: ParsedMessage;
   readonly myEmail: string;
   readonly myEmails: readonly string[];
@@ -207,46 +211,49 @@ export function MailMessageView({
       expanded={expanded}
       onToggle={onToggle}
       actions={
-        onReply &&
-        expanded && (
-          <div className="-mt-1 flex items-center gap-1 pointer-coarse:gap-2 sm:pointer-coarse:gap-3">
-            <IconAction
-              label="Reply"
-              tooltip="Reply to this message"
-              onClick={() => onReply("reply")}
-            >
-              <ReplyIcon />
-            </IconAction>
-            <Menu>
-              <MenuTrigger
-                render={
-                  <IconAction
-                    label="More actions"
-                    tooltip={canReplyAll ? "Reply all or forward" : "Forward"}
-                  />
-                }
+        expanded && (onReply || addToThread) ? (
+          <>
+            {onReply && (
+              <IconAction
+                label="Reply"
+                tooltip="Reply to this message"
+                onClick={() => onReply("reply")}
               >
-                <EllipsisIcon />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {canReplyAll && (
-                  <MenuItem onClick={() => onReply("replyAll")}>
-                    <ReplyAllIcon />
-                    Reply all
+                <ReplyIcon />
+              </IconAction>
+            )}
+            {addToThread}
+            {onReply && (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <IconAction
+                      label="More actions"
+                      tooltip={canReplyAll ? "Reply all or forward" : "Forward"}
+                    />
+                  }
+                >
+                  <EllipsisIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {canReplyAll && (
+                    <MenuItem onClick={() => onReply("replyAll")}>
+                      <ReplyAllIcon />
+                      Reply all
+                    </MenuItem>
+                  )}
+                  <MenuItem onClick={() => onReply("forward")}>
+                    <ForwardIcon />
+                    Forward
                   </MenuItem>
-                )}
-                <MenuItem onClick={() => onReply("forward")}>
-                  <ForwardIcon />
-                  Forward
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
-        )
+                </MenuPopup>
+              </Menu>
+            )}
+          </>
+        ) : null
       }
     >
       <MessageBody message={message} myEmail={myEmail} />
-      {children}
     </MessageDisclosure>
   );
 }

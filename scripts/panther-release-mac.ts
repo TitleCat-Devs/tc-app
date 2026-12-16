@@ -494,6 +494,8 @@ const command = Command.make(
             PATH: `${path.join(yield* HostProcess.HomeDirectory, ".cargo/bin")}:${hostEnv.PATH ?? ""}`,
             ...passkeyEnv,
             T3CODE_DESKTOP_UPDATE_URL: FEED_URL,
+            T3CODE_RELAY_URL: PANTHER_CONNECT_URL,
+            VITE_PANTHER_CONNECT_URL: PANTHER_CONNECT_URL,
             PANTHER_TITLECAT_EXTENSION_DIR: extension,
             APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,
           },

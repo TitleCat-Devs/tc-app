@@ -237,7 +237,7 @@ it("adds a clean record reference to the visible draft without reading the recor
   const records = readPantherDraftContextRecords(target, prompt);
   const payload = {
     archive: "[private]",
-    title: "Title commitment 11bca6ae",
+    title: `Title commitment ${id}`,
     body: "",
     id: `titlecat-record:commitment:${id}`,
     link: `https://${TITLECAT_ADMIN_HOSTNAME}/title-commitments/${id}`,
@@ -250,6 +250,9 @@ it("adds a clean record reference to the visible draft without reading the recor
   ]);
   expect(JSON.stringify({ records, prompt })).not.toMatch(
     /oak-st|secret|pane|Hidden page title|Related deed/,
+  );
+  expect(projectComposerContextForProvider({ text: prompt, records: records ?? [] })).toContain(
+    JSON.stringify({ title: payload.title, reference: payload.link, archive: "[private]" }),
   );
   expect(draft).not.toHaveBeenCalled();
   show("file");
@@ -342,7 +345,7 @@ it("adds a TitleCat reference from the Chrome inbox without touching the record 
     target,
     { threadId: thread.threadId },
   );
-  const source = `https://${TITLECAT_ADMIN_HOSTNAME}/documents/51/viewer?token=secret`;
+  const source = `https://${TITLECAT_ADMIN_HOSTNAME}/tc/51?token=secret`;
   const acknowledge = vi.fn(async () => ({ ok: true }));
   chromeSidePanel.mockReturnValue({
     runtime: { id: "extension", sendMessage: acknowledge },
@@ -393,8 +396,8 @@ it("adds a TitleCat reference from the Chrome inbox without touching the record 
   const projected = projectComposerContextForProvider({ text, records });
   expect(projected).toContain(
     JSON.stringify({
-      title: "Recorded document #51",
-      reference: `https://${TITLECAT_ADMIN_HOSTNAME}/documents/51`,
+      title: "Title commitment #51",
+      reference: `https://${TITLECAT_ADMIN_HOSTNAME}/tc/51`,
     }).slice(0, -1),
   );
   expect(projected).not.toContain("secret");

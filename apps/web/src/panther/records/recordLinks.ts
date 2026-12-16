@@ -51,7 +51,8 @@ export function recordId({ kind, id }: RecordLocator) {
 }
 
 export function recordLabel({ kind, id }: RecordLocator) {
-  return `${RECORD_LABELS[kind]} ${UUID.test(id) ? id.slice(0, 8) : `#${id}`}`;
+  const identifier = UUID.test(id) ? (kind === "commitment" ? id : id.slice(0, 8)) : `#${id}`;
+  return `${RECORD_LABELS[kind]} ${identifier}`;
 }
 
 export function recordReferenceUrl({ kind, id }: RecordLocator) {

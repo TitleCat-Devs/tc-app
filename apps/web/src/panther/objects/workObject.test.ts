@@ -6,7 +6,7 @@ import {
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { fitWorkObject, workObjectRecord, workObject } from "./workObject";
+import { fitWorkObject, readWorkObject, workObjectRecord, workObject } from "./workObject";
 
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
@@ -28,6 +28,34 @@ const message = workObject({
 });
 
 describe("workObjectRecord", () => {
+  it.each([
+    [
+      "11bca6ae-1890-4262-b06c-40dcc7b92b11",
+      "title-commitments",
+      "11bca6ae-1890-4262-b06c-40dcc7b92b11",
+    ],
+    ["42", "tc", "#42"],
+  ])("uses the complete identifier for an existing commitment item %s", (id, path, identifier) => {
+    const title = `Title commitment ${identifier}`;
+    const link = `https://app.titlecat.com/${path}/${id}`;
+    const item = {
+      kind: "titlecat-record",
+      source: "TitleCat",
+      title: `Title commitment ${id.slice(0, 8)}`,
+      id: `titlecat-record:commitment:${id}`,
+      body: "",
+      link,
+    };
+    const record = workObjectRecord(item);
+    expect(readWorkObject(item)).toMatchObject({ _tag: "Some", value: { title } });
+    expect(
+      projectComposerContextForProvider({
+        text: formatComposerContextReference(record),
+        records: [record],
+      }),
+    ).toContain(JSON.stringify({ title, reference: link, archive: "[private]" }));
+  });
+
   it("sends a title and an independent reference for each excerpt", () => {
     const records = [
       workObjectRecord(message),

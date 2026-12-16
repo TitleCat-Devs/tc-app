@@ -3,6 +3,8 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { titlecatCommitmentLabel } from "@t3tools/shared/panther/workItemReferences";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -95,7 +97,14 @@ export function chipTitle(object: WorkObject) {
   return meeting ? `${object.title} · ${meeting.value}` : object.title;
 }
 
-export const readWorkObject = Schema.decodeUnknownOption(WorkObject);
+const decodeWorkObject = Schema.decodeUnknownOption(WorkObject);
+
+export function readWorkObject(value: unknown) {
+  return Option.map(decodeWorkObject(value), (object) => {
+    const title = object.kind === "titlecat-record" && titlecatCommitmentLabel(object.id);
+    return title && title !== object.title ? { ...object, title } : object;
+  });
+}
 
 /** The parts of an object beyond its kind, title and body, as a loader knows them. */
 type WorkObjectDetails = Partial<Omit<WorkObject, "kind" | "title" | "body" | "id" | "url">>;

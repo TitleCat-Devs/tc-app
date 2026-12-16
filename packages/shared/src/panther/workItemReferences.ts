@@ -30,9 +30,24 @@ export function isPantherWorkItemRecord(
   return record.kind === PANTHER_WORK_ITEM_KIND && "payload" in record;
 }
 
+export function titlecatCommitmentLabel(itemId: string | undefined) {
+  const id =
+    /^titlecat-record:commitment:([1-9]\d{0,17}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.exec(
+      itemId ?? "",
+    )?.[1];
+  if (id) return `Title commitment ${id.includes("-") ? id.toLowerCase() : `#${id}`}`;
+  return undefined;
+}
+
 export function workItemTitle(record: UnknownContextRecord) {
   const { payload } = record;
   if (!isWorkItem(payload)) return record.label;
+  const commitment =
+    payload.kind === "titlecat-record" &&
+    "id" in payload &&
+    typeof payload.id === "string" &&
+    titlecatCommitmentLabel(payload.id);
+  if (commitment) return commitment;
   const meeting =
     payload.kind === "granola-note" && payload.fields?.find(({ label }) => label === "Meeting");
   const title = meeting ? `${payload.title} · ${meeting.value}` : payload.title;

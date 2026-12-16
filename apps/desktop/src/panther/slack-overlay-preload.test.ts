@@ -197,7 +197,7 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   receive({}, { teamId: "T2", channelId: "C1", items: { [firstId]: [mine] } });
   expect(firstPills()).toHaveLength(0);
   publish({ [firstId]: [mine], [itemId]: [mine] });
-  expect(firstPills()).toHaveLength(0);
+  expect(firstPills()).toHaveLength(1);
   const options = first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
   click(options);
   const unlink = document.querySelector<HTMLButtonElement>('[aria-label="Unlink your thread"]')!;
@@ -212,12 +212,15 @@ it("binds Slack actions to their original rows and reports incoming huddles even
   });
   const lookalike = { ...employee, badgeId: "other-token" };
   publish({ [firstId]: [employee, lookalike], [itemId]: [employee] });
-  expect(firstPills()).toHaveLength(1);
+  expect(firstPills()).toHaveLength(2);
   const working = { ...employee, status: "working", statusLabel: "Working" };
   publish({ [firstId]: [working], [itemId]: [employee] });
   expect(firstPills()[0]?.getAttribute("data-status")).toBe("working");
-  publish({ [firstId]: [employee], [itemId]: [employee] });
-  expect(firstPills()).toHaveLength(0);
+  const done = { ...employee, status: "done", statusLabel: "Done" };
+  publish({ [firstId]: [done], [itemId]: [done] });
+  expect(firstPills()).toHaveLength(1);
+  expect(firstPills()[0]?.textContent).toContain("Done");
+  publish({ [firstId]: [employee, lookalike], [itemId]: [employee] });
   const details = first.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
   click(details);
   document.activeElement?.dispatchEvent(

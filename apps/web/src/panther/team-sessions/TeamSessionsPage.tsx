@@ -23,6 +23,7 @@ import {
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { sessionRef, useMySessions } from "../links/itemSessionsStore";
+import { useOpenOwnedThread } from "../links/useOpenOwnedThread";
 import { usePeople } from "../people/peopleDirectory";
 import { SessionToolbar } from "./SessionFilters";
 import { MyThreads, useMyThreads } from "./MyThreads";
@@ -44,7 +45,13 @@ import {
   sessionTitle,
   type SessionFilters,
 } from "./teamSessions";
-import { listTeamSessions, type SessionSearchResult, type TeamSession } from "./teamSessionsApi";
+import {
+  listTeamSessions,
+  ownedTeamThreadRef,
+  readOwnedTeamThreadRef,
+  type SessionSearchResult,
+  type TeamSession,
+} from "./teamSessionsApi";
 import { useSessionEpoch, useSessionQuery } from "./useSessionQuery";
 
 export function TeamSessionsPage() {
@@ -68,6 +75,7 @@ function SessionWorkspace() {
           share={searchParams.get("share")}
           id={searchParams.get("session")}
           questionId={searchParams.get("question")}
+          preferOriginal={searchParams.get("openOriginal") === "1"}
         />
       </div>
     </PantherPage>
@@ -81,6 +89,7 @@ function SessionBrowser({
   id,
   questionId,
   share,
+  preferOriginal,
 }: {
   readonly filters: SessionFilters;
   readonly query: string;
@@ -88,6 +97,7 @@ function SessionBrowser({
   readonly id: string | null;
   readonly questionId: string | null;
   readonly share: string | null;
+  readonly preferOriginal: boolean;
 }) {
   const host = usePantherPanelHost();
   const threadRef = host?.threadRef ?? null;
@@ -120,6 +130,7 @@ function SessionBrowser({
         id={id}
         questionId={questionId}
         filters={filters}
+        preferOriginal={preferOriginal}
       />
     );
   return (
@@ -409,6 +420,8 @@ function SessionRows({
   readonly filters: SessionFilters;
 }) {
   const people = usePeople();
+  const openOriginal = useOpenOwnedThread();
+  const navigate = usePantherNavigate();
   return (
     <ul className="divide-y divide-border/70 border-t border-border/70">
       {data.sessions.map((session) => {
@@ -433,6 +446,28 @@ function SessionRows({
               to="/sessions"
               search={{ ...filters, session: session.id }}
               className={SESSION_LINK}
+              onClick={(event) => {
+                if (
+                  session.source !== "thread" ||
+                  !session.mine ||
+                  event.defaultPrevented ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey ||
+                  event.button !== 0
+                )
+                  return;
+                event.preventDefault();
+                void openOriginal(
+                  ownedTeamThreadRef(session) ??
+                    ((signal) => readOwnedTeamThreadRef(session.id, signal)),
+                  {
+                    fallback: () =>
+                      navigate({ to: "/sessions", search: { ...filters, session: session.id } }),
+                  },
+                );
+              }}
             >
               <SessionRowContent
                 avatar={

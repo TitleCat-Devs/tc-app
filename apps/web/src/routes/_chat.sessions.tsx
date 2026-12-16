@@ -9,6 +9,7 @@ export const Route = createFileRoute("/_chat/sessions")({
     owner: searchText(raw.owner, 200),
     session: searchText(raw.session, 240),
     question: searchText(raw.question, 100),
+    ...(raw.openOriginal === "1" || raw.openOriginal === 1 ? { openOriginal: 1 as const } : {}),
     source: searchOption(raw.source, ["archive", "panther", "codex", "claude", "cursor"]),
     view: searchOption(raw.view, ["all", "live", "following", "mine", "handovers"]),
     share:

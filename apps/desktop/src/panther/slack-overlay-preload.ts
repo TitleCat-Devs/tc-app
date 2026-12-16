@@ -14,6 +14,7 @@ import {
 } from "./channels.ts";
 import { installSlackHuddleLayout } from "./slackHuddleLayout.ts";
 import { installSlackHuddleTitle } from "./slackHuddleTitle.ts";
+import { installSlackLinkGestures } from "./slackLinkGestures.ts";
 import { installSlackScreenShare } from "./slackScreenShare.ts";
 
 // Only Slack's message IDs cross to Panther. Never inspect a message's text.
@@ -166,17 +167,6 @@ function clearRow(row: Element) {
   row.removeAttribute(ROW_ATTR);
 }
 
-function nextMessageKey(row: Element, key: string) {
-  // Slack wraps channel messages in virtual list items. Nested replies have their own siblings.
-  const parent = row.parentElement?.closest(ROW_SELECTOR);
-  const item = parent?.matches(VIRTUAL_ROW) && rowPart(parent, MESSAGE_ROW) === row ? parent : row;
-  const next = item.nextElementSibling;
-  if (!next?.matches(ROW_SELECTOR)) return null;
-  const message = next.matches(VIRTUAL_ROW) ? (rowPart(next, MESSAGE_ROW) ?? next) : next;
-  const nextKey = message.getAttribute(ROW_ATTR);
-  return nextKey?.startsWith(key.slice(0, key.lastIndexOf(":") + 1)) ? nextKey : null;
-}
-
 const ICON_PENDING = ["M5 12h.2", "M12 12h.2", "M19 12h.2"];
 const ICON_CHEVRON_DOWN = ["m6 9 6 6 6-6"];
 const ICON_EXTERNAL = [
@@ -240,20 +230,6 @@ function ensureStyles(): void {
 }
 [${OVERLAY_ATTR}="presence"]:empty {
   display: none;
-}
-[${OVERLAY_ATTR}="presence"][data-options-only] {
-  position: absolute;
-  right: 8px;
-  bottom: 0;
-  z-index: 6;
-  background: rgb(var(--sk_primary_background, 26, 29, 33));
-  opacity: 0;
-  pointer-events: none;
-}
-[${ROW_ATTR}]:hover [${OVERLAY_ATTR}="presence"][data-options-only],
-[${OVERLAY_ATTR}="presence"][data-options-only]:is(:focus-within, :has([aria-expanded="true"])) {
-  opacity: 1;
-  pointer-events: auto;
 }
 [${OVERLAY_ATTR}="session-pill"] {
   display: inline-flex;
@@ -581,6 +557,7 @@ function install(): void {
     // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload.
     if (process.platform === "darwin") {
       contextBridge.executeInMainWorld({ func: installSlackScreenShare, args: [] });
+      if (!window.opener) installSlackLinkGestures();
     }
   }
   if (window.location.href === "about:blank") return;
@@ -760,24 +737,12 @@ function install(): void {
   const renderPresenceInto = (
     container: Element,
     key: string,
-    linked: ReadonlyArray<PresenceBadge>,
-    following: ReadonlyArray<PresenceBadge> | undefined,
+    badges: ReadonlyArray<PresenceBadge>,
   ) => {
-    const badges = following
-      ? linked.filter(
-          (badge) =>
-            !following.some(
-              (next) => next.badgeId === badge.badgeId && next.status === badge.status,
-            ),
-        )
-      : linked;
-    const optionsOnly = badges.length === 0;
-    const signature = JSON.stringify([key, badges, linked.length, optionsOnly]);
+    const signature = JSON.stringify([key, badges]);
     if (signatures.get(container) === signature) return;
     signatures.set(container, signature);
     container.replaceChildren();
-    // Slack can keep the last matching row offscreen. Let each message open its own links.
-    container.toggleAttribute("data-options-only", optionsOnly);
 
     for (const badge of badges.slice(0, 2)) {
       const pill = document.createElement("button");
@@ -797,16 +762,16 @@ function install(): void {
       pill.addEventListener("click", (event) => handleBadgeClick(event, key, badge, pill));
       container.appendChild(pill);
     }
-    if (optionsOnly || linked.length > 1 || linked[0]?.action === "thread") {
+    if (badges.length > 1 || badges[0]?.action === "thread") {
       const details = document.createElement("button");
       details.type = "button";
       details.setAttribute(OVERLAY_ATTR, "session-pill");
       details.setAttribute("aria-haspopup", "dialog");
       details.setAttribute("aria-expanded", "false");
       details.title =
-        linked.length > 1 ? `Show all ${linked.length} linked threads` : "Thread options";
+        badges.length > 1 ? `Show all ${badges.length} linked threads` : "Thread options";
       details.setAttribute("aria-label", details.title);
-      if (badges.length > 2) details.append(`+${linked.length - 2}`);
+      if (badges.length > 2) details.append(`+${badges.length - 2}`);
       details.appendChild(createSvgIcon(ICON_CHEVRON_DOWN, 12));
       details.addEventListener("click", (event) => {
         event.preventDefault();
@@ -941,27 +906,20 @@ function install(): void {
     return presence;
   };
 
-  const neighborKeys = new WeakMap<Element, string | null>();
-  const applyRowDecorations = (row: Element, key: string, nextKey: string | null) => {
-    neighborKeys.set(row, nextKey);
+  const applyRowDecorations = (row: Element, key: string) => {
     const badges = presenceByKey[key];
     if (!badges?.length) {
       rowPart(row, `[${OVERLAY_ATTR}="presence"]`)?.remove();
       return;
     }
-    renderPresenceInto(
-      ensurePresenceContainer(row),
-      key,
-      badges,
-      nextKey ? presenceByKey[nextKey] : undefined,
-    );
+    renderPresenceInto(ensurePresenceContainer(row), key, badges);
   };
 
   const applyAllDecorations = () => {
     for (const [key, rows] of rowsByKey) {
       for (const row of rows) {
         if (!row.isConnected) continue;
-        applyRowDecorations(row, key, presenceByKey[key]?.length ? nextMessageKey(row, key) : null);
+        applyRowDecorations(row, key);
       }
     }
     refreshOpenPopover();
@@ -994,8 +952,7 @@ function install(): void {
           }
           viewport?.observe(target);
           ensureAddButton(target, key);
-          if (presenceByKey[key]?.length) neighborKeys.delete(target);
-          else applyRowDecorations(target, key, null);
+          applyRowDecorations(target, key);
         }
 
         let set = nextRowsByKey.get(key);
@@ -1018,17 +975,8 @@ function install(): void {
       rowsByKey.clear();
       for (const [key, set] of nextRowsByKey) rowsByKey.set(key, set);
 
-      // Recycled or reordered neighbors can change a clean row's last visible badge.
       for (const key of Object.keys(presenceByKey)) {
-        const rows = rowsByKey.get(key);
-        if (!rows) {
-          delete presenceByKey[key];
-          continue;
-        }
-        for (const row of rows) {
-          const nextKey = nextMessageKey(row, key);
-          if (neighborKeys.get(row) !== nextKey) applyRowDecorations(row, key, nextKey);
-        }
+        if (!rowsByKey.has(key)) delete presenceByKey[key];
       }
 
       if (openPopover && !openPopover.anchor.isConnected) closePopover();

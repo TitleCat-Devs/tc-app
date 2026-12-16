@@ -45,6 +45,7 @@ import {
 import * as PreviewManager from "../preview/Manager.ts";
 import { isMeetUrl, openMeetingWindow } from "../panther/MeetingWindow.ts";
 import { openWorkspaceLink } from "../panther/WorkspaceLinks.ts";
+import { slackLinkMenuItems } from "../panther/SlackLinkRouting.ts";
 import { onePasswordMenuItems } from "../panther/OnePassword.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -799,12 +800,19 @@ export const make = Effect.gen(function* () {
         }
 
         void runPromise(
-          electronMenu.popupTemplate({
-            window: ownerWindow,
-            template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
-            source: Option.some(params.menuSourceType),
-          }),
+          Effect.promise(() => slackLinkMenuItems(contents, params)).pipe(
+            Effect.flatMap((links) => {
+              if (contents.isDestroyed() || ownerWindow.isDestroyed()) return Effect.void;
+              return electronMenu.popupTemplate({
+                window: ownerWindow,
+                template: links.length
+                  ? [...links, { type: "separator" }, ...menuTemplate]
+                  : menuTemplate,
+                ...(params.frame ? { frame: params.frame } : {}),
+                source: Option.some(params.menuSourceType),
+              });
+            }),
+          ),
         );
       });
       contents.on("did-create-window", (popup) => {

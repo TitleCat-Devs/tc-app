@@ -2425,11 +2425,22 @@ it("shows one linked thread in both Gmail views when only replies are accessible
     "email:latest@example.org",
     "email:late@example.org",
   ]);
+  const rechecking = Promise.withResolvers<void>();
+  const rechecked = Promise.withResolvers<Awaited<ReturnType<typeof queryItemSessions>>>();
+  query.mockImplementationOnce(() => {
+    rechecking.resolve();
+    return rechecked.promise;
+  });
   await userEvent.click(screen.getByRole("button", { name: /County inquiry/ }));
   await expect.element(linked.getByText("Ana", { exact: true })).toBeVisible();
   await expect.element(linked).toBeVisible();
+  await rechecking.promise;
   expect(query).toHaveBeenCalledTimes(2);
   expect(query.mock.calls[1]?.[0]).toEqual(query.mock.calls[0]?.[0]);
+  rechecked.resolve([]);
+  await expect.element(linked).not.toBeInTheDocument();
+  await expect.element(linked).toBeVisible();
+  expect(query.mock.calls[2]?.[0]).toEqual(["email:latest@example.org", "email:late@example.org"]);
   await expect.element(screen.getByRole("button", { name: "Reply to County Desk" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Reply all" }).elements()).toHaveLength(0);
   const more = screen.getByRole("button", { name: "More actions" });

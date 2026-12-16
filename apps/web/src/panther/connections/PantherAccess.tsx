@@ -9,6 +9,7 @@ import { useGranolaAgentReads } from "../granola/granolaAgent";
 import { PantherAutoLinkEnvironment } from "../titlecat/autoLinkEnvironment";
 import { subscribeTitlecatAuth, titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { PantherWebviewHost } from "../webview/PantherWebviewHost";
+import { useWorkBrowserProfile } from "../work-browser/workBrowserProfile";
 import { useTitlecatSignOut } from "./DisconnectAgentTools";
 import { PantherAgentSetup } from "./PantherAgentSetup";
 import { PantherEntry, TitlecatSignIn } from "./TitlecatSignIn";
@@ -32,6 +33,7 @@ export function PantherAccess({ children }: { readonly children: ReactNode }) {
 
 function VerifyEmployee({ children }: { readonly children: ReactNode }) {
   const account = useConnections();
+  useWorkBrowserProfile();
   const signOut = useTitlecatSignOut();
   // A transient provider check must not unmount open drafts. The login key resets on every account change.
   const [verified, setVerified] = useState(false);

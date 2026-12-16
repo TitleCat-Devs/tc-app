@@ -189,9 +189,8 @@ function HostedPantherWebviewFrame({
 function SlackPresenceRelay() {
   const visibleKeys = usePantherWebviewStore((state) => state.slackVisibleKeys);
   const teamId = usePantherWebviewStore((state) => state.slackContext.teamId);
-  const enabled = usePantherWebviewStore(
-    (state) => state.showSlackSessions && Boolean(state.ready.slack),
-  );
+  const ready = usePantherWebviewStore((state) => Boolean(state.ready.slack));
+  const shown = usePantherWebviewStore((state) => state.showSlackSessions);
   const verifiedTeam = useSlackState(readVerifiedSlackTeam);
   const people = usePeople();
   const frame = useRef<number | null>(null);
@@ -206,15 +205,15 @@ function SlackPresenceRelay() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear retired badges and refresh the persistent guest after navigation or directory updates
   useEffect(() => {
     pushSlackPresence(
-      enabled && visibleKeys.length && teamId === verifiedTeam ? people : undefined,
+      ready && shown && visibleKeys.length && teamId === verifiedTeam ? people : undefined,
     );
     return () => {
       if (frame.current !== null) window.cancelAnimationFrame(frame.current);
       frame.current = null;
     };
-  }, [enabled, visibleKeys, teamId, verifiedTeam, people]);
+  }, [ready, shown, visibleKeys, teamId, verifiedTeam, people]);
 
-  if (!enabled || !teamId || verifiedTeam !== teamId) return null;
+  if (!ready || !teamId || verifiedTeam !== teamId) return null;
   return visibleKeys.map((id) => (
     <SlackPresenceWatcher key={id} id={id} onChange={scheduleFlush} />
   ));

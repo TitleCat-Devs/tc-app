@@ -44,7 +44,7 @@ it("only opens a current visible badge and only unlinks an original thread owned
     publicThreadTitle: "Check orders",
   };
   const rows = [
-    original,
+    { ...original, publicThreadId: publicId },
     employee,
     { ...original, mine: false, sharedSessionId: checkpointId },
     { ...original, private: true },
@@ -126,7 +126,11 @@ it("only opens a current visible badge and only unlinks an original thread owned
     visit(shared!.badgeId);
     ipc("panther:slack-open-session", { itemId: dm, badgeId: items[dm]![0]!.badgeId });
     expect(open.mock.calls.map(([target]) => target)).toEqual([
-      { kind: "thread", ref: { environmentId: "local", threadId: "original" } },
+      {
+        kind: "thread",
+        ref: { environmentId: "local", threadId: "original" },
+        fallbackId: publicId,
+      },
       { kind: "public", sessionId: publicId },
       { kind: "checkpoint", sessionId: checkpointId },
       { kind: "public", sessionId: publicId },

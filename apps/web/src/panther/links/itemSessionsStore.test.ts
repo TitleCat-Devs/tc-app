@@ -97,6 +97,158 @@ function session(items: readonly ItemRef[]) {
 }
 
 describe("Panther item session synchronization", () => {
+  it.each([
+    ["slack-message", 8, (index: number) => `slack:D2:1712345679.${100_000 + index}`],
+    ["email", 12, (index: number) => `email:row${index}@example.test`],
+  ] as const)(
+    "rechecks visible %s links within the provider's limit",
+    async (kind, limit, idAt) => {
+      const store = await start();
+      const items = Array.from({ length: limit + 1 }, (_, index) => ({
+        id: idAt(index),
+        kind,
+        title: "Message",
+      }));
+      const calls: string[][] = [];
+      vi.stubGlobal("fetch", (_url: URL, init: RequestInit) => {
+        const { items: ids }: { items: string[] } = JSON.parse(String(init.body));
+        calls.push(ids);
+        return Response.json({
+          sessions: [session(items.filter((item) => ids.slice(0, limit).includes(item.id)))],
+        });
+      });
+      const releases = items.slice(0, limit).map((item) => store.holdItem(item.id));
+      await vi.advanceTimersByTimeAsync(32);
+      releases.push(store.holdItem(items[limit]!.id));
+      await vi.advanceTimersByTimeAsync(32);
+      for (const { id } of items) expect(store.readItemSessions(id)).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(31_000);
+      store.routePresenceEvent(refresh);
+      await vi.advanceTimersByTimeAsync(32);
+      expect(calls.slice(2).map((ids) => ids.length)).toEqual([limit, 1]);
+      for (const { id } of items) expect(store.readItemSessions(id)).toHaveLength(1);
+      for (const release of releases) release();
+    },
+  );
+
+  it("recovers omitted links after a completion without trusting the old access result", async () => {
+    const store = await start();
+    const message = { id: "slack:D2:1712345679.000200", kind: "slack-message", title: "Message" };
+    const linked = {
+      ...session([message]),
+      mine: false,
+      publicThreadId: `thread:${"a".repeat(32)}`,
+    };
+    let queries = 0;
+    const writes = api(() => {
+      queries += 1;
+      return Response.json({
+        sessions:
+          queries === 1
+            ? [{ ...linked, status: "working" }]
+            : queries < 4
+              ? []
+              : [{ ...linked, settled: true }],
+      });
+    });
+    const release = store.holdItem(message.id);
+    await vi.advanceTimersByTimeAsync(32);
+    expect(store.readItemSessions(message.id)[0]?.status).toBe("working");
+
+    await vi.advanceTimersByTimeAsync(16_000);
+    store.routePresenceEvent(refresh);
+    await vi.advanceTimersByTimeAsync(32);
+    expect(store.readItemSessions(message.id)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(332);
+    expect(queries).toBe(3);
+    expect(store.readItemSessions(message.id)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(15_032);
+    expect(store.readItemSessions(message.id)).toMatchObject([{ ...linked, settled: true }]);
+    expect(writes).toEqual([]);
+    release();
+  });
+
+  it("cancels a recovery check when Slack confirms the message was deleted", async () => {
+    const store = await start();
+    const message = { id: "slack:D2:1712345679.000200", kind: "slack-message", title: "Message" };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ sessions: [session([message])] }))
+      .mockImplementation(() => Response.json({ sessions: [] }));
+    vi.stubGlobal("fetch", fetch);
+    const release = store.holdItem(message.id);
+    await vi.advanceTimersByTimeAsync(32);
+    expect(store.readItemSessions(message.id)).toHaveLength(1);
+    store.routePresenceEvent(refresh);
+    await vi.advanceTimersByTimeAsync(32);
+    expect(store.readItemSessions(message.id)).toEqual([]);
+    store.routePresenceEvent({
+      kind: "change",
+      notice: {
+        source: "slack",
+        type: "message_deleted",
+        channel: "D2",
+        ts: "1712345679.000200",
+        threadTs: null,
+        user: null,
+      },
+    });
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    release();
+  });
+
+  it("preloads one Slack message and reuses the result on first paint", async () => {
+    const store = await start();
+    const message = { id: "slack:D2:1712345679.000200", kind: "slack-message", title: "Message" };
+    const pending = Promise.withResolvers<Response>();
+    const fetch = vi.fn((_url: URL, init: RequestInit) => {
+      expect(JSON.parse(String(init.body)).items).toEqual([message.id]);
+      return pending.promise;
+    });
+    vi.stubGlobal("fetch", fetch);
+    store.preloadItemSession(message.id);
+    store.preloadItemSession(message.id);
+    await vi.advanceTimersByTimeAsync(32);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const release = store.holdItem(message.id);
+    pending.resolve(Response.json({ sessions: [session([message])] }));
+    await vi.advanceTimersByTimeAsync(0);
+    release();
+    expect(store.readItemSessions(message.id)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(store.readItemSessions(message.id)).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a verified Mail link immediately on return, then drops it on account change", async () => {
+    const store = await start();
+    const { accountChanged } = await import("../connections/accountChanges");
+    const mail = { id: "email:owner@example.test:thread", kind: "email", title: "Mail" };
+    const pending = Promise.withResolvers<Response>();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ sessions: [session([mail])] }))
+      .mockReturnValueOnce(pending.promise)
+      .mockImplementation(() => Response.json({ sessions: [] }));
+    vi.stubGlobal("fetch", fetch);
+    const leave = store.holdItem(mail.id);
+    await vi.advanceTimersByTimeAsync(32);
+    leave();
+    expect(store.readItemSessions(mail.id)).toHaveLength(1);
+    const returnToMail = store.holdItem(mail.id);
+    await vi.advanceTimersByTimeAsync(32);
+    expect(store.readItemSessions(mail.id)).toHaveLength(1);
+    accountChanged("google");
+    expect(fetch.mock.calls[1]?.[1].signal.aborted).toBe(true);
+    expect(store.readItemSessions(mail.id)).toEqual([]);
+    pending.resolve(Response.json({ sessions: [session([mail])] }));
+    await vi.advanceTimersByTimeAsync(32);
+    expect(store.readItemSessions(mail.id)).toEqual([]);
+    returnToMail();
+  });
+
   it("reuses verified Slack links only for the same account, even across a late refresh", async () => {
     const store = await start();
     const { clearSlackWorkspace } = await import("../slack/slackStore");
@@ -347,8 +499,9 @@ describe("Panther item session synchronization", () => {
       [contact.id],
     ]);
     releaseContact();
-    expect(store.readItemSessions(contact.id)).toEqual([]);
+    expect(store.readItemSessions(contact.id)).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(180_000);
+    expect(store.readItemSessions(contact.id)).toEqual([]);
     store.sendHeartbeats();
     await vi.advanceTimersByTimeAsync(300);
     expect(queries).toHaveLength(5);

@@ -30,10 +30,12 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { isChromeSidePanel } from "./chrome-extension/runtime";
 import { useCachedCrmViews } from "./crm/crmData";
 import { hasGranolaBridge, useGranolaGeneration } from "./granola/granola";
+import { useOpenOwnedThread } from "./links/useOpenOwnedThread";
 import { useCachedMailAccounts } from "./mail/useMailAccounts";
 import { parsePantherHref } from "./panel/pantherSurface";
 import { useWorkspacePanelRef } from "./panel/workspaceNavigation";
 import { inspectRecordHref } from "./records/recordInspector";
+import { readOwnedTeamThreadRef } from "./team-sessions/teamSessionsApi";
 import { onTeamThreadsChanged } from "./team-sessions/useSessionQuery";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 import { useTitlecatSignedIn } from "./useTitlecatQuery";
@@ -212,6 +214,7 @@ export function useWorkspaceSearchGroups(input: {
   const direct =
     enabled && scope !== "sessions" && scope !== "archive" ? directWorkspaceResult(text) : null;
   const open = useOpenDestination();
+  const openOriginal = useOpenOwnedThread();
   const signedIn = useTitlecatSignedIn();
   const accounts = useCachedMailAccounts();
   const epoch = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionEpoch);
@@ -280,6 +283,14 @@ export function useWorkspaceSearchGroups(input: {
           inspectRecordHref(result.href, !direct && scope ? `${scope}: ${text}` : undefined)
         )
           return;
+        const { original } = result;
+        if (original) {
+          await openOriginal(
+            original.ref ?? ((signal) => readOwnedTeamThreadRef(original.id, signal)),
+            { fallback: () => open(result.href) },
+          );
+          return;
+        }
         await open(result.href);
       },
     };

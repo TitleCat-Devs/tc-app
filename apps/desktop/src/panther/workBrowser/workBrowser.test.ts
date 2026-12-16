@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { workspaceLink } from "@t3tools/shared/panther/workspaceLink";
+import type { ContextMenuParams, IpcMainEvent, WebContents } from "electron";
+import { attachSlackLinkRouting, slackLinkMenuItems } from "../SlackLinkRouting.ts";
 import { workspaceUrl } from "../WorkspaceLinks.ts";
 import { downloadSource } from "./downloads.ts";
 import { popupBounds } from "./extensionPopup.ts";
@@ -74,6 +76,64 @@ it("opens only the exact guest destination once without a second gesture in the 
   off();
   expect(await api.send("work", { type: "titlecat", url })).toBe("cancelled");
   expect(ipc.invoke).toHaveBeenCalledOnce();
+});
+
+it("routes a Slack card popup once and offers both browsers in its native menu", async () => {
+  const commitment =
+    "https://app.titlecat.com/title-commitments/5cc6902d-3d04-4535-9377-3df23df4e78c/example-st";
+  const wrap = (url: string) => "https://slack-redir.net/link?url=" + encodeURIComponent(url);
+  const host = { getURL: () => "panther://app/", isDestroyed: () => false, send: vi.fn() };
+  const frame = {
+    origin: "https://app.slack.com",
+    url: "https://app.slack.com/client/TABCD/D1234",
+    detached: false,
+    executeJavaScript: async () => ({
+      explicit: null,
+      links: [[], [wrap(commitment + "?tracking=1")]],
+    }),
+  };
+  type Receive = (event: IpcMainEvent, raw: unknown, command: unknown) => void;
+  const on = vi.fn<(_channel: string, receive: Receive) => void>();
+  const guest = {
+    mainFrame: frame,
+    hostWebContents: host,
+    isDestroyed: () => false,
+    getZoomFactor: () => 1,
+    ipc: { on },
+  };
+  const contents = guest as unknown as WebContents;
+  const chrome = vi.fn<(_host: WebContents, link: URL) => void>();
+  const defaultDestination = vi
+    .fn<() => Promise<"persistent" | "chrome">>()
+    .mockResolvedValue("persistent");
+  const routePopup = attachSlackLinkRouting(contents, "darwin", defaultDestination, chrome);
+  const receive = on.mock.calls[0]![1];
+  const from = (senderFrame: unknown) => ({ senderFrame }) as IpcMainEvent;
+  receive(from(null), null, true);
+  expect(routePopup(wrap(commitment))).toBe(false);
+  receive(from(frame), null, true);
+  expect(routePopup(wrap(commitment))).toBe(true);
+  expect(routePopup(wrap(commitment))).toBe(false);
+  await Promise.resolve();
+  expect(chrome.mock.calls[0]?.[1]?.href).toBe(commitment);
+  expect(host.send).not.toHaveBeenCalled();
+
+  defaultDestination.mockResolvedValue("chrome");
+  const entries = await slackLinkMenuItems(contents, {
+    frame,
+    linkURL: "",
+    x: 10,
+    y: 10,
+  } as unknown as ContextMenuParams);
+  expect(entries.map((entry) => entry.label)).toEqual([
+    "Open in Google Chrome (default)",
+    "Open in Persistent browser (⌘-click)",
+  ]);
+  entries[1]?.click?.(null as never, undefined, {} as never);
+  expect(host.send).toHaveBeenCalledExactlyOnceWith("panther:open-web-link", commitment);
+  frame.url = "https://app.slack.com/client/TABCD/D9999";
+  entries[0]?.click?.(null as never, undefined, {} as never);
+  expect(chrome).toHaveBeenCalledOnce();
 });
 
 it("routes supported app destinations without confusing redirectors or login pages with app tabs", () => {

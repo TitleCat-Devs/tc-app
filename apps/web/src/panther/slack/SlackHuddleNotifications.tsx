@@ -127,7 +127,9 @@ export function SlackHuddleNotifications() {
   const ready = connections.status === "ready" && connectionReady(connections.data.slack);
   const checking = connections.status === "loading" || (!status && !checkFailed);
   const invite = usePantherWebviewStore((state) => state.slackHuddle);
-  const unreadTeam = usePantherWebviewStore((state) => state.unreadSlackTeam);
+  const guestTeam = usePantherWebviewStore(
+    (state) => state.slackContext.teamId ?? state.unreadSlackTeam,
+  );
   const knownTeam = useSlackState((state) => state.verifiedTeam);
   const navigate = useNavigate();
   const thread = useActiveThreadRef();
@@ -145,7 +147,7 @@ export function SlackHuddleNotifications() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- verify a parked guest without loading channels or messages before the first Slack visit
   useEffect(() => {
-    if (!ready || !loginId || !unreadTeam || knownTeam) return;
+    if (!ready || !loginId || !guestTeam || knownTeam) return;
     const check = () => void verifySlackIdentity().catch(() => undefined);
     check();
     window.addEventListener("online", check);
@@ -154,7 +156,7 @@ export function SlackHuddleNotifications() {
       window.removeEventListener("online", check);
       window.removeEventListener("focus", check);
     };
-  }, [ready, loginId, unreadTeam, knownTeam]);
+  }, [ready, loginId, guestTeam, knownTeam]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tie system notifications and toasts to the lifetime of Slack's actual invite
   useEffect(() => {

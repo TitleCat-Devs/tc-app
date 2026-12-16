@@ -94,11 +94,16 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
 }
 
 // Attaching the current owner asks Electron for a fresh snapshot without navigating its tab.
-function snapshotRequest(login: string | null, setup: boolean): WorkBrowserAction {
-  return { type: "attach", login, ...(setup && { setup: true }) };
+function snapshotRequest(profile: string, setup: boolean): WorkBrowserAction {
+  return { type: "attach", login: profile, ...(setup && { setup: true }) };
 }
 
-export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, setup: boolean) {
+export function useWorkBrowser(
+  bridge: WorkBrowserBridge,
+  login: string,
+  profile: string,
+  setup: boolean,
+) {
   const host = usePantherPanelHost();
   const active = host?.active ?? true;
   const environment = host?.environmentId;
@@ -114,9 +119,9 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
   const input = useRef<HTMLInputElement>(null);
   const started = useRef(false);
   const rowAction = useRef<((request: WorkBrowserCommitment) => void) | null>(null);
-  const [configured, setConfigured] = useOnePasswordSetup(login);
+  const [configured, setConfigured] = useOnePasswordSetup(profile);
   const rememberSetup = useStableCallback((ready: boolean | null) => {
-    if (login && ready !== null && ready !== configured && login === titlecatSessionId())
+    if (ready !== null && ready !== configured && login === titlecatSessionId())
       setConfigured(ready);
   });
   const titlecat =
@@ -183,14 +188,14 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native view aligned to the active panel across sidebar and layout changes
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || titlecatSessionId() !== login) return;
     const node = viewport.current;
     if (!node) return;
     let current = true;
     let unplace: (() => void) | undefined;
     let unsubscribe: (() => void) | undefined;
     void bridge
-      .send(id, snapshotRequest(login, setup))
+      .send(id, snapshotRequest(profile, setup))
       .then((ok) => {
         if (!current) return;
         if (ok !== true) {
@@ -221,7 +226,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
       unsubscribe?.();
       unplace?.();
     };
-  }, [active, bridge, id, login, settings, environment, setup, send]);
+  }, [active, bridge, id, login, profile, settings, environment, setup, send]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Electron chooses the next tab asynchronously when the focused tab closes
   useLayoutEffect(() => {
     if (closingTab.current === null || state?.tabs.some((tab) => tab.id === closingTab.current))
@@ -282,7 +287,7 @@ export function useWorkBrowser(bridge: WorkBrowserBridge, login: string | null, 
     viewport,
     rowAction,
     settings,
-    refreshSettings: () => send(snapshotRequest(login, setup)),
+    refreshSettings: () => send(snapshotRequest(profile, setup)),
     setSettings,
   };
 }

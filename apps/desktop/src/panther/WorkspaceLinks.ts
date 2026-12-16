@@ -5,15 +5,23 @@ import { PANTHER_OPEN_WEB_LINK } from "./channels.ts";
 
 export { workspaceUrl };
 
+export function isWorkspaceLinkHost(
+  host: WebContents | null | undefined,
+  platform: NodeJS.Platform,
+): host is WebContents {
+  if (platform !== "darwin" || !host || host.isDestroyed()) return false;
+  const page = host.getURL();
+  return [FORK_URL_SCHEME, FORK_DEV_URL_SCHEME].some((scheme) =>
+    page.startsWith(scheme + "://app/"),
+  );
+}
+
 export function openWorkspaceLink(
   host: WebContents | null | undefined,
   target: string,
   platform: NodeJS.Platform,
 ) {
-  if (platform !== "darwin" || !host || host.isDestroyed()) return false;
-  const page = host.getURL();
-  if (![FORK_URL_SCHEME, FORK_DEV_URL_SCHEME].some((scheme) => page.startsWith(scheme + "://app/")))
-    return false;
+  if (!isWorkspaceLinkHost(host, platform)) return false;
   const url = workspaceUrl(target);
   // Authorization callbacks need the browser where the sign-in flow began.
   if (!url || /\/(?:oauth2?|authorize)(?:\/|$)/i.test(url.pathname)) return false;

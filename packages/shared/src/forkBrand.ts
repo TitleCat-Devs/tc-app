@@ -98,7 +98,9 @@ export function teamThreadAppPath(value: string): string | null {
   ]) {
     if (!value.startsWith(prefix)) continue;
     const id = value.slice(prefix.length);
-    return /^[a-f0-9]{32}$/.test(id) ? "/sessions?session=thread%3A" + id : null;
+    return /^[a-f0-9]{32}$/.test(id)
+      ? "/sessions?session=thread%3A" + id + "&openOriginal=1"
+      : null;
   }
   return null;
 }

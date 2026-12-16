@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowRightLeftIcon,
   BookmarkCheckIcon,
@@ -9,7 +8,7 @@ import {
   NotebookPenIcon,
   SquarePenIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { PageControls, useCursorPage } from "../ui/PageControls";
 import {
@@ -34,13 +33,12 @@ import {
 import { toastManager } from "../../components/ui/toast";
 import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { PANTHER_PAGE_CONTENT, PageRefreshButton, TitlecatQueryView } from "../PantherPage";
 import { refreshPantherSessionCapture } from "../capture/usePantherSessionCapture";
 import { HANDOVERS_KEY, QUESTIONS_KEY } from "../home/workApi";
 import { makeItemSessionPrivate, sessionRef } from "../links/itemSessionsStore";
-import { usePantherNavigate } from "../panel/pantherRouter";
-import { revealPantherThread } from "../panel/usePromotePageToPanel";
+import { useOpenOwnedThread } from "../links/useOpenOwnedThread";
+import { parseHrefParts, usePantherNavigate, usePantherPanelHost } from "../panel/pantherRouter";
 import { TitlecatProjectRow } from "../project/TitlecatProjectRow";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
 import { IconAction } from "../ui/IconAction";
@@ -73,6 +71,7 @@ import {
   acceptHandover,
   declineHandover,
   followTeamSession,
+  ownedTeamThreadRef,
   sessionActionError,
   sessionSource,
   type ReadSessionResult,
@@ -93,10 +92,12 @@ export function SessionDetail({
   id,
   questionId,
   filters,
+  preferOriginal = false,
 }: {
   readonly id: string;
   readonly questionId: string | null;
   readonly filters: SessionFilters;
+  readonly preferOriginal?: boolean;
 }) {
   const navigate = usePantherNavigate();
   const pages = useCursorPage();
@@ -167,6 +168,7 @@ export function SessionDetail({
                 : messages;
             return (
               <>
+                {preferOriginal && <OpenLinkedOriginal session={session} />}
                 <div
                   className={cn(
                     "flex flex-col scrollbar-gutter-both",
@@ -395,6 +397,37 @@ export function SessionDetail({
   );
 }
 
+function OpenLinkedOriginal({ session }: { readonly session: TeamSession }) {
+  const ref = ownedTeamThreadRef(session);
+  const host = usePantherPanelHost();
+  const active = host?.active !== false;
+  const openOriginal = useOpenOwnedThread();
+  const open = useEffectEvent((signal: AbortSignal) => {
+    if (!ref) return;
+    void openOriginal(ref, {
+      signal,
+      replace: host === null,
+      fallback: () => undefined,
+      onOpen: () => {
+        if (!host) return;
+        const { pathname, searchParams } = parseHrefParts(host.href);
+        searchParams.delete("openOriginal");
+        host.navigateHref(`${pathname}?${searchParams}`);
+      },
+    });
+  });
+  const environmentId = ref?.environmentId;
+  const threadId = ref?.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the verified destination of an inbound link
+  useEffect(() => {
+    if (!active || !environmentId || !threadId) return;
+    const request = new AbortController();
+    open(request.signal);
+    return () => request.abort();
+  }, [active, environmentId, threadId]);
+  return null;
+}
+
 function OriginalThreadActions({
   environmentId,
   threadId,
@@ -404,20 +437,14 @@ function OriginalThreadActions({
   readonly threadId: string;
   readonly onPrivate: () => void;
 }) {
-  const navigate = useNavigate();
+  const openOriginal = useOpenOwnedThread();
   const ref = sessionRef({ environmentId, threadId });
   const local = useQuietThreadShell(ref);
   const [confirm, setConfirm] = useState(false);
   return (
     <>
-      {local && !local.deletedAt && !local.archivedAt ? (
-        <IconAction
-          label="Open original"
-          onClick={() => {
-            revealPantherThread(ref);
-            void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-          }}
-        >
+      {!local || (!local.deletedAt && !local.archivedAt) ? (
+        <IconAction label="Open original" onClick={() => void openOriginal(ref)}>
           <ExternalLinkIcon />
         </IconAction>
       ) : null}

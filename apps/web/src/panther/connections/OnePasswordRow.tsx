@@ -10,8 +10,8 @@ import {
   DialogTrigger,
 } from "../../components/ui/dialog";
 import { supportsWorkBrowser } from "../panel/pantherSurface";
-import { titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { useOnePasswordSetup } from "../work-browser/onePasswordSetup";
+import { useWorkBrowserProfile } from "../work-browser/workBrowserProfile";
 import { ConnectionRow, ConnectionStatus } from "./ConnectionLayout";
 
 const Browser = lazy(async () => ({
@@ -20,7 +20,8 @@ const Browser = lazy(async () => ({
 
 export function OnePasswordRow({ mode }: { readonly mode: "settings" | "setup" }) {
   const [open, setOpen] = useState(false);
-  const [ready] = useOnePasswordSetup(titlecatSessionId());
+  const owner = useWorkBrowserProfile();
+  const [ready] = useOnePasswordSetup(owner?.profile ?? null);
   if (!supportsWorkBrowser()) return null;
   return (
     <ConnectionRow
@@ -33,7 +34,7 @@ export function OnePasswordRow({ mode }: { readonly mode: "settings" | "setup" }
       control={
         <Dialog open={open} onOpenChange={setOpen}>
           {!ready && (
-            <DialogTrigger render={<Button size="sm" variant="outline" />}>
+            <DialogTrigger disabled={!owner} render={<Button size="sm" variant="outline" />}>
               Set up 1Password
             </DialogTrigger>
           )}

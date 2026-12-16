@@ -51,6 +51,7 @@ it("receives only current Slack huddle invites off-page and opens the same guest
     },
   };
   const revealWindow = vi.fn(async () => {});
+  const preloaded = Promise.withResolvers<readonly string[]>();
   let login: string | null = null;
   using _bridge = stubGlobal("desktopBridge", {
     getLocalEnvironmentBootstraps: () => [],
@@ -71,6 +72,10 @@ it("receives only current Slack huddle invites off-page and opens the same guest
         google: { connected: false },
         slack: { connected: true },
       });
+    if (url.pathname.endsWith("/item-sessions/query")) {
+      preloaded.resolve(JSON.parse(String(init.body)).items);
+      return Response.json({ sessions: [] });
+    }
     const request = JSON.parse(String(init.body)) as { path: string };
     if (request.path === "users.conversations") return Response.json({ channels: [] });
     if (request.path === "users.list") return Response.json({ members: [] });
@@ -275,6 +280,10 @@ it("receives only current Slack huddle invites off-page and opens the same guest
     "https://app.slack.com/client/T1/C2/1712345678.000100?thread_ts=1712345677.000000&cid=C2",
   );
   expect(guest.loadURL).toHaveBeenCalledTimes(1);
+  expect(await preloaded.promise).toEqual([
+    "slack:C2:1712345678.000100",
+    "slack:C2:1712345677.000000",
+  ]);
   // Switching projects replaces the panel subtree, while Slack owns its own navigation and draft.
   await screen.rerender(surface("subpar"));
   await screen.rerender(surface("tc-app"));

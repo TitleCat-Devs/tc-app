@@ -17,6 +17,17 @@ import { titlecatChromeRecord } from "./TitlecatChromeBridge.ts";
 const extensionListing =
   "https://chromewebstore.google.com/detail/titlecat/apahoieffagkmfloihfbapplcoeihfhn";
 
+export function launchGoogleChrome(url: string) {
+  return Effect.callback<"opened" | "unavailable">((resume) => {
+    NodeChildProcess.execFile(
+      "/usr/bin/open",
+      ["-b", "com.google.Chrome", url],
+      { env: {}, timeout: 10_000 },
+      (error) => resume(Effect.succeed(error ? "unavailable" : "opened")),
+    );
+  });
+}
+
 function recordUrl({ kind, id }: NonNullable<ReturnType<typeof titlecatChromeRecord>>) {
   const origin = `https://${TITLECAT_ADMIN_HOSTNAME}`;
   if (kind === "commitment") return `${origin}/title-commitments/${id}`;
@@ -69,14 +80,6 @@ export const showTitlecatChromeMenu = {
       }),
     );
     if ((choice !== "record" && choice !== "extension") || !current()) return "cancelled";
-    const url = choice === "record" ? recordUrl(record) : extensionListing;
-    return yield* Effect.callback<"opened" | "unavailable">((resume) => {
-      NodeChildProcess.execFile(
-        "/usr/bin/open",
-        ["-b", "com.google.Chrome", url],
-        { env: {}, timeout: 10_000 },
-        (error) => resume(Effect.succeed(error ? "unavailable" : "opened")),
-      );
-    });
+    return yield* launchGoogleChrome(choice === "record" ? recordUrl(record) : extensionListing);
   }),
 };

@@ -18,6 +18,7 @@ export const PANTHER_WEB_APP_SIGN_IN_CHANNEL = "panther:web-app-sign-in";
 export const PANTHER_WEB_APP_SIGN_OUT_CHANNEL = "panther:web-app-sign-out";
 export const PANTHER_WEB_APP_IMPORT_COOKIES_CHANNEL = "panther:web-app-import-cookies";
 export const PANTHER_SLACK_HUDDLE_LAYOUT_CHANNEL = "panther:slack-huddle-layout";
+export const PANTHER_SLACK_LINK_CLICK_CHANNEL = "panther:slack-link-click";
 
 /** Overlay bridge channels between Slack's guest preload and the host renderer's `<webview>`. */
 export const PANTHER_SLACK_CONTEXT_CHANNEL = "panther:slack-context";

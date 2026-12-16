@@ -27,7 +27,7 @@ export type PantherWebviewElement = HTMLElementTagNameMap["webview"] & {
 };
 
 export type SlackSessionTarget =
-  | { readonly kind: "thread"; readonly ref: ScopedThreadRef }
+  | { readonly kind: "thread"; readonly ref: ScopedThreadRef; readonly fallbackId: string | null }
   | { readonly kind: "public" | "checkpoint"; readonly sessionId: string };
 
 interface SlackPresenceBadge {
@@ -311,10 +311,19 @@ function slackClientContext(webview: PantherWebviewElement) {
 }
 
 function sessionTarget(display: SessionDisplay): SlackSessionTarget | null {
-  if (display.thread) return { kind: "thread", ref: sessionRef(display.thread) };
+  if (display.thread)
+    return {
+      kind: "thread",
+      ref: sessionRef(display.thread),
+      fallbackId: display.publicThreadId ?? display.checkpointId,
+    };
   if (display.publicThreadId) return { kind: "public", sessionId: display.publicThreadId };
   if (display.checkpointId) return { kind: "checkpoint", sessionId: display.checkpointId };
   return null;
+}
+
+function badgeTargetKey(target: SlackSessionTarget) {
+  return JSON.stringify(target.kind === "thread" ? { kind: target.kind, ref: target.ref } : target);
 }
 
 function presenceBadge(
@@ -326,7 +335,7 @@ function presenceBadge(
   const target = sessionTarget(display);
   if (!target) return null;
   // Rechecking a link must not replace the focused button. Only an opaque ID crosses into Slack.
-  const key = JSON.stringify(target);
+  const key = badgeTargetKey(target);
   const previous = !latestSlackPresence?.account.aborted
     ? latestSlackPresence?.idsByTarget.get(key)
     : undefined;
@@ -493,7 +502,7 @@ export function handleSlackWebviewIpcMessage(channel: string | undefined, payloa
         )
           continue;
         const target = sessionTarget(sessionDisplay(row));
-        if (!target || latestSlackPresence.idsByTarget.get(JSON.stringify(target)) !== badgeId)
+        if (!target || latestSlackPresence.idsByTarget.get(badgeTargetKey(target)) !== badgeId)
           continue;
         if (channel === SLACK_OPEN_SESSION_CHANNEL) handlers.onOpenSession(target);
         else if (target.kind === "thread") unlinkItemsFromSession(target.ref, [itemId]);

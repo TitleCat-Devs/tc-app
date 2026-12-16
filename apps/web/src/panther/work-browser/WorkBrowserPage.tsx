@@ -12,14 +12,7 @@ import {
   SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
-import {
-  useEffectEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { resolveAddressBarInput, resolveSearchUrlTemplate } from "@t3tools/shared/preview";
 import { getClientSettings } from "../../hooks/useSettings";
@@ -36,9 +29,8 @@ import { ScrollArea } from "../../components/ui/scroll-area";
 import { Spinner } from "../../components/ui/spinner";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
-import { titlecatSessionId } from "../titlecat/titlecatAdmin";
-import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { useWorkBrowser } from "./useWorkBrowser";
+import { useWorkBrowserProfile } from "./workBrowserProfile";
 
 type Extension = WorkBrowserState["extensions"][number];
 const privacyNote = "Tabs stay on this Mac, outside the agent’s browser tools.";
@@ -151,10 +143,12 @@ function BrowserSettings({
 function Browser({
   bridge,
   login,
+  profile,
   setup,
 }: {
   bridge: WorkBrowserBridge;
-  login: string | null;
+  login: string;
+  profile: string;
   setup: boolean;
 }) {
   const panel = usePantherPanelHost();
@@ -175,7 +169,7 @@ function Browser({
     settings,
     refreshSettings,
     setSettings,
-  } = useWorkBrowser(bridge, login, setup);
+  } = useWorkBrowser(bridge, login, profile, setup);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the active tab visible on resize and remove hidden extensions from the toolbar's arrow navigation
   useLayoutEffect(() => {
     if (!viewport.current) return;
@@ -567,7 +561,20 @@ function Browser({
 }
 
 export function WorkBrowserPage({ setup = false }: { readonly setup?: boolean }) {
-  const login = useSyncExternalStore(onTitlecatSessionReset, titlecatSessionId);
+  const owner = useWorkBrowserProfile();
   const bridge = window.desktopBridge?.workBrowser;
-  return bridge ? <Browser key={login} bridge={bridge} login={login} setup={setup} /> : null;
+  if (!bridge) return null;
+  return owner ? (
+    <Browser
+      key={`${owner.login}:${owner.profile}`}
+      bridge={bridge}
+      login={owner.login}
+      profile={owner.profile}
+      setup={setup}
+    />
+  ) : (
+    <div className="grid grow place-items-center">
+      <Spinner />
+    </div>
+  );
 }

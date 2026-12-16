@@ -1,4 +1,5 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -196,6 +197,16 @@ export async function readTeamSession(id: string, cursor: SessionCursor, signal?
   const result = await post("read", { id, ...page, limit: 20 }, ReadResult, { read: true, signal });
   verifySession(result.session, source, id, result.viewer);
   return result;
+}
+
+export function ownedTeamThreadRef(session: TeamSession): ScopedThreadRef | null {
+  return session.source === "thread" && session.mine && session.environmentId && session.threadId
+    ? scopeThreadRef(EnvironmentId.make(session.environmentId), ThreadId.make(session.threadId))
+    : null;
+}
+
+export async function readOwnedTeamThreadRef(id: string, signal: AbortSignal) {
+  return ownedTeamThreadRef((await readTeamSession(id, "latest", signal)).session);
 }
 
 export async function currentTeamSession(threadRef: ScopedThreadRef, signal: AbortSignal) {

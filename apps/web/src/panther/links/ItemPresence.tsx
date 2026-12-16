@@ -1,6 +1,5 @@
 import { inspectRecordHref } from "../records/recordInspector";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import {
   Building2Icon,
   BugIcon,
@@ -28,24 +27,24 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { PantherLink, usePantherNavigate } from "../panel/pantherRouter";
 import { useSentItemTitle } from "../panel/pantherSendReceipts";
 import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
-import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { PersonAvatar } from "../people/PersonAvatar";
 import { usePerson } from "../people/peopleDirectory";
-import { externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
+import { activityItem, externalItemUrl, itemHref, type ItemKind, type ItemRef } from "./itemRef";
 import type { ItemSession } from "./itemSessionsApi";
 import { ThreadActivity } from "../team-sessions/SessionParts";
 import {
+  preloadItemSession,
   sessionRef,
   unlinkItemsFromSession,
   useItemSessions,
   type ItemSessionIds,
 } from "./itemSessionsStore";
 import { distinctSessionItems, sessionItemGroup } from "./sessionItems";
+import { useOpenOwnedThread } from "./useOpenOwnedThread";
 import {
   presenceSummary,
   sessionDisplay,
@@ -125,12 +124,17 @@ export function LinkedItemRow({
   const title = useSentItemTitle(ownerThread, item);
   const href = itemHref(item);
   const external = externalItemUrl(item);
+  const warm = () => {
+    const ref = activityItem(item);
+    if (ref && ref.kind !== "slack-message") preloadItemSession(ref.id);
+  };
   const openHref = () => {
     if (href === null) return;
     if (inspectRecordHref(href)) {
       onOpen?.();
       return;
     }
+    warm();
     const pantherTarget = parsePantherHref(href);
     if (pantherTarget !== null && activeThreadRef !== null) {
       useRightPanelStore.getState().openPanther(activeThreadRef, pantherTarget);
@@ -162,7 +166,13 @@ export function LinkedItemRow({
       ) : href === null ? (
         <span className="flex min-w-0 flex-1 items-start gap-2 p-2 text-sm">{content}</span>
       ) : (
-        <button type="button" className={linkedAction} onClick={openHref}>
+        <button
+          type="button"
+          className={linkedAction}
+          onPointerEnter={warm}
+          onFocus={warm}
+          onClick={openHref}
+        >
           {content}
         </button>
       )}
@@ -181,17 +191,8 @@ function useInvestigationDisplay(session: ItemSession) {
   const original = local && !local.deletedAt && !local.archivedAt;
   return {
     ...display,
-    openThread: original || !display.publicThreadId ? display.thread : null,
+    openThread: local && !original ? null : display.thread,
     title: original && !display.checkpointId && local.title.trim() ? local.title : display.title,
-  };
-}
-
-function useOpenOriginal() {
-  const navigate = useNavigate();
-  return (thread: NonNullable<SessionDisplay["thread"]>) => {
-    const ref = sessionRef(thread);
-    revealPantherThread(ref);
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 }
 
@@ -204,7 +205,7 @@ function SessionActions({
   readonly currentItemId?: string | null;
   readonly onOpen?: (() => void) | undefined;
 }) {
-  const openOriginal = useOpenOriginal();
+  const openOriginal = useOpenOwnedThread();
   const { thread, openThread, checkpointId, publicThreadId } = display;
   if (!thread && !checkpointId && !publicThreadId) return null;
   return (
@@ -213,10 +214,12 @@ function SessionActions({
         <Button
           size="xs"
           variant="outline"
-          onClick={() => {
-            onOpen?.();
-            openOriginal(openThread);
-          }}
+          onClick={() =>
+            void openOriginal(sessionRef(openThread), {
+              fallback: publicThreadId ?? checkpointId,
+              onOpen,
+            })
+          }
         >
           <ExternalLinkIcon />
           Open thread
@@ -399,7 +402,7 @@ function SessionAvatar({
 }) {
   const [open, setOpen] = useState(false);
   const display = useInvestigationDisplay(session);
-  const openOriginal = useOpenOriginal();
+  const openOriginal = useOpenOwnedThread();
   const { openThread, publicThreadId, checkpointId } = display;
   const shared = publicThreadId ?? checkpointId;
   const action =
@@ -426,7 +429,7 @@ function SessionAvatar({
       type="button"
       className={badgeClass}
       aria-label={label}
-      onClick={() => openOriginal(openThread)}
+      onClick={() => void openOriginal(sessionRef(openThread), { fallback: shared })}
     >
       {badge}
     </button>

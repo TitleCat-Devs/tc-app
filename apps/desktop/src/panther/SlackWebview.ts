@@ -17,10 +17,13 @@ import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../preview/WebviewPreferences.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { PANTHER_GET_SLACK_WEBVIEW_CONFIG_CHANNEL } from "./channels.ts";
 import { openWorkspaceLink, workspaceUrl } from "./WorkspaceLinks.ts";
 import { isMeetUrl, openMeetingWindow } from "./MeetingWindow.ts";
 import { attachSlackHuddleWindow } from "./SlackHuddleWindow.ts";
+import { attachSlackLinkRouting } from "./SlackLinkRouting.ts";
+import { launchGoogleChrome } from "./TitlecatChromeMenu.ts";
 import { prepareWebAppPasskeys } from "./WebAppPasskeys.ts";
 import { installWebAppShortcuts } from "./WebAppShortcuts.ts";
 import {
@@ -79,15 +82,16 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
   });
 
   const shell = yield* ElectronShell.ElectronShell;
+  const settings = yield* DesktopClientSettings.DesktopClientSettings;
   const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
-  const runFork = Effect.runForkWith(
-    yield* Effect.context<
-      | DesktopEnvironment.DesktopEnvironment
-      | ElectronShell.ElectronShell
-      | PreviewManager.PreviewManager
-      | PreviewPasskeys.PreviewPasskeys
-    >(),
-  );
+  const runtime = yield* Effect.context<
+    | DesktopEnvironment.DesktopEnvironment
+    | ElectronShell.ElectronShell
+    | PreviewManager.PreviewManager
+    | PreviewPasskeys.PreviewPasskeys
+  >();
+  const runFork = Effect.runForkWith(runtime);
+  const runPromise = Effect.runPromiseWith(runtime);
 
   const openMeet = (targetUrl: string) => {
     runFork(
@@ -113,7 +117,38 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       contents.setBackgroundThrottling(false);
     };
 
-    if (contents.getType() === "webview") {
+    const embedded = contents.getType() === "webview";
+    const openFromClick = embedded
+      ? attachSlackLinkRouting(
+          contents,
+          platform,
+          async () => {
+            const current = await runPromise(settings.get.pipe(Effect.option));
+            return (
+              Option.getOrNull(Option.flatten(current))?.pantherSlackLinkTarget ?? "persistent"
+            );
+          },
+          (host, link) => {
+            runFork(
+              launchGoogleChrome(link.href).pipe(
+                Effect.tap((result) =>
+                  Effect.sync(() => {
+                    if (result === "opened" || host.isDestroyed()) return;
+                    const owner = Electron.BrowserWindow.fromWebContents(host);
+                    if (!owner || owner.isDestroyed()) return;
+                    void Electron.dialog.showMessageBox(owner, {
+                      type: "warning",
+                      message: "Couldn’t open Google Chrome",
+                      detail: "Check that Google Chrome is installed on this device.",
+                    });
+                  }),
+                ),
+              ),
+            );
+          },
+        )
+      : undefined;
+    if (embedded) {
       installWebAppShortcuts(contents, platform);
       registerScreenSharingView(contents, SLACK_APP_ORIGIN);
       contents.on("did-create-window", (popup) => {
@@ -183,6 +218,7 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       return openWorkspaceLink(host, link.href, platform);
     };
     contents.on("will-navigate", (navEvent, targetUrl) => {
+      if (openFromClick?.(targetUrl)) return navEvent.preventDefault();
       if (openLink(targetUrl)) return navEvent.preventDefault();
       if (isMeetUrl(targetUrl)) {
         navEvent.preventDefault();
@@ -195,7 +231,8 @@ const prepareSlackSession = Effect.fn("panther.prepareSlackSession")(function* (
       }
     });
 
-    contents.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
+    contents.setWindowOpenHandler(({ url: targetUrl, disposition, postBody }) => {
+      if (!postBody && openFromClick?.(targetUrl)) return { action: "deny" };
       if (
         (disposition !== "new-window" ||
           ["slack-redir.net", TITLECAT_ADMIN_HOSTNAME].includes(

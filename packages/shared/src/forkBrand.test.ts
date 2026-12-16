@@ -27,7 +27,7 @@ it("team links round trip one public ID without accepting a credential, extra ro
   const part = "a".repeat(32);
   const url = teamThreadLink("thread:" + part)!;
   expect(url).toBe("https://app.titlecat.com/titlecat-admin/thread/" + part);
-  expect(teamThreadAppPath(url)).toBe("/sessions?session=thread%3A" + part);
+  expect(teamThreadAppPath(url)).toBe("/sessions?session=thread%3A" + part + "&openOriginal=1");
   expect(teamThreadAppPath("panther://app/team/" + part)).toBe(teamThreadAppPath(url));
   expect(teamThreadLink("archive:" + part)).toBeNull();
   for (const value of [

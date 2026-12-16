@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { ExternalLinkIcon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useRef } from "react";
 
@@ -10,17 +9,17 @@ import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
-import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { connectionReady, reloadConnections, useConnections } from "../connections/connections";
 import { SlackSignIn, useDesktopLogins } from "../connections/slackSignIn";
+import { preloadItemSession } from "../links/itemSessionsStore";
+import { useOpenOwnedThread } from "../links/useOpenOwnedThread";
 import {
   usePantherLocation,
   usePantherNavigate,
   usePantherPanelHost,
 } from "../panel/pantherRouter";
 import { useAddItemsToThread } from "../panel/useAddItemsToThread";
-import { revealPantherThread } from "../panel/usePromotePageToPanel";
 import { usePageRefresh } from "../pageShortcuts";
 import { PANTHER_PAGE_CONTENT, PantherPage } from "../PantherPage";
 import { isTitlecatSignedIn } from "../titlecat/titlecatAdmin";
@@ -35,7 +34,7 @@ import {
   usePantherWebviewStore,
 } from "../webview/pantherWebviewStore";
 import { replyCountLabel, resolveSlackMessagePayload, slackAttachmentError } from "./agentPrompt";
-import { tsFromParam } from "./slackLogic";
+import { slackMessageId, tsFromParam } from "./slackLogic";
 import {
   parseSlackSearch,
   SLACK_WEB_HOME_URL,
@@ -50,6 +49,7 @@ import {
   requestSlackReconnect,
   slackAccountSignal,
   useSlackState,
+  verifySlackIdentity,
 } from "./slackStore";
 
 /**
@@ -197,7 +197,7 @@ function SlackWebviewSurface({
   readonly targetMessageTs: string | null;
   readonly targetParentTs: string | null;
 }) {
-  const navigate = useNavigate();
+  const openOriginal = useOpenOwnedThread();
   const navigateWorkspace = usePantherNavigate();
   const addToThread = useAddItemsToThread();
   const panelHost = usePantherPanelHost();
@@ -221,6 +221,20 @@ function SlackWebviewSurface({
     const active = usePantherWebviewStore.getState().activated.slack;
     if (!active) activatePantherWebview("slack", url ?? SLACK_WEB_HOME_URL);
     if (url && url !== lastNavigatedTargetRef.current) {
+      if (targetChannelId && teamId) {
+        const message = slackMessageId(targetChannelId, targetMessageTs);
+        const parent = slackMessageId(targetChannelId, targetParentTs);
+        if (message || parent) {
+          const account = slackAccountSignal();
+          void verifySlackIdentity()
+            .then((identity) => {
+              if (account.aborted || identity.team_id !== teamId) return;
+              if (message) preloadItemSession(message);
+              if (parent) preloadItemSession(parent);
+            })
+            .catch(() => undefined);
+        }
+      }
       if (active) pantherWebviewLoadUrl("slack", url);
       consumeTarget();
     }
@@ -296,11 +310,7 @@ function SlackWebviewSurface({
       void navigateWorkspace({ to: "/sessions", search: { session: target.sessionId } });
       return;
     }
-    revealPantherThread(target.ref);
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(target.ref),
-    });
+    void openOriginal(target.ref, { fallback: target.fallbackId });
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the persistent Slack webview's overlay actions to this active Slack view

@@ -230,7 +230,7 @@ it("receives a desktop team link once setup has released navigation", async () =
   await screen.rerender(coordinator("/home"));
   await vi.waitFor(() =>
     expect(state.navigate).toHaveBeenCalledExactlyOnceWith({
-      href: "/sessions?session=thread%3A" + part,
+      href: "/sessions?session=thread%3A" + part + "&openOriginal=1",
     }),
   );
 });
@@ -238,7 +238,7 @@ it("receives a desktop team link once setup has released navigation", async () =
 it("opens a Panther team link as a conversation without creating a scratch project or agent", async () => {
   setup();
   const part = "b".repeat(32);
-  const href = "/sessions?session=thread%3A" + part;
+  const href = "/sessions?session=thread%3A" + part + "&openOriginal=1";
   {
     await using _coordinator = await mount("panther://app/team/" + part);
     await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledExactlyOnceWith({ href }));

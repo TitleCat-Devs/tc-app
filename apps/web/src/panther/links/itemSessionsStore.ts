@@ -10,6 +10,7 @@ import {
   privateThreads,
   retryPrivateMarkers,
 } from "../capture/threadVisibility";
+import { onAccountChange } from "../connections/accountChanges";
 import { sessionItemGroup } from "./sessionItems";
 import type { LiveEvent } from "../liveEvents";
 import { SLACK_MESSAGE_ID, slackMessageId } from "../slack/slackLogic";
@@ -35,8 +36,11 @@ import {
 // kept here too, so the reporter and the session panel share one copy of what the server holds.
 
 const PRESENCE_TTL = 180_000;
-const SLACK_ACCESS_MS = 15_000;
-const MAX_RECENT_SLACK = 240;
+const LINK_REUSE_MS = 15_000;
+const MAX_RECENT_LINKS = 240;
+const MAX_PRELOADS = 8;
+// Retry a skipped check promptly, then allow TitleCat's 15-second Slack cache to expire.
+const VERIFICATION_RETRY_MS = [300, 15_000] as const;
 const EMPTY: ReadonlyArray<ItemSession> = [];
 
 const listeners = new Set<() => void>();
@@ -56,13 +60,20 @@ function noteFailure(error: unknown) {
   if (titlecatErrorStatus(error) !== 404 || unavailable) return;
   unavailable = true;
   results.clear();
+  verifiedUntil.clear();
+  for (const id of verificationRetries.keys()) stopVerificationRetry(id);
   notify();
 }
 
 const results = new Map<string, ReadonlyArray<ItemSession>>();
 const held = new Map<string, number>();
-const verifiedSlackUntil = new Map<string, number>();
+const preloads = new Map<string, () => void>();
+const verifiedUntil = new Map<string, number>();
 const deletedSlack = new Set<string>();
+const verificationRetries = new Map<
+  string,
+  { expected: number; attempt: number; timer: ReturnType<typeof setTimeout> | null }
+>();
 let slackAccount: AbortSignal | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRefresh = 0;
@@ -78,8 +89,8 @@ function expireActivity(recheck = false) {
   const now = Date.now();
   let next = Infinity;
   const expired: string[] = [];
-  for (const [id, until] of verifiedSlackUntil) {
-    if (until <= now) invalidateSlack(id);
+  for (const [id, until] of verifiedUntil) {
+    if (until <= now) invalidateReuse(id);
     else next = Math.min(next, until);
   }
   for (const [id, sessions] of results) {
@@ -114,21 +125,24 @@ function queryBatch(delay: number) {
   const due = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = Promise.resolve();
+  let lifetime = new AbortController();
   return {
     due,
     add(id: string) {
       due.add(id);
       if (timer !== null) return;
       const epoch = titlecatSessionEpoch();
-      const account = SLACK_MESSAGE_ID.test(id) ? slackAccountSignal() : undefined;
+      const { signal } = lifetime;
       timer = setTimeout(() => {
         timer = null;
         running = running.then(() => {
-          if (isCurrent(epoch) && !account?.aborted) return runQueries(epoch, due, account);
+          if (isCurrent(epoch) && !signal.aborted) return runQueries(epoch, due, signal);
         });
       }, delay);
     },
     reset() {
+      lifetime.abort();
+      lifetime = new AbortController();
       if (timer !== null) clearTimeout(timer);
       timer = null;
       running = Promise.resolve();
@@ -137,9 +151,37 @@ function queryBatch(delay: number) {
   };
 }
 
-const queries = queryBatch(300);
+const queries = queryBatch(32);
 const slackQueries = queryBatch(32);
 const batchFor = (id: string) => (SLACK_MESSAGE_ID.test(id) ? slackQueries : queries);
+
+function stopVerificationRetry(id: string) {
+  const retry = verificationRetries.get(id);
+  if (retry?.timer != null) clearTimeout(retry.timer);
+  verificationRetries.delete(id);
+}
+
+function retryOmittedLinks(id: string, count: number) {
+  const pending = verificationRetries.get(id);
+  const expected = pending?.expected ?? results.get(id)?.length ?? 0;
+  if (count >= expected) {
+    stopVerificationRetry(id);
+    return;
+  }
+  if (pending?.timer != null) return;
+  const attempt = pending?.attempt ?? 0;
+  const delay = VERIFICATION_RETRY_MS[attempt];
+  if (delay === undefined) {
+    stopVerificationRetry(id);
+    return;
+  }
+  const progress = { expected, attempt: attempt + 1 };
+  const timer = setTimeout(() => {
+    verificationRetries.set(id, { ...progress, timer: null });
+    refetch([id]);
+  }, delay);
+  verificationRetries.set(id, { ...progress, timer });
+}
 
 function watchSlackAccount() {
   const account = slackAccountSignal();
@@ -150,9 +192,17 @@ function watchSlackAccount() {
     () => {
       slackQueries.reset();
       deletedSlack.clear();
-      verifiedSlackUntil.clear();
+      for (const id of verificationRetries.keys()) {
+        if (SLACK_MESSAGE_ID.test(id)) stopVerificationRetry(id);
+      }
       for (const id of results.keys()) {
-        if (SLACK_MESSAGE_ID.test(id)) results.delete(id);
+        if (SLACK_MESSAGE_ID.test(id)) {
+          verifiedUntil.delete(id);
+          results.delete(id);
+        }
+      }
+      for (const [id, release] of preloads) {
+        if (SLACK_MESSAGE_ID.test(id)) release();
       }
       notify();
     },
@@ -160,18 +210,33 @@ function watchSlackAccount() {
   );
 }
 
-function invalidateSlack(id: string) {
-  verifiedSlackUntil.delete(id);
+function invalidateReuse(id: string) {
+  verifiedUntil.delete(id);
   if (!held.has(id)) results.delete(id);
 }
 
-function rememberSlack(id: string, until: number) {
-  verifiedSlackUntil.delete(id);
+function rememberVerified(id: string, until: number) {
+  verifiedUntil.delete(id);
   if (!results.get(id)?.length || until <= Date.now()) return;
-  verifiedSlackUntil.set(id, until);
-  if (verifiedSlackUntil.size > MAX_RECENT_SLACK)
-    invalidateSlack(verifiedSlackUntil.keys().next().value!);
+  verifiedUntil.set(id, until);
+  if (verifiedUntil.size > MAX_RECENT_LINKS) invalidateReuse(verifiedUntil.keys().next().value!);
 }
+
+onAccountChange((source) => {
+  if (source !== "google") return;
+  queries.reset();
+  for (const id of verificationRetries.keys()) {
+    if (id.startsWith("email:") || id.startsWith("shared-mail:")) stopVerificationRetry(id);
+  }
+  for (const id of results.keys()) {
+    if (id.startsWith("email:") || id.startsWith("shared-mail:")) {
+      verifiedUntil.delete(id);
+      results.delete(id);
+    }
+  }
+  refetch([...held.keys()].filter((id) => batchFor(id) === queries));
+  notify();
+});
 
 function ownKey(session: ItemSession) {
   const { mine, environmentId, threadId } = session;
@@ -195,19 +260,53 @@ function withLocalActivity(session: ItemSession, key: string | null) {
   };
 }
 
-async function runQueries(epoch: number, due: Set<string>, account: AbortSignal | undefined) {
+function* sessionQueryChunks(ids: readonly string[]) {
+  const slack = SLACK_MESSAGE_ID.test(ids[0]!);
+  const limited = slack ? ids : ids.filter((id) => id.startsWith("email:"));
+  const limit = slack ? 8 : 12;
+  const searchSize = (id: string) => id.length - "email:".length + "rfc822msgid:<>".length;
+  const exceedsBudget =
+    limited.length > limit ||
+    (!slack && limited.reduce((size, id) => size + searchSize(id), 0) > 1200);
+  // TitleCat may skip proofs beyond its Slack and Gmail budgets. Keep renewals separate
+  // from large discovery batches so a visible link never competes for those checks.
+  const renewals = new Set(
+    exceedsBudget
+      ? limited.filter((id) => results.get(id)?.length || verificationRetries.has(id))
+      : [],
+  );
+  let chunk: string[] = [];
+  let chars = 0;
+  for (const id of renewals) {
+    const size = slack ? 0 : searchSize(id);
+    if (chunk.length === limit || chars + size > 1200) {
+      yield chunk;
+      chunk = [];
+      chars = 0;
+    }
+    chunk.push(id);
+    chars += size;
+  }
+  if (chunk.length) yield chunk;
+  const remaining = ids.filter((id) => !renewals.has(id));
+  for (let start = 0; start < remaining.length; start += MAX_QUERY_IDS) {
+    yield remaining.slice(start, start + MAX_QUERY_IDS);
+  }
+}
+
+async function runQueries(epoch: number, due: Set<string>, signal: AbortSignal) {
   const ids = [...due].filter((id) => held.has(id));
   due.clear();
   if (ids.length === 0 || unavailable || !isTitlecatSignedIn()) return;
-  for (let start = 0; start < ids.length; start += MAX_QUERY_IDS) {
-    const chunk = ids
-      .slice(start, start + MAX_QUERY_IDS)
-      .filter((id) => held.has(id) && !due.has(id));
+  const remaining = new Set(ids);
+  for (const group of sessionQueryChunks(ids)) {
+    if (!isCurrent(epoch) || signal.aborted || unavailable) return;
+    const chunk = group.filter((id) => held.has(id) && !due.has(id) && !deletedSlack.has(id));
     if (!chunk.length) continue;
     try {
-      const until = Date.now() + SLACK_ACCESS_MS;
-      const sessions = await queryItemSessions(chunk, account);
-      if (!isCurrent(epoch) || account?.aborted || unavailable) return;
+      const until = Date.now() + LINK_REUSE_MS;
+      const sessions = await queryItemSessions(chunk, signal);
+      if (!isCurrent(epoch) || signal.aborted || unavailable) return;
       const byId = new Map<string, ItemSession[]>(chunk.map((id) => [id, []]));
       for (const session of sessions) {
         const key = ownKey(session);
@@ -221,37 +320,52 @@ async function runQueries(epoch: number, due: Set<string>, account: AbortSignal 
         }
       }
       for (const [id, linked] of byId) {
+        remaining.delete(id);
         // A newer notice during this read can be a revocation. The queued read owns the result.
         if (!held.has(id) || due.has(id) || deletedSlack.has(id)) continue;
+        retryOmittedLinks(id, linked.length);
         results.set(id, linked.length === 0 ? EMPTY : linked);
-        if (account) rememberSlack(id, until);
+        rememberVerified(id, until);
+        preloads.get(id)?.();
       }
     } catch (error) {
-      if (!isCurrent(epoch) || account?.aborted) return;
+      if (!isCurrent(epoch) || signal.aborted) return;
       // Do not retain a checkpoint when we cannot verify the viewer's access.
-      if (titlecatErrorStatus(error) === 403) {
+      const status = titlecatErrorStatus(error);
+      if (status === 403 || status === 401) {
+        for (const id of verificationRetries.keys()) stopVerificationRetry(id);
         results.clear();
-        verifiedSlackUntil.clear();
-      } else for (const id of ids.slice(start)) results.delete(id);
+        verifiedUntil.clear();
+      } else {
+        for (const id of remaining) {
+          if (due.has(id) || !held.has(id) || deletedSlack.has(id)) continue;
+          if (status === null || status === 429 || status >= 500) retryOmittedLinks(id, 0);
+          else stopVerificationRetry(id);
+          verifiedUntil.delete(id);
+          results.delete(id);
+        }
+      }
       lastRefresh = 0;
       noteFailure(error);
-      break;
+      expireActivity();
+      notify();
+      return;
     }
+    expireActivity();
+    notify();
   }
-  expireActivity();
-  notify();
 }
 
 function refetch(ids: Iterable<string>) {
   for (const id of ids) {
-    if (verifiedSlackUntil.has(id)) invalidateSlack(id);
+    if (verifiedUntil.has(id)) invalidateReuse(id);
     if (held.has(id) && !deletedSlack.has(id)) batchFor(id).add(id);
   }
 }
 
 function refreshVisible() {
   lastRefresh = Date.now();
-  for (const id of verifiedSlackUntil.keys()) invalidateSlack(id);
+  for (const id of verifiedUntil.keys()) invalidateReuse(id);
   refetch(held.keys());
 }
 
@@ -271,10 +385,8 @@ export function holdItem(id: string) {
   held.set(id, (held.get(id) ?? 0) + 1);
   const batch = batchFor(id);
   if (held.get(id) === 1 && !deletedSlack.has(id)) {
-    if (batch === slackQueries) {
-      watchSlackAccount();
-      if ((verifiedSlackUntil.get(id) ?? 0) <= Date.now()) results.delete(id);
-    }
+    if (batch === slackQueries) watchSlackAccount();
+    if ((verifiedUntil.get(id) ?? 0) <= Date.now()) results.delete(id);
     batch.add(id);
   }
   return () => {
@@ -283,13 +395,32 @@ export function holdItem(id: string) {
     else {
       held.delete(id);
       batch.due.delete(id);
-      if ((verifiedSlackUntil.get(id) ?? 0) <= Date.now()) results.delete(id);
+      stopVerificationRetry(id);
+      if ((verifiedUntil.get(id) ?? 0) <= Date.now()) results.delete(id);
     }
   };
 }
 
+/** Starts the same permission-checked lookup while a destination is opening. */
+export function preloadItemSession(id: string) {
+  if (!isTitlecatSignedIn() || unavailable || held.has(id) || deletedSlack.has(id)) return;
+  if ((verifiedUntil.get(id) ?? 0) > Date.now()) return;
+  if (preloads.size >= MAX_PRELOADS) preloads.values().next().value?.();
+  const release = holdItem(id);
+  const finish = () => {
+    preloads.delete(id);
+    clearTimeout(timer);
+    release();
+  };
+  const timer = setTimeout(finish, LINK_REUSE_MS);
+  preloads.set(id, finish);
+}
+
 export function readItemSessions(id: string | null): ReadonlyArray<ItemSession> {
-  return id === null || unavailable || !held.has(id) ? EMPTY : (results.get(id) ?? EMPTY);
+  if (id === null || unavailable) return EMPTY;
+  return held.has(id) || (verifiedUntil.get(id) ?? 0) > Date.now()
+    ? (results.get(id) ?? EMPTY)
+    : EMPTY;
 }
 
 export type ItemSessionIds = string | readonly string[] | null;
@@ -868,11 +999,14 @@ export function routePresenceEvent(event: LiveEvent) {
     if (!id || deletedSlack.has(id)) return;
     watchSlackAccount();
     deletedSlack.add(id);
-    if (deletedSlack.size > MAX_RECENT_SLACK)
+    if (deletedSlack.size > MAX_RECENT_LINKS)
       deletedSlack.delete(deletedSlack.values().next().value!);
     slackQueries.due.delete(id);
-    verifiedSlackUntil.delete(id);
-    if (results.delete(id)) notify();
+    stopVerificationRetry(id);
+    verifiedUntil.delete(id);
+    const changed = results.delete(id);
+    preloads.get(id)?.();
+    if (changed) notify();
     return;
   }
   if (event.notice.source !== "presence") return;
@@ -897,8 +1031,10 @@ export function refreshPresence() {
 onTitlecatSessionReset(() => {
   queries.reset();
   slackQueries.reset();
-  verifiedSlackUntil.clear();
+  for (const id of verificationRetries.keys()) stopVerificationRetry(id);
+  verifiedUntil.clear();
   deletedSlack.clear();
+  for (const release of preloads.values()) release();
   if (mineTimer !== null) clearTimeout(mineTimer);
   if (expiryTimer !== null) clearTimeout(expiryTimer);
   expiryTimer = null;

@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME, TITLECAT_SLACK_HOSTNAME } from "@t3tools/shared/forkBrand";
 
 import { containsLikelySecret, isPrivateMarker } from "./capture/capturePrivacy";
@@ -33,6 +34,7 @@ export type WorkspaceSearchResult = {
   readonly title: string;
   readonly detail?: string | undefined;
   readonly href: string;
+  readonly original?: { readonly id: string; readonly ref: ScopedThreadRef | null };
 };
 
 const ISSUE = /^TIT-([1-9]\d{0,11})$/i;
@@ -202,10 +204,11 @@ async function searchSessions(
   signal: AbortSignal,
   onPartial?: (rows: WorkspaceSearchResult[]) => void,
 ): Promise<SearchMatches> {
-  const [{ listTeamSessions }, { sessionQueries, sessionTitle }] = await Promise.all([
-    import("./team-sessions/teamSessionsApi"),
-    import("./team-sessions/teamSessions"),
-  ]);
+  const [{ listTeamSessions, ownedTeamThreadRef }, { sessionQueries, sessionTitle }] =
+    await Promise.all([
+      import("./team-sessions/teamSessionsApi"),
+      import("./team-sessions/teamSessions"),
+    ]);
   signal.throwIfAborted();
   const limit = 8;
   const { notes, threads } = sessionQueries(
@@ -232,6 +235,9 @@ async function searchSessions(
             ? session.owner
             : (session.source === "thread" ? "Conversation" : "Checkpoint") + " · " + session.owner,
         href: `/sessions?${new URLSearchParams({ session: session.id })}`,
+        ...(session.source === "thread" && session.mine
+          ? { original: { id: session.id, ref: ownedTeamThreadRef(session) } }
+          : {}),
       }));
       if (threads && rows.length && !shown) {
         shown = true;

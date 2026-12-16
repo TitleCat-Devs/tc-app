@@ -9,6 +9,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { teamThreadAppPath, teamThreadLink } from "@t3tools/shared/forkBrand";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -18,10 +19,12 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import "../theme.css";
 import { AppRoot } from "../../AppRoot";
+import { openCommandPalette } from "../../commandPaletteBus";
 import "../../components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
+import { readThreadShell } from "../../state/entities";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   ENVIRONMENT_ID,
@@ -32,7 +35,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { readLiveEvent } from "../liveEvents";
 import { isPrivateWithdrawalPending } from "../links/itemSessionsStore";
@@ -710,5 +713,205 @@ it("leaves restarted threads untouched until the user resumes an interrupted run
   await userEvent.click(resume);
   await vi.waitFor(() =>
     expect(messages()).toEqual([expect.objectContaining({ manualContinuationOfRunId: paused.id })]),
+  );
+});
+
+it("opens an owner's off-sidebar original from Mail and Team sessions", async () => {
+  const original = { ...threadWithHistory("owned-old-thread", 1), olderSettled: true as const };
+  const current = threadWithHistory("current-thread", 1);
+  using _environment = installFakeEnvironment([current, original]);
+  const id = "thread:" + "91".repeat(16);
+  const missingId = "thread:" + "92".repeat(16);
+  const teammateId = "thread:" + "93".repeat(16);
+  const owner = "employee@example.test";
+  const email = { id: "email:county@example.test", kind: "email", title: "County inquiry" };
+  const linked = {
+    owner,
+    ownerName: "Employee",
+    mine: true,
+    private: false,
+    status: "idle",
+    updatedAt: "2026-03-17T19:12:28Z",
+    title: "County investigation",
+    publicThreadTitle: "County investigation",
+    publicThreadId: id,
+    threadId: original.id,
+    environmentId: ENVIRONMENT_ID,
+    items: [email],
+  };
+  const sessions = [
+    linked,
+    {
+      ...linked,
+      threadId: "removed-thread",
+      title: "Removed original",
+      publicThreadTitle: "Removed original",
+      publicThreadId: missingId,
+    },
+    {
+      ...linked,
+      mine: false,
+      owner: "ana@example.test",
+      ownerName: "Ana",
+      publicThreadTitle: "Teammate copy",
+      publicThreadId: teammateId,
+    },
+  ];
+  const published = sessions.map((session) => ({
+    id: session.publicThreadId,
+    title: session.publicThreadTitle,
+    owner: session.owner,
+    author: session.owner,
+    mine: session.mine,
+    ...(session.mine ? { environmentId: session.environmentId, threadId: session.threadId } : {}),
+    source: "thread",
+    tool: "panther",
+    completed: true,
+    version: 1,
+    omitted: 0,
+    following: false,
+    canRevoke: false,
+    indexing: false,
+    messageCount: 0,
+    offeredTo: null,
+    status: "idle",
+    updatedAt: session.updatedAt,
+  }));
+  const existing = vi.mocked(requestTitlecat).getMockImplementation()!;
+  await vi.mocked(requestTitlecat).withImplementation(
+    async (path, options) => {
+      if (path === "/api/connections") {
+        return { employee: owner, google: { connected: true }, slack: { connected: false } };
+      }
+      if (path === "/api/crm") return { accounts: [], support: null };
+      if (path === "/api/workspace") {
+        const request = options?.body as { path: string; query?: { q?: string } };
+        if (request.path.endsWith("/profile")) return { emailAddress: owner, historyId: "1" };
+        if (request.path.endsWith("/labels")) return { labels: [] };
+        if (request.path.endsWith("/threads"))
+          return { threads: request.query?.q ? [] : [{ id: "abc" }] };
+        if (request.path.endsWith("/threads/abc")) {
+          return {
+            id: "abc",
+            historyId: "1",
+            messages: [
+              {
+                id: "def",
+                threadId: "abc",
+                labelIds: ["INBOX"],
+                payload: {
+                  headers: [
+                    { name: "Subject", value: email.title },
+                    { name: "From", value: "county@example.test" },
+                    { name: "To", value: owner },
+                    { name: "Message-ID", value: "<county@example.test>" },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+      }
+      if (path === "/api/item-sessions/query") return { sessions };
+      if (path === "/api/sessions/search") {
+        const { source } = options!.body as { source: string };
+        // Search responses may omit IDs. The authorized read supplies them on click.
+        const summaries =
+          source === "thread"
+            ? published.map(
+                ({ environmentId: _environment, threadId: _thread, ...summary }) => summary,
+              )
+            : [];
+        return {
+          sessions: summaries,
+          nextCursor: null,
+          total: summaries.length,
+          owners: [],
+          viewer: owner,
+        };
+      }
+      if (path === "/api/sessions/read") {
+        const { id } = options!.body as { id: string };
+        return {
+          session: published.find((session) => session.id === id),
+          messages: [],
+          viewer: owner,
+          checkpoint: null,
+          nextCursor: null,
+        };
+      }
+      return existing(path, options);
+    },
+    async () => {
+      await using app = await openChat("/mail");
+      const ref = scopeThreadRef(ENVIRONMENT_ID, original.id);
+      const mine = page.getByRole("button", { name: /Open thread · You · County investigation/ });
+      await expect.element(mine).toBeVisible();
+      expect(readThreadShell(ref)).toBeNull();
+      await userEvent.click(mine);
+      const answer = page.getByText("Answer 0 for owned-old-thread.");
+      await expect.element(answer).toBeVisible();
+      expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
+
+      const openLinkedInvestigations = async () => {
+        await act(() => app.navigation.navigate({ to: "/mail" }));
+        await userEvent.click(
+          page.getByRole("button", { name: "Show all 3 linked investigations" }),
+        );
+        return page.getByRole("dialog", { name: "Linked investigations" });
+      };
+      const investigations = await openLinkedInvestigations();
+      await userEvent.click(
+        investigations
+          .getByRole("listitem")
+          .filter({ hasText: "Removed original" })
+          .getByRole("button", { name: "Open thread" }),
+      );
+      const openOriginal = page.getByRole("button", { name: "Open original" });
+      await expect.element(openOriginal).toBeVisible();
+      expect(app.navigation.state.location.search.session).toBe(missingId);
+      await userEvent.click(openOriginal);
+      const notice = page.getByRole("dialog", { name: "Original thread unavailable" });
+      await expect.element(notice).toBeVisible();
+      await userEvent.click(notice.getByRole("button", { name: "Dismiss notification" }));
+      expect(app.navigation.state.location.search.session).toBe(missingId);
+
+      await openLinkedInvestigations();
+      await userEvent.click(
+        investigations
+          .getByRole("listitem")
+          .filter({ hasText: "Teammate copy" })
+          .getByRole("link", { name: "View thread" }),
+      );
+      await expect.element(page.getByText("Teammate copy", { exact: true }).first()).toBeVisible();
+      expect(openOriginal.query()).toBeNull();
+      expect(app.navigation.state.location.search.session).toBe(teammateId);
+
+      await act(() =>
+        app.navigation.navigate({ href: "/sessions?session=" + encodeURIComponent(id) }),
+      );
+      await expect.element(openOriginal).toBeVisible();
+      expect(readThreadShell(ref)).toBeNull();
+      await userEvent.click(openOriginal);
+      await expect.element(answer).toBeVisible();
+      expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
+      await act(() => app.navigation.navigate({ href: "/sessions" }));
+      const row = page.getByRole("link", { name: /County investigation/ });
+      await expect.element(row).toBeVisible();
+      expect(readThreadShell(ref)).toBeNull();
+      await userEvent.click(row);
+      await expect.element(answer).toBeVisible();
+      await act(() => app.navigation.navigate({ href: "/mail" }));
+      openCommandPalette({ query: "sessions: County investigation" });
+      await userEvent.click(page.getByRole("option", { name: /County investigation/ }));
+      await expect.element(answer).toBeVisible();
+      await act(() => app.navigation.navigate({ href: teamThreadAppPath(teamThreadLink(id)!)! }));
+      await expect.element(answer).toBeVisible();
+      expect(app.navigation.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${original.id}`);
+      expect(dispatchedCommands().filter((command) => command.type === "thread.unarchive")).toEqual(
+        [],
+      );
+      await act(() => app.navigation.navigate({ to: "/mail" }));
+    },
   );
 });

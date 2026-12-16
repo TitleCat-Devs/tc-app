@@ -43,6 +43,7 @@ import { createMemoryStorage } from "../../lib/storage";
 import { installChatRouteCommands } from "../../shortcuts/chatRouteCommands";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { workspaceBrowserRef } from "../panel/workspaceBrowser";
+import { WorkBrowserPage } from "../work-browser/WorkBrowserPage";
 import { readTitlecatProject } from "../project/titlecatProject";
 import {
   usePantherWebviewStore,
@@ -737,7 +738,9 @@ function connectionFixture(provider: "google" | "slack" = "slack") {
   const local = createMemoryStorage();
   const key = "panther:titlecat-auth";
   const storage = stubGlobal("localStorage", local);
-  const employee = (clientId: string, accessToken = "fixture") => {
+  let email = "employee@example.test";
+  const employee = (clientId: string, accessToken = "fixture", nextEmail = email) => {
+    email = nextEmail;
     local.setItem(key, JSON.stringify({ clientId, accessToken }));
     window.dispatchEvent(new StorageEvent("storage", { key }));
   };
@@ -746,7 +749,7 @@ function connectionFixture(provider: "google" | "slack" = "slack") {
   const links: string[] = [];
   const checks = vi.fn(() =>
     Response.json({
-      employee: "employee@example.test",
+      employee: email,
       google: provider === "google" ? connection : { connected: false },
       slack: provider === "slack" ? connection : { connected: true },
     }),
@@ -1333,9 +1336,11 @@ function localBrowserFixture() {
       };
     },
   };
+  const setClientSettings = vi.fn(async () => {});
   const bridge = stubGlobal("desktopBridge", {
     workBrowser,
     getClientSettings: async () => ({}),
+    setClientSettings,
     getLocalEnvironmentBootstraps: () => [],
     onMenuAction: () => () => {},
     onQuitShortcut: () => () => {},
@@ -1349,6 +1354,7 @@ function localBrowserFixture() {
   });
   return {
     send,
+    setClientSettings,
     update: (patch: Partial<WorkBrowserState>) => {
       Object.assign(snapshot, patch);
       for (const publishState of publish.values()) publishState({ ...snapshot });
@@ -1357,7 +1363,25 @@ function localBrowserFixture() {
   };
 }
 
-it("keeps new tabs clear and remembers extension readiness only for the current browser profile", async () => {
+it("saves the default browser for Slack links on this device", async () => {
+  using _account = connectionFixture();
+  using browser = localBrowserFixture();
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  using _restore = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  await using screen = await render(<AccountsSettings />, { router: "/settings/accounts" });
+  const choice = screen.getByRole("radiogroup", { name: "Open Slack links in" });
+  await expect.element(choice.getByRole("radio", { name: "Persistent browser" })).toBeChecked();
+  const chrome = choice.getByRole("radio", { name: "Google Chrome" });
+  await userEvent.click(chrome);
+  await expect.element(chrome).toBeChecked();
+  await vi.waitFor(() =>
+    expect(browser.setClientSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ pantherSlackLinkTarget: "chrome" }),
+    ),
+  );
+});
+
+it("keeps new tabs clear and reuses the employee’s browser profile after signing in again", async () => {
   using account = connectionFixture();
   using browser = localBrowserFixture();
   await using screen = await render(<AccountRows mode="setup" />, { router: "/setup" });
@@ -1382,8 +1406,33 @@ it("keeps new tabs clear and remembers extension readiness only for the current 
   await screen.rerender(<AccountRows mode="settings" />);
   await expect.element(page.getByText("Ready in Persistent browser")).toBeVisible();
   expect(page.getByRole("button", { name: "Set up 1Password" }).query()).toBeNull();
-  account.employee("second");
+  const checks = account.checks.mock.calls.length;
+  account.employee("renewed");
+  await vi.waitFor(() => expect(account.checks.mock.calls.length).toBeGreaterThan(checks));
+  await expect.element(page.getByText("Ready in Persistent browser")).toBeVisible();
+  browser.send.mockClear();
+  await screen.rerender(
+    <>
+      <AccountRows mode="settings" />
+      <WorkBrowserPage />
+    </>,
+  );
+  await vi.waitFor(() =>
+    expect(browser.send).toHaveBeenCalledWith(expect.any(String), {
+      type: "attach",
+      login: "first",
+    }),
+  );
+  browser.update({ onePasswordReady: null });
+  browser.send.mockClear();
+  account.employee("second", "fixture", "another@example.test");
   await expect.element(page.getByRole("button", { name: "Set up 1Password" })).toBeVisible();
+  await vi.waitFor(() =>
+    expect(browser.send).toHaveBeenCalledWith(expect.any(String), {
+      type: "attach",
+      login: "second",
+    }),
+  );
 });
 
 it("requires a user choice for a failed Webshare restore and retries just that extension", async () => {

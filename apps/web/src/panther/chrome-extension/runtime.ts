@@ -1,3 +1,5 @@
+import type { WorkObject } from "../objects/workObject";
+
 interface ChromeEvent<Listener> {
   addListener(listener: Listener): void;
   removeListener(listener: Listener): void;
@@ -46,6 +48,14 @@ export function isChromeSidePanel(url?: URL) {
 
 export const CHROME_CAPTURE_OBJECT_KIND = "browser-context";
 export const CHROME_DRAFT_CACHE_PREFIX = "draft-item:chrome:";
+export const CHROME_RECORD_DRAFT_CACHE_PREFIX = "draft-item:chrome-record:";
+
+export function isChromeProfileCapture(object: WorkObject) {
+  return (
+    object.kind === CHROME_CAPTURE_OBJECT_KIND ||
+    (object.kind === "titlecat-record" && !object.body && !object.fields?.length)
+  );
+}
 
 export function isChromeWorkspacePath(pathname: string) {
   return /^\/(?:home|crm|mail|calendar|slack|granola|sessions|records|titlecat|titlecat-callback|browser|setup|welcome|settings\/accounts)(?:\/|$)/.test(

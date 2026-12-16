@@ -4,6 +4,7 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { withoutWorkItemAttachments } from "@t3tools/shared/panther/workItemReferences";
 import * as Effect from "effect/Effect";
 
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
@@ -59,6 +60,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
           projectComposerContextForProvider({
             text: part.text,
             records: part.context?.records ?? [],
+            messageId: "messageId" in part ? part.messageId : part.id,
           }),
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
@@ -66,7 +68,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
           : text;
       })
       .join("\n\n");
-    const promptAttachments = promptMessages.flatMap((part) => part.attachments);
+    const promptAttachments = promptMessages.flatMap((part) =>
+      withoutWorkItemAttachments(part.attachments, part.context?.records),
+    );
     return {
       promptText,
       promptAttachments,

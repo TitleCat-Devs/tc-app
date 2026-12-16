@@ -4,6 +4,7 @@ Sign in with your TitleCat work account to open Panther. If you followed a link,
 returns you to that page after sign-in. If your session expires, sign in again to continue.
 
 On a new Mac, connect an AI agent and choose **Open Panther** when setup is ready.
+**Optional setup** offers Panther for Chrome and a project checkout for code work.
 Use **Settings → Accounts** to manage connections or reopen setup.
 
 ## Set up the work you do
@@ -13,10 +14,9 @@ Use **Settings → Accounts** to manage connections or reopen setup.
   usual browser. Calendar, Meet and Slack also need a web login on this computer. Import
   existing browser sessions or sign in on the device if prompted.
 - **For code**, choose a project if your agent needs that checkout and its instructions. Pick
-  an existing project, open a folder on desktop or clone TitleCat where available. To return to
-  General, choose **Use default folder**. Your checkout stays where it is. If Git asks, sign in
-  to GitHub with an account that can read the repository. Git Credential Manager can save
-  that login on the Mac.
+  an existing project or open a folder on desktop. To clone TitleCat during setup, use Panther
+  Desktop with a GitHub account that has read access to the repository. To return to General,
+  choose **Use default folder**. Your checkout stays where it is.
 - **For agent help**, signing in on your Mac automatically connects local agents to
   TitleCat and Kit when your computer allows it. Agents can act through your connected
   accounts. Other tools may ask you to sign in again.
@@ -110,13 +110,14 @@ was deleted or you need both versions. Wait for the save to finish before leavin
 ## Link work to a thread
 
 Use **Add to thread** to put an item in the open draft. Hold **Shift** as you click to start
-a separate thread with that item. Both actions leave it unsent. After you send, teammates
+a separate thread with that item. Both actions leave it unsent. On send, the agent receives
+the title and a reference it can open when it needs the details. Teammates
 with access to the item can follow your avatar there to read your team conversation.
 Two people who received the same email can see the link in their own inboxes.
 
 To attach just one Gmail file, use **Add to thread** beside the file or in its preview.
 Shift-click starts a separate draft. Check the filename before sending. The agent will
-receive that file without the rest of the conversation.
+be able to open the selected file on its own.
 
 Panther also recognizes exact ticket numbers, CRM links, email links and Slack permalinks in
 your messages. Linking a Slack reply also links its parent thread. A badge in a private channel
@@ -133,6 +134,17 @@ To move between open tabs, press **⌘⇧←** or **⌘⇧→** on Mac, or **Ctr
 elsewhere. Text selection takes priority while editing. For a page shortcut like **G then M**
 for Mail, leave the editor first, press G, release it and press M. Check **Settings → Keybindings**
 to change either shortcut.
+
+## Track production from a thread
+
+Open **Thread details → Production status** to check the revision for a linked GitHub pull
+request. To check a specific commit or pull request, choose **Track a revision** or
+**Track a different revision** and paste its link. Panther saves that choice for the thread
+on this device. Choose **Use linked pull request** to switch back.
+
+The section shows checks for the exact revision and reports production separately for
+each target. **Unconfirmed** means Panther has no production evidence for that revision
+and target. Follow the links to inspect the commit or deployment.
 
 ## Bring a meeting into a thread
 
@@ -233,6 +245,11 @@ can interrupt work. Use **Continue** on a stopped turn when available.
 Check whether an external action has already completed before asking the agent to repeat it.
 
 ## Work with a browser or terminal
+
+To use Panther in Chrome on a Mac, choose **Set up Chrome** during onboarding or under
+**Settings → Accounts**. Open Chrome in your work profile, leave Developer mode enabled, and
+use **Load unpacked** once to approve the folder Panther reveals. Panther downloads updates
+while it runs, and Chrome reloads the extension when the sidebar is closed and browser work has finished.
 
 Use **+ → Workspace → Persistent browser** to keep a page open as you switch threads or
 projects. Drag the divider toward the left edge to close the thread and give the workspace

@@ -8,7 +8,10 @@ import {
   type EnvironmentId,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
-import { titleMessages } from "@t3tools/shared/panther/contextText";
+import {
+  workItemAttachmentName,
+  workItemFilename,
+} from "@t3tools/shared/panther/workItemReferences";
 import * as Option from "effect/Option";
 
 import type { ComposerFileAttachment } from "../../composerDraftStore";
@@ -36,15 +39,8 @@ import {
 
 import { isRecoveredPantherFile, markPantherFileContent } from "./pantherSendReceipts";
 
-// Keep room for T3's context envelope, other attachment references and the user's prompt.
+// Bound the source snapshots carried by the message before spilling them to files.
 const INLINE_BUDGET = Math.floor(PROVIDER_SEND_TURN_MAX_INPUT_CHARS * 0.75);
-
-function nameFor(id: string, item?: WorkObject) {
-  const extension = item?.mailFile
-    ? (item.title.match(/\.([a-z0-9]{1,12})$/i)?.[1]?.toLowerCase() ?? "bin")
-    : "txt";
-  return id + "." + extension;
-}
 
 export function workItemText(item: WorkObject) {
   const entry = (message: {
@@ -67,15 +63,7 @@ export function workItemText(item: WorkObject) {
 }
 
 export function fileFor(record: ComposerContextRecord) {
-  if (record.kind !== WORK_OBJECT_KIND || !("payload" in record)) return null;
-  const payload = record.payload;
-  return payload &&
-    typeof payload === "object" &&
-    "completeFile" in payload &&
-    payload.completeFile ===
-      nameFor(record.contextId, Option.getOrUndefined(readWorkObject(payload)))
-    ? payload.completeFile
-    : null;
+  return workItemAttachmentName(record) ?? null;
 }
 
 /** The file is owned by the chip, including when a queued message is edited. */
@@ -138,7 +126,7 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
     const item = Option.getOrUndefined(readWorkObject(record.payload));
     if (!item?.mailFile) continue;
     if (item.kind !== "email" || !item.mailFile.data) return null;
-    const name = nameFor(record.contextId, item);
+    const name = workItemFilename(record.contextId, item.title);
     const { mimeType, data } = item.mailFile;
     const bytes = base64UrlToBytes(data);
     const payload = {
@@ -174,9 +162,9 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
     if (!("payload" in record) || fileFor(record)) continue;
     const item = Option.getOrUndefined(readWorkObject(record.payload));
     if (!item) return null;
-    const name = nameFor(record.contextId);
+    const name = workItemFilename(record.contextId);
     const mail = item.kind === "email" || item.kind === "shared-mail";
-    const stub = {
+    const payload = {
       kind: item.kind,
       title: item.title.slice(0, 160),
       source: item.source.slice(0, 100),
@@ -188,15 +176,6 @@ export function planWorkItemFiles(records: ReadonlyArray<ComposerContextRecord>,
       completeFile: name,
       archive: "[private]",
     };
-    // The title generator sees file names only. A preview must never force another upload.
-    let payload: typeof stub & { titlePreview?: string } = stub;
-    if (mail && !isRecoveredPantherFile(record)) {
-      const { earlier, latest } = titleMessages(item);
-      const titlePreview = [...(earlier ?? []), latest].filter(Boolean).join("\n");
-      const preview = { ...stub, titlePreview };
-      if (titlePreview && total - size + JSON.stringify(preview).length <= budget)
-        payload = preview;
-    }
     const newSize = JSON.stringify(payload).length;
     if (newSize >= size) continue;
     const text = isRecoveredPantherFile(record) ? item.body : workItemText(item);

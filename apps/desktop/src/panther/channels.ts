@@ -2,6 +2,7 @@
 export const PANTHER_CALENDAR_READY_CHANNEL = "panther:calendar-ready";
 export const PANTHER_CALENDAR_ASK_CHANNEL = "panther:calendar-ask";
 export const PANTHER_TITLECAT_CHROME_MENU_CHANNEL = "panther:titlecat-chrome-menu";
+export const PANTHER_CHROME_EXTENSION_CHANNEL = "panther:chrome-extension";
 export const PANTHER_OPEN_WEB_LINK = "panther:open-web-link";
 export const PANTHER_WORK_BROWSER = "panther:work-browser";
 export const PANTHER_WORK_BROWSER_STATE = "panther:work-browser-state";

@@ -4,6 +4,7 @@ import {
   type WorkBrowserBridge,
   type WorkBrowserState,
   type PreviewSessionSnapshot,
+  type PantherChromeExtensionState,
   ProjectId,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -785,6 +786,173 @@ function connectionFixture(provider: "google" | "slack" = "slack") {
     },
   };
 }
+
+it("prepares the Chrome extension during optional setup and also offers it in Accounts", async () => {
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  const ready = {
+    status: "ready",
+    directory: "/managed/Panther for Chrome",
+    version: "1.2026.1216.1",
+  } as const;
+  const pantherChromeExtension = vi
+    .fn(async (_action: string): Promise<PantherChromeExtensionState> => ready)
+    .mockResolvedValueOnce({ status: "unavailable" });
+  using _bridge = stubGlobal("desktopBridge", {
+    pantherChromeExtension,
+    getLocalEnvironmentEnabled: () => false,
+    getWebAppSignInStatus: async () => ({ google: false, slack: false }),
+  });
+  await using screen = await render(<PantherSetup />, { router: "/setup" });
+
+  await expect.element(screen.getByRole("heading", { name: "Optional setup" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Panther for Chrome" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Set up Chrome" }));
+  const dialog = page.getByRole("dialog", { name: "Set up Panther for Chrome" });
+  await expect.element(dialog.getByText(/download is unavailable/)).toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "Copy folder path" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  await expect.element(dialog.getByText("Load unpacked")).toBeVisible();
+  await expect.element(dialog.getByText(ready.directory, { exact: true })).toBeVisible();
+  using writePath = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await userEvent.click(dialog.getByRole("button", { name: "Copy folder path" }));
+  await expect.element(dialog.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(writePath).toHaveBeenCalledExactlyOnceWith(ready.directory);
+  await userEvent.click(dialog.getByRole("button", { name: "Open Chrome and show folder" }));
+  expect(pantherChromeExtension.mock.calls).toEqual([["prepare"], ["prepare"], ["open"]]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(screen.getByText(`Version ${ready.version} ready`)).toBeVisible();
+  expect(setupNeeded()).toBe(true);
+  await screen.rerender(<AccountRows mode="settings" />);
+  await expect.element(screen.getByRole("button", { name: "Set up Chrome" })).toBeVisible();
+});
+
+it("finishes onboarding on General when the browser can't check personal GitHub access", async () => {
+  await page.viewport(1440, 900);
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  using _environment = installFakeEnvironment([], {
+    scratchWorkspaceRoot: "/workspace/scratch",
+    newProjectsRoot: "/workspace/repos",
+    settings: {
+      mcpGatewayEnabled: true,
+      mcpServers: {
+        titlecat: {
+          enabled: true,
+          transport: { type: "http", url: TITLECAT_MCP_URL, headers: [] },
+        },
+      },
+    },
+  });
+  using _servers = answerRpc(WS_METHODS.mcpGatewayServers, () =>
+    Effect.succeed({
+      enabled: true,
+      servers: [{ name: "titlecat", summary: TITLECAT_MCP_URL, signIn: "signed-in" }],
+    }),
+  );
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/setup"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByRole("heading", { name: "Optional setup" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Choose a project" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Clone TitleCat" }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("button", { name: "Open Panther" }));
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/home"));
+  expect(setupNeeded()).toBe(false);
+  expect(readTitlecatProject().ref).toBeNull();
+
+  await router.navigate({ to: "/settings/accounts" });
+  await userEvent.click(page.getByRole("button", { name: "Choose a project" }));
+  await expect.element(page.getByRole("menuitem", { name: "Clone TitleCat" })).toBeVisible();
+});
+
+it("tracks a thread's exact production revision and clears the tracking link", async () => {
+  await page.viewport(1440, 900);
+  using _storage = stubGlobal("localStorage", createMemoryStorage());
+  completeSetup();
+  const pullUrl = "https://github.com/owner/repo/pull/42";
+  const thread = {
+    ...threadWithHistory("release", 1),
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "owner/repo",
+        number: 42,
+        url: pullUrl,
+        source: "manual" as const,
+        linkedAt: "2026-12-16T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const fixtureFetch = globalThis.fetch;
+  const revision = "d".repeat(40);
+  const commitUrl = `https://github.com/owner/repo/commit/${revision}`;
+  const checks = vi.fn();
+  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname !== "/api/pull-requests/production") {
+      return fixtureFetch(input, init);
+    }
+    checks(await request.json());
+    return Response.json({
+      revision,
+      commitUrl,
+      checks: "passed",
+      targets: [
+        { name: "Web", state: "live", revision, url: "https://github.com/owner/repo/deployments" },
+        { name: "CRM", state: "unknown", revision: null, url: null },
+      ],
+    });
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("release: question 0")).toBeVisible();
+  const toggle = page.getByRole("button", { name: "Toggle thread details panel" });
+  if (toggle.query()?.getAttribute("aria-pressed") !== "true") await userEvent.click(toggle);
+  const section = page.getByRole("button", { name: "Production status" });
+  expect(checks).not.toHaveBeenCalled();
+  await userEvent.click(section);
+  await expect.element(page.getByText("Checks passed")).toBeVisible();
+  expect(checks).toHaveBeenLastCalledWith({ reference: pullUrl });
+  const override = page.getByRole("button", { name: "Track a different revision" });
+  await expect
+    .element(page.getByLabelText("GitHub commit or pull request link"))
+    .not.toBeInTheDocument();
+  await userEvent.click(override);
+  const dialog = page.getByRole("dialog", { name: "Track a revision" });
+  const url = dialog.getByLabelText("GitHub commit or pull request link");
+  await expect.element(url).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(override).toHaveFocus();
+  await userEvent.click(override);
+  await userEvent.fill(url, `${commitUrl}?source=thread`);
+  await userEvent.click(dialog.getByRole("button", { name: "Track", exact: true }));
+  await expect.element(page.getByText("Unconfirmed", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("link", { name: "Tracked revision" }))
+    .toHaveAttribute("href", commitUrl);
+  expect(checks).toHaveBeenLastCalledWith({ reference: commitUrl });
+  await userEvent.click(page.getByRole("button", { name: "Use linked pull request" }));
+  await expect
+    .element(page.getByLabelText("GitHub commit or pull request link"))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("link", { name: "Linked pull request" }))
+    .toHaveAttribute("href", pullUrl);
+});
 
 it("checks Slack approval separately from local sign-in and retries missing permissions in the same profile", async () => {
   using fixture = connectionFixture();

@@ -92,6 +92,7 @@ import { granola } from "../panther/GranolaLibrary.ts";
 import { pantherDraftKey } from "../panther/DraftKey.ts";
 import { checkTitlecatCloneAccess } from "../panther/TitlecatClone.ts";
 import { showTitlecatChromeMenu } from "../panther/TitlecatChromeMenu.ts";
+import { chromeExtensionSetup } from "../panther/ChromeExtensionSetup.ts";
 import { workBrowserHandler } from "../panther/workBrowser/handler.ts";
 import { getSlackWebviewConfig } from "../panther/SlackWebview.ts";
 import {
@@ -128,6 +129,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(pantherDraftKey);
   yield* ipc.handle(checkTitlecatCloneAccess);
   yield* ipc.handle(showTitlecatChromeMenu);
+  yield* ipc.handle(chromeExtensionSetup);
   yield* ipc.handle(workBrowserHandler);
   // Panther: route Google Meet links from embedded calendar webviews into MeetingWindow.
   yield* installMeetingWebviewLinks();

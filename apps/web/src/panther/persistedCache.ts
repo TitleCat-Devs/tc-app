@@ -1,8 +1,12 @@
 import { useSyncExternalStore } from "react";
 
 import { expiredKeys, overCap, retentionRule } from "./cacheRetention";
-import { CHROME_DRAFT_CACHE_PREFIX, isChromeSidePanel } from "./chrome-extension/runtime";
-import { titlecatSessionId } from "./titlecat/titlecatAdmin";
+import {
+  CHROME_DRAFT_CACHE_PREFIX,
+  CHROME_RECORD_DRAFT_CACHE_PREFIX,
+  isChromeSidePanel,
+} from "./chrome-extension/runtime";
+import { titlecatAuthReady, titlecatSessionId } from "./titlecat/titlecatAdmin";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "./titlecat/titlecatSession";
 
 /**
@@ -23,8 +27,14 @@ const STORE = "entries";
 const CACHE_VERSION = 4;
 const memoryOnly = (key: string) => key.startsWith("mail:") || key.startsWith("seen:mail");
 const extensionCache = isChromeSidePanel();
-const cacheSessionId = () => (extensionCache ? window.location.origin : titlecatSessionId());
-const cacheAllows = (key: string) => !extensionCache || key.startsWith(CHROME_DRAFT_CACHE_PREFIX);
+const cacheSessionId = (key = "") =>
+  extensionCache && !key.startsWith(CHROME_RECORD_DRAFT_CACHE_PREFIX)
+    ? window.location.origin
+    : titlecatSessionId();
+const cacheAllows = (key: string) =>
+  !extensionCache ||
+  key.startsWith(CHROME_DRAFT_CACHE_PREFIX) ||
+  key.startsWith(CHROME_RECORD_DRAFT_CACHE_PREFIX);
 const entries = new Map<string, Entry>();
 const discardedWhileLoading = new Set<(key: string) => boolean>();
 const listeners = new Set<() => void>();
@@ -76,6 +86,7 @@ function persist(run: (store: IDBObjectStore) => void) {
 export const cacheReady: Promise<void> = database
   .then(async (db) => {
     if (db === null) return;
+    await titlecatAuthReady;
     const sessionId = cacheSessionId();
     const epoch = titlecatSessionEpoch();
     if (!sessionId) {
@@ -94,7 +105,7 @@ export const cacheReady: Promise<void> = database
       if (
         memoryOnly(key) ||
         !cacheAllows(key) ||
-        entry.sessionId !== sessionId ||
+        entry.sessionId !== cacheSessionId(key) ||
         [...discardedWhileLoading].some((matches) => matches(key))
       )
         expired.push(key);
@@ -136,7 +147,7 @@ export function readCache<A>(key: string): A | undefined {
 /** Stores `value` in memory and `stored` (a trimmed copy, by default the same) on disk. */
 export function writeCache(key: string, value: unknown, stored: unknown = value) {
   // A response that lands after sign-out must not outlive the session.
-  const sessionId = cacheSessionId();
+  const sessionId = cacheSessionId(key);
   if (sessionId === null || !cacheAllows(key)) return;
   const savedAt = Date.now();
   entries.set(key, { value, savedAt, sessionId });
@@ -183,4 +194,7 @@ function discard(matches: (key: string) => boolean) {
   if (stored.length) persist((store) => stored.forEach((key) => store.delete(key)));
 }
 
-onTitlecatSessionReset(clearCache);
+onTitlecatSessionReset(() => {
+  if (extensionCache) clearCacheKeys(CHROME_RECORD_DRAFT_CACHE_PREFIX);
+  else clearCache();
+});

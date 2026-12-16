@@ -17,6 +17,11 @@ const expiredAuth = {
   refreshToken: "refresh-1",
   expiresAt: 0,
 };
+const savedAuth = {
+  ...expiredAuth,
+  sessionId: "employee-session",
+  expiresAt: Number.MAX_SAFE_INTEGER,
+};
 
 let local: ReturnType<typeof createMemoryStorage>;
 
@@ -37,11 +42,87 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("TitleCat session", () => {
+  it("keeps restored Chrome record grants scoped and rejects a response from a previous login", async () => {
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        location: new URL("chrome-extension://panther/index.html"),
+        chrome: { runtime: { id: "panther" } },
+      }),
+    );
+    const stored = Promise.withResolvers<{ id: string; records: boolean }>();
+    const response = Promise.withResolvers<Response>();
+    const requested = Promise.withResolvers<void>();
+    const fetch = vi.fn((_url: URL, _init: RequestInit) => {
+      requested.resolve();
+      return response.promise;
+    });
+    vi.stubGlobal("fetch", fetch);
+    vi.resetModules();
+    const account = await import("../chrome-extension/chromeTitlecatAccount");
+    const getChromeTitlecatSession = vi
+      .spyOn(account, "getChromeTitlecatSession")
+      .mockReturnValue(stored.promise);
+    vi.spyOn(account, "getChromeTitlecatAccessToken").mockResolvedValue("records-token");
+    const subscribeChromeTitlecatSession = vi
+      .spyOn(account, "subscribeChromeTitlecatSession")
+      .mockReturnValue(() => undefined);
+    const auth = await import("./titlecatAdmin");
+    const { titlecatSessionEpoch } = await import("./titlecatSession");
+    expect(auth.titlecatSessionId()).toBeNull();
+    stored.resolve({ id: "restored", records: true });
+    await auth.titlecatAuthReady;
+    expect(titlecatSessionEpoch()).toBe(0);
+    expect(auth.titlecatSessionId()).toBe("restored");
+    expect(auth.isTitlecatSignedIn()).toBe(false);
+
+    await expect(auth.requestTitlecat("/api/crm/records/order/42")).rejects.toSatisfy(
+      auth.isTitlecatSignInRequired,
+    );
+    await expect(auth.requestTitlecat("/api/item-sessions", { method: "PUT" })).rejects.toSatisfy(
+      auth.isTitlecatSignInRequired,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+
+    fetch.mockResolvedValueOnce(Response.json({ ok: true }));
+    await expect(
+      auth.requestTitlecat("/api/panther-records/links", { method: "PUT" }),
+    ).resolves.toEqual({
+      ok: true,
+    });
+
+    const lookup = auth.requestTitlecat("/api/panther-records/order/42");
+    await requested.promise;
+    expect(fetch).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: "/titlecat-admin/api/panther-records/order/42" }),
+      expect.objectContaining({
+        credentials: "omit",
+        headers: { Authorization: "Bearer records-token" },
+      }),
+    );
+    getChromeTitlecatSession.mockResolvedValue({ id: "legacy", records: false });
+    response.resolve(Response.json({ record: { id: "42" } }));
+    await expect(lookup).rejects.toSatisfy(auth.isTitlecatSignInRequired);
+
+    const notified = Promise.withResolvers<void>();
+    const unsubscribe = auth.subscribeTitlecatAuth(() => notified.resolve());
+    subscribeChromeTitlecatSession.mock.calls[0]?.[0]();
+    await notified.promise;
+    unsubscribe();
+    expect(auth.titlecatSessionId()).toBeNull();
+    expect(titlecatSessionEpoch()).toBe(1);
+    await expect(auth.requestTitlecat("/api/panther-records/order/42")).rejects.toSatisfy(
+      auth.isTitlecatSignInRequired,
+    );
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("refreshes once for parallel requests, since the server rejects a reused refresh token", async () => {
     local.setItem(STORAGE_KEY, JSON.stringify(expiredAuth));
     const fetch = vi.fn(async (url: string | URL) =>
@@ -61,6 +142,70 @@ describe("TitleCat session", () => {
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/token"))).toHaveLength(1);
     expect(storedAuth()).toMatchObject({ accessToken: "new-access", refreshToken: "refresh-2" });
   });
+
+  it("renews a saved session once when parallel reads reject its access token after reload", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(savedAuth));
+    const fetch = vi.fn(async (url: string | URL, init: RequestInit) => {
+      if (String(url).endsWith("/token")) {
+        expect(new URLSearchParams(String(init.body)).get("refresh_token")).toBe("refresh-1");
+        return Response.json({
+          access_token: "renewed",
+          refresh_token: "refresh-2",
+          expires_in: 3600,
+        });
+      }
+      const bearer = new Headers(init.headers).get("Authorization");
+      return Response.json({ bearer }, { status: bearer === "Bearer renewed" ? 200 : 401 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { requestTitlecat, titlecatSessionId } = await load();
+    expect(titlecatSessionId()).toBe(savedAuth.sessionId);
+
+    const reads = await Promise.all([
+      requestTitlecat("/api/connections"),
+      requestTitlecat("/api/people"),
+    ]);
+    expect(reads).toEqual([{ bearer: "Bearer renewed" }, { bearer: "Bearer renewed" }]);
+
+    const reloaded = await load();
+    expect(reloaded.titlecatSessionId()).toBe(savedAuth.sessionId);
+    await expect(reloaded.requestTitlecat("/api/connections")).resolves.toEqual(reads[0]);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/token"))).toHaveLength(1);
+    expect(storedAuth()).toMatchObject({
+      sessionId: savedAuth.sessionId,
+      refreshToken: "refresh-2",
+    });
+  });
+
+  it.each([
+    { method: "GET", attempts: 2 },
+    { method: "POST", attempts: 1 },
+  ] as const)(
+    "keeps the session when a $method request returns 401",
+    async ({ method, attempts }) => {
+      local.setItem(STORAGE_KEY, JSON.stringify(savedAuth));
+      const fetch = vi.fn(async (url: string | URL) =>
+        String(url).endsWith("/token")
+          ? Response.json({ access_token: "renewed", refresh_token: "refresh-2", expires_in: 3600 })
+          : Response.json({ error: "Request rejected" }, { status: 401 }),
+      );
+      vi.stubGlobal("fetch", fetch);
+      const { requestTitlecat, titlecatErrorStatus, isTitlecatSignInRequired, titlecatSessionId } =
+        await load();
+
+      const error = await requestTitlecat("/api/action", { method }).catch(
+        (cause: unknown) => cause,
+      );
+
+      expect(titlecatErrorStatus(error)).toBe(401);
+      expect(isTitlecatSignInRequired(error)).toBe(false);
+      expect(titlecatSessionId()).toBe(savedAuth.sessionId);
+      expect(storedAuth()).toMatchObject({ accessToken: "renewed", refreshToken: "refresh-2" });
+      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/action"))).toHaveLength(
+        attempts,
+      );
+    },
+  );
 
   it("never revives a signed-out employee on a late token response", async () => {
     local.setItem(STORAGE_KEY, JSON.stringify(expiredAuth));

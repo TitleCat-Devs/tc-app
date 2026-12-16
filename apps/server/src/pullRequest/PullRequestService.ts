@@ -268,6 +268,7 @@ export class PullRequestService extends Context.Service<
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    readonly hasGitHubRepository: (repository: string) => Effect.Effect<boolean>;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
@@ -4977,6 +4978,18 @@ export const make = Effect.gen(function* () {
     activity: credentialCached(activity),
     changes,
     servesProject,
+    hasGitHubRepository: Effect.fn("PullRequestService.hasGitHubRepository")((repository) =>
+      listWorkspaceProjects({ host: "github.com" }).pipe(
+        Effect.map(({ supported }) =>
+          supported.some(
+            (project) =>
+              project.kind === "github" &&
+              project.repository.toLowerCase() === repository.toLowerCase(),
+          ),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
+    ),
     addressedProject,
     preview: credentialCached(preview),
     threadComments,

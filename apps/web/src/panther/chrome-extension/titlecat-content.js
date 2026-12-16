@@ -7,6 +7,7 @@ import {
 import { titlecatCommitmentRowUrl, titlecatRecordCaptureUrl } from "./captureUrl.js";
 
 const ROW_ACTIONS = "tbody tr > td:last-child > div > button:not([data-panther-add-to-thread])";
+const HEADER_DIVIDER = 'div[aria-hidden="true"][class~="sm:h-6"][class~="sm:w-px"]';
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function rowRecordUrl(action) {
@@ -59,6 +60,8 @@ function createButton(url, isCurrent) {
   const button = document.createElement("button");
   button.type = "button";
   button.dataset.pantherAddToThread = "";
+  button.className =
+    "inline-flex items-center gap-1.5 px-2 py-2 border border-gray-300 text-gray-400 rounded-md hover:bg-gray-100 hover:text-gray-700 whitespace-nowrap text-xs";
   button.setAttribute("aria-label", "Add to thread");
   button.setAttribute("aria-description", "Shift-click to start a new thread.");
   button.title = ADD_TO_THREAD_TOOLTIP;
@@ -110,40 +113,37 @@ function syncRowButtons(listing) {
         action.matches(ROW_ACTIONS) &&
         rowRecordUrl(action) === url,
     );
-    button.className = action.className;
     rowButtons.set(action, { button, url });
     action.before(button);
   }
 }
 
 function syncPageButton(url) {
-  if (pageAction?.url === url && pageAction.button.isConnected) return;
+  const divider = url ? document.querySelector(`div.sticky:has(h1) ${HEADER_DIVIDER}`) : null;
+  const header = url && !divider ? document.querySelector("header:has(h1)") : null;
+  const target =
+    divider?.parentElement ??
+    header ??
+    (url ? document.querySelector('main, [role="main"]') : null);
+  if (
+    pageAction?.url === url &&
+    pageAction.button.parentElement === target &&
+    (!divider || pageAction.button.nextElementSibling === divider)
+  ) {
+    return;
+  }
   pageAction?.button.remove();
   pageAction = undefined;
-  if (!url) return;
+  if (!url || !target) return;
 
-  const header = document.querySelector("header:has(h1)");
-  const target = header ?? document.querySelector('main, [role="main"]');
-  if (!target) return;
   const button = createButton(
     url,
     (current) => target.contains(current) && titlecatRecordCaptureUrl(location.href) === url,
   );
-  button.append(document.createTextNode("Add to thread"));
-  Object.assign(button.style, {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    padding: "6px 10px",
-    margin: "8px",
-    border: "1px solid currentColor",
-    borderRadius: "6px",
-    color: "inherit",
-    cursor: "pointer",
-    fontSize: "13px",
-  });
-  pageAction = { button, url };
-  if (header) header.append(button);
+  if (!divider) button.style.margin = "8px";
+  pageAction = { button, url, divider };
+  if (divider) divider.before(button);
+  else if (header) header.append(button);
   else target.prepend(button);
 }
 
@@ -163,10 +163,14 @@ function scheduleSync() {
 }
 
 window.navigation?.addEventListener("currententrychange", scheduleSync);
-// Listing navigation and pagination can replace rows without leaving the document.
+// TitleCat can replace the record header or listing rows without leaving the document.
 new MutationObserver((changes) => {
   if (queued) return;
-  if (pageAction && !pageAction.button.isConnected) {
+  if (
+    pageAction &&
+    (!pageAction.button.isConnected ||
+      (pageAction.divider && pageAction.button.nextElementSibling !== pageAction.divider))
+  ) {
     scheduleSync();
   } else if (isTitlecatFilesPage(location.href)) {
     if (
@@ -182,7 +186,18 @@ new MutationObserver((changes) => {
     ) {
       scheduleSync();
     }
-  } else if (!pageAction && titlecatRecordCaptureUrl(location.href)) {
+  } else if (
+    !pageAction?.divider &&
+    titlecatRecordCaptureUrl(location.href) &&
+    (!pageAction ||
+      changes.some(({ addedNodes }) =>
+        Array.from(addedNodes).some(
+          (node) =>
+            node instanceof Element &&
+            (node.matches(HEADER_DIVIDER) || node.querySelector(HEADER_DIVIDER)),
+        ),
+      ))
+  ) {
     scheduleSync();
   }
 }).observe(document, {

@@ -58,19 +58,3 @@ export function titleExcerpt(text: string, limit: number) {
     .replace(/\s+/g, " ");
   return truncate(prose, limit);
 }
-
-type Entry = { readonly body: string };
-
-export function titleMessages(item: Entry & { readonly thread?: readonly Entry[] | undefined }) {
-  // A follow-up like "Any news?" often refers to the first message or the preceding reply.
-  const thread = item.thread;
-  const earlier = thread?.length
-    ? [...new Set([thread[0]!, thread.at(-1)!])]
-        .map((entry) => titleExcerpt(entry.body, 235))
-        .filter(Boolean)
-    : [];
-  return {
-    earlier: earlier.length ? earlier : undefined,
-    latest: titleExcerpt(item.body, 400) || undefined,
-  };
-}

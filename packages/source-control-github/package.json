@@ -10,6 +10,10 @@
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"
+    },
+    "./server/panther/deployments": {
+      "types": "./src/server/panther/deployments.ts",
+      "import": "./src/server/panther/deployments.ts"
     }
   },
   "scripts": {

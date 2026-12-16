@@ -4,6 +4,7 @@ import {
   recordHref,
   recordId,
   recordLabel,
+  recordReferenceUrl,
   recordSourceUrl,
   type RecordLocator,
 } from "./recordLinks";
@@ -17,6 +18,17 @@ export function recordItemRef(record: RecordLocator): ItemRef {
     title: recordLabel(record),
     url: recordHref(record),
   };
+}
+
+export function recordReferenceObject(record: RecordLocator) {
+  const ref = recordItemRef(record);
+  return workObject({
+    kind: ref.kind,
+    title: ref.title,
+    ref,
+    body: "",
+    details: { source: "TitleCat", link: recordReferenceUrl(record) },
+  });
 }
 
 export function recordObject(record: TitlecatRecord, excerpt?: ReadonlyArray<WorkObjectField>) {

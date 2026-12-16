@@ -133,6 +133,8 @@ const browserTestProject = {
       "@pierre/diffs/ssr",
       "@ui-sdk/react/agent",
       "@ui-sdk/react/collapsible",
+      "@ui-sdk/react/dialog",
+      "@ui-sdk/react/field",
       "@ui-sdk/react/input",
       "@ui-sdk/react/progress",
       "@ui-sdk/react/radio",
@@ -140,6 +142,7 @@ const browserTestProject = {
       "@ui-sdk/react/tabs",
       "@ui-sdk/react/toolbar",
       "effect/testing",
+      "react/compiler-runtime",
       "saxes",
       "@noble/ciphers/aes.js",
       "@noble/hashes/hmac.js",
@@ -425,7 +428,12 @@ export default defineConfig(({ command, mode }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
-      chromeExtension ? pantherChromeExtension(pkg.version, configuredPantherRelayUrl) : undefined,
+      chromeExtension
+        ? pantherChromeExtension(
+            repoEnv.PANTHER_CHROME_VERSION?.trim() || pkg.version,
+            configuredPantherRelayUrl,
+          )
+        : undefined,
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),

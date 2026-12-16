@@ -45,6 +45,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as GranolaAgentMcp from "../panther/GranolaAgentMcp.ts";
+import * as WorkItemMcp from "../panther/WorkItemMcp.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -1669,6 +1670,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   GranolaAgentMcp.onDesktop(toolkitRegistration(GranolaAgentMcp.toolkit, GranolaAgentMcp.handlers)),
+  toolkitRegistration(WorkItemMcp.toolkit, WorkItemMcp.handlers),
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,

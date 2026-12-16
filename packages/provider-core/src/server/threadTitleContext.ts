@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { withoutWorkItemAttachments } from "@t3tools/shared/panther/workItemReferences";
 import { withPantherTitleContext } from "./panther/threadTitle.ts";
 
 export type ThreadTitleMessage = {
@@ -48,7 +49,11 @@ export function threadTitleMessageText(message: ThreadTitleMessage) {
 
 export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMessage>) {
   const sections = messages.flatMap((source, index) => {
-    const message = isAttachmentOnlyBootstrapPrompt(source.text) ? { ...source, text: "" } : source;
+    const message = {
+      ...source,
+      text: isAttachmentOnlyBootstrapPrompt(source.text) ? "" : source.text,
+      attachments: withoutWorkItemAttachments(source.attachments ?? [], source.context?.records),
+    };
     // Thinking traces dwarf answers without identifying the thread subject.
     if (
       message.role === "system" ||

@@ -19,7 +19,7 @@ import { browserPageUrl, shareDebugger } from "./shareCdp.js";
 const session = chrome.storage.session;
 const statusPrefix = "pantherChromeConnection:";
 const pauseKey = "pantherChromeConnectionPaused";
-const maintenanceAlarm = "pantherChromeConnection";
+export const maintenanceAlarm = "pantherChromeConnection";
 const socketPath = "/api/panther/chrome-share";
 const maxMessageSize = 24 * 1024 * 1024;
 const heartbeatTimeoutMs = 45_000;
@@ -27,6 +27,7 @@ const connections = new Map();
 const attachmentsByTab = new Map();
 const closingTabs = new Set();
 let paused;
+let commandsInProgress = 0;
 let pauseWrite = session.get(pauseKey).then((value) => {
   paused ??= value[pauseKey] === true;
 });
@@ -310,6 +311,7 @@ async function runCommand(share, message) {
     closeShare(share, "Panther sent an invalid browser command.");
     return;
   }
+  commandsInProgress++;
   try {
     let result;
     if (
@@ -328,7 +330,13 @@ async function runCommand(share, message) {
     send(share, { type: "response", id: message.id, result: result ?? {} });
   } catch (error) {
     send(share, { type: "response", id: message.id, error: failure(error).error });
+  } finally {
+    commandsInProgress--;
   }
+}
+
+export function chromeIsIdle() {
+  return paused === false && commandsInProgress === 0 && attachmentsByTab.size === 0;
 }
 
 function connectSocket(share, address) {

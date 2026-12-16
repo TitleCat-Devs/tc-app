@@ -4,6 +4,7 @@ import {
   FORK_CHROME_EXTENSION_PUBLIC_KEY,
   TITLECAT_ADMIN_HOSTNAME,
 } from "@t3tools/shared/forkBrand";
+import { isChromeVersion } from "@t3tools/shared/panther/chromeExtension";
 
 const source = "src/panther/chrome-extension";
 export const chromeSidePanelHtml = `${source}/sidepanel.html`;
@@ -12,6 +13,7 @@ const minimumChromeVersion = "126";
 export const chromeExtensionBuildTarget = `chrome${minimumChromeVersion}`;
 
 export function pantherChromeExtension(version: string, pantherRelayUrl: string): Plugin {
+  if (!isChromeVersion(version)) throw new Error("Invalid Panther Chrome extension version.");
   return {
     name: "panther:chrome-extension",
     apply: "build",
@@ -57,7 +59,7 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
         ),
       });
     },
-    async writeBundle() {
+    async writeBundle({ dir }) {
       await Promise.all(
         (
           [
@@ -73,7 +75,7 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
               "import.meta.env.VITE_PANTHER_CONNECT_URL": JSON.stringify(pantherRelayUrl),
             },
             build: {
-              outDir: chromeExtensionOutDir,
+              outDir: dir ?? chromeExtensionOutDir,
               emptyOutDir: false,
               target: chromeExtensionBuildTarget,
               lib: {

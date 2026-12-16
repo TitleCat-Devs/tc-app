@@ -1,7 +1,15 @@
 import * as Schema from "effect/Schema";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 
+import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { crmRequest } from "../crm/crmApi";
-import { isTitlecatSignInRequired, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
+import type { ItemRef } from "../links/itemRef";
+import {
+  decodeTitlecatResponse,
+  isTitlecatSignInRequired,
+  requestTitlecat,
+  titlecatErrorStatus,
+} from "../titlecat/titlecatAdmin";
 import {
   isRecordSearch,
   isRecordUuid,
@@ -69,11 +77,13 @@ function summaryOnly(record: RecordSummary): RecordSummary {
 export async function getTitlecatRecord(locator: RecordLocator, signal?: AbortSignal) {
   const target = recordLocator(locator.kind, locator.id);
   if (!target) throw new Error(unavailable);
-  const { record } = await crmRequest(
-    "GET",
-    `/panther-records/${target.kind}/${target.id}`,
-    RecordResponse,
-    { signal },
+  const path = `/panther-records/${target.kind}/${target.id}`;
+  const { record } = await (
+    isChromeSidePanel()
+      ? requestTitlecat<unknown>(`/api${path}`, signal ? { signal } : undefined).then((response) =>
+          decodeTitlecatResponse(RecordResponse, response, path),
+        )
+      : crmRequest("GET", path, RecordResponse, { signal })
   ).catch(recordError);
   // Older TitleCat admin links use numeric IDs where the API returns a canonical UUID.
   if (
@@ -88,6 +98,22 @@ export async function getTitlecatRecord(locator: RecordLocator, signal?: AbortSi
     details: record.details?.map(({ label, value }) => ({ label, value })) ?? [],
     related: record.related?.filter(validSummary).map(summaryOnly) ?? [],
   };
+}
+
+export async function linkChromeTitlecatRecords(
+  ref: ScopedThreadRef,
+  items: ReadonlyArray<ItemRef>,
+) {
+  const recordIds = [
+    ...new Set(items.filter((item) => item.kind === "titlecat-record").map(({ id }) => id)),
+  ];
+  if (!recordIds.length) return;
+  await requestTitlecat("/api/panther-records/links", {
+    method: "PUT",
+    body: { ...ref, recordIds },
+    // Adding the same verified record to a session is idempotent.
+    read: true,
+  });
 }
 
 export async function listTitlecatRecords(query: string, company?: string, signal?: AbortSignal) {

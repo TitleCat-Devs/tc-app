@@ -256,8 +256,9 @@ function RootRouteView() {
     return (
       <RootSurface>
         {appHosts}
-        <ChromeSidePanelLayout>{appShell}</ChromeSidePanelLayout>
-        <ChromeCaptureQueue />
+        <ChromeCaptureQueue>
+          <ChromeSidePanelLayout>{appShell}</ChromeSidePanelLayout>
+        </ChromeCaptureQueue>
       </RootSurface>
     );
   }

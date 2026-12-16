@@ -6,6 +6,7 @@ import {
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
+  type MessageId,
   type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -15,7 +16,11 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
-import { meetingProviderPayload } from "./panther/granola.ts";
+import {
+  isPantherWorkItemRecord,
+  workItemIsPrivate,
+  workItemProviderReference,
+} from "./panther/workItemReferences.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
@@ -461,24 +466,29 @@ function formatEnvelopeEntry(
   kind: ComposerContextKind,
   contextId: ComposerContextId,
   record: ComposerContextRecord | undefined,
+  messageId: MessageId | undefined,
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
   if (!record) return `${open} unavailable="true"/>`;
-  const body =
-    "payload" in record
-      ? JSON.stringify(meetingProviderPayload(record))
+  const workItem = isPantherWorkItemRecord(record);
+  const privateItem = workItem && workItemIsPrivate(record);
+  const body = workItem
+    ? JSON.stringify({
+        ...workItemProviderReference(record, messageId),
+        ...(privateItem ? { archive: "[private]" } : {}),
+      })
+    : "payload" in record
+      ? JSON.stringify(record.payload)
       : formatComposerContextProviderPayload(record);
   // Panther: older Cursor archive clients skip a line that parses as JSON, so mark the opening tag too.
-  const privacy =
-    kind === "panther-item" && body.toLowerCase().includes("[private]")
-      ? ' archive="[private]"'
-      : "";
+  const privacy = privateItem ? ' archive="[private]"' : "";
   return `${open}${privacy}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
+  messageId?: MessageId | undefined;
 }): string {
   const occurrences = collectComposerContextReferences(input.text);
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
@@ -511,6 +521,7 @@ export function projectComposerContextForProvider(input: {
       record?.kind ?? occurrence.kind,
       occurrence.contextId,
       record,
+      input.messageId,
     );
     entries.push(entry);
   }

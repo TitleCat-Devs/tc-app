@@ -1,17 +1,44 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope, type ScopedProjectRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { Button } from "../../components/ui/button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../../components/ui/select";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
-import { useQuietThreadShell } from "../../state/entities";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { readProject, useProjects, useQuietThreadShell } from "../../state/entities";
+import { readEnvironment, useEnvironments } from "../../state/environments";
+import {
+  readEnvironmentScope,
+  useEnvironmentsWithScope,
+  useEnvironmentScope,
+} from "../../state/session";
+import { allReachableShellsLiveAtom } from "../../state/shell";
 import { attachWorkObjectsToComposer } from "../panel/pantherComposerContextStore";
 import { revealPantherThread } from "../panel/usePromotePageToPanel";
-import { parseTitlecatRecordUrl, recordLabel } from "../records/recordLinks";
+import { parseTitlecatRecordUrl } from "../records/recordLinks";
+import { recordItemRef, recordReferenceObject } from "../records/recordObject";
 import { CHROME_CAPTURE_OBJECT_KIND, chromeSidePanel } from "./runtime";
 
 interface Capture {
@@ -28,9 +55,59 @@ interface Queue {
   readonly captures: readonly Capture[];
 }
 
-export function ChromeCaptureQueue() {
-  const [queue, setQueue] = useState<Queue | null>(null);
+const ChromeLandingBlocked = createContext(false);
+
+export function useChromeDraftLandingBlocked() {
+  return useContext(ChromeLandingBlocked);
+}
+
+function useCaptureProject(current: ScopedProjectRef | null, picked: string | null) {
+  const { environments } = useEnvironments();
+  const writable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
+  const ready = useAtomValue(allReachableShellsLiveAtom);
+  const projects = useProjects();
+  const activeKey = current && scopedProjectKey(current);
+  const choices = projects.flatMap((project) => {
+    const ref = scopeProjectRef(project.environmentId, project.id);
+    const key = scopedProjectKey(ref);
+    const device = environments.find(
+      (environment) => environment.environmentId === project.environmentId,
+    );
+    if (
+      project.archivedAt != null ||
+      (project.isScratch && key !== activeKey) ||
+      device?.connection.phase !== "connected" ||
+      !writable.has(project.environmentId)
+    )
+      return [];
+    return [{ key, ref, project, device: device.label }];
+  });
+  const active = choices.find(({ key }) => key === activeKey);
+  const chosen = choices.find(({ key }) => key === picked);
+  return {
+    choices,
+    ready,
+    ref:
+      chosen?.ref ??
+      active?.ref ??
+      (ready && !current && choices.length === 1 ? choices[0]!.ref : null),
+  };
+}
+
+function projectCanStart(ref: ScopedProjectRef) {
+  const project = readProject(ref);
+  return (
+    project !== null &&
+    project.archivedAt == null &&
+    readEnvironment(ref.environmentId)?.connection.phase === "connected" &&
+    readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+  );
+}
+
+export function ChromeCaptureQueue({ children }: { readonly children: ReactNode }) {
+  const [queue, setQueue] = useState<Queue | null>();
   const [failed, setFailed] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ captureId: string; key: string } | null>(null);
   const processing = useRef(false);
   const attached = useRef<string | null>(null);
   const route = useThreadRouteTarget();
@@ -54,7 +131,15 @@ export function ChromeCaptureQueue() {
   const router = useRouter();
   const capture = queue?.captures[0];
   const windowId = queue?.windowId;
-  const canAttach = !!target && writable && (!capture?.newThread || !!projectId);
+  const currentProject =
+    threadRef && projectId ? scopeProjectRef(threadRef.environmentId, projectId) : null;
+  const destinationProject = useCaptureProject(
+    currentProject,
+    picked?.captureId === capture?.id ? (picked?.key ?? null) : null,
+  );
+  const canAttach = capture?.newThread
+    ? destinationProject.ref !== null
+    : !!(target && threadRef && writable);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the Chrome worker inbox for this window
   useEffect(() => {
@@ -65,7 +150,8 @@ export function ChromeCaptureQueue() {
     void chrome.windows
       .getCurrent()
       .then(async ({ id }) => {
-        if (!active || id === undefined) return;
+        if (!active) return;
+        if (id === undefined) return setQueue(null);
         const key = `pantherCapture:${id}`;
         let updated = false;
         const show = (value: unknown) =>
@@ -80,7 +166,9 @@ export function ChromeCaptureQueue() {
         const initial = await chrome.storage.session.get(key);
         if (active && !updated) show(initial[key]);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) setQueue(null);
+      });
     return () => {
       active = false;
       unsubscribe?.();
@@ -99,69 +187,67 @@ export function ChromeCaptureQueue() {
   }
 
   const applyCapture = useEffectEvent(async () => {
-    if (
-      !capture ||
-      windowId === undefined ||
-      !threadRef ||
-      !target ||
-      !writable ||
-      processing.current
-    )
-      return;
-    processing.current = true;
-    const attachAndAcknowledge = async () => {
-      if (attached.current !== capture.id) {
-        const record =
-          capture.kind === "titlecat-record" ? parseTitlecatRecordUrl(capture.url) : null;
-        let destination = { target, threadRef };
-        if (capture.newThread) {
-          if (!projectId) throw new Error("The current project is unavailable.");
-          const opened = await startThread(scopeProjectRef(threadRef.environmentId, projectId), {
-            freshDraft: true,
-          });
-          const session =
-            opened && useComposerDraftStore.getState().getDraftSession(opened.draftId);
-          if (
-            !opened ||
-            session?.environmentId !== threadRef.environmentId ||
-            session.promotedTo ||
-            router.latestLocation.pathname !== `/draft/${opened.draftId}` ||
-            !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
-          )
-            throw new Error("The draft changed before Chrome could add this context.");
-          destination = {
-            target: opened.draftId,
-            threadRef: scopeThreadRef(session.environmentId, session.threadId),
-          };
-        }
-        attachWorkObjectsToComposer({
-          ...destination,
-          objects: [
-            {
-              kind: CHROME_CAPTURE_OBJECT_KIND,
-              title: record ? recordLabel(record) : capture.title || new URL(capture.url).hostname,
-              source: capture.kind === "titlecat-record" ? "TitleCat in Chrome" : "Chrome",
-              link: capture.url,
-              body: capture.text || "",
-            },
-          ],
-        });
-        revealPantherThread(destination.threadRef, { includeThreadPreview: true });
-        attached.current = capture.id;
+    if (!capture || windowId === undefined) return false;
+    if (attached.current !== capture.id) {
+      const record =
+        capture.kind === "titlecat-record" ? parseTitlecatRecordUrl(capture.url) : null;
+      if (capture.kind === "titlecat-record" && !record)
+        throw new Error("Invalid TitleCat record.");
+      let destination = target && threadRef ? { target, threadRef } : null;
+      if (capture.newThread) {
+        const project = destinationProject.ref;
+        if (!project || !projectCanStart(project)) throw new Error("The project is unavailable.");
+        const opened = await startThread(project, { freshDraft: true });
+        const session = opened && useComposerDraftStore.getState().getDraftSession(opened.draftId);
+        if (
+          !opened ||
+          session?.environmentId !== project.environmentId ||
+          session.projectId !== project.projectId ||
+          session.threadId !== opened.threadId ||
+          session.promotedTo ||
+          router.latestLocation.pathname !== `/draft/${opened.draftId}` ||
+          !projectCanStart(project)
+        )
+          throw new Error("The draft changed before Chrome could add this context.");
+        destination = {
+          target: opened.draftId,
+          threadRef: scopeThreadRef(session.environmentId, session.threadId),
+        };
       }
-      await acknowledge(capture, windowId);
-      return true;
-    };
-    return attachAndAcknowledge().finally(() => {
-      processing.current = false;
-    });
+      if (
+        !destination ||
+        !readEnvironmentScope(destination.threadRef.environmentId, AuthOrchestrationOperateScope)
+      )
+        throw new Error("The destination changed before Chrome could add this context.");
+      attachWorkObjectsToComposer({
+        ...destination,
+        ...(record ? { links: [recordItemRef(record)] } : {}),
+        objects: record
+          ? [recordReferenceObject(record)]
+          : [
+              {
+                kind: CHROME_CAPTURE_OBJECT_KIND,
+                title: capture.title || new URL(capture.url).hostname,
+                source: "Chrome",
+                link: capture.url,
+                body: capture.text || "",
+              },
+            ],
+      });
+      revealPantherThread(destination.threadRef, { includeThreadPreview: true });
+      attached.current = capture.id;
+    }
+    await acknowledge(capture, windowId);
+    return true;
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- deliver a Chrome capture once a writable composer is visible
   useEffect(() => {
-    if (!capture || failed === capture.id || !canAttach) return;
+    if (!capture || failed === capture.id || !canAttach || processing.current) return;
+    processing.current = true;
     void applyCapture().then(
       (acknowledged) => {
+        processing.current = false;
         if (!acknowledged) return;
         setQueue(
           (current) =>
@@ -171,34 +257,75 @@ export function ChromeCaptureQueue() {
             },
         );
       },
-      () => setFailed(capture.id),
+      () => {
+        processing.current = false;
+        setFailed(capture.id);
+      },
     );
   }, [canAttach, capture, failed]);
 
-  if (!capture || windowId === undefined || (canAttach && failed !== capture.id)) return null;
-
+  const showPicker =
+    capture?.newThread &&
+    !canAttach &&
+    destinationProject.ready &&
+    destinationProject.choices.length > 0;
   return (
-    <aside
-      className="fixed inset-x-3 top-12 z-30 flex items-center gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-sm"
-      aria-label="Chrome capture"
-    >
-      <p className="min-w-0 flex-1">
-        {failed === capture.id
-          ? "Couldn’t add Chrome context."
-          : "Open a thread to add Chrome context."}
-      </p>
-      {failed === capture.id && writable ? (
-        <Button size="xs" variant="outline" onClick={() => setFailed(null)}>
-          Retry
-        </Button>
+    <ChromeLandingBlocked.Provider value={queue === undefined || capture?.newThread === true}>
+      {children}
+      {capture && windowId !== undefined && (!canAttach || failed === capture.id) ? (
+        <aside
+          className="fixed inset-x-3 top-12 z-30 grid gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-sm"
+          aria-label="Chrome capture"
+        >
+          <div className="flex items-center gap-2">
+            <p role="status" className="min-w-0 flex-1">
+              {failed === capture.id
+                ? "Couldn’t add Chrome context."
+                : showPicker
+                  ? "Choose a project for the new draft."
+                  : !destinationProject.ready
+                    ? "Connecting to Panther…"
+                    : capture.newThread
+                      ? "Open a project on a connected Panther environment."
+                      : "Open a thread to add Chrome context."}
+            </p>
+            {failed === capture.id && canAttach ? (
+              <Button size="xs" variant="outline" onClick={() => setFailed(null)}>
+                Retry
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => void acknowledge(capture, windowId).catch(() => setFailed(capture.id))}
+            >
+              Discard
+            </Button>
+          </div>
+          {showPicker ? (
+            <Select
+              value={null}
+              onValueChange={(key: string | null) => {
+                if (key) {
+                  setFailed(null);
+                  setPicked({ captureId: capture.id, key });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="Choose a project">
+                <SelectValue>Choose a project</SelectValue>
+              </SelectTrigger>
+              <SelectPopup alignItemWithTrigger={false}>
+                {destinationProject.choices.map(({ key, project, device }) => (
+                  <SelectItem key={key} value={key} title={project.workspaceRoot}>
+                    {project.title} · {device}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : null}
+        </aside>
       ) : null}
-      <Button
-        size="xs"
-        variant="ghost"
-        onClick={() => void acknowledge(capture, windowId).catch(() => setFailed(capture.id))}
-      >
-        Discard
-      </Button>
-    </aside>
+    </ChromeLandingBlocked.Provider>
   );
 }

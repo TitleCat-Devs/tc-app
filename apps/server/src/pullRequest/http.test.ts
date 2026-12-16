@@ -16,6 +16,7 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import { ProductionDeployments } from "@t3tools/source-control-github/server/panther/deployments";
 
 import * as PullRequestHttp from "./http.ts";
 import * as PullRequestService from "./PullRequestService.ts";
@@ -37,6 +38,12 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
       };
       const routes = HttpApiBuilder.layer(PullRequestTestApi).pipe(
         Layer.provide(PullRequestHttp.layer),
+        Layer.provide(
+          Layer.succeed(ProductionDeployments, {
+            read: () =>
+              Effect.succeed({ revision: null, commitUrl: null, checks: "unknown", targets: [] }),
+          }),
+        ),
         Layer.provide(
           Layer.mock(PullRequestService.PullRequestService)({
             diff: () => Effect.succeed(currentDiff),

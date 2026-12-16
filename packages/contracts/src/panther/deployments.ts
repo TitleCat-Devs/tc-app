@@ -1,0 +1,57 @@
+import * as Schema from "effect/Schema";
+
+export const PantherDeploymentRequest = Schema.Struct({
+  reference: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(350)),
+});
+
+const DeploymentState = Schema.Literals([
+  "unknown",
+  "queued",
+  "deploying",
+  "live",
+  "verified",
+  "failed",
+  "rolled_back",
+]);
+
+export const PantherDeploymentResult = Schema.Struct({
+  revision: Schema.NullOr(Schema.String),
+  commitUrl: Schema.NullOr(Schema.String),
+  checks: Schema.Literals(["unknown", "checking", "passed", "failed"]),
+  targets: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      state: DeploymentState,
+      revision: Schema.NullOr(Schema.String),
+      url: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+
+export type PantherDeploymentResult = typeof PantherDeploymentResult.Type;
+
+export function parsePantherDeploymentReference(reference: string) {
+  const url = URL.parse(reference.trim());
+  if (!url || url.origin !== "https://github.com" || url.username || url.password) return null;
+  const [, repository, kind, value] =
+    /^\/([\w-]+\/[\w.-]+)\/(commit|pull)\/([\da-f]+)\/?$/i.exec(url.pathname) ?? [];
+  if (!repository || !value || repository.split("/").some((part) => part === "." || part === ".."))
+    return null;
+  if (kind === "commit" && /^[a-f0-9]{40}$/i.test(value)) {
+    const revision = value.toLowerCase();
+    return {
+      repository,
+      revision,
+      pull: null,
+      url: `https://github.com/${repository}/commit/${revision}`,
+    };
+  }
+  return kind === "pull" && /^[1-9]\d{0,9}$/.test(value)
+    ? {
+        repository,
+        revision: null,
+        pull: value,
+        url: `https://github.com/${repository}/pull/${value}`,
+      }
+    : null;
+}

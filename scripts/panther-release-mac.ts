@@ -5,6 +5,16 @@ import { extractFile, listPackage } from "@electron/asar";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  FORK_CHROME_EXTENSION_PUBLIC_KEY,
+  PANTHER_CONNECT_URL,
+  PANTHER_MAC_RELEASE_URL,
+} from "@t3tools/shared/forkBrand";
+import {
+  chromeExtensionArchive,
+  isChromeVersion,
+  maxChromeArchiveBytes,
+} from "@t3tools/shared/panther/chromeExtension";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,7 +34,7 @@ import {
   isStoreBuildChanged,
 } from "../apps/desktop/src/panther/workBrowser/storePackage.ts";
 
-const FEED_URL = "https://d26dwlusf44lwh.cloudfront.net/mac";
+const FEED_URL = PANTHER_MAC_RELEASE_URL;
 const STACK = "panther-updates";
 const NOTARY_PROFILE = "panther-notarize";
 // The titlecat profile's own credentials and region, never a stray session from the shell.
@@ -263,6 +273,7 @@ const verifyZip = Effect.fn("release.verifyZip")(function* (zipPath: string) {
 export const publish = Effect.fn("release.publish")(function* (
   outputDir: string,
   files: ReadonlyArray<string>,
+  chrome?: { readonly directory: string; readonly archive: string },
 ) {
   const path = yield* Path.Path;
   const dmg = files.find((name) => name.endsWith(".dmg"));
@@ -309,7 +320,84 @@ export const publish = Effect.fn("release.publish")(function* (
   if (!copied || copied === "None" || copied !== current) {
     return yield* fail("The permanent Mac download does not match the new installer.");
   }
+  if (chrome) {
+    for (const file of [chrome.archive, "latest.json"]) {
+      yield* aws([
+        "s3",
+        "cp",
+        path.join(chrome.directory, file),
+        `s3://${bucket}/mac/chrome/${file}`,
+        "--only-show-errors",
+        ...(file === "latest.json"
+          ? ["--content-type", "application/json", "--cache-control", "no-cache"]
+          : []),
+      ]);
+    }
+  }
   yield* upload("latest-mac.yml", ["--content-type", "text/yaml", "--cache-control", "no-cache"]);
+});
+
+const decodeChromeManifest = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.String,
+      key: Schema.optional(Schema.String),
+    }),
+  ),
+);
+
+const encodeChromeFeed = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.String,
+      sha256: Schema.String,
+    }),
+  ),
+);
+
+const buildChromeExtension = Effect.fn("release.buildChromeExtension")(function* (
+  checkout: string,
+  macVersion: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const [, year, monthDay, build] = /^1\.(\d{4})(\d{4})\.(\d+)$/.exec(macVersion) ?? [];
+  const version = `1.${year}.${Number(monthDay)}.${build}`;
+  if (!isChromeVersion(version)) return yield* fail("Could not assign a Chrome extension version.");
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "panther-chrome-" });
+  const built = path.join(directory, "extension");
+  yield* run(
+    path.join(checkout, "node_modules/.bin/vp"),
+    ["run", "--filter", "@t3tools/web", "build:chrome-extension", "--outDir", built],
+    {
+      cwd: checkout,
+      env: { PANTHER_CHROME_VERSION: version, VITE_PANTHER_CONNECT_URL: PANTHER_CONNECT_URL },
+    },
+  );
+  const manifest = yield* decodeChromeManifest(
+    yield* fs.readFileString(path.join(built, "manifest.json")),
+  );
+  if (
+    manifest.version !== version ||
+    manifest.key !== FORK_CHROME_EXTENSION_PUBLIC_KEY ||
+    !(yield* fs.exists(path.join(built, "worker.js")))
+  ) {
+    return yield* fail("The Chrome extension package is missing its release identity or worker.");
+  }
+  const archive = chromeExtensionArchive(version);
+  const zipPath = path.join(directory, archive);
+  yield* run("/usr/bin/zip", ["-qr", zipPath, "."], { cwd: built });
+  const info = yield* fs.stat(zipPath);
+  if (info.size > BigInt(maxChromeArchiveBytes))
+    return yield* fail("The Chrome extension archive is too large.");
+  const sha256 = (yield* read("/usr/bin/shasum", ["-a", "256", zipPath])).split(/\s+/, 1)[0];
+  if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256))
+    return yield* fail("Could not hash the Chrome extension archive.");
+  yield* fs.writeFileString(
+    path.join(directory, "latest.json"),
+    (yield* encodeChromeFeed({ version, sha256 })) + "\n",
+  );
+  return { directory, archive };
 });
 
 const BROWSER_PASSKEYS_ENTITLEMENT = "com.apple.developer.web-browser.public-key-credential";
@@ -422,6 +510,15 @@ const command = Command.make(
         );
       }
       yield* verifyZip(path.join(outputDir, zip));
+      const revision = yield* read("git", ["-C", checkout, "rev-parse", "HEAD"]);
+      if (!/^[a-f0-9]{40}$/.test(revision))
+        return yield* fail("Could not verify the release revision.");
+      const feed = path.join(outputDir, "latest-mac.yml");
+      yield* fs.writeFileString(
+        feed,
+        `${(yield* fs.readFileString(feed)).trimEnd()}\nrevision: ${revision}\n`,
+      );
+      const chrome = yield* buildChromeExtension(checkout, version);
 
       if (dryRun) {
         yield* Effect.log(
@@ -429,7 +526,7 @@ const command = Command.make(
         );
         return;
       }
-      yield* publish(outputDir, files);
+      yield* publish(outputDir, files, chrome);
       yield* Effect.log(
         `Published Panther ${version}. Installed apps pick it up within the hour; new installs: ${FEED_URL}/Panther-arm64.dmg`,
       );

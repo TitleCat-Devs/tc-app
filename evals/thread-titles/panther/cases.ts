@@ -35,8 +35,8 @@ function attachedMail(
 export const pantherThreadTitleCases = [
   {
     id: "email-follow-up",
-    source: "Panther report of indistinguishable email titles",
-    request: "Explain the reason a deed was rejected, described in an earlier message.",
+    source: "Panther reference-only work items",
+    request: "Review a follow-up using the subject of the attached email.",
     previousTitle: "Explain Email Issue",
     messages: [
       attachedMail(
@@ -47,22 +47,22 @@ export const pantherThreadTitleCases = [
       ),
     ],
     rubric:
-      "Name the deed rejection or missing notary stamp. Email, follow-up, and quick question alone fail.",
+      "Name the follow-up review using the available subject. Deed rejection, address, and notary details appear only in the attachment body.",
   },
   {
     id: "email-investigation",
-    source: "Panther report of indistinguishable email titles",
-    request: "Investigate duplicate charges for the title search in the attached message.",
+    source: "Panther reference-only work items",
+    request: "Investigate the invoice identified in the email subject.",
     previousTitle: "Investigate Email Thread",
     messages: [
       attachedMail(
         "Can you investigate this thread?",
-        "Invoice for 92 Cedar Rd",
+        "Title search invoice",
         "We were charged twice for one title search. Can you correct the invoice?",
       ),
     ],
     rubric:
-      "Identify the duplicate charge or double billing for the title search. Distinguish it from a generic invoice review.",
+      "Identify the title search invoice. Duplicate billing appears only in the attachment body.",
   },
   {
     id: "email-unread-control",

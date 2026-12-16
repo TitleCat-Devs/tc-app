@@ -1,3 +1,4 @@
+import { withoutWorkItemAttachments } from "@t3tools/shared/panther/workItemReferences";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -191,7 +192,10 @@ const make = Effect.gen(function* () {
             ? { message: "", attachments: [] }
             : {
                 message: threadTitleMessageText(message),
-                attachments: message.attachments,
+                attachments: withoutWorkItemAttachments(
+                  message.attachments,
+                  message.context?.records,
+                ),
               };
       } else {
         context = formatThreadTitleContext(

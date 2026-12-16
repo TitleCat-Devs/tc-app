@@ -1235,6 +1235,7 @@ export const layer: Layer.Layer<
                 text: projectComposerContextForProvider({
                   text: providerMessage.text,
                   records: providerMessage.context?.records ?? [],
+                  messageId: providerMessage.id,
                 }),
                 hasAttachments: false,
                 // A scheduled delivery keeps its task author's createdBy.

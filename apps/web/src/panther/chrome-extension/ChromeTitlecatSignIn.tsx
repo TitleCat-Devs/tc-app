@@ -11,14 +11,18 @@ import {
 } from "./chromeTitlecatAccount";
 import { chromeSidePanel } from "./runtime";
 
-type SignInProps = { readonly variant?: ComponentProps<typeof Button>["variant"] };
+type SignInProps = {
+  readonly variant?: ComponentProps<typeof Button>["variant"];
+  readonly purpose?: "records";
+};
 
 export function ChromeTitlecatSignIn(props: SignInProps) {
-  if (!resolvePantherConnectUrl() || !chromeSidePanel()?.identity) return null;
+  if ((!resolvePantherConnectUrl() && props.purpose !== "records") || !chromeSidePanel()?.identity)
+    return null;
   return <ChromeTitlecatAccountButton {...props} />;
 }
 
-function ChromeTitlecatAccountButton({ variant = "outline" }: SignInProps) {
+function ChromeTitlecatAccountButton({ variant = "outline", purpose }: SignInProps) {
   const [session, setSession] = useState<Awaited<ReturnType<typeof getChromeTitlecatSession>>>();
   const [operation, setOperation] = useState<"signIn" | "signOut" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,11 +52,12 @@ function ChromeTitlecatAccountButton({ variant = "outline" }: SignInProps) {
     };
   }, []);
 
+  const signingOut = session !== null && session !== undefined && purpose !== "records";
   const changeSignIn = async () => {
-    setOperation(session ? "signOut" : "signIn");
+    setOperation(signingOut ? "signOut" : "signIn");
     setError(null);
     try {
-      if (session) {
+      if (signingOut) {
         if (!(await signOutOfChromeTitlecat())) {
           setError("Signed out in Chrome. TitleCat couldn’t revoke the session.");
         }
@@ -63,15 +68,17 @@ function ChromeTitlecatAccountButton({ variant = "outline" }: SignInProps) {
       setError(
         isChromeTitlecatPermissionDenied(error)
           ? error.message
-          : session
+          : signingOut
             ? "Couldn’t sign out of TitleCat. Try again."
-            : "Couldn’t sign in with TitleCat. Try again or use a pairing link.",
+            : purpose === "records"
+              ? "Couldn’t authorize TitleCat records. Try again."
+              : "Couldn’t sign in with TitleCat. Try again or use a pairing link.",
       );
     }
     setOperation(null);
   };
 
-  if (session === undefined) return null;
+  if (session === undefined || (purpose === "records" && session?.records)) return null;
   return (
     <div className="space-y-2">
       <Button
@@ -84,9 +91,11 @@ function ChromeTitlecatAccountButton({ variant = "outline" }: SignInProps) {
           ? "Signing out…"
           : operation === "signIn"
             ? "Signing in…"
-            : session
+            : signingOut
               ? "Sign out of TitleCat"
-              : "Sign in with TitleCat"}
+              : session
+                ? "Allow access to TitleCat records"
+                : "Sign in with TitleCat"}
       </Button>
       {error && (
         <p role="alert" className="text-sm text-muted-foreground">

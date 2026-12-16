@@ -56,7 +56,6 @@ import { parsePantherHref } from "../panel/pantherSurface";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import {
   chipTitle,
-  estimateWorkObjectInput,
   readWorkObject,
   SESSION_NOTE_KIND,
   WORK_OBJECT_KIND,
@@ -182,10 +181,6 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
   const link = (ref === null ? null : externalItemUrl(ref)) ?? object.link;
   const external = link && /^https?:\/\//i.test(link) ? link : null;
   const thread = object.thread ?? [];
-  const preview =
-    draft && (object.complete || object.kind === "team-session")
-      ? estimateWorkObjectInput(object)
-      : null;
   const activeSession =
     activeThreadRef !== null ? mySessions.get(scopedThreadKey(activeThreadRef)) : undefined;
   const [linking, setLinking] = useState(false);
@@ -237,11 +232,9 @@ function WorkObjectCard({ object, draft }: { object: WorkObject; draft: boolean 
       className="@container/item flex max-h-[min(30rem,70dvh)] min-w-0 flex-col gap-2"
       data-agent-hidden=""
     >
-      {preview ? (
-        <p className="text-xs tabular-nums text-muted-foreground">
-          {preview.file
-            ? `${preview.size.toLocaleString()} characters · Attached as a text file when you send.`
-            : `About ${preview.tokens.toLocaleString()} fresh input tokens if included inline.`}
+      {draft ? (
+        <p className="text-xs text-muted-foreground">
+          The agent receives the title and can open the reference when needed.
         </p>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">

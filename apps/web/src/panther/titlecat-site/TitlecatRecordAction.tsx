@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { FileSearchIcon } from "lucide-react";
-import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useRef, useState } from "react";
 
 import "./TitlecatRecordAction.css";
 import { IconAction } from "../ui/IconAction";
@@ -27,11 +27,8 @@ import {
   recordLocator,
   type RecordLocator,
 } from "../records/recordLinks";
-import { recordItemRef, recordObject } from "../records/recordObject";
-import { getTitlecatRecord } from "../records/recordsApi";
+import { recordItemRef, recordReferenceObject } from "../records/recordObject";
 import { TitlecatChromeButton } from "../records/TitlecatChromeButton";
-import { isTitlecatSignInRequired } from "../titlecat/titlecatAdmin";
-import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { inspectRecord } from "../records/recordInspector";
 import { useActiveThreadRef } from "../panel/useActiveThreadRef";
 import { isBrowserForOwner, isWorkspaceOwner } from "../panel/workspaceBrowser";
@@ -101,23 +98,9 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator | nu
   const router = useRouter();
   const addToThread = useAddItemsToThread();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const pending = useRef(new Map<string, AbortController>());
+  const pending = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
   const compact = props.persistentTab !== undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the workspace request when the visible page or signed-in employee changes
-  useLayoutEffect(() => {
-    const requests = pending.current;
-    const cancel = () => {
-      for (const controller of requests.values()) controller.abort();
-      requests.clear();
-    };
-    const unsubscribe = onTitlecatSessionReset(cancel);
-    return () => {
-      unsubscribe();
-      cancel();
-    };
-  }, []);
-
   const attach = async (source: RecordLocator, newThread: boolean) => {
     const key = recordId(source);
     if (pending.current.has(key)) return;
@@ -126,35 +109,21 @@ function RecordActions(props: RecordPage & { readonly record: RecordLocator | nu
     const target = standalone ? null : currentComposer(location.pathname, composer);
     if (!tab || (standalone ? !/^\/(?:titlecat|browser)\/?$/.test(location.pathname) : !target))
       return;
-    const controller = new AbortController();
-    const isCurrent = () =>
-      !controller.signal.aborted &&
-      router.latestLocation === location &&
-      visibleTab(props, composer) === tab &&
-      (standalone || currentComposer(location.pathname, composer) === target);
-    pending.current.set(key, controller);
+    pending.current.add(key);
     setBusy(true);
-    try {
-      const file = await getTitlecatRecord(source, controller.signal);
-      if (isCurrent()) {
-        await addToThread({
-          objects: [recordObject(file)],
-          links: [recordItemRef(file)],
-          newThread: newThread || standalone,
-          composer: composer && target ? { threadRef: composer, target } : undefined,
-        });
-      }
-    } catch (error) {
-      if (isCurrent() && !isTitlecatSignInRequired(error)) {
-        toastManager.add({
-          type: "error",
-          title: "Couldn’t add this record",
-          description: "Check your access to this file and try again.",
-        });
-      }
-    }
-    pending.current.delete(key);
-    setBusy(pending.current.size > 0);
+    await addToThread({
+      objects: [recordReferenceObject(source)],
+      links: [recordItemRef(source)],
+      newThread: newThread || standalone,
+      composer: composer && target ? { threadRef: composer, target } : undefined,
+    })
+      .catch(() => {
+        toastManager.add({ type: "error", title: "Couldn’t add this record" });
+      })
+      .finally(() => {
+        pending.current.delete(key);
+        setBusy(pending.current.size > 0);
+      });
   };
 
   useImperativeHandle(props.rowAction, () => (request: WorkBrowserCommitment) => {

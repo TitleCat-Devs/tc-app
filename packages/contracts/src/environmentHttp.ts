@@ -22,6 +22,7 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { PantherMailWritingRequest, PantherMailWritingResult } from "./panther/mail.ts";
+import { PantherDeploymentRequest, PantherDeploymentResult } from "./panther/deployments.ts";
 
 import {
   AuthAccessTokenResult,
@@ -898,6 +899,12 @@ class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").a
       EnvironmentScopeRequiredError,
       EnvironmentInternalError,
     ],
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("production", "/api/pull-requests/production", {
+    headers: OptionalBearerHeaders,
+    payload: PantherDeploymentRequest,
+    success: PantherDeploymentResult,
+    error: [EnvironmentAuthInvalidError, EnvironmentScopeRequiredError, EnvironmentInternalError],
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
 

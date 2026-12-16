@@ -18,6 +18,7 @@ import {
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { isPrivateMarker } from "../capture/capturePrivacy";
 import { requestPublication } from "../capture/publicThreads";
+import { isChromeProfileCapture, isChromeSidePanel } from "../chrome-extension/runtime";
 import { onAccountChange } from "../connections/accountChanges";
 import { activityItem, type ItemRef } from "../links/itemRef";
 import {
@@ -34,6 +35,7 @@ import {
   WORK_OBJECT_KIND,
   type WorkObject,
 } from "../objects/workObject";
+import { linkChromeTitlecatRecords } from "../records/recordsApi";
 import { onTitlecatSessionReset, titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
   hasPantherReceipt,
@@ -81,7 +83,12 @@ function subscribe(listener: () => void) {
 }
 
 onTitlecatSessionReset(() => {
-  attachments.clear();
+  if (isChromeSidePanel()) {
+    for (const [id, { record }] of attachments) {
+      const object = "payload" in record && Option.getOrUndefined(readWorkObject(record.payload));
+      if (!object || !isChromeProfileCapture(object)) attachments.delete(id);
+    }
+  } else attachments.clear();
   notify();
 });
 
@@ -232,7 +239,11 @@ export function attachWorkObjectsToComposer(input: {
     }
     const related = links
       .filter((item) => objects.length === 1 || item.id === object.id)
-      .map(activityItem)
+      .map((item) =>
+        isChromeSidePanel() && item.kind === "titlecat-record" && item.id === object.id
+          ? item
+          : activityItem(item),
+      )
       .filter((item) => item !== null);
     attachments.set(record.contextId, {
       targetKey,
@@ -513,6 +524,18 @@ export function preparePantherDraftSend(
         return;
       }
       if (isPrivateItemSession(ref)) return;
+      if (isChromeSidePanel()) {
+        void linkChromeTitlecatRecords(ref, links).catch(() => {
+          if (sameSession())
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Couldn’t link this conversation to TitleCat",
+              }),
+            );
+        });
+        return;
+      }
       requestPublication(ref);
       if (links.length > 0) linkItemsToSession(ref, links, "explicit");
     },

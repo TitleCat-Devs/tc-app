@@ -66,9 +66,18 @@ on top of T3 Code and merges upstream every week
 
 ## Chrome side panel
 
-Run `vp run --filter @t3tools/web build:chrome-extension`. In Chrome 126 or newer, open
-`chrome://extensions`, enable Developer mode, and choose **Load unpacked** with
-`apps/web/dist-chrome-extension`. Pin Panther and open its side panel.
+On macOS, choose **Set up Chrome** during onboarding or in **Settings → Accounts**. Panther
+prepares the extension and opens the Chrome Extensions page. In the Chrome profile you use for
+work, enable Developer mode and choose **Load unpacked** with the **Panther for Chrome**
+folder Panther reveals in Finder. Pin Panther and open its side panel.
+
+Panther downloads updates while the desktop app is running. Chrome reloads the
+extension when the sidebar is closed and browser work has finished. Panther keeps
+one installed copy and removes the download and temporary files after an update.
+
+For local development, run `vp run --filter @t3tools/web build:chrome-extension`
+and load `apps/web/dist-chrome-extension` in Chrome 126 or newer. The Mac release
+script publishes the managed extension package alongside the stable app release.
 
 With Panther Connect configured, sign in with the same TitleCat account in Panther Desktop
 and in the Chrome sidebar. Desktop registers its environment during sign-in, and Chrome
@@ -90,8 +99,10 @@ Use **Settings → Environments** to add another instance after pairing.
 
 The side panel runs Panther’s chat, draft, and activity views using the paired environment’s
 permissions. Use Chrome’s context menu to add a page or a selection. On TitleCat files and
-supported record pages, use **Add to thread**, or Shift-click for a fresh draft in the current
-project. The buttons attach a record link. Review the draft and send it when ready.
+supported record pages, **Add to thread** uses the record link. The agent can open that link
+when it needs the record details. After you send, Panther links eligible conversations to
+the record. Shift-click starts a fresh draft in the current project or offers a project choice
+when the destination is unclear.
 
 Chrome automatically connects its browser tools to paired Panther environments
 while Chrome is running. Threads with agent browser access in those environments can

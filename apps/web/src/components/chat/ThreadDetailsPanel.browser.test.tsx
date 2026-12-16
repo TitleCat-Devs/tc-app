@@ -1,5 +1,6 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
@@ -118,20 +119,22 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
 });
 vi.mock(import("~/state/session"), async (importOriginal) => {
   const actual = await importOriginal();
-  const session = Atom.make(
-    AsyncResult.success({
-      authenticated: true,
-      scopes: [AuthSourceControlWriteScope],
-      auth: {
-        policy: "remote-reachable",
-        bootstrapMethods: ["one-time-token"],
-        sessionMethods: ["bearer-access-token"],
-        sessionCookieName: "t3_session",
-      },
-    } as const satisfies AuthSessionState),
-  );
+  const sessionState = AsyncResult.success({
+    authenticated: true,
+    scopes: [AuthOrchestrationReadScope, AuthSourceControlWriteScope],
+    auth: {
+      policy: "remote-reachable",
+      bootstrapMethods: ["one-time-token"],
+      sessionMethods: ["bearer-access-token"],
+      sessionCookieName: "t3_session",
+    },
+  } as const satisfies AuthSessionState);
+  const session = Atom.make(sessionState);
+  const useEnvironmentScope: typeof actual.useEnvironmentScope = (environmentId, scope) =>
+    environmentId !== null && actual.sessionHasScope(sessionState, scope);
   return {
     ...actual,
+    useEnvironmentScope,
     environmentSession: {
       ...actual.environmentSession,
       sessionStateAtom: (() => session) as never,
@@ -345,6 +348,24 @@ function Panel({
     </ChatCanvasContext>
   );
 }
+
+it("explains production status before a pull request is linked", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: { currentBranch: "feature", refs: [] },
+  });
+  await using screen = await render(<Panel fixture={fixture} isGitRepo />);
+
+  await screen.getByRole("button", { name: "Production status" }).click();
+  await expect
+    .element(screen.getByText("Link a GitHub pull request to see where it deployed."))
+    .toBeVisible();
+  await expect
+    .element(screen.getByLabelText("GitHub commit or pull request link"))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Track a revision" })).toBeVisible();
+});
 
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";

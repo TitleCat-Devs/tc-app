@@ -1,6 +1,14 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -12,6 +20,7 @@ import { createMemoryStorage, type StateStorage } from "../../lib/storage";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "../../previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { MailText } from "../mail/MailMessageView";
+import { ChromeCaptureQueue } from "../chrome-extension/ChromeCaptureQueue";
 import type { WorkObject } from "../objects/workObject";
 import {
   clearPantherDraftContexts,
@@ -33,6 +42,13 @@ const draft = vi.hoisted(() =>
     ({ objects }: { objects: ReadonlyArray<WorkObject>; newThread?: boolean }) => Promise<void>
   >(async () => {}),
 );
+const chromeSidePanel = vi.hoisted(() =>
+  vi.fn<typeof import("../chrome-extension/runtime").chromeSidePanel>().mockReturnValue(null),
+);
+vi.mock(import("../chrome-extension/runtime"), async (load) => ({
+  ...(await load()),
+  chromeSidePanel,
+}));
 vi.mock(import("../panel/useAddItemsToThread"), async (load) => {
   const real = await load();
   return {
@@ -156,7 +172,7 @@ it("inspects links in the current thread without saving the signed URL to the pa
   expect(JSON.stringify(panel())).not.toContain("private");
 });
 
-it("adds only the authorized file to the visible draft and discards late tab or account reads", async () => {
+it("adds a clean record reference to the visible draft without reading the record", async () => {
   const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("review"));
   const target = DraftId.make("review-draft");
   const id = "11bca6ae-1890-4262-b06c-40dcc7b92b11";
@@ -196,20 +212,8 @@ it("adds only the authorized file to the visible draft and discards late tab or 
     panel.openBrowser(thread, tabId);
   };
   show("file");
-  const record = {
-    kind: "commitment",
-    id,
-    title: "File 912",
-    url,
-    details: [{ label: "Team", value: "Escrow" }],
-    related: [{ kind: "document", id: "77", title: "Related deed" }],
-  };
-  let response = Promise.withResolvers<Response>();
-  const requests: unknown[] = [];
-  using _fetch = stubGlobal("fetch", async (_url: URL, init?: RequestInit) => {
-    requests.push(JSON.parse(String(init?.body)));
-    return response.promise;
-  });
+  const fetchRecord = vi.fn(async () => Response.json({}, { status: 503 }));
+  using _fetch = stubGlobal("fetch", fetchRecord);
   await using screen = await render(<TitlecatRecordAction threadRef={thread} url={url} />, {
     router: `/draft/${target}`,
   });
@@ -222,39 +226,26 @@ it("adds only the authorized file to the visible draft and discards late tab or 
   show("file");
   await userEvent.click(chrome);
   expect(showTitlecatChromeMenu.mock.calls).toEqual([[{ kind: "commitment", id }]]);
-  expect(requests).toEqual([]);
-  for (const change of [
-    () => show("other"),
-    () => show("file", url + "2"),
-    () => changeAccount(storage, "new-reader"),
-    () => screen.router!.navigate({ href: "/local/another-thread" }),
-  ]) {
-    show("file");
-    await userEvent.click(add);
-    await expect.element(add).toBeDisabled();
-    await change();
-    response.resolve(Response.json({ record }));
-    await expect.element(add).toBeEnabled();
-    expect(drafts.getComposerDraft(target)?.prompt).toBe("Review this.");
-    response = Promise.withResolvers<Response>();
-  }
-  await act(() => screen.router!.navigate({ href: `/draft/${target}` }));
+  show("other", url + "2");
+  await userEvent.click(add);
+  expect(drafts.getComposerDraft(target)?.prompt).toBe("Review this.");
   show("file");
-  response.resolve(Response.json({ record }));
   await userEvent.click(add);
   await expect.element(add).toBeEnabled();
-  expect(requests).toHaveLength(5);
-  for (const request of requests) {
-    expect(request).toEqual({ method: "GET", path: `/panther-records/commitment/${id}` });
-  }
   const prompt = drafts.getComposerDraft(target)!.prompt;
   expect(prompt).toContain("Review this.");
-  expect(prompt).not.toContain("File 912");
   const records = readPantherDraftContextRecords(target, prompt);
+  const payload = {
+    archive: "[private]",
+    title: "Title commitment 11bca6ae",
+    body: "",
+    id: `titlecat-record:commitment:${id}`,
+    link: `https://${TITLECAT_ADMIN_HOSTNAME}/title-commitments/${id}`,
+  };
   expect(records).toMatchObject([
     {
       kind: "panther-item",
-      payload: { archive: "[private]", body: "File 912", fields: record.details },
+      payload,
     },
   ]);
   expect(JSON.stringify({ records, prompt })).not.toMatch(
@@ -262,8 +253,6 @@ it("adds only the authorized file to the visible draft and discards late tab or 
   );
   expect(draft).not.toHaveBeenCalled();
   show("file");
-  response = Promise.withResolvers<Response>();
-  response.resolve(Response.json({ record }));
   await userEvent.keyboard("{Shift>}");
   await userEvent.click(add);
   await userEvent.keyboard("{/Shift}");
@@ -274,15 +263,12 @@ it("adds only the authorized file to the visible draft and discards late tab or 
   drafts.finalizePromotedDraftThread(target);
   drafts.setPrompt(thread, "Check the next version.");
   await act(() => screen.router!.navigate({ href: "/local/review" }));
-  response = Promise.withResolvers<Response>();
-  response.resolve(Response.json({ record: { ...record, title: "File 912 revised" } }));
   await userEvent.click(add);
   await expect.element(add).toBeEnabled();
   const reply = drafts.getComposerDraft(thread)!.prompt;
   expect(reply).toContain("Check the next version.");
-  expect(readPantherDraftContextRecords(thread, reply)).toMatchObject([
-    { payload: { archive: "[private]", body: "File 912 revised" } },
-  ]);
+  expect(readPantherDraftContextRecords(thread, reply)).toMatchObject([{ payload }]);
+  expect(fetchRecord).not.toHaveBeenCalled();
 });
 
 it("starts a fresh draft from the standalone website without promoting the signed page", async () => {
@@ -345,6 +331,74 @@ it("starts a fresh draft from the standalone website without promoting the signe
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, fresh).surfaces,
   ).toMatchObject([{ id: "panther:browser:standalone" }]);
+});
+
+it("adds a TitleCat reference from the Chrome inbox without touching the record API", async () => {
+  const thread = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("chrome-review"));
+  const target = DraftId.make("chrome-review-draft");
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(
+    scopeProjectRef(thread.environmentId, ProjectId.make("project")),
+    target,
+    { threadId: thread.threadId },
+  );
+  const source = `https://${TITLECAT_ADMIN_HOSTNAME}/documents/51/viewer?token=secret`;
+  const acknowledge = vi.fn(async () => ({ ok: true }));
+  chromeSidePanel.mockReturnValue({
+    runtime: { id: "extension", sendMessage: acknowledge },
+    windows: { getCurrent: async () => ({ id: 1 }) },
+    storage: {
+      session: {
+        get: async () => ({
+          "pantherCapture:1": [
+            { id: "capture", kind: "titlecat-record", url: source, newThread: false },
+          ],
+        }),
+        set: async () => {},
+        onChanged: { addListener: () => {}, removeListener: () => {} },
+      },
+    },
+    permissions: { request: async () => true },
+  });
+  using _restore = {
+    [Symbol.dispose]() {
+      chromeSidePanel.mockReturnValue(null);
+      clearPantherDraftContexts(target);
+      useComposerDraftStore.setState(drafts);
+    },
+  };
+  const fetchRecord = vi.fn(async () => Response.json({}, { status: 503 }));
+  using _fetch = stubGlobal("fetch", fetchRecord);
+  const root = createRootRoute();
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: "/draft/$draftId",
+    component: () => <ChromeCaptureQueue>Draft</ChromeCaptureQueue>,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([route]),
+    history: createMemoryHistory({ initialEntries: [`/draft/${target}`] }),
+  });
+  // The fixture router supplies the same draft params as the real side panel route.
+  await using _screen = await render(<RouterProvider router={router} />, { router: false });
+  await vi.waitFor(() =>
+    expect(acknowledge).toHaveBeenCalledWith({
+      type: "pantherCaptureAck",
+      windowId: 1,
+      id: "capture",
+    }),
+  );
+  const text = drafts.getComposerDraft(target)!.prompt;
+  const records = readPantherDraftContextRecords(target, text)!;
+  const projected = projectComposerContextForProvider({ text, records });
+  expect(projected).toContain(
+    JSON.stringify({
+      title: "Recorded document #51",
+      reference: `https://${TITLECAT_ADMIN_HOSTNAME}/documents/51`,
+    }).slice(0, -1),
+  );
+  expect(projected).not.toContain("secret");
+  expect(fetchRecord).not.toHaveBeenCalled();
 });
 
 it("keeps the company filter when moving from recent files to a recording search", async () => {

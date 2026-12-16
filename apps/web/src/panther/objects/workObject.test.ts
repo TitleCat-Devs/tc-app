@@ -1,4 +1,4 @@
-import { OrchestrationMessageContext } from "@t3tools/contracts";
+import { MessageId, OrchestrationMessageContext } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -28,7 +28,7 @@ const message = workObject({
 });
 
 describe("workObjectRecord", () => {
-  it("keeps two excerpts independent and out of old JSON and plain-text archives", () => {
+  it("sends a title and an independent reference for each excerpt", () => {
     const records = [
       workObjectRecord(message),
       workObjectRecord({ ...message, body: "A second excerpt" }),
@@ -38,9 +38,18 @@ describe("workObjectRecord", () => {
     expect(text).not.toContain("Landmark");
     const context = decodeContext({ version: 1, records });
     expect(context.records).toHaveLength(2);
-    const projected = projectComposerContextForProvider({ text, records: context.records });
-    expect(projected).toContain("Nice, which county?");
-    expect(projected).toContain("A second excerpt");
+    const projected = projectComposerContextForProvider({
+      text,
+      records: context.records,
+      messageId: MessageId.make("attached-message"),
+    });
+    expect(projected).not.toContain("Nice, which county?");
+    expect(projected).not.toContain("A second excerpt");
+    expect(projected).toContain(JSON.stringify(message.title));
+    for (const { contextId } of records)
+      expect(projected).toContain(
+        JSON.stringify({ tool: "t3_work_item_read", messageId: "attached-message", contextId }),
+      );
     expect(projected.match(/archive="\[private\]"/g)).toHaveLength(2);
   });
 

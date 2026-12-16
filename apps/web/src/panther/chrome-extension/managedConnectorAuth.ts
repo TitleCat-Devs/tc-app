@@ -30,6 +30,10 @@ import {
 } from "./connectorAuth";
 
 const assertionUrl = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin/api/panther-connect/token`;
+const issuer = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
+const accountHintKey = "pantherChromeRelayAccount";
+const assertionLock = "panther:chrome-relay-assertion";
+const accountSubjectPattern = /^titlecat:[1-9]\d*$/;
 const requestTimeoutMs = 10_000;
 const isAssertion = Schema.is(
   Schema.Struct({
@@ -52,6 +56,86 @@ export interface ManagedChromeEnvironment {
 }
 
 let discovered: readonly ManagedChromeEnvironment[] = [];
+
+export function pantherRelayAccountId(assertion: string, audience: string): string {
+  const claims = JSON.parse(
+    atob(assertion.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/")),
+  ) as { sub?: unknown; iss?: unknown; aud?: unknown; purpose?: unknown };
+  if (
+    claims.iss !== issuer ||
+    claims.aud !== audience ||
+    claims.purpose !== "panther-connect" ||
+    typeof claims.sub !== "string" ||
+    !accountSubjectPattern.test(claims.sub)
+  ) {
+    throw new Error("TitleCat returned an invalid Panther Connect account.");
+  }
+  return claims.sub;
+}
+
+interface ChromeRelayAccountHint {
+  readonly sessionId: string;
+  readonly audience: string;
+  readonly accountId: string;
+  readonly expiresAt: number;
+}
+
+function chromeSessionStorage() {
+  // Both the side panel and its service worker can warm this account hint.
+  return (
+    globalThis as {
+      readonly chrome?: {
+        readonly storage?: {
+          readonly session?: {
+            get(key: string): Promise<Record<string, unknown>>;
+            set(items: Record<string, unknown>): Promise<void>;
+          };
+        };
+      };
+    }
+  ).chrome?.storage?.session;
+}
+
+async function readChromeRelayAccountHint(sessionId: string, audience: string) {
+  const stored = await chromeSessionStorage()
+    ?.get(accountHintKey)
+    .catch(() => undefined);
+  const hint = stored?.[accountHintKey];
+  if (typeof hint !== "object" || hint === null) return null;
+  const candidate = hint as Partial<ChromeRelayAccountHint>;
+  return candidate.sessionId === sessionId &&
+    candidate.audience === audience &&
+    typeof candidate.accountId === "string" &&
+    accountSubjectPattern.test(candidate.accountId) &&
+    typeof candidate.expiresAt === "number" &&
+    candidate.expiresAt > Date.now() &&
+    (await getChromeTitlecatSession())?.id === sessionId
+    ? candidate.accountId
+    : null;
+}
+
+function withChromeAssertionLock<A>(signal: AbortSignal | undefined, run: () => Promise<A>) {
+  signal?.throwIfAborted();
+  return navigator.locks.request(assertionLock, signal ? { signal } : {}, run);
+}
+
+export async function resolveChromeRelayAccount(
+  sessionId: string,
+  audience: string,
+  signal?: AbortSignal,
+) {
+  const cached = await readChromeRelayAccountHint(sessionId, audience);
+  signal?.throwIfAborted();
+  if (cached) return cached;
+  return withChromeAssertionLock(signal, async () => {
+    // The background worker may have verified the account while this side panel opened.
+    const warmed = await readChromeRelayAccountHint(sessionId, audience);
+    signal?.throwIfAborted();
+    if (warmed) return warmed;
+    const assertion = await fetchChromeManagedRelayAssertion(sessionId, signal);
+    return assertion ? pantherRelayAccountId(assertion, audience) : null;
+  });
+}
 
 function titlecatManagedEndpointOrigin(endpoint: RelayManagedEndpoint, relayUrl: string) {
   if (!URL.canParse(endpoint.httpBaseUrl) || !URL.canParse(endpoint.wsBaseUrl)) {
@@ -125,7 +209,23 @@ async function fetchChromeManagedRelayAssertion(
   ) {
     throw new Error("TitleCat returned an invalid Panther sign-in response.");
   }
-  return (await getChromeTitlecatSession())?.id === expectedSessionId ? data.access_token : null;
+  if ((await getChromeTitlecatSession())?.id !== expectedSessionId) return null;
+  const relay = resolvePantherConnectUrl();
+  if (relay) {
+    const audience = new URL(relay).origin;
+    const hint = {
+      sessionId: expectedSessionId,
+      audience,
+      accountId: pantherRelayAccountId(data.access_token, audience),
+      expiresAt: Date.now() + data.expires_in * 1_000,
+    } satisfies ChromeRelayAccountHint;
+    await chromeSessionStorage()
+      ?.set({ [accountHintKey]: hint })
+      .catch(() => undefined);
+  }
+  const active = await getChromeTitlecatSession();
+  signal?.throwIfAborted();
+  return active?.id === expectedSessionId ? data.access_token : null;
 }
 
 export function getChromeManagedRelayAssertion(expectedSessionId: string, signal?: AbortSignal) {
@@ -152,7 +252,9 @@ export async function listManagedChromeEnvironments(): Promise<
   if (!relayUrl || !active) return discovered;
 
   try {
-    const assertion = await getChromeManagedRelayAssertion(active.id);
+    const assertion = await withChromeAssertionLock(undefined, () =>
+      getChromeManagedRelayAssertion(active.id),
+    );
     if (!assertion) {
       discovered = [];
       return discovered;

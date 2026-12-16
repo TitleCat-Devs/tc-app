@@ -311,7 +311,7 @@ export function SessionDetail({
                     </p>
                     <p className="text-xs text-muted-foreground">
                       About {estimateFreshTokens(session, checkpoint).toLocaleString()} fresh input
-                      tokens in a new draft.
+                      tokens if the agent opens the reference.
                     </p>
                   </section>
                 ) : null}
@@ -618,7 +618,7 @@ function ReviewHandover({
               {destination
                 ? sessionDraftDescription(destination)
                 : "You can accept without a draft, or choose where new threads should open."}{" "}
-              Sending the checkpoint costs about{" "}
+              Opening the checkpoint costs about{" "}
               {estimateFreshTokens({ ...session, owner: viewer }, checkpoint).toLocaleString()}{" "}
               fresh input tokens. The sender’s prompt cache stays with them.
             </p>

@@ -1,7 +1,5 @@
-import type { ComposerContextRecord } from "@t3tools/contracts";
+import { PANTHER_WORK_ITEM_KIND, type ComposerContextRecord } from "@t3tools/contracts";
 import {
-  formatComposerContextReference,
-  projectComposerContextForProvider,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -16,10 +14,9 @@ import {
   type ItemRef,
 } from "../links/itemRef";
 
-// A work item travels in a session as a T3 context record of its own kind: the message shows it as
-// a chip that opens the item, and the agent reads the same record as data in its context envelope.
+// The message retains the item for the chip and on-demand reads. The model gets a reference.
 
-export const WORK_OBJECT_KIND = "panther-item";
+export const WORK_OBJECT_KIND = PANTHER_WORK_ITEM_KIND;
 
 // Issues can inherit narrower permissions from a team, mailbox or support case.
 export function isPrivateWorkItem(item: {
@@ -229,20 +226,15 @@ function recordWithId(object: WorkObject, id: string): ComposerContextRecord {
   };
 }
 
-/** Estimate the envelope too, using a fixed-width stand-in for the random ID. */
+/** Estimate the tokens for opening the stored content. */
 export function estimateWorkObjectInput(object: WorkObject) {
   const size = (object.thread ?? []).reduce(
     (n, entry) => n + entry.body.length,
     object.body.length,
   );
   if (object.complete && size > RECORD_MAX_CHARS) return { file: true, size } as const;
-  const record = recordWithId(object, "1000000000_1000000000_1000000000_1000000000");
-  if ("payload" in record && JSON.stringify(record.payload).length > RECORD_MAX_CHARS)
-    return { file: true, size } as const;
-  const text = projectComposerContextForProvider({
-    text: formatComposerContextReference(record),
-    records: [record],
-  });
+  const text = JSON.stringify(object.complete ? object : workObjectPayload(object));
+  if (text.length > RECORD_MAX_CHARS) return { file: true, size } as const;
   return {
     file: false,
     size,

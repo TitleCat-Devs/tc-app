@@ -6,11 +6,11 @@ import { accountRevision, onAccountChange } from "../connections/accountChanges"
 import type { ItemRef } from "../links/itemRef";
 import { readWorkObject, WORK_OBJECT_KIND } from "../objects/workObject";
 import { cacheKeys, cacheReady, clearCacheKeys, readCache, writeCache } from "../persistedCache";
-import { titlecatSessionId } from "../titlecat/titlecatAdmin";
+import { titlecatAuthReady, titlecatSessionId } from "../titlecat/titlecatAdmin";
 import { titlecatSessionEpoch } from "../titlecat/titlecatSession";
 import {
-  CHROME_CAPTURE_OBJECT_KIND,
   CHROME_DRAFT_CACHE_PREFIX,
+  isChromeProfileCapture,
   isChromeSidePanel,
 } from "../chrome-extension/runtime";
 import {
@@ -35,7 +35,8 @@ function source(item: DraftItem) {
   if (record.kind !== WORK_OBJECT_KIND || !("payload" in record)) return null;
   const object = Option.getOrUndefined(readWorkObject(record.payload));
   if (!object) return null;
-  if (object.kind === CHROME_CAPTURE_OBJECT_KIND && isChromeSidePanel()) return "chrome";
+  if (isChromeSidePanel() && isChromeProfileCapture(object)) return "chrome";
+  if (object.kind === "titlecat-record" && isChromeSidePanel()) return "chrome-record";
   return accounts.find((provider) => kindsByAccount[provider].includes(object.kind)) ?? "titlecat";
 }
 
@@ -79,6 +80,7 @@ export async function loadDraftItems(
   restore: (item: DraftItem) => void,
 ) {
   if (typeof indexedDB === "undefined" || !references.size) return;
+  await titlecatAuthReady;
   const epoch = titlecatSessionEpoch();
   await cacheReady;
   for (const id of cacheKeys(prefix)) {

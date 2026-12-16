@@ -209,7 +209,8 @@ describe("Edit from here with Panther evidence", () => {
     const projected = projectComposerContextForProvider({ text, records: retry.records });
     expect(projected).toContain('archive="[private]"');
     expect(projected).toContain('"archive":"[private]"');
-    expect(projected).toContain(retry.files[0]!.name);
+    expect(projected).toContain("t3_work_item_read");
+    expect(projected).not.toContain(retry.files[0]!.name);
     expect(projected).not.toContain(meeting.body);
   });
 

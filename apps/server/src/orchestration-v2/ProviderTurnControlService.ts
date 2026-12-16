@@ -1,4 +1,5 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { withoutWorkItemAttachments } from "@t3tools/shared/panther/workItemReferences";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
@@ -451,9 +452,13 @@ export const layer: Layer.Layer<
                   projectComposerContextForProvider({
                     text: message.text,
                     records: message.context?.records ?? [],
+                    messageId: message.id,
                   }),
                 ),
-                attachments: message.attachments,
+                attachments: withoutWorkItemAttachments(
+                  message.attachments,
+                  message.context?.records,
+                ),
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
                 ...(message.scheduledTaskId === undefined

@@ -115,7 +115,7 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const access = useTitlecatCloneAccess();
+  const access = useTitlecatCloneAccess(mode === "setup");
   const [retrying, setRetrying] = useState(false);
 
   const save = (next: ScopedProjectRef | null) => {
@@ -234,7 +234,10 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
   const cloneTitlecat = () => startTitlecat(false);
   const retry = () => retryTitlecat(false);
   const offerFolder = isElectron && primary !== undefined;
-  const offerClone = canClone && Boolean(primary?.serverConfig?.newProjectsRoot);
+  const offerClone =
+    canClone &&
+    Boolean(primary?.serverConfig?.newProjectsRoot) &&
+    (mode === "settings" || access.canCheck(environmentId));
   const projectRequired = expectsPrimaryEnvironment()
     ? Boolean(primary?.serverConfig && !primary.serverConfig.scratchWorkspaceRoot)
     : connected.length > 0 &&
@@ -285,9 +288,11 @@ export function TitlecatProjectRow({ mode }: { readonly mode: "settings" | "setu
       title={promote ? "TitleCat project" : "Project for new sessions"}
       description={
         ref === null
-          ? projectRequired
-            ? undefined
-            : "Keep General for everyday work or choose a project to use its files and instructions."
+          ? promote && offerClone
+            ? "To clone TitleCat, use your GitHub account with read access to the repository."
+            : projectRequired
+              ? undefined
+              : "Keep General for everyday work or choose a project to use its files and instructions."
           : "New sessions start in this folder. Changing it won’t move your files."
       }
       status={status}

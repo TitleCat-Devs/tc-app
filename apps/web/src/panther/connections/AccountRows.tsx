@@ -12,6 +12,7 @@ import { AgentSettings } from "./AgentSettings";
 import { ConnectionGroup, ConnectionRow, ConnectionStatus as Status } from "./ConnectionLayout";
 import { DictationRow } from "./DictationRow";
 import { OnePasswordRow } from "./OnePasswordRow";
+import { ChromeExtensionRow } from "./ChromeExtensionRow";
 import { TitlecatAccount } from "./TitlecatAccount";
 import { WebAppSignInRows, signOutWebApp } from "./WebAppSignInRows";
 import { SlackSignIn, useDesktopLogins, type DesktopLogins } from "./slackSignIn";
@@ -317,6 +318,10 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
   if (mode === "setup") {
     return (
       <>
+        <ConnectionGroup title="Optional setup">
+          <ChromeExtensionRow />
+          <TitlecatProjectRow mode={mode} />
+        </ConnectionGroup>
         <ConnectionGroup title="Work apps">
           {webApps}
           {services}
@@ -324,7 +329,6 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
           <GranolaAccountRow mode={mode} />
         </ConnectionGroup>
         <ConnectionGroup title="Preferences">
-          <TitlecatProjectRow mode={mode} />
           <DictationRow />
         </ConnectionGroup>
       </>
@@ -351,6 +355,7 @@ export function AccountRows({ mode }: { readonly mode: Mode }) {
       </ConnectionGroup>
       <ConnectionGroup id="desktop-apps" title="On this device">
         <OnePasswordRow mode={mode} key={logins.epoch} />
+        <ChromeExtensionRow />
         <DictationRow />
         <GranolaAccountRow mode={mode} />
         {webApps}

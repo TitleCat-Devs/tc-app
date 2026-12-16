@@ -5,38 +5,20 @@ import {
   getChromeTitlecatSession,
   subscribeChromeTitlecatSession,
 } from "../chrome-extension/chromeTitlecatAccount";
-import { getChromeManagedRelayAssertion } from "../chrome-extension/managedConnectorAuth";
+import {
+  getChromeManagedRelayAssertion,
+  pantherRelayAccountId,
+  resolveChromeRelayAccount,
+} from "../chrome-extension/managedConnectorAuth";
 import { chromeSidePanel } from "../chrome-extension/runtime";
 import { resolvePantherConnectUrl } from "./connectConfig";
 import { requestTitlecat, subscribeTitlecatAuth, titlecatSessionId } from "./titlecatAdmin";
 
 const rememberedAccount = "panther:connect-account";
-const issuer = "https://app.titlecat.com/titlecat-admin";
 
 interface AccountSession {
   readonly id: string;
   readonly readAssertion: (signal?: AbortSignal) => Promise<string | null>;
-}
-
-function accountSubject(assertion: string, audience: string): string {
-  const claims = JSON.parse(
-    atob(assertion.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/")),
-  ) as {
-    sub?: unknown;
-    iss?: unknown;
-    aud?: unknown;
-    purpose?: unknown;
-  };
-  if (
-    claims.iss !== issuer ||
-    claims.aud !== audience ||
-    claims.purpose !== "panther-connect" ||
-    typeof claims.sub !== "string" ||
-    !/^titlecat:[1-9]\d*$/.test(claims.sub)
-  ) {
-    throw new Error("TitleCat returned an invalid Panther Connect account.");
-  }
-  return claims.sub;
 }
 
 async function currentAccount(chrome: boolean): Promise<AccountSession | null> {
@@ -97,10 +79,13 @@ export function startPantherConnectSession() {
           }
           return;
         }
-        const assertion = await session.readAssertion(abort.signal);
+        const accountId = chrome
+          ? await resolveChromeRelayAccount(session.id, audience, abort.signal)
+          : await session
+              .readAssertion(abort.signal)
+              .then((assertion) => (assertion ? pantherRelayAccountId(assertion, audience) : null));
         abort.signal.throwIfAborted();
-        if (!assertion) throw new Error("Panther Connect is waiting for TitleCat sign-in.");
-        const accountId = accountSubject(assertion, audience);
+        if (!accountId) throw new Error("Panther Connect is waiting for TitleCat sign-in.");
         if (previous && previous !== accountId) await cleanUpManagedRelayAccount();
         abort.signal.throwIfAborted();
         localStorage.setItem(rememberedAccount, accountId);
@@ -109,7 +94,7 @@ export function startPantherConnectSession() {
           accountId,
           readClerkToken: async () => {
             const token = await session.readAssertion();
-            return token && accountSubject(token, audience) === accountId ? token : null;
+            return token && pantherRelayAccountId(token, audience) === accountId ? token : null;
           },
         });
       })

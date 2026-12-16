@@ -1,14 +1,47 @@
 /* global chrome */
 import { isTitlecatFilesPage } from "@t3tools/shared/panther/addToThread";
 import {
+  chromeUpdateMarker,
+  compareChromeVersions,
+  isChromeVersion,
+} from "@t3tools/shared/panther/chromeExtension";
+import {
   capturePageUrl,
   titlecatCommitmentRowUrl,
   titlecatRecordCaptureUrl,
 } from "./captureUrl.js";
-import { handleShareMessage, isShareMessage } from "./sharedTab.js";
+import { CHROME_TITLECAT_REFRESH_LOCK } from "./chromeTitlecatAccount.ts";
+import { chromeIsIdle, handleShareMessage, isShareMessage, maintenanceAlarm } from "./sharedTab.js";
 
 const storage = chrome.storage.session;
 const pendingWrites = new Map();
+let managedInstall;
+
+async function reloadManagedUpdate() {
+  if (managedInstall === false || !chromeIsIdle() || pendingWrites.size) return;
+  const response = await fetch(chrome.runtime.getURL(chromeUpdateMarker), { cache: "no-store" });
+  if (!response.ok) return;
+  const { version } = await response.json();
+  managedInstall = isChromeVersion(version);
+  if (!managedInstall || compareChromeVersions(version, chrome.runtime.getManifest().version) <= 0)
+    return;
+
+  const [panels, captures] = await Promise.all([
+    chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] }),
+    storage.get(null),
+  ]);
+  const hasCaptures = Object.keys(captures).some((key) => key.startsWith("pantherCapture:"));
+  if (panels.length || hasCaptures) return;
+  // Reloading during rotation could discard the new grant after TitleCat consumed the old one.
+  await navigator.locks.request(CHROME_TITLECAT_REFRESH_LOCK, { ifAvailable: true }, (lock) => {
+    if (lock && !pendingWrites.size && chromeIsIdle()) chrome.runtime.reload();
+  });
+}
+
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === maintenanceAlarm) void reloadManagedUpdate().catch(() => undefined);
+});
+
 const contextMenus = new Map([
   ["pantherPage", { kind: "page", newThread: false, title: "Add page to Panther thread" }],
   ["pantherNewPage", { kind: "page", newThread: true, title: "Add page to new Panther thread" }],

@@ -4,6 +4,7 @@ import {
   threadTitleMessageText,
 } from "@t3tools/provider-core/server/threadTitleContext";
 import {
+  ChatAttachmentId,
   EnvironmentId,
   GranolaAgentRead,
   type GranolaRequest,
@@ -16,6 +17,7 @@ import {
   formatComposerContextReference,
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
+import { withoutWorkItemAttachments } from "@t3tools/shared/panther/workItemReferences";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -418,7 +420,7 @@ describe("Panther draft context", () => {
     expect(readPantherDraftContextRecords(target, fresh)).toHaveLength(1);
   });
 
-  it("keeps smaller transcripts inline, moving only whole sources that exceed the combined budget", async () => {
+  it("stores long transcripts as files and sends only a reference for each transcript", async () => {
     const source = {
       kind: "granola-note",
       source: "Granola",
@@ -453,54 +455,61 @@ describe("Panther draft context", () => {
     expect(combined.files).toHaveLength(1);
     expect(combined.files[0]!.name).toContain(first.contextId);
     expect((await combined.files[0]!.file!.text()).endsWith("First closing line")).toBe(true);
-    expect(combined.projected).toContain(combined.files[0]!.name);
-    expect(combined.projected).toContain("Second closing line");
-    expect(combined.projected).toContain("short transcript");
-    expect(combined.projected.length).toBeLessThan(120000);
+    expect(combined.projected).not.toContain(combined.files[0]!.name);
+    expect(combined.projected).not.toContain("Second closing line");
+    expect(combined.projected).not.toContain("short transcript");
+    expect(combined.projected.match(/"tool":"t3_work_item_read"/g)).toHaveLength(3);
+    const ordinaryFile = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("ordinary-file"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 100,
+    };
+    expect(withoutWorkItemAttachments([...combined.files, ordinaryFile], combined.records)).toEqual(
+      [ordinaryFile],
+    );
   });
 
-  it.each([false, true])(
-    "titles a sent mail chip from its contents without unrelated records or credentials (file: %s)",
-    (large) => {
-      const record = workObjectRecord({
-        ...mail,
-        source: "Support",
-        complete: true,
-        body: "Any news? https://example.test/secret?sig=example",
-        author: "Unrelated sender",
-        fields: [{ label: "Mailbox", value: "Secret mailbox" }],
-        thread: [
-          {
-            author: "Sender",
-            body:
-              "To: Private Recipient <test@example.test>\n\nThe deed lacks a notary stamp. token=EXAMPLE_1234 " +
-              (large ? "extra ".repeat(12000) : ""),
-          },
-        ],
-      });
-      const other = workObjectRecord({
-        ...mail,
-        title: "Unrelated subject",
-        source: "Gmail",
-        body: "Private details",
-      });
-      const chip = formatComposerContextReference(record);
-      const text = "Explain " + chip;
-      const plan = planWorkItemFiles([record], text)!;
-      expect(plan.files).toHaveLength(large ? 1 : 0);
-      const context = decodeContext({ version: 1, records: [other, ...plan.records] });
-      const message = { text, context, role: "user" as const };
-      const initial = threadTitleMessageText(message);
-      expect(formatThreadTitleContext([message]).message).toBe("USER:\n" + initial);
-      expect(initial).toContain("The deed lacks a notary stamp");
-      expect(initial).toContain("Any news?");
-      expect(initial).toContain(mail.title);
-      expect(initial).not.toMatch(/unrelated|private|secret|example|https:|panther-item/i);
-      expect(initial.length).toBeLessThan(1_000);
-      const sample = "~~~\n" + chip + "\n~~~";
-      expect(threadTitleMessageText({ ...message, text: sample })).toBe(sample);
-    },
-  );
+  it.each([false, true])("titles a sent mail chip from the subject alone (file: %s)", (large) => {
+    const record = workObjectRecord({
+      ...mail,
+      source: "Support",
+      complete: true,
+      body: "Any news? https://example.test/secret?sig=example",
+      author: "Unrelated sender",
+      fields: [{ label: "Mailbox", value: "Secret mailbox" }],
+      thread: [
+        {
+          author: "Sender",
+          body:
+            "To: Private Recipient <test@example.test>\n\nThe deed lacks a notary stamp. token=EXAMPLE_1234 " +
+            (large ? "extra ".repeat(12000) : ""),
+        },
+      ],
+    });
+    const other = workObjectRecord({
+      ...mail,
+      title: "Unrelated subject",
+      source: "Gmail",
+      body: "Private details",
+    });
+    const chip = formatComposerContextReference(record);
+    const text = "Explain " + chip;
+    const plan = planWorkItemFiles([record], text)!;
+    expect(plan.files).toHaveLength(large ? 1 : 0);
+    const context = decodeContext({ version: 1, records: [other, ...plan.records] });
+    const message = { text, context, role: "user" as const };
+    const initial = threadTitleMessageText(message);
+    expect(formatThreadTitleContext([message]).message).toBe("USER:\n" + initial);
+    expect(initial).not.toContain("The deed lacks a notary stamp");
+    expect(initial).not.toContain("Any news?");
+    expect(initial).toContain(mail.title);
+    expect(initial).not.toMatch(/unrelated|private|secret|example|https:|panther-item/i);
+    expect(initial.length).toBeLessThan(1_000);
+    const sample = "~~~\n" + chip + "\n~~~";
+    expect(threadTitleMessageText({ ...message, text: sample })).toBe(sample);
+  });
 
   it("writes every message in chronological order with authors, dates and an intact final line", async () => {
     const first = { author: "A", at: "2026-02-01", body: "earliest ".repeat(14000) };

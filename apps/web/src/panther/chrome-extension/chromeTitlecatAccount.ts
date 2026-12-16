@@ -7,19 +7,20 @@ import { chromeSidePanel } from "./runtime";
 
 const adminUrl = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
 const resource = `${adminUrl}/mcp`;
-const scopes = ["panther:connect", "offline_access"];
-const scope = scopes.join(" ");
+const connectScope = "panther:connect offline_access";
+const recordScope = "panther:connect panther:records offline_access";
 const callbackPath = "titlecat-callback";
 const storageName = "panther:chrome-titlecat-account";
-const refreshLock = `${storageName}:refresh`;
 const storeName = "account";
 const requestTimeoutMs = 15_000;
 
+export const CHROME_TITLECAT_REFRESH_LOCK = `${storageName}:refresh`;
 export const CHROME_TITLECAT_SESSION_CHANGED = "panther:titlecat-connect-session-changed";
 
 interface Registration {
   readonly clientId: string;
   readonly redirectUri: string;
+  readonly scope?: typeof connectScope | typeof recordScope;
 }
 
 interface AccountTokens {
@@ -123,7 +124,7 @@ function publishSessionChanged() {
 
 export async function getChromeTitlecatSession() {
   const { session } = await readAccount();
-  return session ? { id: session.id } : null;
+  return session ? { id: session.id, records: session.scope === recordScope } : null;
 }
 
 function base64Url(bytes: Uint8Array) {
@@ -164,7 +165,7 @@ async function registerClient(redirectUri: string): Promise<Registration> {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
-      scope,
+      scope: recordScope,
     }),
     { json: true },
   );
@@ -172,7 +173,7 @@ async function registerClient(redirectUri: string): Promise<Registration> {
     ? Option.getOrNull(decodeRegistration(await response.json().catch(() => null)))
     : null;
   if (!registration) throw new Error("Couldn’t register Panther with TitleCat.");
-  return { clientId: registration.client_id, redirectUri };
+  return { clientId: registration.client_id, redirectUri, scope: recordScope };
 }
 
 class GrantRejected extends Schema.TaggedError<GrantRejected>()("ChromeTitlecatGrantRejected", {
@@ -211,7 +212,7 @@ async function requestTokens(registration: Registration, params: Record<string, 
     !payload ||
     payload.expires_in <= 0 ||
     payload.token_type.toLowerCase() !== "bearer" ||
-    !oauthScopeSetEquals(payload.scope, scopes)
+    !oauthScopeSetEquals(payload.scope, (registration.scope ?? connectScope).split(" "))
   ) {
     throw new Error("TitleCat returned an invalid Panther Connect grant.");
   }
@@ -273,7 +274,9 @@ export async function signInToChromeTitlecat() {
   });
   try {
     const registration =
-      existing?.redirectUri === redirectUri ? existing : await registerClient(redirectUri);
+      existing?.redirectUri === redirectUri && existing.scope === recordScope
+        ? existing
+        : await registerClient(redirectUri);
     const ready = await navigator.locks.request(storageName, async () => {
       const account = await readAccount();
       if (account.pending !== state) return false;
@@ -290,7 +293,7 @@ export async function signInToChromeTitlecat() {
       code_challenge: challenge,
       code_challenge_method: "S256",
       state,
-      scope,
+      scope: recordScope,
       resource,
     }).toString();
     const callback = await identity.launchWebAuthFlow({ url: url.href, interactive: true });
@@ -354,7 +357,7 @@ export async function getChromeTitlecatAccessToken(
   if (usable(session)) return session.accessToken;
 
   // A refresh token is single-use, but sign-out must still clear local state while one is in flight.
-  return navigator.locks.request(refreshLock, async () => {
+  return navigator.locks.request(CHROME_TITLECAT_REFRESH_LOCK, async () => {
     const { session: current } = await readAccount();
     if (current?.id !== expectedSessionId) return null;
     if (usable(current)) return current.accessToken;
@@ -365,7 +368,7 @@ export async function getChromeTitlecatAccessToken(
         ...(await requestTokens(current, {
           grant_type: "refresh_token",
           refresh_token: current.refreshToken,
-          scope,
+          scope: current.scope ?? connectScope,
         })),
       };
     } catch (error) {

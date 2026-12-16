@@ -54,6 +54,21 @@ export function recordLabel({ kind, id }: RecordLocator) {
   return `${RECORD_LABELS[kind]} ${UUID.test(id) ? id.slice(0, 8) : `#${id}`}`;
 }
 
+export function recordReferenceUrl({ kind, id }: RecordLocator) {
+  switch (kind) {
+    case "commitment":
+      return `${ORIGIN}/${isRecordUuid(id) ? "title-commitments" : "tc"}/${id}`;
+    case "order":
+      return `${ORIGIN}/${isRecordUuid(id) ? "title-search/orders" : "admin/resources/property-search-orders"}/${id}`;
+    case "document":
+      return `${ORIGIN}/documents/${id}`;
+    case "feedback":
+      return `${ORIGIN}/feedback-reviews/${id}`;
+    case "kit-fix":
+      return `${ORIGIN}/admin/resources/kit-fixes/${id}`;
+  }
+}
+
 const ADMIN_KINDS = new Map<string, RecordKind>([
   ["kit-fixes", "kit-fix"],
   ["title-commitments", "commitment"],

@@ -15,6 +15,7 @@ import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 type Status =
   | Exclude<TitlecatCloneAccess, "https" | "ssh" | "cancelled">
   | "checking"
+  | "computer-required"
   | "waiting"
   | "sign-in-failed";
 
@@ -30,7 +31,7 @@ function localDesktop(id: EnvironmentId) {
     : undefined;
 }
 
-export function useTitlecatCloneAccess() {
+export function useTitlecatCloneAccess(requirePersonalAccess: boolean) {
   const [status, setStatus] = useState<Status | null>(null);
   const pending = useRef<(() => void) | null>(null);
   const clear = () => setStatus(null);
@@ -49,8 +50,10 @@ export function useTitlecatCloneAccess() {
 
   const check = async (id: EnvironmentId, signIn: boolean) => {
     const desktop = localDesktop(id);
-    // A remote server (including WSL) must use its own Git credentials.
-    if (!desktop) return signIn ? null : TITLECAT_REMOTE_URL;
+    if (!desktop) {
+      if (requirePersonalAccess) setStatus("computer-required");
+      return requirePersonalAccess || signIn ? null : TITLECAT_REMOTE_URL;
+    }
     const stop = () => {
       pending.current = null;
       void desktop("cancel").catch(() => undefined);
@@ -67,7 +70,13 @@ export function useTitlecatCloneAccess() {
     setStatus(signIn && result === "sign-in" ? "sign-in-failed" : result);
     return null;
   };
-  return { status, check, cancel, clear };
+  return {
+    status,
+    check,
+    canCheck: (id: EnvironmentId | null) => id !== null && localDesktop(id) !== undefined,
+    cancel,
+    clear,
+  };
 }
 
 export function CloneAccessNotice({
@@ -92,10 +101,13 @@ export function CloneAccessNotice({
   if (status === "sign-in") {
     return (
       <span>
-        Git Credential Manager will save your GitHub sign-in on this computer.{" "}
+        Use your GitHub account with read access to TitleCat.{" "}
         <InlineButton onClick={onSignIn}>Sign in to GitHub</InlineButton>
       </span>
     );
+  }
+  if (status === "computer-required") {
+    return <span>Open Panther on your computer to check your GitHub access.</span>;
   }
   if (status === "sign-in-failed") {
     return (

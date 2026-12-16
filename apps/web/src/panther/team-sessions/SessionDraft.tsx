@@ -88,7 +88,7 @@ export function useSessionDraftOpener() {
 }
 
 export function sessionDraftDescription(destination: string) {
-  return `Your draft in ${destination} includes this text and a link.`;
+  return `Your draft in ${destination} includes a reference to this text.`;
 }
 
 interface DraftProps {
@@ -304,8 +304,7 @@ export function SessionDraft(
                     : "Add a short summary to estimate input"}
                 </p>
                 <p className="text-muted-foreground">
-                  Estimate for this attachment only. The original conversation and its cached input
-                  stay behind. Usage varies by model.
+                  Estimated usage if the agent opens the reference. Usage varies by model.
                 </p>
               </div>
             </>

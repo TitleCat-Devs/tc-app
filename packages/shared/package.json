@@ -9,7 +9,9 @@
       "import": "./src/forkBrand.ts"
     },
     "./panther/contextText": "./src/panther/contextText.ts",
+    "./panther/workItemReferences": "./src/panther/workItemReferences.ts",
     "./panther/chromePairing": "./src/panther/chromePairing.ts",
+    "./panther/chromeExtension": "./src/panther/chromeExtension.ts",
     "./panther/addToThread": {
       "types": "./src/panther/addToThread.ts",
       "import": "./src/panther/addToThread.ts"

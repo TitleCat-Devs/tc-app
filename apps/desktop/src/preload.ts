@@ -14,6 +14,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 import { titlecatChromeBridge } from "./panther/TitlecatChromeBridge.ts";
+import { PANTHER_CHROME_EXTENSION_CHANNEL } from "./panther/channels.ts";
 import { workBrowserBridge } from "./panther/workBrowser/bridge.ts";
 import { granolaAgentBridge } from "./panther/GranolaAgentBridge.ts";
 import {
@@ -165,6 +166,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   ...titlecatChromeBridge(clientPlatform, ipcRenderer),
+  ...(clientPlatform === "darwin"
+    ? {
+        pantherChromeExtension: (
+          action: Parameters<NonNullable<DesktopBridge["pantherChromeExtension"]>>[0],
+        ) => ipcRenderer.invoke(PANTHER_CHROME_EXTENSION_CHANNEL, action),
+      }
+    : {}),
   ...workBrowserBridge(clientPlatform, ipcRenderer),
   granola: (request) => ipcRenderer.invoke(PANTHER_GRANOLA_CHANNEL, request),
   onGranolaAgentRead: granolaAgentBridge(ipcRenderer),

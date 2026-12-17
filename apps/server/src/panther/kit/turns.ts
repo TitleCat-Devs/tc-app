@@ -32,6 +32,7 @@ import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { kitActivity } from "./activity.ts";
 import type { KitRequest, KitResponse } from "./protocol.ts";
 
 const origin = { createdBy: "system", creationSource: "server" } as const;
@@ -368,26 +369,19 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
     const pending = status === "queued" || status === "preparing" || status === "starting";
     let activity: string | undefined;
     if ((status === "running" || status === "waiting") && input.op === "status") {
-      // Only Kit's explicit, complete status lines belong in Slack. Leave tool arguments,
-      // reasoning and ordinary assistant text inside the private Panther project.
       const { turnItems } = yield* threads.getProjectThreadRecords(target, ["turnItems"], {
         turnItemRunId: run.id,
-        turnItemTypes: ["assistant_message"],
+        turnItemTypes: [
+          "assistant_message",
+          "command_execution",
+          "dynamic_tool",
+          "file_search",
+          "file_change",
+          "web_search",
+          "subagent",
+        ],
       });
-      for (const item of turnItems) {
-        if (
-          item.type !== "assistant_message" ||
-          item.providerThreadId !== run.providerThreadId ||
-          item.delivery === "async" ||
-          item.status === "cancelled"
-        )
-          continue;
-        const text = !item.streaming && item.status === "completed" ? item.text + "\n" : item.text;
-        for (const match of text.matchAll(/^[ \t]*__KIT_STAGE__:[ \t]*([^\r\n]+)[\r\n]/gmu)) {
-          const title = match[1]?.trim();
-          if (title) activity = title.slice(0, 70);
-        }
-      }
+      activity = kitActivity(run, turnItems);
     }
     return {
       ...result,

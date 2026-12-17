@@ -231,16 +231,30 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
       )
         return reject("busy");
       if (
-        latest?.status === "failed" &&
+        (latest?.status === "failed" ||
+          (latest?.status === "interrupted" && input.backend === "claude")) &&
         latest.modelSelection.instanceId === input.providerInstanceId
       ) {
-        const { providerThread, turnItems } = yield* attemptRecords(projectId, latest);
-        if (
-          providerThread?.providerSessionId &&
-          failureDetail(latestRootProviderFailure(latest, turnItems)) === "missing_session"
-        ) {
-          // A cached load skips the adapter's resume check. Let T3 recover the missing
-          // native session with its existing history handoff on the next send.
+        const { providerThread, turn, attempt, turnItems } = yield* attemptRecords(
+          projectId,
+          latest,
+        );
+        const missingSession =
+          latest.status === "failed" &&
+          failureDetail(latestRootProviderFailure(latest, turnItems)) === "missing_session";
+        const attemptedNativeId = turn?.nativeThreadRef?.nativeId ?? attempt?.nativeThreadId;
+        const droppedClaudePrompt =
+          input.backend === "claude" &&
+          providerThread?.driver === "claudeAgent" &&
+          providerThread.providerInstanceId === input.providerInstanceId &&
+          providerThread.nativeThreadRef?.nativeId != null &&
+          (attemptedNativeId === undefined ||
+            attemptedNativeId === providerThread.nativeThreadRef.nativeId) &&
+          turn?.providerThreadId === providerThread.id &&
+          turn.promptDropped === true;
+        if (providerThread?.providerSessionId && (missingSession || droppedClaudePrompt)) {
+          // Claude may write its transcript before the adapter sees init. A cached load skips
+          // the resume check, which can resume saved history or trigger a handoff.
           const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
           const policy = yield* RuntimePolicy.RuntimePolicyV2;
           yield* sessions.forgetLoadedProviderThread({

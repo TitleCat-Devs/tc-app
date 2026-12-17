@@ -3,7 +3,10 @@ name: Panther Windows installer
 on:
   push:
     branches: [panther/windows-installer]
-    paths: [.github/workflows/panther-windows-installer.yml]
+    paths:
+      - .github/workflows/panther-windows-installer.yml
+      - apps/desktop/resources/installer.nsh
+      - scripts/smoke-desktop-app.ts
 
 permissions:
   contents: read
@@ -50,7 +53,7 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP "Panther"
           $process = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
-          node scripts/smoke-desktop-app.ts --executable (Join-Path $destination "Panther.exe")
+          node scripts/smoke-desktop-app.ts --executable (Join-Path $destination "Panther.exe") --verify-windows-url-handler
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha256  $($installer.Name)" | Set-Content "installer/SHA256SUMS" -Encoding ascii

@@ -1,0 +1,74 @@
+name: Panther Windows installer
+
+on:
+  push:
+    branches: [panther/windows-installer]
+    paths: [.github/workflows/panther-windows-installer.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      PANTHER_WINDOWS_VERSION: 1.2026.1217-preview.20261217.1
+      T3CODE_RELAY_URL: https://panther.titlecat.com
+      VITE_T3CODE_RELAY_URL: https://panther.titlecat.com
+      VITE_PANTHER_CONNECT_URL: https://panther.titlecat.com
+      T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "1"
+    steps:
+      - run: git config --global core.longpaths true
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/setup-ci-deps
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Build and verify Windows package
+        shell: pwsh
+        run: vp run dist:desktop:win:x64 --build-version $env:PANTHER_WINDOWS_VERSION --output-dir installer
+
+      - name: Install and launch Panther
+        shell: pwsh
+        run: |
+          $installer = Get-Item "installer/Panther-$env:PANTHER_WINDOWS_VERSION-x64.exe"
+          $destination = Join-Path $env:RUNNER_TEMP "Panther"
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          node scripts/smoke-desktop-app.ts --executable (Join-Path $destination "Panther.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha256  $($installer.Name)" | Set-Content "installer/SHA256SUMS" -Encoding ascii
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installer SHA-256: $sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: panther-windows-x64
+          path: |
+            installer/Panther-*-x64.exe
+            installer/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: panther-windows-smoke-failure
+          path: desktop-launch-check/
+          retention-days: 7

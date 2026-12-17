@@ -35,6 +35,10 @@
 !macroend
 
 !macro customInstall
+  WriteRegStr SHELL_CONTEXT "Software\Classes\panther" "" "URL:Panther"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\panther" "URL Protocol" ""
+  WriteRegStr SHELL_CONTEXT "Software\Classes\panther\shell\open\command" "" '$"$appExe$" $"%1$"'
+
   !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
     ${IfNot} ${FileExists} "$newStartMenuLink"
       !insertmacro createMenuDirectory
@@ -51,4 +55,13 @@
     HideWindow
     ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
   ${EndIf}
+!macroend
+
+!macro customUnInstall
+  Push $0
+  ReadRegStr $0 SHELL_CONTEXT "Software\Classes\panther\shell\open\command" ""
+  ${If} $0 == '$"$INSTDIR\${APP_EXECUTABLE_FILENAME}$" $"%1$"'
+    DeleteRegKey SHELL_CONTEXT "Software\Classes\panther"
+  ${EndIf}
+  Pop $0
 !macroend

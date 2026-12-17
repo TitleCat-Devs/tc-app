@@ -23,6 +23,7 @@ const { values } = NodeUtil.parseArgs({
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
     "artifacts-dir": { type: "string" },
+    "verify-windows-url-handler": { type: "boolean" },
   },
 });
 const executable = values.executable;
@@ -110,6 +111,21 @@ try {
     step = "checking that a direct link requires TitleCat";
     const signIn = page.getByRole("button", { name: "Sign in with TitleCat", exact: true });
     await signIn.waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (values["verify-windows-url-handler"]) {
+      step = "checking the installed Panther URL handler";
+      await NodeUtil.promisify(NodeChildProcess.execFile)("powershell.exe", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Start-Process 'panther://app/titlecat-callback' -ErrorAction Stop",
+      ]);
+      await page.getByRole("heading", { name: "Sign-in didn’t finish" }).waitFor({
+        timeout: STEP_TIMEOUT_MS,
+      });
+      await page.getByRole("button", { name: "Back to Panther" }).click();
+      await signIn.waitFor({ timeout: STEP_TIMEOUT_MS });
+    }
+    step = "checking that a direct link requires TitleCat";
     await page.evaluate(() => window.history.replaceState(window.history.state, "", "#/home"));
     await page.reload({ timeout: STEP_TIMEOUT_MS });
     await signIn.waitFor({ timeout: STEP_TIMEOUT_MS });

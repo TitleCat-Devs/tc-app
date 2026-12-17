@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/panther-windows-installer.yml
       - apps/desktop/resources/installer.nsh
+      - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
 
 permissions:
@@ -51,7 +52,7 @@ jobs:
 
       - name: Build and verify Windows package
         shell: pwsh
-        run: vp run dist:desktop:win:x64 --build-version $env:PANTHER_WINDOWS_VERSION --output-dir installer
+        run: vp run dist:desktop:win:x64 --build-version $env:PANTHER_WINDOWS_VERSION --output-dir installer --verbose
 
       - name: Install and launch Panther
         shell: pwsh
@@ -60,6 +61,8 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP "Panther"
           $process = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          $cacheFiles = (Get-ChildItem (Join-Path $destination "resources/server-compile-cache") -File).Count
+          Write-Host "Installed $cacheFiles prepared server cache files"
           vp exec -- node scripts/smoke-desktop-app.ts --executable (Join-Path $destination "Panther.exe") --verify-windows-url-handler
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

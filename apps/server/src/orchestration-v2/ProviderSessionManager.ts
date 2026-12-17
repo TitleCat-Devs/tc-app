@@ -789,6 +789,9 @@ export const layerWithOptions = (
         mcpPrepareLock.withLock(
           threadId,
           Effect.gen(function* () {
+            // Panther: the dedicated Kit host supplies guarded tools in place of environment-wide MCP.
+            if ((yield* HostProcess.Environment).PANTHER_KIT_SOCKET)
+              return { mcpCredentialId: undefined, issued: false };
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
               mcpProject,

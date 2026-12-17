@@ -47,6 +47,7 @@ import * as ProductionCommitStore from "./panther/ProductionCommitStore.ts";
 import * as ProductionHttp from "./panther/productionHttp.ts";
 import * as ThreadProduction from "./panther/ThreadProduction.ts";
 import * as SharedTranscriptHttp from "./panther/sharedTranscriptHttp.ts";
+import * as KitHost from "./panther/kit/host.ts";
 import * as ChromeShareHttp from "./panther/chromeShareHttp.ts";
 import {
   exemptLongUploadsFromRequestTimeout,
@@ -1444,6 +1445,8 @@ const layerMakeServer = Layer.unwrap(
     const layerServerApplication = Layer.mergeAll(
       // Discard unused forks before runtime shutdown closes the provider connections.
       layerBackgroundCompactionWorker,
+      // Panther: Kit's optional private listener has no routes on the main server.
+      KitHost.layer,
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,

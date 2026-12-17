@@ -24,6 +24,10 @@ import { activeKitRequest, handleKitRequest } from "./turns.ts";
 
 const maxBytes = 4 * 1024 * 1024;
 const reject = (status: number) => HttpServerResponse.empty({ status });
+const kitSocket = HostProcess.Environment.pipe(Effect.map((env) => env.PANTHER_KIT_SOCKET));
+
+export const outsideKit = <E, R>(background: Layer.Layer<never, E, R>) =>
+  Layer.unwrap(kitSocket.pipe(Effect.map((socket) => (socket ? Layer.empty : background))));
 
 class InvalidKitHost extends Schema.TaggedError<InvalidKitHost>()("InvalidKitHost", {}) {
   override get message() {
@@ -33,10 +37,10 @@ class InvalidKitHost extends Schema.TaggedError<InvalidKitHost>()("InvalidKitHos
 
 // The Kit OS account owns this socket. No route is registered on T3's network or relay listeners.
 const listen = Effect.gen(function* () {
-  const env = yield* HostProcess.Environment;
-  const socket = env.PANTHER_KIT_SOCKET;
+  const socket = yield* kitSocket;
   if (!socket) return;
 
+  const env = yield* HostProcess.Environment;
   const project = env.PANTHER_KIT_PROJECT_ID?.trim();
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;

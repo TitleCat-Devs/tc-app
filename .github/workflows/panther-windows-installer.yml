@@ -34,6 +34,13 @@ jobs:
 
       - uses: ./.github/actions/setup-ci-deps
 
+      - name: Expose Vite+ to Windows processes
+        shell: bash
+        run: cygpath -aw "$(dirname "$(command -v vp)")" >> "$GITHUB_PATH"
+
+      - name: Verify the native build environment
+        run: vp exec -- node --version
+
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -53,7 +60,7 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP "Panther"
           $process = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
-          node scripts/smoke-desktop-app.ts --executable (Join-Path $destination "Panther.exe") --verify-windows-url-handler
+          vp exec -- node scripts/smoke-desktop-app.ts --executable (Join-Path $destination "Panther.exe") --verify-windows-url-handler
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha256  $($installer.Name)" | Set-Content "installer/SHA256SUMS" -Encoding ascii

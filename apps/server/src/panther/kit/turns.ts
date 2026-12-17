@@ -217,56 +217,22 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
     const message = { text: input.prompt, attachments: [] };
     if (isNativeMaintenanceCommand(message) || parseGoalCommand(message) !== null)
       return reject("unsupported_command");
-    if (shell !== "absent") {
-      const { runs, thread } = yield* threads.getProjectThreadRecords(target, ["runs"], {
-        runStatuses: ["queued", ...ThreadManagement.ACTIVE_RUN_STATUSES],
-        includeLatestRun: true,
-      });
-      const latest = runs.at(-1);
-      if (
-        runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status)) ||
+    const records =
+      shell === "absent"
+        ? undefined
+        : yield* threads.getProjectThreadRecords(target, ["runs"], {
+            runStatuses: ["queued", ...ThreadManagement.ACTIVE_RUN_STATUSES],
+            includeLatestRun: true,
+          });
+    const latest = records?.runs.at(-1);
+    if (
+      shell !== "absent" &&
+      (records?.runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status)) ||
         (latest !== undefined && (yield* orchestrator.restartContinuationPending(latest))) ||
         (shell.runningSubagentCount ?? 0) > 0 ||
-        backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
-      )
-        return reject("busy");
-      if (
-        (latest?.status === "failed" ||
-          (latest?.status === "interrupted" && input.backend === "claude")) &&
-        latest.modelSelection.instanceId === input.providerInstanceId
-      ) {
-        const { providerThread, turn, attempt, turnItems } = yield* attemptRecords(
-          projectId,
-          latest,
-        );
-        const missingSession =
-          latest.status === "failed" &&
-          failureDetail(latestRootProviderFailure(latest, turnItems)) === "missing_session";
-        const attemptedNativeId = turn?.nativeThreadRef?.nativeId ?? attempt?.nativeThreadId;
-        const droppedClaudePrompt =
-          input.backend === "claude" &&
-          providerThread?.driver === "claudeAgent" &&
-          providerThread.providerInstanceId === input.providerInstanceId &&
-          providerThread.nativeThreadRef?.nativeId != null &&
-          (attemptedNativeId === undefined ||
-            attemptedNativeId === providerThread.nativeThreadRef.nativeId) &&
-          turn?.providerThreadId === providerThread.id &&
-          turn.promptDropped === true;
-        if (providerThread?.providerSessionId && (missingSession || droppedClaudePrompt)) {
-          // Claude may write its transcript before the adapter sees init. A cached load skips
-          // the resume check, which can resume saved history or trigger a handoff.
-          const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const policy = yield* RuntimePolicy.RuntimePolicyV2;
-          yield* sessions.forgetLoadedProviderThread({
-            providerSessionId: providerThread.providerSessionId,
-            threadId,
-            providerThread,
-            modelSelection: latest.modelSelection,
-            runtimePolicy: yield* policy.resolve({ thread, modelSelection: latest.modelSelection }),
-          });
-        }
-      }
-    }
+        backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []))
+    )
+      return reject("busy");
 
     // Kit owns quota fallback. T3's automatic resume would run the same request again later.
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -315,7 +281,7 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
       model,
       ...(effort ? { options: [{ id: effortId, value: effort }] } : {}),
     };
-    if (shell === "absent") {
+    if (records === undefined) {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       yield* launches.launch({
         ...target,
@@ -328,6 +294,51 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
       });
+    } else if (
+      (latest?.status === "failed" ||
+        (latest?.status === "interrupted" && driver === "claudeAgent")) &&
+      latest.modelSelection.instanceId === provider.instanceId
+    ) {
+      const { providerThread, turn, attempt, turnItems } = yield* attemptRecords(projectId, latest);
+      if (
+        providerThread?.providerSessionId &&
+        providerThread.driver === driver &&
+        providerThread.providerInstanceId === provider.instanceId
+      ) {
+        const missingSession =
+          latest.status === "failed" &&
+          failureDetail(latestRootProviderFailure(latest, turnItems)) === "missing_session";
+        const nativeId = providerThread.nativeThreadRef?.nativeId;
+        const attemptedNativeId = turn?.nativeThreadRef?.nativeId ?? attempt?.nativeThreadId;
+        // An early Stop can settle the run before the provider turn is stored or ended.
+        const turnStillSettling =
+          latest.status === "interrupted" &&
+          attempt?.providerThreadId === providerThread.id &&
+          attempt.nativeThreadId === nativeId &&
+          (turn === undefined || turn.status === "running");
+        const checkClaudeTranscript =
+          driver === "claudeAgent" &&
+          nativeId != null &&
+          (attemptedNativeId === undefined || attemptedNativeId === nativeId) &&
+          (turn === undefined || turn.providerThreadId === providerThread.id) &&
+          (turn?.promptDropped === true || turnStillSettling);
+        if (missingSession || checkClaudeTranscript) {
+          // Claude may write its transcript before the adapter sees init. A cached load skips
+          // the resume check, which can resume saved history or trigger a handoff.
+          const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+          const policy = yield* RuntimePolicy.RuntimePolicyV2;
+          yield* sessions.forgetLoadedProviderThread({
+            providerSessionId: providerThread.providerSessionId,
+            threadId,
+            providerThread,
+            modelSelection: latest.modelSelection,
+            runtimePolicy: yield* policy.resolve({
+              thread: records.thread,
+              modelSelection: latest.modelSelection,
+            }),
+          });
+        }
+      }
     }
     original = (yield* threads.sendToThread({
       ...target,

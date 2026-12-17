@@ -21,10 +21,13 @@ import * as Schema from "effect/Schema";
 import { isNativeMaintenanceCommand } from "../../orchestration-v2/CommandPolicy.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import {
   latestRestartContinuation,
+  neverStarted,
   runOutcome,
 } from "../../orchestration-v2/RestartBackgroundNote.ts";
+import * as RuntimePolicy from "../../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
@@ -214,7 +217,7 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
     if (isNativeMaintenanceCommand(message) || parseGoalCommand(message) !== null)
       return reject("unsupported_command");
     if (shell !== "absent") {
-      const { runs } = yield* threads.getProjectThreadRecords(target, ["runs"], {
+      const { runs, thread } = yield* threads.getProjectThreadRecords(target, ["runs"], {
         runStatuses: ["queued", ...ThreadManagement.ACTIVE_RUN_STATUSES],
         includeLatestRun: true,
       });
@@ -226,6 +229,28 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
         backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
       )
         return reject("busy");
+      if (
+        latest?.status === "failed" &&
+        latest.modelSelection.instanceId === input.providerInstanceId
+      ) {
+        const { providerThread, turnItems } = yield* attemptRecords(projectId, latest);
+        if (
+          providerThread?.providerSessionId &&
+          failureDetail(latestRootProviderFailure(latest, turnItems)) === "missing_session"
+        ) {
+          // A cached load skips the adapter's resume check. Let T3 recover the missing
+          // native session with its existing history handoff on the next send.
+          const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+          const policy = yield* RuntimePolicy.RuntimePolicyV2;
+          yield* sessions.forgetLoadedProviderThread({
+            providerSessionId: providerThread.providerSessionId,
+            threadId,
+            providerThread,
+            modelSelection: latest.modelSelection,
+            runtimePolicy: yield* policy.resolve({ thread, modelSelection: latest.modelSelection }),
+          });
+        }
+      }
     }
 
     // Kit owns quota fallback. T3's automatic resume would run the same request again later.
@@ -341,8 +366,8 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
   const status = runOutcome(run);
   if (!ThreadManagement.isTerminalRunStatus(status)) {
     const pending = status === "queued" || status === "preparing" || status === "starting";
-    let activity: string = status;
-    if (status === "running" && input.op === "status") {
+    let activity: string | undefined;
+    if ((status === "running" || status === "waiting") && input.op === "status") {
       // Only Kit's explicit, complete status lines belong in Slack. Leave tool arguments,
       // reasoning and ordinary assistant text inside the private Panther project.
       const { turnItems } = yield* threads.getProjectThreadRecords(target, ["turnItems"], {
@@ -357,7 +382,8 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
           item.status === "cancelled"
         )
           continue;
-        for (const match of item.text.matchAll(/^[ \t]*__KIT_STAGE__:[ \t]*([^\r\n]+)[\r\n]/gmu)) {
+        const text = !item.streaming && item.status === "completed" ? item.text + "\n" : item.text;
+        for (const match of text.matchAll(/^[ \t]*__KIT_STAGE__:[ \t]*([^\r\n]+)[\r\n]/gmu)) {
           const title = match[1]?.trim();
           if (title) activity = title.slice(0, 70);
         }
@@ -366,7 +392,7 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
     return {
       ...result,
       status: pending ? "pending" : "running",
-      activity,
+      ...(activity ? { activity } : {}),
     } satisfies KitResponse;
   }
 
@@ -386,18 +412,21 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
     const value = turn?.turnTokenUsage?.[key];
     if (value !== undefined) usage[key] = value;
   }
+  const detail =
+    status === "failed" ? failureDetail(latestRootProviderFailure(run, turnItems)) : undefined;
   const terminal: KitResponse = {
     ...result,
     status,
     ...(nativeSessionId ? { nativeSessionId } : {}),
     ...(Object.keys(usage).length > 0 ? { usage } : {}),
-    // A dropped restart prompt does not mean the user's original prompt was dropped.
-    ...(status === "failed" && run.id === original.id && turn?.promptDropped === true
+    // A failed resume can precede any provider turn. A dropped restart prompt
+    // never establishes that the original request was safe to repeat.
+    ...(status === "failed" &&
+    run.id === original.id &&
+    (turn?.promptDropped === true || neverStarted(run) || detail === "missing_session")
       ? { promptDropped: true }
       : {}),
-    ...(status === "failed"
-      ? { detail: failureDetail(latestRootProviderFailure(run, turnItems)) }
-      : {}),
+    ...(detail ? { detail } : {}),
   };
   if (status !== "completed") return terminal;
   // An assistant message has its own execution node. Match its provider turn so a

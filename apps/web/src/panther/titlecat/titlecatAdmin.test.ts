@@ -472,6 +472,22 @@ describe("TitleCat session", () => {
     },
   );
 
+  it("keeps the saved grant when a startup refresh gets a non-OAuth 401", async () => {
+    local.setItem(STORAGE_KEY, JSON.stringify(savedAuth));
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ code: "unauthorized" }, { status: 401 }))
+      .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
+    const { isTitlecatSignedIn, requestTitlecat, titlecatErrorStatus } = await load();
+    const error = await requestTitlecat("/api/connections").catch((cause: unknown) => cause);
+
+    expect(titlecatErrorStatus(error)).toBe(503);
+    expect(isTitlecatSignedIn()).toBe(true);
+    expect(storedAuth()).toEqual(savedAuth);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   async function desktopLogin() {
     const openExternal = vi.fn(async (_url: string) => true);
     Object.assign(window, {

@@ -3,7 +3,7 @@ import { oauthScopeSetEquals } from "@t3tools/shared/oauthScope";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { titlecatWorkspaceScope } from "../titlecat/workspaceScope";
+import { isRejectedTitlecatGrant, titlecatWorkspaceScope } from "../titlecat/workspaceOAuth";
 import { chromeSidePanel, chromeTitlecatOrigin } from "./runtime";
 
 const adminUrl = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
@@ -197,15 +197,7 @@ async function requestTokens(registration: Registration, params: Record<string, 
     new URLSearchParams({ client_id: registration.clientId, resource, ...params }),
   );
   if (!response.ok) {
-    const failure: unknown = await response.json().catch(() => null);
-    if (
-      response.status === 401 ||
-      (response.status === 400 &&
-        failure &&
-        typeof failure === "object" &&
-        "error" in failure &&
-        (failure.error === "invalid_grant" || failure.error === "invalid_client"))
-    ) {
+    if (isRejectedTitlecatGrant(response.status, await response.json().catch(() => null))) {
       throw new GrantRejected({ message: "TitleCat rejected this grant." });
     }
     throw new Error("Couldn’t exchange credentials with TitleCat.");

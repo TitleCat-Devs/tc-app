@@ -12,7 +12,7 @@ import {
 import { chromeItemLinksPath } from "../chrome-extension/webItems";
 import { isChromeSidePanel } from "../chrome-extension/runtime";
 import { recordLocator } from "../records/recordLinks";
-import { titlecatWorkspaceScope as SCOPE } from "./workspaceScope";
+import { isRejectedTitlecatGrant, titlecatWorkspaceScope as SCOPE } from "./workspaceOAuth";
 
 const TITLECAT_ADMIN_URL = `https://${TITLECAT_ADMIN_HOSTNAME}/titlecat-admin`;
 const ADMIN_BASE_URL =
@@ -308,14 +308,15 @@ async function requestToken(
     redirect: "error",
   });
   if (!response.ok) {
-    const payload = Option.getOrNull(decodeErrorPayload(await response.json().catch(() => null)));
-    const revoked =
-      response.status === 401 ||
-      (response.status === 400 &&
-        (payload?.error === "invalid_grant" || payload?.error === "invalid_client"));
+    const revoked = isRejectedTitlecatGrant(
+      response.status,
+      await response.json().catch(() => null),
+    );
+    // Intermediaries can send a plain 401 during an outage. Only an OAuth rejection ends the session.
+    const status = response.status === 401 && !revoked ? 503 : response.status;
     throw new Error(`TitleCat sign-in failed (${response.status}).`, {
       cause: {
-        status: response.status,
+        status,
         code: revoked ? "unauthorized" : null,
         provider: null,
       } satisfies RequestFailure,

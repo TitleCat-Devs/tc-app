@@ -260,26 +260,31 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
       }))
     )
       return reject("provider_unavailable");
+    const requestedModel = input.model.trim();
     const model =
-      input.model.trim() ||
+      requestedModel ||
       provider.models.find((m) => m.isDefault)?.slug ||
       provider.models[0]?.slug ||
       DEFAULT_MODEL_BY_PROVIDER[provider.driver];
     if (!model) return reject("missing_model");
     const effort = input.effort.trim();
+    if (driver === "antigravity" && !requestedModel) return reject("missing_model");
+    if (driver === "antigravity" && !effort) return reject("unsupported_effort");
     const advertised =
       provider.models.find((m) => m.slug === model) ??
       provider.models.find((m) =>
         m.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
       );
-    const effortId =
-      advertised?.capabilities?.optionDescriptors?.find(
-        (option) => option.type === "select" && option.role === "reasoning",
-      )?.id ?? (input.backend === "claude" ? "effort" : "reasoningEffort");
+    const reasoning = advertised?.capabilities?.optionDescriptors?.find(
+      (option) => option.type === "select" && option.role === "reasoning",
+    );
+    const effortId = reasoning?.id ?? (input.backend === "claude" ? "effort" : "reasoningEffort");
     const modelSelection: ModelSelection = {
       instanceId: provider.instanceId,
-      model,
-      ...(effort ? { options: [{ id: effortId, value: effort }] } : {}),
+      // Antigravity accepts an effort-qualified model ID directly. It validates the
+      // exact choice against the signed-in account before accepting the prompt.
+      model: driver === "antigravity" ? `${model}-${effort}` : model,
+      ...(effort && driver !== "antigravity" ? { options: [{ id: effortId, value: effort }] } : {}),
     };
     if (records === undefined) {
       const launches = yield* ThreadLaunch.ThreadLaunchService;

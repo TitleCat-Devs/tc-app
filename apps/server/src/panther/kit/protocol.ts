@@ -10,7 +10,7 @@ const KitRequest = Schema.Union([
     threadId,
     requestId,
     providerInstanceId: ProviderInstanceId,
-    backend: Schema.Literals(["claude", "codex"]),
+    backend: Schema.Literals(["claude", "codex", "antigravity"]),
     model: Schema.String.check(Schema.isMaxLength(256)),
     effort: Schema.String.check(Schema.isMaxLength(64)),
     prompt: Schema.NonEmptyString,

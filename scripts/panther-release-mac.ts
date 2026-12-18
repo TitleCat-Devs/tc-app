@@ -103,7 +103,7 @@ const aws = Effect.fn("release.aws")(function* (args: ReadonlyArray<string>) {
 });
 
 /** 1.YYYYMMDD.N: always above the last release, and readable as a date. */
-const nextVersion = Effect.fn("release.nextVersion")(function* () {
+const nextVersion = Effect.fn("release.nextVersion")(function* (requested?: string) {
   const now = DateTime.toPartsUtc(yield* DateTime.now);
   const day = `${now.year}${String(now.month).padStart(2, "0")}${String(now.day).padStart(2, "0")}`;
   const client = yield* HttpClient.HttpClient;
@@ -121,6 +121,20 @@ const nextVersion = Effect.fn("release.nextVersion")(function* () {
     return yield* fail(
       `The feed already has ${previous}, newer than today. Check this Mac's date.`,
     );
+  }
+  if (requested) {
+    const [, releaseDay, build] = /^1\.(\d{8})\.([1-9]\d?)$/.exec(requested) ?? [];
+    if (
+      !releaseDay ||
+      releaseDay > day ||
+      releaseDay < previousDay ||
+      (releaseDay === previousDay && Number(build) <= Number(previousBuild))
+    ) {
+      return yield* fail(
+        `Release version ${requested} must be newer than ${previous} and dated today or earlier.`,
+      );
+    }
+    return requested;
   }
   return `1.${day}.${previousDay === day ? Number(previousBuild) + 1 : 1}`;
 });
@@ -151,7 +165,7 @@ const preflight = Effect.fn("release.preflight")(function* () {
  * A separate checkout of HEAD to build in. The dev app rebuilds apps/desktop/dist-electron in the
  * main checkout while it runs, and a release staged mid-rebuild shipped without its main.cjs.
  */
-const releaseCheckout = (repoRoot: string) =>
+const releaseCheckout = (repoRoot: string, revision: string) =>
   Effect.acquireRelease(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -160,7 +174,7 @@ const releaseCheckout = (repoRoot: string) =>
       if (yield* fs.exists(checkout)) {
         yield* run("git", ["worktree", "remove", "--force", checkout], { cwd: repoRoot });
       }
-      yield* run("git", ["worktree", "add", "--detach", checkout, "HEAD"], { cwd: repoRoot });
+      yield* run("git", ["worktree", "add", "--detach", checkout, revision], { cwd: repoRoot });
       yield* run(path.join(repoRoot, "node_modules/.bin/vp"), ["i"], { cwd: checkout });
       return checkout;
     }),
@@ -384,14 +398,7 @@ const maintainReleaseRetention = Effect.fn("release.maintainReleaseRetention")(f
   });
 });
 
-export const publish = Effect.fn("release.publish")(function* (
-  outputDir: string,
-  files: ReadonlyArray<string>,
-  chrome?: { readonly directory: string; readonly archive: string },
-) {
-  const path = yield* Path.Path;
-  const dmg = files.find((name) => name.endsWith(".dmg"));
-  if (!dmg) return yield* fail("The release has no Mac installer.");
+const updatesBucket = Effect.fn("release.updatesBucket")(function* () {
   const bucket = yield* aws([
     "cloudformation",
     "describe-stacks",
@@ -403,6 +410,18 @@ export const publish = Effect.fn("release.publish")(function* (
     "text",
   ]);
   if (!bucket || bucket === "None") return yield* fail("Could not resolve the update bucket.");
+  return bucket;
+});
+
+export const publish = Effect.fn("release.publish")(function* (
+  outputDir: string,
+  files: ReadonlyArray<string>,
+  chrome?: { readonly directory: string; readonly archive: string },
+) {
+  const path = yield* Path.Path;
+  const dmg = files.find((name) => name.endsWith(".dmg"));
+  if (!dmg) return yield* fail("The release has no Mac installer.");
+  const bucket = yield* updatesBucket();
   const upload = (file: string, extra: ReadonlyArray<string> = []) =>
     aws([
       "s3",
@@ -458,6 +477,143 @@ export const publish = Effect.fn("release.publish")(function* (
   }
 });
 
+const decodeWindowsRelease = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      release: Schema.String,
+      revision: Schema.String,
+      version: Schema.String,
+      channel: Schema.Literals(["stable", "preview"]),
+      sha256: Schema.String,
+    }),
+  ),
+);
+
+const verifyWindowsRelease = Effect.fn("release.verifyWindowsRelease")(function* (
+  directory: string,
+  release: string,
+  revision: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const windows = yield* decodeWindowsRelease(
+    yield* fs.readFileString(path.join(directory, "windows-release.json")),
+  );
+  const versionPattern =
+    windows.channel === "stable"
+      ? /^1\.\d{4}\.\d{1,5}$/u
+      : /^1\.\d{4}\.\d{1,5}-preview\.\d{8}\.\d+$/u;
+  if (
+    windows.release !== release ||
+    windows.revision !== revision ||
+    !versionPattern.test(windows.version)
+  ) {
+    return yield* fail(
+      "The Windows artifact and this release must come from the same revision and release version.",
+    );
+  }
+  const file = `Panther-${windows.version}-x64.exe`;
+  const localFile = path.join(directory, file);
+  const [sha256] = (yield* read("/usr/bin/shasum", ["-a", "256", localFile])).split(/\s+/u);
+  if (sha256 !== windows.sha256)
+    return yield* fail("The Windows installer checksum does not match.");
+  if (windows.channel === "stable") {
+    const feed = yield* fs.readFileString(path.join(directory, "latest.yml"));
+    if (
+      /^version:\s*(\S+)$/mu.exec(feed)?.[1] !== windows.version ||
+      /^path:\s*(\S+)$/mu.exec(feed)?.[1] !== file ||
+      /^revision:\s*(\S+)$/mu.exec(feed)?.[1] !== revision ||
+      !(yield* fs.exists(`${localFile}.blockmap`))
+    )
+      return yield* fail("The stable Windows artifact has an invalid or incomplete update feed.");
+    const [sha512Hex] = (yield* read("/usr/bin/shasum", ["-a", "512", localFile])).split(/\s+/u);
+    if (
+      !sha512Hex ||
+      Buffer.from(sha512Hex, "hex").toString("base64") !== /^sha512:\s*(\S+)$/mu.exec(feed)?.[1]
+    ) {
+      return yield* fail("The Windows update feed checksum does not match.");
+    }
+  }
+  return { ...windows, directory, file };
+});
+
+const publishWindows = Effect.fn("release.publishWindows")(function* (
+  windows: Effect.Success<ReturnType<typeof verifyWindowsRelease>>,
+) {
+  const path = yield* Path.Path;
+  const bucket = yield* updatesBucket();
+  const stable = windows.channel === "stable";
+  const [stableFeedCount, distributionId] = yield* Effect.all(
+    [
+      aws([
+        "s3api",
+        "list-objects-v2",
+        "--bucket",
+        bucket,
+        "--prefix",
+        "windows/latest.yml",
+        "--query",
+        "KeyCount",
+        "--output",
+        "text",
+      ]),
+      aws([
+        "cloudformation",
+        "describe-stacks",
+        "--stack-name",
+        STACK,
+        "--query",
+        "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue",
+        "--output",
+        "text",
+      ]),
+    ],
+    { concurrency: 2 },
+  );
+  if (!distributionId || distributionId === "None")
+    return yield* fail("Could not resolve the update distribution.");
+  const metadata = `version=${windows.version},revision=${windows.revision},sha256=${windows.sha256},channel=${windows.channel}`;
+  const upload = (file: string, key: string, extra: ReadonlyArray<string> = []) =>
+    aws([
+      "s3",
+      "cp",
+      path.join(windows.directory, file),
+      `s3://${bucket}/windows/${key}`,
+      "--only-show-errors",
+      ...extra,
+    ]);
+  const rootInstaller =
+    stable || stableFeedCount === "0" ? "Panther-x64.exe" : "Panther-preview-x64.exe";
+  if (stable) {
+    yield* upload(windows.file, windows.file, ["--metadata", metadata]);
+    yield* upload(`${windows.file}.blockmap`, `${windows.file}.blockmap`);
+  }
+  yield* upload(windows.file, rootInstaller, [
+    "--metadata",
+    metadata,
+    "--content-type",
+    "application/vnd.microsoft.portable-executable",
+    "--cache-control",
+    "no-cache",
+  ]);
+  if (stable) {
+    yield* upload("latest.yml", "latest.yml", [
+      "--content-type",
+      "text/yaml",
+      "--cache-control",
+      "no-cache",
+    ]);
+  }
+  yield* aws([
+    "cloudfront",
+    "create-invalidation",
+    "--distribution-id",
+    distributionId,
+    "--paths",
+    `/windows/${rootInstaller}`,
+  ]);
+});
+
 const decodeChromeManifest = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -473,6 +629,7 @@ const encodeChromeFeed = Schema.encodeEffect(
     Schema.Struct({
       version: Schema.String,
       sha256: Schema.String,
+      revision: Schema.String,
     }),
   ),
 );
@@ -480,6 +637,7 @@ const encodeChromeFeed = Schema.encodeEffect(
 const buildChromeExtension = Effect.fn("release.buildChromeExtension")(function* (
   checkout: string,
   macVersion: string,
+  revision: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -529,7 +687,7 @@ const buildChromeExtension = Effect.fn("release.buildChromeExtension")(function*
     return yield* fail("Could not hash the Chrome extension archive.");
   yield* fs.writeFileString(
     path.join(directory, "latest.json"),
-    (yield* encodeChromeFeed({ version, sha256 })) + "\n",
+    (yield* encodeChromeFeed({ version, sha256, revision })) + "\n",
   );
   return { directory, archive };
 });
@@ -550,8 +708,10 @@ const command = Command.make(
   {
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
     provisioningProfile: Flag.String("provisioning-profile").pipe(Flag.optional),
+    releaseVersion: Flag.String("release-version").pipe(Flag.optional),
+    windowsArtifacts: Flag.String("windows-artifacts").pipe(Flag.optional),
   },
-  ({ dryRun, provisioningProfile }) =>
+  ({ dryRun, provisioningProfile, releaseVersion, windowsArtifacts }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -595,13 +755,27 @@ const command = Command.make(
       }
 
       yield* preflight();
+      const revision = yield* read("git", ["rev-parse", "HEAD"]);
+      if (!/^[a-f0-9]{40}$/.test(revision)) {
+        return yield* fail("Could not verify the release revision.");
+      }
+      if (!dryRun) {
+        const upstream = yield* read("git", ["ls-remote", "--heads", "origin", "refs/heads/main"]);
+        if (upstream.split(/\s+/u)[0] !== revision) {
+          return yield* fail("A Panther release must build the current revision of origin/main.");
+        }
+      }
+      const version = yield* nextVersion(Option.getOrUndefined(releaseVersion));
+      const windows = yield* Option.match(windowsArtifacts, {
+        onNone: () => Effect.undefined,
+        onSome: (directory) => verifyWindowsRelease(path.resolve(directory), version, revision),
+      });
       yield* checkBrowserPackages();
       const extension = yield* stageTitlecat(
         hostEnv.PANTHER_TITLECAT_REPO?.trim() ||
           path.join(yield* HostProcess.HomeDirectory, "tc", "titlecat"),
       );
-      const checkout = yield* releaseCheckout(repoRoot);
-      const version = yield* nextVersion();
+      const checkout = yield* releaseCheckout(repoRoot, revision);
       yield* Effect.log(
         `Building Panther ${version} for Apple silicon${dryRun ? " (dry run)" : ""}.`,
       );
@@ -647,15 +821,12 @@ const command = Command.make(
         );
       }
       yield* verifyZip(path.join(outputDir, zip));
-      const revision = yield* read("git", ["-C", checkout, "rev-parse", "HEAD"]);
-      if (!/^[a-f0-9]{40}$/.test(revision))
-        return yield* fail("Could not verify the release revision.");
       const feed = path.join(outputDir, "latest-mac.yml");
       yield* fs.writeFileString(
         feed,
         `${(yield* fs.readFileString(feed)).trimEnd()}\nrevision: ${revision}\n`,
       );
-      const chrome = yield* buildChromeExtension(checkout, version);
+      const chrome = yield* buildChromeExtension(checkout, version, revision);
 
       if (dryRun) {
         yield* Effect.log(
@@ -663,6 +834,7 @@ const command = Command.make(
         );
         return;
       }
+      if (windows) yield* publishWindows(windows);
       yield* publish(outputDir, files, chrome);
       yield* Effect.log(
         `Published Panther ${version}. Installed apps pick it up within the hour; new installs: ${FEED_URL}/Panther-arm64.dmg`,

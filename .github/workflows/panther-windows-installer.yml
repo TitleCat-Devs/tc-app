@@ -1,23 +1,58 @@
-name: Panther Windows installer
+name: Panther release artifacts
 
 on:
-  push:
-    branches: [panther/windows-installer]
-    paths:
-      - .github/workflows/panther-windows-installer.yml
-      - apps/desktop/resources/installer.nsh
-      - scripts/build-desktop-artifact.ts
-      - scripts/smoke-desktop-app.ts
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Panther macOS release version (1.YYYYMMDD.N)
+        required: true
+        type: string
+      windows:
+        description: Windows installer channel
+        type: choice
+        default: preview
+        options: [preview, stable]
 
 permissions:
   contents: read
 
+concurrency:
+  group: panther-artifacts-${{ inputs.release }}-${{ inputs.windows }}
+  cancel-in-progress: false
+
 jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      windows: ${{ steps.version.outputs.windows }}
+    steps:
+      - id: version
+        env:
+          RELEASE: ${{ inputs.release }}
+          CHANNEL: ${{ inputs.windows }}
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE" =~ ^1\.([0-9]{4})([0-9]{2})([0-9]{2})\.([1-9][0-9]?)$ ]]; then
+            echo "::error::Use 1.YYYYMMDD.N with a build number from 1 to 99."
+            exit 1
+          fi
+          year=${BASH_REMATCH[1]} month=${BASH_REMATCH[2]} day=${BASH_REMATCH[3]} build=${BASH_REMATCH[4]}
+          ordinal=$(date -u -d "$year-$month-$day" +%j)
+          version="1.$((10#$year)).$((10#$ordinal * 100 + build))"
+          if [[ "$CHANNEL" == preview ]]; then
+            version="$version-preview.$year$month$day.$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))"
+          fi
+          echo "windows=$version" >> "$GITHUB_OUTPUT"
+
   installer:
+    needs: version
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
-      PANTHER_WINDOWS_VERSION: 1.2026.1217-preview.20261217.1
+      PANTHER_WINDOWS_VERSION: ${{ needs.version.outputs.windows }}
+      PANTHER_WINDOWS_CHANNEL: ${{ inputs.windows }}
+      PANTHER_RELEASE: ${{ inputs.release }}
       T3CODE_RELAY_URL: https://panther.titlecat.com
       VITE_T3CODE_RELAY_URL: https://panther.titlecat.com
       VITE_PANTHER_CONNECT_URL: https://panther.titlecat.com
@@ -52,25 +87,26 @@ jobs:
 
       - name: Build and verify Windows package
         shell: pwsh
-        run: vp run dist:desktop:win:x64 --build-version $env:PANTHER_WINDOWS_VERSION --output-dir installer --verbose
-
-      - name: Record installer checksum
-        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ inputs.windows == 'stable' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ inputs.windows == 'stable' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ inputs.windows == 'stable' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || '' }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME || '' }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME || '' }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME || '' }}
         run: |
-          $installer = Get-Item "installer/Panther-$env:PANTHER_WINDOWS_VERSION-x64.exe"
-          $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha256  $($installer.Name)" | Set-Content "installer/SHA256SUMS" -Encoding ascii
-          Add-Content $env:GITHUB_STEP_SUMMARY "Installer SHA-256: $sha256"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: panther-windows-x64
-          path: |
-            installer/Panther-*-x64.exe
-            installer/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+          $buildArgs = @('--build-version', $env:PANTHER_WINDOWS_VERSION, '--output-dir', 'installer', '--verbose')
+          if ($env:PANTHER_WINDOWS_CHANNEL -eq 'stable') {
+            $required = @('AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT', 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME', 'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME', 'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME')
+            foreach ($name in $required) {
+              if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Windows signing secret $name is missing" }
+            }
+            $env:T3CODE_DESKTOP_UPDATE_URL = 'https://d26dwlusf44lwh.cloudfront.net/windows'
+            $buildArgs += '--signed'
+          }
+          vp run dist:desktop:win:x64 @buildArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install and launch Panther
         shell: pwsh
@@ -81,7 +117,61 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
           $cacheFiles = (Get-ChildItem (Join-Path $destination "resources/server-compile-cache") -File).Count
           Write-Host "Installed $cacheFiles prepared server cache files"
-          vp exec -- node scripts/smoke-desktop-app.ts --executable (Join-Path $destination "Panther.exe") --verify-windows-url-handler
+          $app = Join-Path $destination "Panther.exe"
+          if ($env:PANTHER_WINDOWS_CHANNEL -eq 'stable') {
+            foreach ($file in @($installer.FullName, $app)) {
+              if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Invalid Authenticode signature on $file" }
+            }
+            $feed = Get-Content (Join-Path $destination 'resources/app-update.yml') -Raw
+            if ($feed -notmatch 'https://d26dwlusf44lwh\.cloudfront\.net/windows' -or $feed -notmatch 'publisherName:') {
+              throw 'The packaged app has no authenticated Panther Windows update feed'
+            }
+          }
+          vp exec -- node scripts/smoke-desktop-app.ts --executable $app --verify-windows-url-handler
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upgrade the published Windows build
+        shell: pwsh
+        run: |
+          $previous = Join-Path $env:RUNNER_TEMP 'Panther-previous.exe'
+          Invoke-WebRequest 'https://d26dwlusf44lwh.cloudfront.net/windows/Panther-x64.exe' -OutFile $previous
+          $destination = Join-Path $env:RUNNER_TEMP 'PantherUpgrade'
+          $installer = Get-Item "installer/Panther-$env:PANTHER_WINDOWS_VERSION-x64.exe"
+          foreach ($file in @($previous, $installer.FullName)) {
+            $process = Start-Process -FilePath $file -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          }
+          vp exec -- node scripts/smoke-desktop-app.ts --executable (Join-Path $destination 'Panther.exe') --verify-windows-url-handler
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Record verified artifact revision and checksum
+        shell: pwsh
+        run: |
+          $installer = Get-Item "installer/Panther-$env:PANTHER_WINDOWS_VERSION-x64.exe"
+          $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{
+            release = $env:PANTHER_RELEASE
+            revision = (git rev-parse HEAD)
+            version = $env:PANTHER_WINDOWS_VERSION
+            channel = $env:PANTHER_WINDOWS_CHANNEL
+            sha256 = $sha256
+          } | ConvertTo-Json | Set-Content 'installer/windows-release.json' -Encoding utf8
+          if (Test-Path 'installer/latest.yml') {
+            Add-Content 'installer/latest.yml' "revision: $env:GITHUB_SHA"
+          }
+          Add-Content $env:GITHUB_STEP_SUMMARY "Installer SHA-256: $sha256 (source $env:GITHUB_SHA)"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: panther-windows-x64
+          path: |
+            installer/Panther-*-x64.exe
+            installer/Panther-*-x64.exe.blockmap
+            installer/latest.yml
+            installer/windows-release.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -89,3 +179,33 @@ jobs:
           name: panther-windows-smoke-failure
           path: desktop-launch-check/
           retention-days: 7
+
+  kit:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      APP_VERSION: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/scripts...
+
+      - name: Build the Kit Linux host
+        run: vp run --filter t3 build:exe --target linux-x64
+
+      - name: Verify the private Kit socket
+        run: vp exec -- node scripts/panther/smoke-kit-host.ts --executable apps/server/dist-exe/t3-linux-x64 --version "$APP_VERSION"
+
+      - name: Record tested Kit revision
+        run: |
+          printf 'Kit source: %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum apps/server/dist-exe/t3-linux-x64 >> "$GITHUB_STEP_SUMMARY"

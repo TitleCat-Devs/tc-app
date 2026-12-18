@@ -156,3 +156,22 @@ build or dev run. To see every place Panther touches upstream code:
 ```sh
 git diff upstream/main --stat -- . ':!**/panther/**' ':!apps/web/src/routes/_chat.*'
 ```
+
+## Publishing Panther
+
+Publish from the same commit on `main`. Choose a macOS release number and dispatch
+**Panther release artifacts** on `main` with that number. The workflow tests the private Kit
+listener on Linux, and installs and upgrades the x64 Windows package on Windows.
+The stable Windows job uses the [Windows signing credentials](docs/operations/03_release.md#azure-trusted-signing-windows).
+Use the preview channel while those credentials are being provisioned.
+
+Download and extract the verified Windows artifact. On the Mac at that same revision, run
+`node scripts/panther-release-mac.ts --release-version <version> --windows-artifacts <directory>`.
+The publisher checks the Windows checksum and source revision before publishing alongside macOS
+and Chrome. Signed Windows releases publish the updater manifest and the permanent installer.
+
+Build the private Kit executable at the same revision with
+`APP_VERSION=<version> vp run --filter t3 build:exe --target linux-x64`. Record the checkout SHA
+and the executable checksum. Stage it privately and follow
+[Kit's private Panther deployment procedure](https://github.com/TitleCat-Devs/titlecat/blob/main/kit/DEPLOY.md#private-panther-execution)
+to drain the running host, switch its executable pin, and verify the private listener.

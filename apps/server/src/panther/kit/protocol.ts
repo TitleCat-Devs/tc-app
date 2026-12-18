@@ -1,8 +1,22 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { isProviderAvailable, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 const threadId = Schema.String.check(Schema.isPattern(/^kit-[0-9a-f]{32}$/u));
 const requestId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/u));
+
+export function isKitProviderReady(
+  provider: ServerProvider | undefined,
+): provider is ServerProvider {
+  return (
+    !!provider?.enabled &&
+    provider.installed &&
+    provider.status !== "error" &&
+    provider.status !== "disabled" &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    provider.supportedRuntimeModes?.includes("full-access") !== false
+  );
+}
 
 const KitRequest = Schema.Union([
   Schema.Struct({
@@ -20,7 +34,11 @@ const KitRequest = Schema.Union([
 export type KitRequest = typeof KitRequest.Type;
 
 export const decodeRequest = Schema.decodeUnknownOption(
-  Schema.Union([KitRequest, Schema.Struct({ op: Schema.Literal("authorize"), threadId })]),
+  Schema.Union([
+    KitRequest,
+    Schema.Struct({ op: Schema.Literal("authorize"), threadId }),
+    Schema.Struct({ op: Schema.Literal("readiness"), threadId, requestId }),
+  ]),
   { onExcessProperty: "error" },
 );
 

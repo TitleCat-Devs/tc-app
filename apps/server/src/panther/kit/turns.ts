@@ -1,7 +1,6 @@
 import {
   CommandId,
   DEFAULT_MODEL_BY_PROVIDER,
-  isProviderAvailable,
   isRuntimeModeAbove,
   latestProviderTurnForAttempt,
   MessageId,
@@ -33,10 +32,14 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { kitActivity } from "./activity.ts";
-import type { KitRequest, KitResponse } from "./protocol.ts";
+import {
+  kitCreationId as creationId,
+  kitMessageReceipt as messageReceipt,
+  kitOrigin as origin,
+  kitRequestId,
+} from "./identity.ts";
+import { isKitProviderReady, type KitRequest, type KitResponse } from "./protocol.ts";
 
-const origin = { createdBy: "system", creationSource: "server" } as const;
-const creationId = (id: ThreadId) => CommandId.make(`panther:kit:${id}`);
 // Kit's socket reader rejects larger frames. Return a small, definitive outcome on overflow.
 const maxReplyBytes = 8 * 1024 * 1024;
 const encodeReply = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -62,17 +65,6 @@ const kitThread = Effect.fnUntraced(function* (projectId: ProjectId, threadId: T
   )
     return "denied" as const;
   return shell;
-});
-
-const messageReceipt = Effect.fnUntraced(function* (threadId: ThreadId, id: MessageId) {
-  const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-  const receipt = yield* receipts.getByCommandId(CommandId.make(id));
-  if (Option.isNone(receipt)) return "absent" as const;
-  return receipt.value.threadId === threadId &&
-    receipt.value.commandType === "message.dispatch" &&
-    receipt.value.status === "accepted"
-    ? ("accepted" as const)
-    : ("denied" as const);
 });
 
 const attemptRecords = Effect.fnUntraced(function* (projectId: ProjectId, run: OrchestrationV2Run) {
@@ -126,9 +118,8 @@ export const activeKitRequest = Effect.fn("Kit.activeRequest")(function* (
     if (parent === undefined || parent.ordinal >= run.ordinal) return null;
     run = parent;
   }
-  const prefix = `${creationId(threadId)}:`;
-  const requestId = run.userMessageId.slice(prefix.length);
-  if (!run.userMessageId.startsWith(prefix) || !/^[0-9a-f]{32}$/u.test(requestId)) return null;
+  const requestId = kitRequestId(threadId, run.userMessageId);
+  if (requestId === null) return null;
   if ((yield* messageReceipt(threadId, run.userMessageId)) !== "accepted") return null;
   const { turn, providerThread, attempt, turnItems } = yield* attemptRecords(projectId, active);
   if (
@@ -247,13 +238,7 @@ export const handleKitRequest = Effect.fn("Kit.handleRequest")(function* (
         candidate.instanceId === input.providerInstanceId && candidate.driver === driver,
     );
     if (
-      !provider?.enabled ||
-      !provider.installed ||
-      provider.status === "error" ||
-      provider.status === "disabled" ||
-      provider.auth.status === "unauthenticated" ||
-      !isProviderAvailable(provider) ||
-      provider.supportedRuntimeModes?.includes("full-access") === false ||
+      !isKitProviderReady(provider) ||
       !(yield* threads.isProviderInstanceEnabledForProject({
         projectId,
         instanceId: provider.instanceId,

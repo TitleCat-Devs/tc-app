@@ -11,7 +11,7 @@ on:
         description: Windows installer channel
         type: choice
         default: preview
-        options: [preview, stable]
+        options: [preview, stable, skip]
 
 permissions:
   contents: read
@@ -46,6 +46,7 @@ jobs:
           echo "windows=$version" >> "$GITHUB_OUTPUT"
 
   installer:
+    if: inputs.windows != 'skip'
     needs: version
     runs-on: windows-2025
     timeout-minutes: 55

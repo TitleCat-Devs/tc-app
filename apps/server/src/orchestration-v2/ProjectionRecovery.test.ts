@@ -21,6 +21,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -28,10 +29,12 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { kitCreationId, kitOrigin } from "../panther/kit/identity.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
@@ -50,6 +53,7 @@ const layerRecoveryTest = ProviderRuntimeRecovery.layer.pipe(
           ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
           EffectOutbox.layer,
           IdAllocator.layer,
+          CommandReceiptStore.layer,
         ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
       ),
     ),
@@ -67,7 +71,7 @@ const createThread = Effect.fn(function* (
 ) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
-  const threadId = ThreadId.make(`thread:recovery:${name}`);
+  const threadId = overrides.id ?? ThreadId.make(`thread:recovery:${name}`);
   const thread: OrchestrationV2AppThread = {
     createdBy: "user",
     creationSource: "web",
@@ -101,6 +105,95 @@ const createThread = Effect.fn(function* (
   });
   return threadId;
 });
+
+it.effect.each(["unclaimed", "claimed", "unowned"] as const)(
+  "only sends a Kit prompt again after restart when it was accepted and never claimed (%s)",
+  (kind) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const threadId = yield* createThread("Kit restart", {
+        id: ThreadId.make(`kit-${"1".repeat(32)}`),
+        ...kitOrigin,
+      });
+      const messageId = MessageId.make(`${kitCreationId(threadId)}:${"2".repeat(32)}`);
+      const runId = yield* createRun(threadId, "starting", {
+        userMessageId: messageId,
+        startedAt: null,
+      });
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* projections.apply({
+        id: EventId.make("event:kit-input"),
+        type: "message.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: null,
+          role: "user",
+          text: "Kit prompt",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          ...kitOrigin,
+        },
+      });
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const accepted = {
+        threadId,
+        acceptedAt: now,
+        resultSequence: 1,
+        status: "accepted",
+        error: null,
+      } as const;
+      if (kind !== "unowned") {
+        yield* receipts.upsert({
+          ...accepted,
+          commandId: kitCreationId(threadId),
+          commandType: "thread.create",
+        });
+      }
+      const commandId = CommandId.make(messageId);
+      yield* receipts.upsert({ ...accepted, commandId, commandType: "message.dispatch" });
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* outbox.enqueue([
+        {
+          id: "effect:kit-start",
+          threadId,
+          commandId,
+          request: { type: "provider-turn.start", runId },
+        },
+      ]);
+      if (kind === "claimed") {
+        const start = yield* outbox.claimNext({ workerId: "before-restart" });
+        assert.equal(start._tag, "Some");
+      }
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      yield* recovery.reconcile("shutdown");
+      yield* recovery.recover;
+      const thread = yield* projections.getThreadProjection(threadId);
+      assert.deepEqual(
+        thread.runs.map((run) => [run.id, run.status]),
+        [[runId, kind === "unclaimed" ? "starting" : "cancelled"]],
+      );
+      const resends = yield* outbox.listByCommandId(
+        CommandId.make(`command:restart-resend:${runId}`),
+      );
+      assert.equal(
+        resends.filter((row) => row.status === "pending").length,
+        kind === "unclaimed" ? 1 : 0,
+      );
+    }).pipe(
+      Effect.provide(layerRecoveryTest),
+      Effect.provideService(HostProcess.Environment, {
+        PANTHER_KIT_SOCKET: "/kit.sock",
+        PANTHER_KIT_PROJECT_ID: "project:recovery",
+      }),
+    ),
+);
 
 const createRun = Effect.fn(function* (
   threadId: ThreadId,

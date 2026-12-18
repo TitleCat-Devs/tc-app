@@ -18,13 +18,40 @@ import * as NodeHttp from "node:http";
 import * as ServerConfig from "../../config.ts";
 import { guardHttpResponseWriteErrors } from "../../httpResponseErrorGuard.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerRuntimeStartup from "../../serverRuntimeStartup.ts";
-import { decodeRequest } from "./protocol.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { decodeRequest, isKitProviderReady } from "./protocol.ts";
 import { activeKitRequest, handleKitRequest } from "./turns.ts";
 
 const maxBytes = 4 * 1024 * 1024;
 const reject = (status: number) => HttpServerResponse.empty({ status });
 const kitSocket = HostProcess.Environment.pipe(Effect.map((env) => env.PANTHER_KIT_SOCKET));
+
+const providersReady = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const { providerInstances } = yield* settings.getSettings;
+  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const configured = (yield* instances.listInstances).filter(
+    (entry) =>
+      entry.enabled &&
+      Object.hasOwn(providerInstances, entry.instanceId) &&
+      (entry.driverKind === "codex" ||
+        entry.driverKind === "claudeAgent" ||
+        entry.driverKind === "antigravity"),
+  );
+  for (const entry of configured) {
+    if (yield* entry.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) return false;
+  }
+  const providers = yield* registry.getProviders;
+  return configured.some((entry) =>
+    providers.some(
+      (provider) => provider.instanceId === entry.instanceId && isKitProviderReady(provider),
+    ),
+  );
+});
 
 export const outsideKit = <E, R>(background: Layer.Layer<never, E, R>) =>
   Layer.unwrap(kitSocket.pipe(Effect.map((socket) => (socket ? Layer.empty : background))));
@@ -90,6 +117,13 @@ const listen = Effect.gen(function* () {
       if (Option.isNone(decoded)) return reject(400);
       const input = decoded.value;
       yield* startup.awaitCommandReady;
+      if (input.op === "readiness") {
+        return HttpServerResponse.jsonUnsafe({
+          threadId: input.threadId,
+          requestId: input.requestId,
+          status: (yield* providersReady) ? "ready" : "starting",
+        });
+      }
       // On a lost acknowledgement the next status read must observe the committed command.
       return yield* locks.withLock(
         input.threadId,

@@ -125,6 +125,12 @@ const smoke = Effect.fn("PantherKitSmoke.verify")(function* (input: {
   if (result.status !== "unknown" || (entry.mode & 0o777) !== 0o600) {
     return yield* new KitSmokeError({ message: "Kit socket was not ready with private access." });
   }
+  const readiness = yield* call({ op: "readiness" }).pipe(Effect.flatMap(decodeStatus));
+  if (readiness.status !== "starting") {
+    return yield* new KitSmokeError({
+      message: "Kit reported readiness without a configured provider.",
+    });
+  }
   const exposed = yield* request([], `http://127.0.0.1:${port}/kit`, { op: "status" }).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),

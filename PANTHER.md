@@ -176,4 +176,4 @@ Use the Linux runtime archive from that same workflow run for Kit. Keep its bund
 runtime dependencies beside the executable and verify the included revision and archive checksum.
 Stage it on the private host and follow
 [Kit's private Panther deployment procedure](https://github.com/TitleCat-Devs/titlecat/blob/main/kit/DEPLOY.md#private-panther-execution)
-to drain the running host, switch its executable pin, and verify the private listener.
+to pause new Panther turns briefly, switch the executable pin, and verify the private listener.

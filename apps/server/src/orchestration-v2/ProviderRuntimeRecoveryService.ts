@@ -19,10 +19,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { CommandReceiptStoreV2 } from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isAcceptedKitPrompt } from "../panther/kit/identity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   restartContinuationBlocked,
@@ -179,6 +181,7 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const receipts = yield* CommandReceiptStoreV2;
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -459,7 +462,33 @@ export const make = Effect.gen(function* () {
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
-      for (const run of unattendedRuns) {
+      for (const run of continueAfterRestart ? unstartedRuns : []) {
+        const unattended = unattendedRuns.includes(run);
+        if (!unattended) {
+          if (
+            !queuedMessages.some(
+              (message) =>
+                message.id === run.userMessageId &&
+                message.createdBy === "system" &&
+                message.creationSource === "server",
+            )
+          )
+            continue;
+          const kitPrompt = yield* isAcceptedKitPrompt(projection.thread, run.userMessageId).pipe(
+            Effect.provideService(CommandReceiptStoreV2, receipts),
+          );
+          if (!kitPrompt) continue;
+          const starts = yield* outbox.listByCommandId(CommandId.make(run.userMessageId));
+          // A worker may have reached the provider before its acknowledgement made it to SQLite.
+          if (
+            !starts.some(
+              (effect) =>
+                effect.request.type === "provider-turn.start" && effect.request.runId === run.id,
+            ) ||
+            starts.some((effect) => effect.attemptCount > 0)
+          )
+            continue;
+        }
         if (
           restartContinuationBlocked(projection, run, now, false) ||
           (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
@@ -486,7 +515,10 @@ export const make = Effect.gen(function* () {
           ),
         );
         // A prompt whose start keeps crashing the server would otherwise be sent forever.
-        if (earlierResends.filter((effect) => effect.attemptCount > 0).length >= MAX_RESENDS) {
+        if (
+          earlierResends.filter((effect) => effect.attemptCount > 0).length >=
+          (unattended ? MAX_RESENDS : 1)
+        ) {
           yield* Effect.logWarning("Not resending a prompt that restarts cut too many times", {
             threadId: projection.thread.id,
             runId: run.id,

@@ -199,13 +199,38 @@ jobs:
         with:
           install-args: --filter=t3... --filter=@t3tools/scripts...
 
-      - name: Build the Kit Linux host
-        run: vp run --filter t3 build:exe --target linux-x64
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
 
-      - name: Verify the private Kit socket
-        run: vp exec -- node scripts/panther/smoke-kit-host.ts --executable apps/server/dist-exe/t3-linux-x64 --version "$APP_VERSION"
+      - name: Install Linux packaging tools
+        run: sudo apt-get update && sudo apt-get install -y patchelf libatomic1
 
-      - name: Record tested Kit revision
+      - name: Build the complete Linux runtime
         run: |
-          printf 'Kit source: %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-          sha256sum apps/server/dist-exe/t3-linux-x64 >> "$GITHUB_STEP_SUMMARY"
+          vp run --filter t3 build
+          vp run --filter t3 build:exe --target linux-x64
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+          mkdir "$RUNNER_TEMP/kit-resource-monitor"
+          cp native/resource-monitor/target/release/t3-resource-monitor "$RUNNER_TEMP/kit-resource-monitor/"
+          vp exec -- node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$APP_VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/kit-resource-monitor" --output-dir kit-release
+
+      - name: Smoke-test the extracted runtime and private Kit socket
+        run: |
+          archive="kit-release/t3-$APP_VERSION-linux-x64.tar.gz"
+          vp exec -- node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$APP_VERSION"
+          mkdir "$RUNNER_TEMP/panther-kit-check"
+          tar -xf "$archive" -C "$RUNNER_TEMP/panther-kit-check"
+          vp exec -- node scripts/panther/smoke-kit-host.ts \
+            --executable "$RUNNER_TEMP/panther-kit-check/t3-$APP_VERSION-linux-x64/t3" --version "$APP_VERSION"
+          git rev-parse HEAD > kit-release/REVISION
+          (cd kit-release && sha256sum ./*.tar.gz > SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: panther-linux-x64
+          path: kit-release/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

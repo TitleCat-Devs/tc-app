@@ -169,9 +169,11 @@ Download and extract the verified Windows artifact. On the Mac at that same revi
 `node scripts/panther-release-mac.ts --release-version <version> --windows-artifacts <directory>`.
 The publisher checks the Windows checksum and source revision before publishing alongside macOS
 and Chrome. Signed Windows releases publish the updater manifest and the permanent installer.
+If macOS and Chrome have already rolled out, add `--windows-only` to publish a verified Windows
+package for the same release.
 
-Build the private Kit executable at the same revision with
-`APP_VERSION=<version> vp run --filter t3 build:exe --target linux-x64`. Record the checkout SHA
-and the executable checksum. Stage it privately and follow
+Use the Linux runtime archive from that same workflow run for Kit. Keep its bundled libraries and
+runtime dependencies beside the executable and verify the included revision and archive checksum.
+Stage it on the private host and follow
 [Kit's private Panther deployment procedure](https://github.com/TitleCat-Devs/titlecat/blob/main/kit/DEPLOY.md#private-panther-execution)
 to drain the running host, switch its executable pin, and verify the private listener.

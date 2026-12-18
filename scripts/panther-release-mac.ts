@@ -710,14 +710,56 @@ const command = Command.make(
     provisioningProfile: Flag.String("provisioning-profile").pipe(Flag.optional),
     releaseVersion: Flag.String("release-version").pipe(Flag.optional),
     windowsArtifacts: Flag.String("windows-artifacts").pipe(Flag.optional),
+    windowsOnly: Flag.Boolean("windows-only").pipe(Flag.withDefault(false)),
   },
-  ({ dryRun, provisioningProfile, releaseVersion, windowsArtifacts }) =>
+  ({ dryRun, provisioningProfile, releaseVersion, windowsArtifacts, windowsOnly }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const hostEnv = yield* HostProcess.Environment;
       const repoRoot = path.resolve(import.meta.dirname, "..");
       const outputDir = path.join(repoRoot, "release", "panther-mac");
+
+      const revision = yield* read("git", ["rev-parse", "HEAD"]);
+      if (!/^[a-f0-9]{40}$/.test(revision)) {
+        return yield* fail("Could not verify the release revision.");
+      }
+      if (!dryRun) {
+        const upstream = yield* read("git", ["ls-remote", "--heads", "origin", "refs/heads/main"]);
+        if (upstream.split(/\s+/u)[0] !== revision) {
+          return yield* fail("A Panther release must build the current revision of origin/main.");
+        }
+      }
+      if (windowsOnly) {
+        if (Option.isNone(windowsArtifacts) || Option.isNone(releaseVersion)) {
+          return yield* fail("--windows-only requires --windows-artifacts and --release-version.");
+        }
+        const bucket = yield* updatesBucket();
+        const macFeed = yield* aws([
+          "s3",
+          "cp",
+          `s3://${bucket}/mac/latest-mac.yml`,
+          "-",
+          "--only-show-errors",
+        ]);
+        if (
+          /^version:\s*(\S+)$/mu.exec(macFeed)?.[1] !== releaseVersion.value ||
+          /^revision:\s*(\S+)$/mu.exec(macFeed)?.[1] !== revision
+        )
+          return yield* fail(
+            "The active macOS release must use the same release version and revision.",
+          );
+        const windows = yield* verifyWindowsRelease(
+          path.resolve(windowsArtifacts.value),
+          releaseVersion.value,
+          revision,
+        );
+        if (!dryRun) yield* publishWindows(windows);
+        yield* Effect.log(
+          `${dryRun ? "Verified" : "Published"} Panther Windows ${windows.version}.`,
+        );
+        return;
+      }
 
       const rawProfilePath = Option.getOrElse(
         provisioningProfile,
@@ -755,16 +797,6 @@ const command = Command.make(
       }
 
       yield* preflight();
-      const revision = yield* read("git", ["rev-parse", "HEAD"]);
-      if (!/^[a-f0-9]{40}$/.test(revision)) {
-        return yield* fail("Could not verify the release revision.");
-      }
-      if (!dryRun) {
-        const upstream = yield* read("git", ["ls-remote", "--heads", "origin", "refs/heads/main"]);
-        if (upstream.split(/\s+/u)[0] !== revision) {
-          return yield* fail("A Panther release must build the current revision of origin/main.");
-        }
-      }
       const version = yield* nextVersion(Option.getOrUndefined(releaseVersion));
       const windows = yield* Option.match(windowsArtifacts, {
         onNone: () => Effect.undefined,

@@ -548,10 +548,13 @@ const publishWindows = Effect.fn("release.publishWindows")(function* (
       aws([
         "s3api",
         "list-objects-v2",
+        "--no-paginate",
         "--bucket",
         bucket,
         "--prefix",
         "windows/latest.yml",
+        "--max-keys",
+        "1",
         "--query",
         "KeyCount",
         "--output",

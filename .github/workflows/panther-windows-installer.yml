@@ -49,6 +49,9 @@ jobs:
     needs: version
     runs-on: windows-2025
     timeout-minutes: 55
+    permissions:
+      contents: read
+      id-token: write
     env:
       PANTHER_WINDOWS_VERSION: ${{ needs.version.outputs.windows }}
       PANTHER_WINDOWS_CHANNEL: ${{ inputs.windows }}
@@ -85,22 +88,27 @@ jobs:
       - name: Build resource monitor
         run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
 
+      - name: Sign in to Azure for Windows signing
+        if: inputs.windows == 'stable'
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.PANTHER_WINDOWS_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.PANTHER_WINDOWS_SIGNING_TENANT_ID }}
+          allow-no-subscriptions: true
+
       - name: Build and verify Windows package
         shell: pwsh
         env:
-          AZURE_TENANT_ID: ${{ inputs.windows == 'stable' && secrets.AZURE_TENANT_ID || '' }}
-          AZURE_CLIENT_ID: ${{ inputs.windows == 'stable' && secrets.AZURE_CLIENT_ID || '' }}
-          AZURE_CLIENT_SECRET: ${{ inputs.windows == 'stable' && secrets.AZURE_CLIENT_SECRET || '' }}
-          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || '' }}
-          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME || '' }}
-          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME || '' }}
-          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ inputs.windows == 'stable' && secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME || '' }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
         run: |
           $buildArgs = @('--build-version', $env:PANTHER_WINDOWS_VERSION, '--output-dir', 'installer', '--verbose')
           if ($env:PANTHER_WINDOWS_CHANNEL -eq 'stable') {
-            $required = @('AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT', 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME', 'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME', 'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME')
+            $required = @('AZURE_TRUSTED_SIGNING_ENDPOINT', 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME', 'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME', 'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME')
             foreach ($name in $required) {
-              if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Windows signing secret $name is missing" }
+              if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Windows signing variable $name is missing" }
             }
             $env:T3CODE_DESKTOP_UPDATE_URL = 'https://d26dwlusf44lwh.cloudfront.net/windows'
             $buildArgs += '--signed'

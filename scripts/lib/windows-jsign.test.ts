@@ -28,13 +28,17 @@ type Reply = { readonly exitCode: number; readonly stderr?: string; readonly wri
 
 /** Stands in for jsign. Records the bytes it received and applies each reply in turn. */
 function stubJsign(replies: ReadonlyArray<Reply>) {
-  const inputs: Array<{ readonly path: string; readonly content: string }> = [];
+  const inputs: Array<{
+    readonly path: string;
+    readonly content: string;
+    readonly args: ReadonlyArray<string>;
+  }> = [];
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
       const target = args.at(-1)!;
-      inputs.push({ path: target, content: yield* fs.readFileString(target) });
+      inputs.push({ path: target, content: yield* fs.readFileString(target), args });
       const reply = replies[inputs.length - 1] ?? replies.at(-1)!;
       if (reply.write !== undefined) yield* fs.writeFileString(target, reply.write);
       return ChildProcessSpawner.makeHandle({
@@ -61,7 +65,10 @@ function stubJsign(replies: ReadonlyArray<Reply>) {
 
 const signed = (content: string): Reply => ({ exitCode: 0, write: `${content}+signature` });
 
-const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Reply>) {
+const runSign = Effect.fn("test.runSign")(function* (
+  replies: ReadonlyArray<Reply>,
+  signingEnv: Readonly<Record<string, string>> = {},
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-jsign-" });
@@ -84,6 +91,7 @@ const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Repl
             AZURE_TRUSTED_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
             AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: "acct",
             AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: "profile",
+            ...signingEnv,
           },
         }),
       ),
@@ -106,6 +114,23 @@ const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Repl
 });
 
 it.layer(NodeServices.layer)("signWithJsign", (it) => {
+  it.effect("passes an Azure access token by environment reference", () =>
+    Effect.gen(function* () {
+      const token = "test-access-token";
+      const result = yield* runSign([signed(UNSIGNED)], {
+        AZURE_TRUSTED_SIGNING_ACCESS_TOKEN: token,
+      });
+      const args = result.inputs[0]!.args;
+      assert.isTrue(result.ok);
+      assert.include(args, "--storepass");
+      assert.strictEqual(
+        args[args.indexOf("--storepass") + 1],
+        "env:AZURE_TRUSTED_SIGNING_ACCESS_TOKEN",
+      );
+      assert.notInclude(args.join(" "), token);
+    }),
+  );
+
   it.effect("retries transient Azure errors on a fresh copy and keeps only the signed file", () =>
     Effect.gen(function* () {
       const result = yield* runSign([

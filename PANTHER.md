@@ -162,7 +162,7 @@ git diff upstream/main --stat -- . ':!**/panther/**' ':!apps/web/src/routes/_cha
 Publish from the same commit on `main`. Choose a macOS release number and dispatch
 **Panther release artifacts** on `main` with that number. The workflow tests the private Kit
 listener on Linux, and installs and upgrades the x64 Windows package on Windows.
-The stable Windows job uses the [Windows signing credentials](docs/operations/03_release.md#azure-trusted-signing-windows).
+The stable Windows job uses [Panther's Windows signing profile](docs/operations/03_release.md#panther-windows-signing).
 Use the preview channel while those credentials are being provisioned.
 
 Download and extract the verified Windows artifact. On the Mac at that same revision, run

@@ -61,6 +61,37 @@ Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workfl
 
 Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, and `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` with an Entra service principal granted Trusted Signing permissions.
 
+### Panther Windows signing
+
+Create an Azure Artifact Signing Public Trust profile for the verified TitleCat organization.
+Give the CI identity **Artifact Signing Certificate Profile Signer** on that profile. Configure
+its federated credential with GitHub's issuer (`https://token.actions.githubusercontent.com`),
+audience `api://AzureADTokenExchange`, and subject `repo:TitleCat-Devs/tc-app:ref:refs/heads/main`.
+
+Set these GitHub Actions repository variables for **Panther release artifacts**:
+
+- `PANTHER_WINDOWS_SIGNING_CLIENT_ID` and `PANTHER_WINDOWS_SIGNING_TENANT_ID`
+- `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, and
+  `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`
+- `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`, the certificate's exact Common Name
+
+Dispatch the `stable` Windows build from your Mac with
+`gh workflow run panther-windows-installer.yml --ref main -f release=1.YYYYMMDD.N -f windows=stable`.
+
+For a local Windows build on macOS, install Azure CLI and Jsign (7.6 or newer), and grant your
+Entra user the signer role on the same profile. Set the four `AZURE_TRUSTED_SIGNING_*` profile
+settings above in your shell. Sign in to the TitleCat directory with `az login --tenant <tenant>`
+and supply a short-lived access token to the build:
+
+```sh
+signing_token=$(az account get-access-token --resource https://codesigning.azure.net --query accessToken -o tsv) &&
+  AZURE_TRUSTED_SIGNING_ACCESS_TOKEN="$signing_token" vp run dist:desktop:win:x64 --signed
+unset signing_token
+```
+
+Use the Windows CI artifact for publication so the installer and updater metadata have passed
+the native install and upgrade checks.
+
 ## Ongoing stable release checklist
 
 1. Verify the latest nightly (desktop launch, `npm view t3@<version> version`, remote server update + DB migration smoke test).

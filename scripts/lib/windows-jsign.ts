@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -19,6 +20,7 @@ const TRANSIENT_JSIGN_ERROR =
   /\bInternalError - |HTTP Error (?:429|5\d\d)\b|java\.net\.(?:SocketTimeoutException|ConnectException)\b|Connection reset\b/;
 const JSIGN_RETRIES = 3;
 const STDERR_TAIL_CHARS = 64 * 1024;
+const ACCESS_TOKEN_ENV = "AZURE_TRUSTED_SIGNING_ACCESS_TOKEN";
 
 export class JsignFailedError extends Schema.TaggedError<JsignFailedError>()("JsignFailedError", {
   file: Schema.String,
@@ -54,11 +56,12 @@ const runJsign = Effect.fn("runJsign")(function* (jsign: string, args: ReadonlyA
 });
 
 export const signWithJsign = Effect.fn("signWithJsign")(function* (file: string) {
-  const { jsign, endpoint, account, profile } = yield* Config.all({
+  const { jsign, endpoint, account, profile, accessToken } = yield* Config.all({
     jsign: Config.String("T3CODE_JSIGN").pipe(Config.withDefault("jsign")),
     endpoint: Config.String("AZURE_TRUSTED_SIGNING_ENDPOINT"),
     account: Config.String("AZURE_TRUSTED_SIGNING_ACCOUNT_NAME"),
     profile: Config.String("AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME"),
+    accessToken: Config.option(Config.Redacted(ACCESS_TOKEN_ENV)),
   });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -69,6 +72,7 @@ export const signWithJsign = Effect.fn("signWithJsign")(function* (file: string)
     new URL(endpoint).host,
     "--alias",
     `${account}/${profile}`,
+    ...(Option.isSome(accessToken) ? ["--storepass", `env:${ACCESS_TOKEN_ENV}`] : []),
     "--alg",
     "SHA-256",
     "--tsaurl",

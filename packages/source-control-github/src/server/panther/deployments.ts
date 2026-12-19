@@ -9,11 +9,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
+import { parse as parseYaml } from "yaml";
 
 import * as GitHubHttpClient from "../GitHubHttpClient.ts";
 import * as GitHubRest from "../GitHubRest.ts";
 
 type Target = PantherDeploymentResult["targets"][number];
+type Workflow = NonNullable<PantherDeploymentResult["workflows"]>[number];
+type Stage = Workflow["stages"][number];
 const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/i));
 const Pull = Schema.Struct({
   merged: Schema.Boolean,
@@ -27,7 +30,10 @@ const Checks = Schema.Struct({
   ),
 });
 const Comparison = Schema.Struct({ status: Schema.String });
-const Commit = Schema.Struct({ sha: Revision });
+const Commit = Schema.Struct({
+  sha: Revision,
+  commit: Schema.optionalKey(Schema.Struct({ message: Schema.String })),
+});
 const Deployments = Schema.Array(
   Schema.Struct({
     id: Schema.Number,
@@ -37,32 +43,79 @@ const Deployments = Schema.Array(
     transient_environment: Schema.optional(Schema.Boolean),
   }),
 );
-const Statuses = Schema.Array(Schema.Struct({ state: Schema.String }));
+const Statuses = Schema.Array(
+  Schema.Struct({
+    state: Schema.String,
+    created_at: Schema.optionalKey(Schema.String),
+  }),
+);
 const Runs = Schema.Struct({
   workflow_runs: Schema.Array(
     Schema.Struct({
       id: Schema.Number,
       head_sha: Revision,
       event: Schema.String,
+      path: Schema.optionalKey(Schema.String),
+      name: Schema.optionalKey(Schema.String),
     }),
   ),
 });
 const Jobs = Schema.Struct({
   jobs: Schema.Array(
     Schema.Struct({
+      id: Schema.optionalKey(Schema.Number),
       name: Schema.String,
       status: Schema.String,
       conclusion: Schema.NullOr(Schema.String),
+      completed_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
 });
+
+const WorkflowDefinition = Schema.Struct({
+  jobs: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      name: Schema.optionalKey(Schema.String),
+      needs: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    }),
+  ),
+});
+const decodeWorkflow = Schema.decodeUnknownOption(WorkflowDefinition);
+
+function workflowDefinition(body: string) {
+  try {
+    const definition = decodeWorkflow(parseYaml(body, { maxAliasCount: 0 }));
+    return definition._tag === "Some" ? definition.value.jobs : {};
+  } catch {
+    return {};
+  }
+}
+
+function stageState(status: string, conclusion: string | null): Stage["state"] {
+  switch (conclusion) {
+    case "success":
+      return "passed";
+    case "failure":
+    case "timed_out":
+    case "action_required":
+      return "failed";
+    case "neutral":
+    case "cancelled":
+    case "skipped":
+      return "skipped";
+  }
+  if (status === "in_progress") return "running";
+  if (["queued", "waiting", "pending", "requested"].includes(status)) return "queued";
+  return "unknown";
+}
 
 const titlecatJobs = [
   { name: "Web", job: "deploy-web" },
   { name: "Jobs", job: "deploy-job" },
   { name: "NTA jobs", job: "deploy-nta-job" },
   { name: "Scraper", job: "deploy-scraper" },
-  { name: "Kit", job: "deploy-kit" },
+  { name: "Kit", job: "deploy-kit", requiresReceipt: true },
 ] as const;
 
 function unknown(name: string, url: string | null = null): Target {
@@ -87,7 +140,10 @@ export class ProductionDeployments extends Context.Service<
       readonly revision: string;
       readonly replaced: ReadonlyArray<string>;
     } | null>;
-    readonly read: (reference: string) => Effect.Effect<PantherDeploymentResult>;
+    readonly read: (
+      reference: string,
+      includeWorkflows?: boolean,
+    ) => Effect.Effect<PantherDeploymentResult>;
   }
 >()("@t3tools/source-control-github/server/panther/deployments/ProductionDeployments") {}
 
@@ -150,7 +206,10 @@ const make = Effect.gen(function* () {
     return { revision, replaced };
   });
 
-  const read = Effect.fn("ProductionDeployments.read")(function* (reference: string) {
+  const read = Effect.fn("ProductionDeployments.read")(function* (
+    reference: string,
+    includeWorkflows = false,
+  ) {
     const link = parsePantherDeploymentReference(reference);
     if (!link) return noRevision;
     const repository = link.repository;
@@ -204,8 +263,9 @@ const make = Effect.gen(function* () {
               ],
               { concurrency: 2 },
             );
-            const evidence = { name, url, revision: latest.sha };
             const status = history?.[0]?.state;
+            const observedAt = history?.[0]?.created_at;
+            const evidence = { name, url, revision: latest.sha, ...(observedAt && { observedAt }) };
             if (includes(relation)) {
               if (status === "success") return { ...evidence, state: "live" } as const;
               if (status === "in_progress") return { ...evidence, state: "deploying" } as const;
@@ -249,9 +309,22 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => unknown("Panther stable for Mac")),
     );
 
+    type Run = (typeof Runs.Type.workflow_runs)[number];
+    type Job = (typeof Jobs.Type.jobs)[number];
+    type Attempt = { readonly run: Run; readonly jobs: ReadonlyArray<Job> };
+    const listJobs = Effect.fn("ProductionDeployments.listJobs")(function* (run: Run) {
+      const result = yield* json(`${root}/actions/runs/${run.id}/jobs?per_page=30`, Jobs);
+      return { run, jobs: result?.jobs ?? [] } satisfies Attempt;
+    });
+    const runUrl = (run: Run) => `${site}/actions/runs/${run.id}`;
+
     const titlecatRollouts = Effect.fn("ProductionDeployments.titlecatRollouts")(function* (
       workflow: string,
-      jobs: ReadonlyArray<{ readonly name: string; readonly job: string }>,
+      jobs: ReadonlyArray<{
+        readonly name: string;
+        readonly job: string;
+        readonly requiresReceipt?: boolean;
+      }>,
     ) {
       const runs = yield* json(
         `${root}/actions/workflows/${workflow}/runs?branch=main&per_page=5`,
@@ -261,16 +334,19 @@ const make = Effect.gen(function* () {
         ({ event }) => event === "push" || event === "workflow_dispatch",
       );
       const attempts = yield* Effect.forEach(
-        production,
-        (run) =>
-          json(`${root}/actions/runs/${run.id}/jobs?per_page=30`, Jobs).pipe(
-            Effect.map((result) => ({ run, jobs: result?.jobs ?? [] })),
-          ),
+        production.map((run) => ({ ...run, path: run.path ?? `.github/workflows/${workflow}` })),
+        listJobs,
         { concurrency: 3 },
       );
+      const exact = attempts.find(
+        ({ run }) => run.head_sha.toLowerCase() === revision.toLowerCase(),
+      );
+      const exactUrl = exact ? runUrl(exact.run) : null;
       const comparisons = new Map<string, string>();
-      return yield* Effect.forEach(jobs, ({ name, job }) =>
+      const targets = yield* Effect.forEach(jobs, ({ name, job, requiresReceipt }) =>
         Effect.gen(function* () {
+          const exactJob = exact?.jobs.find((stage) => stage.name === job);
+          if (exactJob?.conclusion === "skipped") return null;
           let latest: { url: string; revision: string } | null = null;
           for (const attempt of attempts) {
             const target = attempt.jobs.find(
@@ -280,9 +356,9 @@ const make = Effect.gen(function* () {
             const published = attempt.run.head_sha;
             const relation = comparisons.get(published) ?? (yield* compare(published));
             comparisons.set(published, relation);
-            const url = `${site}/actions/runs/${attempt.run.id}`;
+            const url = runUrl(attempt.run);
             if (latest) {
-              if (includes(relation) && target.conclusion === "success") {
+              if (!requiresReceipt && includes(relation) && target.conclusion === "success") {
                 return { name, ...latest, state: "rolled_back" } satisfies Target;
               }
               continue;
@@ -292,43 +368,57 @@ const make = Effect.gen(function* () {
                 target.conclusion !== "success" ||
                 (relation !== "behind" && relation !== "diverged")
               )
-                return { ...unknown(name, url), revision: published };
+                return exactJob ? unknown(name, exactUrl) : null;
               latest = { url, revision: published };
               continue;
             }
+            // Kit's job can succeed during a deployment hold without updating the host.
             const state =
               target.conclusion === "success"
-                ? "verified"
-                : target.conclusion === "failure" || target.conclusion === "timed_out"
+                ? requiresReceipt
+                  ? "unknown"
+                  : "verified"
+                : stageState(target.status, target.conclusion) === "failed"
                   ? "failed"
                   : target.status === "in_progress"
                     ? "deploying"
-                    : target.status === "queued"
+                    : stageState(target.status, target.conclusion) === "queued"
                       ? "queued"
                       : "unknown";
-            return { name, url, revision: published, state } satisfies Target;
+            const observedAt = target.completed_at;
+            return {
+              name,
+              url,
+              revision: published,
+              state,
+              ...(observedAt && { observedAt }),
+            } satisfies Target;
           }
-          return latest
-            ? { ...unknown(name, latest.url), revision: latest.revision }
-            : unknown(name);
+          return exactJob ? unknown(name, exactUrl) : null;
         }),
       );
+      return {
+        targets: targets.filter((target) => target !== null),
+        attempts,
+        jobs,
+      };
     });
 
     const isTitlecat = repository.toLowerCase() === TITLECAT_REPOSITORY.toLowerCase();
-    const [checks, targets, mac, titlecat, plugin] = yield* Effect.all(
+    const [checks, targets, mac, titlecat, plugin, commit] = yield* Effect.all(
       [
         json(`${root}/commits/${revision}/check-runs?per_page=100`, Checks),
         githubTargets,
         repository.toLowerCase() === PANTHER_REPOSITORY.toLowerCase()
           ? macTarget
           : Effect.succeed(null),
-        isTitlecat ? titlecatRollouts("deploy.yml", titlecatJobs) : Effect.succeed([]),
+        isTitlecat ? titlecatRollouts("deploy.yml", titlecatJobs) : Effect.succeed(null),
         isTitlecat
           ? titlecatRollouts("deploy-titlecat-plugin.yml", [
               { name: "TitleCat Admin", job: "deploy" },
             ])
-          : Effect.succeed([]),
+          : Effect.succeed(null),
+        resolved ? Effect.succeed(resolved) : json(`${root}/commits/${revision}`, Commit),
       ],
       { concurrency: 3 },
     );
@@ -347,11 +437,113 @@ const make = Effect.gen(function* () {
             )
           ? "passed"
           : "unknown";
+    const rollouts = [titlecat, plugin].filter((rollout) => rollout !== null);
+    const productionTargets = [
+      ...(mac ? [mac] : []),
+      ...targets,
+      ...rollouts.flatMap((rollout) => rollout.targets),
+    ];
+    const readWorkflows = Effect.fn("ProductionDeployments.readWorkflows")(function* () {
+      const attempts = new Map<number, Attempt>();
+      const deploymentJobs = new Map<number, ReadonlyMap<string, string>>();
+      for (const rollout of rollouts) {
+        for (const attempt of rollout.attempts) {
+          const applicable = rollout.targets.filter(
+            (target) => target.url === runUrl(attempt.run) && target.state !== "unknown",
+          );
+          if (applicable.length === 0) continue;
+          attempts.set(attempt.run.id, attempt);
+          deploymentJobs.set(
+            attempt.run.id,
+            new Map(
+              rollout.jobs
+                .filter(({ name }) => applicable.some((target) => target.name === name))
+                .map(({ job, name }) => [job, name]),
+            ),
+          );
+        }
+      }
+      const exact = yield* json(`${root}/actions/runs?head_sha=${revision}&per_page=6`, Runs);
+      const remaining = (exact?.workflow_runs ?? []).filter(
+        (run) => run.head_sha.toLowerCase() === revision.toLowerCase() && !attempts.has(run.id),
+      );
+      for (const attempt of yield* Effect.forEach(remaining.slice(0, 6), listJobs, {
+        concurrency: 3,
+      })) {
+        attempts.set(attempt.run.id, attempt);
+      }
+      const workflows = yield* Effect.forEach(
+        [...attempts.values()].slice(0, 8),
+        Effect.fnUntraced(function* ({ run, jobs }) {
+          if (jobs.length === 0) return null;
+          const path = run.path?.split("@")[0];
+          const file =
+            path && /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(path)
+              ? yield* github
+                  .rest({
+                    host: "github.com",
+                    operation: "productionWorkflowDefinition",
+                    path: `${root}/contents/${path}?ref=${run.head_sha}`,
+                    accept: "application/vnd.github.raw+json",
+                    timeout: "6 seconds",
+                    maxResponseBytes: 256 * 1024,
+                    allowReserve: false,
+                  })
+                  .pipe(Effect.orElseSucceed(() => null))
+              : null;
+          const definitions =
+            file && !file.truncated && !file.invalidUtf8 ? workflowDefinition(file.body) : {};
+          const indexed = jobs.map((job, index) => {
+            const possible = Object.entries(definitions).filter(([id, definition]) => {
+              const label = definition.name ?? id;
+              return job.name === label || job.name.startsWith(label + " (");
+            });
+            return {
+              job,
+              id: String(job.id ?? index),
+              definition: possible.length === 1 ? possible[0] : undefined,
+            };
+          });
+          const bound = deploymentJobs.get(run.id);
+          const stages = indexed.map(({ job, id, definition }): Stage => {
+            const names = definition?.[1].needs;
+            const dependencies = typeof names === "string" ? [names] : (names ?? []);
+            const target = bound?.get(job.name);
+            return {
+              id,
+              name: target ?? job.name,
+              state: stageState(job.status, job.conclusion),
+              needs: indexed
+                .filter((item) => item.definition && dependencies.includes(item.definition[0]))
+                .map((item) => item.id),
+              url: job.id === undefined ? null : `${runUrl(run)}/job/${job.id}`,
+              ...(target === undefined ? {} : { target }),
+            };
+          });
+          return {
+            name:
+              run.name ||
+              path
+                ?.split("/")
+                .at(-1)
+                ?.replace(/\.ya?ml$/, "") ||
+              "GitHub Actions",
+            url: runUrl(run),
+            stages,
+          } satisfies Workflow;
+        }),
+        { concurrency: 3 },
+      );
+      return workflows.filter((workflow) => workflow !== null);
+    });
+    const title = commit?.commit?.message.split("\n", 1)[0]?.trim().slice(0, 200);
     return {
       revision,
       commitUrl: `${site}/commit/${revision}`,
+      ...(title ? { title } : {}),
       checks: checkState,
-      targets: [...(mac ? [mac] : []), ...targets, ...titlecat, ...plugin],
+      targets: productionTargets,
+      ...(includeWorkflows ? { workflows: yield* readWorkflows() } : {}),
     } satisfies PantherDeploymentResult;
   });
   return ProductionDeployments.of({ read, resolveCommit, pullRevision });

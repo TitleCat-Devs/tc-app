@@ -21,9 +21,19 @@ const DeploymentState = Schema.Literals([
   "rolled_back",
 ]);
 
+const WorkflowStage = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  state: Schema.Literals(["passed", "queued", "running", "skipped", "failed", "unknown"]),
+  needs: Schema.Array(Schema.String),
+  url: Schema.NullOr(Schema.String),
+  target: Schema.optionalKey(Schema.String),
+});
+
 export const PantherDeploymentResult = Schema.Struct({
   revision: Schema.NullOr(Schema.String),
   commitUrl: Schema.NullOr(Schema.String),
+  title: Schema.optionalKey(Schema.String),
   recordedCommits: Schema.optionalKey(Schema.Array(Schema.String)),
   checks: Schema.Literals(["unknown", "checking", "passed", "failed"]),
   targets: Schema.Array(
@@ -32,7 +42,17 @@ export const PantherDeploymentResult = Schema.Struct({
       state: DeploymentState,
       revision: Schema.NullOr(Schema.String),
       url: Schema.NullOr(Schema.String),
+      observedAt: Schema.optionalKey(Schema.String),
     }),
+  ),
+  workflows: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        url: Schema.String,
+        stages: Schema.Array(WorkflowStage),
+      }),
+    ),
   ),
 });
 
@@ -47,6 +67,7 @@ export const PantherThreadProduction = Schema.Struct({
     Schema.Struct({
       url: Schema.String,
       replacedBy: Schema.NullOr(Schema.String),
+      replacementPull: Schema.optionalKey(Schema.String),
       evidence: PantherDeploymentResult,
     }),
   ),

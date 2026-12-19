@@ -1319,7 +1319,10 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
     HttpApiGroup.make("pantherProduction").add(
       HttpApiEndpoint.post("read", "/api/panther/production", {
         headers: OptionalBearerHeaders,
-        payload: Schema.Struct({ threadId: ThreadId }),
+        payload: Schema.Struct({
+          threadId: ThreadId,
+          includeWorkflows: Schema.optionalKey(Schema.Boolean),
+        }),
         success: PantherThreadProduction,
         error: EnvironmentScopedOperationErrors,
       }).middleware(EnvironmentAuthenticatedAuth),

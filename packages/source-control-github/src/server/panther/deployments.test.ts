@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { TITLECAT_REPOSITORY } from "@t3tools/shared/forkBrand";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient } from "effect/http";
@@ -16,11 +17,14 @@ function withGitHub(responses: Record<string, unknown>) {
   const api = Layer.succeed(GitHubRest, {
     credential: () => Effect.die("Unexpected credential lookup"),
     appCredential: () => Effect.die("Unexpected app credential lookup"),
-    rest: ({ path }) =>
+    rest: ({ path, accept }) =>
       Effect.succeed({
         status: 200,
         headers: {},
-        body: JSON.stringify(responses[path] ?? null),
+        body:
+          accept === "application/vnd.github.raw+json"
+            ? String(responses[path] ?? "")
+            : JSON.stringify(responses[path] ?? null),
         truncated: false,
         invalidUtf8: false,
       } satisfies GitHubRestResponse),
@@ -109,5 +113,112 @@ it.effect("tracks a verified descendant and a rollback independently by target",
       { name: "production web", revision: descendant, state: "live" },
       { name: "production jobs", revision: older, state: "rolled_back" },
     ]);
+  }),
+);
+
+it.effect("uses observed job outcomes and dependencies from the run's revision", () =>
+  Effect.gen(function* () {
+    const service = yield* ProductionDeployments;
+    const result = yield* service.read(`https://github.com/owner/repo/commit/${revision}`, true);
+    expect(result.title).toBe("Update the worker");
+    expect(result.workflows).toEqual([
+      {
+        name: "Release",
+        url: "https://github.com/owner/repo/actions/runs/99",
+        stages: [
+          {
+            id: "101",
+            name: "Build bundle",
+            state: "passed",
+            needs: [],
+            url: "https://github.com/owner/repo/actions/runs/99/job/101",
+          },
+          {
+            id: "102",
+            name: "Publish",
+            state: "running",
+            needs: ["101"],
+            url: "https://github.com/owner/repo/actions/runs/99/job/102",
+          },
+        ],
+      },
+    ]);
+    expect(result.targets).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      withGitHub({
+        [`${repo}/commits/${revision}`]: {
+          sha: revision,
+          commit: { message: "Update the worker\n\nDetails" },
+        },
+        [`${repo}/actions/runs?head_sha=${revision}&per_page=6`]: {
+          workflow_runs: [
+            {
+              id: 99,
+              head_sha: revision,
+              event: "push",
+              name: "Release",
+              path: ".github/workflows/release.yml",
+            },
+            {
+              id: 100,
+              head_sha: older,
+              event: "push",
+              name: "Unrelated release",
+              path: ".github/workflows/release.yml",
+            },
+          ],
+        },
+        [`${repo}/actions/runs/99/jobs?per_page=30`]: {
+          jobs: [
+            { id: 101, name: "Build bundle", status: "completed", conclusion: "success" },
+            { id: 102, name: "Publish", status: "in_progress", conclusion: null },
+          ],
+        },
+        [`${repo}/contents/.github/workflows/release.yml?ref=${revision}`]:
+          "jobs:\n  bundle:\n    name: Build bundle\n  publish:\n    name: Publish\n    needs: bundle\n",
+      }),
+    ),
+  ),
+);
+
+it.effect("uses the applicable production jobs and keeps Kit unverified without a receipt", () =>
+  Effect.gen(function* () {
+    const root = `repos/${TITLECAT_REPOSITORY}`;
+    const result = yield* Effect.flatMap(ProductionDeployments, (service) =>
+      service.read(`https://github.com/${TITLECAT_REPOSITORY}/commit/${revision}`),
+    ).pipe(
+      Effect.provide(
+        withGitHub({
+          [`${root}/actions/workflows/deploy.yml/runs?branch=main&per_page=5`]: {
+            workflow_runs: [{ id: 99, head_sha: revision, event: "push" }],
+          },
+          [`${root}/actions/runs/99/jobs?per_page=30`]: {
+            jobs: [
+              {
+                name: "deploy-web",
+                status: "completed",
+                conclusion: "success",
+                completed_at: "2026-12-19T02:05:00Z",
+              },
+              { name: "deploy-job", status: "completed", conclusion: "skipped" },
+              { name: "deploy-nta-job", status: "completed", conclusion: "skipped" },
+              { name: "deploy-scraper", status: "completed", conclusion: "skipped" },
+              { name: "deploy-kit", status: "completed", conclusion: "success" },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(result.targets).toContainEqual({
+      name: "Web",
+      url: `https://github.com/${TITLECAT_REPOSITORY}/actions/runs/99`,
+      revision,
+      state: "verified",
+      observedAt: "2026-12-19T02:05:00Z",
+    });
+    expect(result.targets.find(({ name }) => name === "Kit")?.state).toBe("unknown");
+    expect(result.targets.map(({ name }) => name)).toEqual(["Web", "Kit"]);
+    expect(result.workflows).toBeUndefined();
   }),
 );

@@ -32,11 +32,13 @@ const make = Effect.gen(function* () {
 
   const read = Effect.fn("PantherProduction.read")(function* (
     threadId: ThreadId,
+    includeWorkflows = false,
   ): Effect.fn.Return<PantherThreadProduction> {
     const thread = yield* projections.findThread(threadId).pipe(Effect.orElseSucceed(() => null));
     if (!thread || thread.deletedAt) return { commits: [] };
     const stored = yield* links.list(threadId).pipe(Effect.orElseSucceed(() => []));
     const commits = new Map(stored.map(({ url, replacedBy }) => [url, replacedBy]));
+    const replacementPulls = new Map<string, string>();
     // Before link_commits shipped, the only attributable Git output was a successful push.
     if (stored.length === 0) {
       const commands = yield* links.legacyPushOutput(threadId).pipe(Effect.orElseSucceed(() => []));
@@ -57,6 +59,7 @@ const make = Effect.gen(function* () {
         return (
           pull && {
             url: commitUrl(ref.repository, pull.revision),
+            pullUrl: ref.url,
             replaced: pull.replaced.map((sha) => commitUrl(ref.repository, sha)),
           }
         );
@@ -81,6 +84,7 @@ const make = Effect.gen(function* () {
       for (const before of pull.replaced) {
         if (commits.get(before) === null && !reaches(pull.url, before))
           commits.set(before, pull.url);
+        if (commits.get(before) === pull.url) replacementPulls.set(before, pull.pullUrl);
       }
     }
 
@@ -89,10 +93,14 @@ const make = Effect.gen(function* () {
       Effect.fnUntraced(function* ([url, replacedBy]) {
         const ref = parsePantherDeploymentReference(url);
         const checked = ref && (yield* forge.hasGitHubRepository(ref.repository));
+        const replacementPull = replacementPulls.get(url);
         return {
           url,
           replacedBy,
-          evidence: checked ? yield* deployments.read(url) : emptyEvidence,
+          ...(replacementPull === undefined ? {} : { replacementPull }),
+          evidence: checked
+            ? yield* deployments.read(url, includeWorkflows && !replacedBy)
+            : emptyEvidence,
         };
       }),
       { concurrency: 3 },

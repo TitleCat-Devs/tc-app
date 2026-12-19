@@ -1073,7 +1073,8 @@ it.each([true, false])(
     const revision = "d".repeat(40);
     const commitUrl = `https://github.com/owner/repo/commit/${revision}`;
     const previousRevision = "e".repeat(40);
-    const previousUrl = `https://github.com/owner/repo/commit/${previousRevision}`;
+    const previousUrl = `https://github.com/owner/${linked ? "repo" : "another-repo"}/commit/${previousRevision}`;
+    const workflowUrl = "https://github.com/owner/repo/actions/runs/99";
     const openExternalWebLink = vi.fn<NonNullable<WorkBrowserBridge["openExternalWebLink"]>>(
       async () => "opened",
     );
@@ -1083,7 +1084,8 @@ it.each([true, false])(
       if (new URL(request.url).pathname !== "/api/panther/production") {
         return fixtureFetch(input, init);
       }
-      checks(await request.json());
+      const payload = (await request.json()) as { includeWorkflows?: boolean };
+      checks(payload);
       if (linked && checks.mock.calls.length === 1) return Response.json({ commits: [] });
       return Response.json({
         commits: [
@@ -1093,13 +1095,33 @@ it.each([true, false])(
             evidence: {
               revision,
               commitUrl,
+              title: "Verify rollout",
               checks: "passed",
+              ...(payload.includeWorkflows && {
+                workflows: [
+                  {
+                    name: "Deploy",
+                    url: workflowUrl,
+                    stages: [
+                      { id: "build", name: "Build", state: "passed", needs: [], url: null },
+                      {
+                        id: "deploy",
+                        name: "Web rollout",
+                        state: "passed",
+                        needs: ["build"],
+                        target: "Web",
+                        url: `${workflowUrl}/job/102`,
+                      },
+                    ],
+                  },
+                ],
+              }),
               targets: [
                 {
                   name: "Web",
-                  state: "live",
+                  state: "verified",
                   revision,
-                  url: "https://github.com/owner/repo/deployments",
+                  url: workflowUrl,
                 },
               ],
             },
@@ -1107,9 +1129,11 @@ it.each([true, false])(
           {
             url: previousUrl,
             replacedBy: linked ? commitUrl : null,
+            ...(linked && { replacementPull: pullUrl }),
             evidence: {
               revision: previousRevision,
               commitUrl: previousUrl,
+              title: "Prepare worker",
               checks: "passed",
               targets: [],
             },
@@ -1125,7 +1149,7 @@ it.each([true, false])(
     await using _app = await render(<AppRoot router={router} />, { router: false });
     await expect.element(page.getByText("release: question 0")).toBeVisible();
     const dot = page.getByRole("button", {
-      name: linked ? "Production status. 1 live" : "Production status. 1 live · 1 unconfirmed",
+      name: linked ? "Production status. 1 live" : "Production status. 1 live · 1 unverified",
     });
     if (linked) {
       await userEvent.click(
@@ -1136,8 +1160,31 @@ it.each([true, false])(
     } else {
       await userEvent.click(dot);
     }
-    await expect.element(page.getByText("Checks passed").first()).toBeVisible();
-    expect(checks).toHaveBeenLastCalledWith({ threadId: thread.id });
+    const dialog = page.getByRole("dialog", { name: "Production status" });
+    const currentStages = dialog.getByRole("button", { name: "Stages for Verify rollout. Live" });
+    await expect.element(currentStages).toHaveAttribute("aria-expanded", "false");
+    const card = currentStages.element().parentElement;
+    if (!card) throw new Error("Missing production card");
+    await userEvent.hover(page.elementLocator(card));
+    await expect.element(dialog.getByRole("link", { name: /Web live dddddddd/ })).toBeVisible();
+    await expect
+      .element(dialog.getByRole("link", { name: /Web rollout Live/ }))
+      .not.toBeInTheDocument();
+    await userEvent.click(currentStages, { position: { x: 60, y: 12 } });
+    await expect.element(dialog.getByRole("link", { name: /Web rollout Live/ })).toBeVisible();
+    expect(checks).toHaveBeenCalledWith({ threadId: thread.id });
+    expect(checks).toHaveBeenCalledWith({ threadId: thread.id, includeWorkflows: true });
+    if (!linked) {
+      const anotherStages = dialog.getByRole("button", {
+        name: "Stages for Prepare worker. Unverified",
+      });
+      await expect.element(anotherStages).toHaveAttribute("aria-expanded", "false");
+      await userEvent.click(anotherStages);
+      await expect.element(currentStages).toHaveAttribute("aria-expanded", "true");
+      await expect.element(anotherStages).toHaveAttribute("aria-expanded", "true");
+      await userEvent.click(anotherStages);
+      await expect.element(currentStages).toHaveAttribute("aria-expanded", "true");
+    }
     const commit = page.getByRole("link", { name: revision.slice(0, 8), exact: true }).first();
     await expect.element(commit).toHaveAttribute("href", commitUrl);
     const previousLink = page.getByRole("link", {

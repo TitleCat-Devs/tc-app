@@ -19,7 +19,9 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.pantherProduction.read")(function* ({ endpoint, payload }) {
           yield* annotateEnvironmentRequest(endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* production.read(payload.threadId).pipe(traceLocalHandlerWork);
+          return yield* production
+            .read(payload.threadId, payload.includeWorkflows)
+            .pipe(traceLocalHandlerWork);
         }),
       )
       .handle(

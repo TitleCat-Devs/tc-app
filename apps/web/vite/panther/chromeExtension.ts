@@ -1,9 +1,5 @@
 import { build, type Plugin } from "vite-plus";
-import {
-  FORK_APP_NAME,
-  FORK_CHROME_EXTENSION_PUBLIC_KEY,
-  TITLECAT_ADMIN_HOSTNAME,
-} from "@t3tools/shared/forkBrand";
+import { FORK_APP_NAME, TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { isChromeVersion } from "@t3tools/shared/panther/chromeExtension";
 import {
   chromeMicrophoneHtml,
@@ -31,9 +27,8 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
         source: JSON.stringify(
           {
             manifest_version: 3,
-            name: FORK_APP_NAME,
+            name: `${FORK_APP_NAME} for Chrome`,
             version,
-            ...(pantherRelayUrl ? { key: FORK_CHROME_EXTENSION_PUBLIC_KEY } : {}),
             description: "Open Panther threads, add context, and let them control Chrome.",
             minimum_chrome_version: minimumChromeVersion,
             icons: { 16: "favicon-16x16.png", 32: "favicon-32x32.png", 192: "icon-192x192.png" },

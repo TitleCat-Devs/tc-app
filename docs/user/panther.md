@@ -246,10 +246,12 @@ Check whether an external action has already completed before asking the agent t
 
 ## Work with a browser or terminal
 
-To use Panther in Chrome on a Mac, choose **Set up Chrome** during onboarding or under
-**Settings → Accounts**. Open Chrome in your work profile, leave Developer mode enabled, and
-use **Load unpacked** once to approve the folder Panther reveals. Panther downloads updates
-while it runs, and Chrome reloads the extension when the sidebar is closed and browser work has finished.
+Choose **Add to Chrome** during Panther Desktop onboarding or in **Settings → Accounts**.
+Install [Panther for Chrome](https://chromewebstore.google.com/detail/panther-for-chrome/fagdgglfedokjbnelppbaeomoiohiedg)
+in your Work profile, open its sidebar and sign in with TitleCat. Chrome installs updates automatically.
+
+If you loaded Panther unpacked, check that your threads open in the Store copy, then remove the
+unpacked copy in `chrome://extensions`.
 
 The first time you open Panther in Chrome, allow work-site access to use **Add to thread**
 and see linked sessions. You can also enable it later from the sidebar.

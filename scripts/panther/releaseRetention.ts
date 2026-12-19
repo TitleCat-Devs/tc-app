@@ -2,7 +2,6 @@ export const RELEASE_RETENTION_TAG = "PantherReleaseRetention";
 
 const rollbackCopies = 3;
 const macArtifact = /^mac\/Panther-(1\.\d{8}\.\d+)-arm64\.(dmg|zip)(?:\.blockmap)?$/;
-const chromeArtifact = /^mac\/chrome\/Panther-Chrome-(1\.\d{4}\.\d{1,4}\.\d+)\.(zip)$/;
 const versionOrder = new Intl.Collator("en", { numeric: true });
 
 function planFeed(
@@ -36,15 +35,6 @@ function planFeed(
   };
 }
 
-export function planPantherReleaseRetention(
-  keys: ReadonlyArray<string>,
-  versions: { readonly desktop: string; readonly chrome: string },
-) {
-  const desktop = planFeed(keys, macArtifact, versions.desktop, ["dmg", "zip"]);
-  const chrome = planFeed(keys, chromeArtifact, versions.chrome, ["zip"]);
-  if (!desktop || !chrome) return undefined;
-  return {
-    protected: [...desktop.protected, ...chrome.protected],
-    expire: [...desktop.expire, ...chrome.expire],
-  };
+export function planPantherReleaseRetention(keys: ReadonlyArray<string>, version: string) {
+  return planFeed(keys, macArtifact, version, ["dmg", "zip"]);
 }

@@ -139,9 +139,9 @@ keep Clerk sign-in available on the same relay.
 Set `RELAY_API_ZONE_NAME` and `RELAY_TUNNEL_ZONE_NAME` to `titlecat.com`. This puts
 the relay and managed tunnel hostnames within the zone's first-level TLS coverage.
 Set `VITE_PANTHER_CONNECT_URL` and `T3CODE_RELAY_URL` to the relay URL in Panther builds.
-TitleCat Admin needs the matching private signing key and the Chrome OAuth redirect
-`https://dnbdgkmjjjkpepbmdmjaliokekkngkno.chromiumapp.org/titlecat-callback`. The built extension's
-public manifest key keeps this redirect stable across machines.
+TitleCat Admin needs the matching private signing key and recognizes Panther's Chrome Web Store callback
+`https://fagdgglfedokjbnelppbaeomoiohiedg.chromiumapp.org/titlecat-callback`. Keep the old unpacked
+callback in the deployment configuration while users migrate.
 
 For a Panther relay on private PostgreSQL, create a dedicated database and a restricted
 runtime role. Set `RELAY_POSTGRES_MIGRATION_URL` using the migration role in a shell that

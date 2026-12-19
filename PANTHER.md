@@ -66,18 +66,15 @@ on top of T3 Code and merges upstream every week
 
 ## Chrome side panel
 
-On macOS, choose **Set up Chrome** during onboarding or in **Settings → Accounts**. Panther
-prepares the extension and opens the Chrome Extensions page. In the Chrome profile you use for
-work, enable Developer mode and choose **Load unpacked** with the **Panther for Chrome**
-folder Panther reveals in Finder. Pin Panther and open its side panel.
-
-Panther downloads updates while the desktop app is running. Chrome reloads the
-extension when the sidebar is closed and browser work has finished. Panther keeps
-one installed copy and removes the download and temporary files after an update.
+Choose **Add to Chrome** during desktop onboarding or in **Settings → Accounts**.
+Install [Panther for Chrome](https://chromewebstore.google.com/detail/panther-for-chrome/fagdgglfedokjbnelppbaeomoiohiedg)
+in your Work profile, then open its side panel and sign in with TitleCat. Chrome installs updates automatically.
+If you previously loaded Panther unpacked, check that your threads open in the Store copy, then remove the
+unpacked copy in `chrome://extensions`.
 
 For local development, run `vp run --filter @t3tools/web build:chrome-extension`
-and load `apps/web/dist-chrome-extension` in Chrome 126 or newer. The Mac release
-script publishes the managed extension package alongside the stable app release.
+and load `apps/web/dist-chrome-extension` in Chrome 126 or newer.
+Release the Store package independently of Panther Desktop. See the [Chrome release guide](docs/operations/panther-chrome-release.md).
 
 With Panther Connect configured, sign in with the same TitleCat account in Panther Desktop
 and in the Chrome sidebar. Desktop registers its environment during sign-in, and Chrome
@@ -167,9 +164,8 @@ Use the preview channel while those credentials are being provisioned.
 
 Download and extract the verified Windows artifact. On the Mac at that same revision, run
 `node scripts/panther-release-mac.ts --release-version <version> --windows-artifacts <directory>`.
-The publisher checks the Windows checksum and source revision before publishing alongside macOS
-and Chrome. Signed Windows releases publish the updater manifest and the permanent installer.
-If macOS and Chrome have already rolled out, add `--windows-only` to publish a verified Windows
+The publisher checks the Windows checksum and source revision before publishing alongside macOS. Signed Windows releases publish the updater manifest and the permanent installer.
+If macOS has already rolled out, add `--windows-only` to publish a verified Windows
 package for the same release.
 
 Use the Linux runtime archive from that same workflow run for Kit. Keep its bundled libraries and

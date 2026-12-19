@@ -168,9 +168,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ...titlecatChromeBridge(clientPlatform, ipcRenderer),
   ...(clientPlatform === "darwin"
     ? {
-        pantherChromeExtension: (
-          action: Parameters<NonNullable<DesktopBridge["pantherChromeExtension"]>>[0],
-        ) => ipcRenderer.invoke(PANTHER_CHROME_EXTENSION_CHANNEL, action),
+        openPantherChromeStore: () => ipcRenderer.invoke(PANTHER_CHROME_EXTENSION_CHANNEL),
       }
     : {}),
   ...workBrowserBridge(clientPlatform, ipcRenderer),

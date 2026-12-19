@@ -5,16 +5,7 @@ import { extractFile, listPackage } from "@electron/asar";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  FORK_CHROME_EXTENSION_PUBLIC_KEY,
-  PANTHER_CONNECT_URL,
-  PANTHER_MAC_RELEASE_URL,
-} from "@t3tools/shared/forkBrand";
-import {
-  chromeExtensionArchive,
-  isChromeVersion,
-  maxChromeArchiveBytes,
-} from "@t3tools/shared/panther/chromeExtension";
+import { PANTHER_CONNECT_URL, PANTHER_MAC_RELEASE_URL } from "@t3tools/shared/forkBrand";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -318,35 +309,31 @@ const verifyZip = Effect.fn("release.verifyZip")(function* (zipPath: string) {
 const decodeReleaseKeys = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
-const decodeChromeFeed = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
-);
 const objectTagsJson = Schema.fromJsonString(
   Schema.Struct({
     TagSet: Schema.Array(Schema.Struct({ Key: Schema.String, Value: Schema.String })),
   }),
 );
 
-const readStableReleaseVersions = Effect.fn("release.readStableReleaseVersions")(function* (
+const readStableDesktopVersion = Effect.fn("release.readStableDesktopVersion")(function* (
   bucket: string,
 ) {
-  const [desktopFeed, chromeFeed] = yield* Effect.all(
-    [
-      aws(["s3", "cp", `s3://${bucket}/mac/latest-mac.yml`, "-", "--only-show-errors"]),
-      aws(["s3", "cp", `s3://${bucket}/mac/chrome/latest.json`, "-", "--only-show-errors"]),
-    ],
-    { concurrency: 2 },
-  );
-  const chrome = yield* decodeChromeFeed(chromeFeed);
-  const desktop = /^version:\s*(\S+)$/m.exec(desktopFeed)?.[1];
-  if (!desktop) return yield* fail("Release retention requires a valid desktop feed.");
-  return { desktop, chrome: chrome.version };
+  const feed = yield* aws([
+    "s3",
+    "cp",
+    `s3://${bucket}/mac/latest-mac.yml`,
+    "-",
+    "--only-show-errors",
+  ]);
+  const version = /^version:\s*(\S+)$/m.exec(feed)?.[1];
+  if (!version) return yield* fail("Release retention requires a valid desktop feed.");
+  return version;
 });
 
 const maintainReleaseRetention = Effect.fn("release.maintainReleaseRetention")(function* (
   bucket: string,
 ) {
-  const versions = yield* readStableReleaseVersions(bucket);
+  const version = yield* readStableDesktopVersion(bucket);
   const objectKeys = yield* aws([
     "s3api",
     "list-objects-v2",
@@ -360,8 +347,9 @@ const maintainReleaseRetention = Effect.fn("release.maintainReleaseRetention")(f
     "json",
   ]);
   const keys = yield* decodeReleaseKeys(objectKeys);
-  const plan = planPantherReleaseRetention(keys, versions);
-  if (!plan) return yield* fail("Release retention requires both stable builds to be present.");
+  const plan = planPantherReleaseRetention(keys, version);
+  if (!plan)
+    return yield* fail("Release retention requires the stable desktop build to be present.");
 
   const setEligibility = Effect.fn("release.setExpirationEligibility")(function* (
     key: string,
@@ -388,9 +376,9 @@ const maintainReleaseRetention = Effect.fn("release.maintainReleaseRetention")(f
     concurrency: 8,
     discard: true,
   });
-  const current = yield* readStableReleaseVersions(bucket);
-  if (current.desktop !== versions.desktop || current.chrome !== versions.chrome) {
-    return yield* fail("The stable feeds changed while checking release retention.");
+  const current = yield* readStableDesktopVersion(bucket);
+  if (current !== version) {
+    return yield* fail("The stable desktop feed changed while checking release retention.");
   }
   yield* Effect.forEach(plan.expire, (key) => setEligibility(key, true), {
     concurrency: 8,
@@ -416,7 +404,6 @@ const updatesBucket = Effect.fn("release.updatesBucket")(function* () {
 export const publish = Effect.fn("release.publish")(function* (
   outputDir: string,
   files: ReadonlyArray<string>,
-  chrome?: { readonly directory: string; readonly archive: string },
 ) {
   const path = yield* Path.Path;
   const dmg = files.find((name) => name.endsWith(".dmg"));
@@ -453,28 +440,12 @@ export const publish = Effect.fn("release.publish")(function* (
   if (!copied || copied === "None" || copied !== current) {
     return yield* fail("The permanent Mac download does not match the new installer.");
   }
-  if (chrome) {
-    for (const file of [chrome.archive, "latest.json"]) {
-      yield* aws([
-        "s3",
-        "cp",
-        path.join(chrome.directory, file),
-        `s3://${bucket}/mac/chrome/${file}`,
-        "--only-show-errors",
-        ...(file === "latest.json"
-          ? ["--content-type", "application/json", "--cache-control", "no-cache"]
-          : []),
-      ]);
-    }
-  }
   yield* upload("latest-mac.yml", ["--content-type", "text/yaml", "--cache-control", "no-cache"]);
-  if (chrome) {
-    yield* maintainReleaseRetention(bucket).pipe(
-      Effect.catchCause(() =>
-        Effect.logWarning("The release is live, but updating S3 release retention failed."),
-      ),
-    );
-  }
+  yield* maintainReleaseRetention(bucket).pipe(
+    Effect.catchCause(() =>
+      Effect.logWarning("The release is live, but updating S3 release retention failed."),
+    ),
+  );
 });
 
 const decodeWindowsRelease = Schema.decodeEffect(
@@ -615,84 +586,6 @@ const publishWindows = Effect.fn("release.publishWindows")(function* (
     "--paths",
     `/windows/${rootInstaller}`,
   ]);
-});
-
-const decodeChromeManifest = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      version: Schema.String,
-      key: Schema.optional(Schema.String),
-      permissions: Schema.Array(Schema.String),
-    }),
-  ),
-);
-
-const encodeChromeFeed = Schema.encodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      version: Schema.String,
-      sha256: Schema.String,
-      revision: Schema.String,
-    }),
-  ),
-);
-
-const buildChromeExtension = Effect.fn("release.buildChromeExtension")(function* (
-  checkout: string,
-  macVersion: string,
-  revision: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const [, year, monthDay, build] = /^1\.(\d{4})(\d{4})\.(\d+)$/.exec(macVersion) ?? [];
-  const version = `1.${year}.${Number(monthDay)}.${build}`;
-  if (!isChromeVersion(version)) return yield* fail("Could not assign a Chrome extension version.");
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "panther-chrome-" });
-  const built = path.join(directory, "extension");
-  yield* run(
-    path.join(checkout, "node_modules/.bin/vp"),
-    ["run", "--filter", "@t3tools/web", "build:chrome-extension", "--outDir", built],
-    {
-      cwd: checkout,
-      env: { PANTHER_CHROME_VERSION: version, VITE_PANTHER_CONNECT_URL: PANTHER_CONNECT_URL },
-    },
-  );
-  const archive = chromeExtensionArchive(version);
-  const zipPath = path.join(directory, archive);
-  yield* run("/usr/bin/zip", ["-qr", zipPath, "."], { cwd: built });
-  const extracted = path.join(directory, "verify-extension");
-  yield* run("ditto", ["-x", "-k", zipPath, extracted]);
-  const manifest = yield* decodeChromeManifest(
-    yield* fs.readFileString(path.join(extracted, "manifest.json")),
-  );
-  if (
-    manifest.version !== version ||
-    manifest.key !== FORK_CHROME_EXTENSION_PUBLIC_KEY ||
-    !manifest.permissions.includes("identity") ||
-    !(yield* fs.exists(path.join(extracted, "worker.js")))
-  ) {
-    return yield* fail("The Chrome extension package is missing its release identity or worker.");
-  }
-  const assets = path.join(extracted, "assets");
-  const bundles = (yield* fs.readDirectory(assets)).filter((file) => file.endsWith(".js"));
-  const configured = yield* Effect.findFirst(bundles, (file) =>
-    fs
-      .readFileString(path.join(assets, file))
-      .pipe(Effect.map((bundle) => bundle.includes(expectedWebConnect))),
-  );
-  if (Option.isNone(configured))
-    return yield* fail("The Chrome archive has no stable Connect configuration.");
-  const info = yield* fs.stat(zipPath);
-  if (info.size > BigInt(maxChromeArchiveBytes))
-    return yield* fail("The Chrome extension archive is too large.");
-  const sha256 = (yield* read("/usr/bin/shasum", ["-a", "256", zipPath])).split(/\s+/, 1)[0];
-  if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256))
-    return yield* fail("Could not hash the Chrome extension archive.");
-  yield* fs.writeFileString(
-    path.join(directory, "latest.json"),
-    (yield* encodeChromeFeed({ version, sha256, revision })) + "\n",
-  );
-  return { directory, archive };
 });
 
 const BROWSER_PASSKEYS_ENTITLEMENT = "com.apple.developer.web-browser.public-key-credential";
@@ -861,7 +754,6 @@ const command = Command.make(
         feed,
         `${(yield* fs.readFileString(feed)).trimEnd()}\nrevision: ${revision}\n`,
       );
-      const chrome = yield* buildChromeExtension(checkout, version, revision);
 
       if (dryRun) {
         yield* Effect.log(
@@ -870,7 +762,7 @@ const command = Command.make(
         return;
       }
       if (windows) yield* publishWindows(windows);
-      yield* publish(outputDir, files, chrome);
+      yield* publish(outputDir, files);
       yield* Effect.log(
         `Published Panther ${version}. Installed apps pick it up within the hour; new installs: ${FEED_URL}/Panther-arm64.dmg`,
       );

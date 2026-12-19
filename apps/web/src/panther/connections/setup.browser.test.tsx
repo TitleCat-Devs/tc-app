@@ -4,7 +4,6 @@ import {
   type WorkBrowserBridge,
   type WorkBrowserState,
   type PreviewSessionSnapshot,
-  type PantherChromeExtensionState,
   type VcsStatusStreamEvent,
   ProjectId,
   ThreadId,
@@ -945,18 +944,13 @@ function connectionFixture(provider: "google" | "slack" = "slack") {
   };
 }
 
-it("prepares the Chrome extension during optional setup and also offers it in Accounts", async () => {
+it("opens the Panther Chrome Web Store listing from onboarding and Accounts", async () => {
   using _storage = stubGlobal("localStorage", createMemoryStorage());
-  const ready = {
-    status: "ready",
-    directory: "/managed/Panther for Chrome",
-    version: "1.2026.1216.1",
-  } as const;
-  const pantherChromeExtension = vi
-    .fn(async (_action: string): Promise<PantherChromeExtensionState> => ready)
-    .mockResolvedValueOnce({ status: "unavailable" });
+  const openPantherChromeStore = vi.fn(async () => true);
+  const openExternal = vi.fn(async (_url: string) => true);
   using _bridge = stubGlobal("desktopBridge", {
-    pantherChromeExtension,
+    openPantherChromeStore,
+    openExternal,
     getLocalEnvironmentEnabled: () => false,
     getWebAppSignInStatus: async () => ({ google: false, slack: false }),
   });
@@ -964,27 +958,18 @@ it("prepares the Chrome extension during optional setup and also offers it in Ac
 
   await expect.element(screen.getByRole("heading", { name: "Optional setup" })).toBeVisible();
   await expect.element(screen.getByRole("heading", { name: "Panther for Chrome" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Set up Chrome" }));
-  const dialog = page.getByRole("dialog", { name: "Set up Panther for Chrome" });
-  await expect.element(dialog.getByText(/download is unavailable/)).toBeVisible();
-  await expect
-    .element(dialog.getByRole("button", { name: "Copy folder path" }))
-    .not.toBeInTheDocument();
-  await userEvent.click(dialog.getByRole("button", { name: "Try again" }));
-  await expect.element(dialog.getByText("Load unpacked")).toBeVisible();
-  await expect.element(dialog.getByText(ready.directory, { exact: true })).toBeVisible();
-  using writePath = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  await userEvent.click(dialog.getByRole("button", { name: "Copy folder path" }));
-  await expect.element(dialog.getByRole("button", { name: "Copied" })).toBeVisible();
-  expect(writePath).toHaveBeenCalledExactlyOnceWith(ready.directory);
-  await userEvent.click(dialog.getByRole("button", { name: "Open Chrome and show folder" }));
-  expect(pantherChromeExtension.mock.calls).toEqual([["prepare"], ["prepare"], ["open"]]);
-  await userEvent.keyboard("{Escape}");
-  await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(screen.getByText(`Version ${ready.version} ready`)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Add to Chrome" }));
+  expect(openPantherChromeStore).toHaveBeenCalledOnce();
+  expect(openExternal).not.toHaveBeenCalled();
   expect(setupNeeded()).toBe(true);
+
+  openPantherChromeStore.mockResolvedValue(false);
   await screen.rerender(<AccountRows mode="settings" />);
-  await expect.element(screen.getByRole("button", { name: "Set up Chrome" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Add to Chrome" }));
+  await expect.poll(() => openExternal.mock.calls.length).toBe(1);
+  expect(openExternal).toHaveBeenCalledWith(
+    "https://chromewebstore.google.com/detail/panther-for-chrome/fagdgglfedokjbnelppbaeomoiohiedg",
+  );
 });
 
 it("finishes onboarding on General when the browser can't check personal GitHub access", async () => {

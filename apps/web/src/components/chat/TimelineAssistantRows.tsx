@@ -13,6 +13,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { TeamTranscriptContext } from "../../panther/team-sessions/threadAuthor";
 import { TeamAppNotice } from "../../panther/team-sessions/TeamVisual";
+import { GmailDraftMcpApp, isGmailDraftMcpApp } from "../../panther/mail/GmailDraftMcpApp";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
@@ -414,6 +415,19 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
   const { awaitingUser } = use(TimelineRowActivityCtx);
   if (use(TeamTranscriptContext)) {
     return <TeamAppNotice server={row.mcpApp.server} tool={row.mcpApp.tool} />;
+  }
+  if (isGmailDraftMcpApp(row.mcpApp)) {
+    return (
+      <div className="min-w-0 px-1">
+        <GmailDraftMcpApp
+          key={row.id}
+          environmentId={ctx.activeThreadEnvironmentId}
+          threadId={row.sourceThreadId}
+          itemId={row.itemId}
+          revision={row.revision}
+        />
+      </div>
+    );
   }
 
   return (

@@ -29,7 +29,11 @@ import {
   trashThread,
   untrashThread,
 } from "./gmailApi";
-import { MailComposer, confirmDraftDiscard, type MailComposerHandle } from "./MailComposer";
+import {
+  GmailDraftComposer,
+  confirmDraftDiscard,
+  type GmailDraftComposerHandle,
+} from "./GmailDraftComposer";
 import { getGmailSenders } from "./mailWritingApi";
 import { draftRequest, remoteAttachments, type ComposeRequest } from "./personalDraft";
 import {
@@ -183,7 +187,7 @@ function MailClient({
     return senders.filter((sender) => !sender.isPrimary).map((sender) => sender.sendAsEmail);
   });
   const myEmails = aliases.status === "ready" ? [myEmail, ...aliases.data] : [myEmail];
-  const editor = useRef<MailComposerHandle>(null);
+  const editor = useRef<GmailDraftComposerHandle>(null);
   const [hiddenDraftIds, setHiddenDraftIds] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissedDraftThread, setDismissedDraftThread] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -563,7 +567,7 @@ function MailClient({
           aria-label="Compose"
           className={`${PANTHER_PAGE_CONTENT} min-h-0 flex-1 overflow-y-auto py-3 @lg:py-4`}
         >
-          <MailComposer
+          <GmailDraftComposer
             key={standalone.key}
             request={standalone}
             editorRef={editor}

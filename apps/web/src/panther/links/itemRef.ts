@@ -9,6 +9,7 @@ export type KnownItemKind =
   | "slack-message"
   | "slack-conversation"
   | "crm-issue"
+  | "crm-draft"
   | "crm-company"
   | "crm-person"
   | "calendar-event"
@@ -198,6 +199,8 @@ export function slackMessageLinks(
 /** `details.group` is `companyGroup` of the record's company, when known. */
 export const crmIssueRef = (id: string, title: string, details?: ItemDetails) =>
   itemRef("crm-issue", `crm-issue:${id}`, title, undefined, details);
+export const crmDraftRef = (id: string, title: string) =>
+  itemRef("crm-draft", `crm-draft:${id}`, title, `/crm/drafts/${encodeURIComponent(id)}`);
 export const crmCompanyRef = (id: string, title: string, snippet?: string | null) =>
   itemRef("crm-company", `crm-company:${id}`, title, undefined, {
     group: companyGroup(id),
@@ -245,6 +248,7 @@ const KIND_NOUNS: Partial<Record<ItemKind, string>> = {
   "slack-message": "message",
   "slack-conversation": "conversation",
   "crm-issue": "issue",
+  "crm-draft": "email draft",
   "crm-company": "company",
   "crm-person": "person",
   "calendar-event": "meeting",

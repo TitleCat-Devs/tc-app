@@ -38,8 +38,9 @@ interface Props {
   readonly placement: ComposeRequest["placement"];
   readonly quote?: string | undefined;
   readonly onChange: (change: Partial<PersonalFields>) => void;
-  readonly onError: (message: string) => void;
-  readonly readAttachment: (file: ComposeAttachment) => Promise<Uint8Array>;
+  readonly onError?: ((message: string) => void) | undefined;
+  readonly readAttachment?: ((file: ComposeAttachment) => Promise<Uint8Array>) | undefined;
+  readonly plainTextLimit?: number | undefined;
   readonly children: (tools: ReactNode, editing: boolean) => ReactNode;
 }
 
@@ -178,9 +179,12 @@ export function MailBodyEditor({
   onChange,
   onError,
   readAttachment,
+  plainTextLimit,
   children,
 }: Props) {
-  const { text, html, attachments } = fields;
+  const { text, attachments } = fields;
+  const textOnly = plainTextLimit !== undefined;
+  const html = textOnly ? undefined : fields.html;
   const [link, setLink] = useState<LinkEdit | null>(null);
   const [loadingPhoto, setLoadingPhoto] = useState(false);
   const [showInline, setShowInline] = useState(false);
@@ -238,6 +242,7 @@ export function MailBodyEditor({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preview only the editor's local files and Gmail MIME parts, and release their blob URLs with the draft.
   useEffect(() => {
+    if (textOnly) return;
     let active = true;
     const loaded = new Map<string, string>();
     urls.current = loaded;
@@ -252,7 +257,7 @@ export function MailBodyEditor({
         return;
       const blob =
         file ??
-        (await readAttachment(attachment).then(
+        (await readAttachment?.(attachment).then(
           (bytes) => new Blob([new Uint8Array(bytes)], { type: attachment.mimeType }),
           () => null,
         ));
@@ -266,7 +271,7 @@ export function MailBodyEditor({
       active = false;
       for (const url of loaded.values()) URL.revokeObjectURL(url);
     };
-  }, [attachments, readAttachment, showInline]);
+  }, [attachments, readAttachment, showInline, textOnly]);
 
   const updateBody = (
     body: Partial<PersonalFields>,
@@ -348,7 +353,7 @@ export function MailBodyEditor({
   };
 
   const applyLink = (label: string, url: string | null) => {
-    if (url && !mailLink(url)) return onError("Choose a valid link.");
+    if (url && !mailLink(url)) return onError?.("Choose a valid link.");
     const current = link?.existing;
     if (current && rich.current?.contains(current)) {
       if (label && label !== current.textContent) {
@@ -374,14 +379,14 @@ export function MailBodyEditor({
       MAX_ATTACHMENT_BYTES
     )
       return true;
-    onError("Attachments and photos must total 12 MB or less.");
+    onError?.("Attachments and photos must total 12 MB or less.");
     return false;
   };
 
   const insertPhoto = useStableCallback((item: ComposeAttachment, valid: boolean) => {
     if (!plain.current && !rich.current) return;
     setLoadingPhoto(false);
-    if (!valid) return onError("Choose a JPEG, PNG, GIF or WebP photo.");
+    if (!valid) return onError?.("Choose a JPEG, PNG, GIF or WebP photo.");
     if (!withinLimit([item])) return;
     const image = document.createElement("img");
     image.alt = item.filename;
@@ -412,7 +417,7 @@ export function MailBodyEditor({
           className="min-h-0 flex-1 overflow-y-auto rounded-lg px-0.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-[[style*='color:'],font[color]]:bg-white has-[[style*='color:'],font[color]]:text-black has-[[style*='color:'],font[color]]:scheme-light @lg/reader:px-1.5 pointer-coarse:text-base"
           onKeyDown={(event) => {
             if (editing) event.stopPropagation();
-            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+            if (!textOnly && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
               event.preventDefault();
               event.stopPropagation();
               editLink();
@@ -461,6 +466,7 @@ export function MailBodyEditor({
               unstyled
               rows={placement === "standalone" ? 14 : 8}
               value={plainQuote ? text.slice(0, -plainQuote.length) : text}
+              maxLength={plainTextLimit}
               autoFocus={autoFocus}
               aria-label="Message"
               placeholder="Write a message…"
@@ -468,7 +474,7 @@ export function MailBodyEditor({
               spellCheck
               onPaste={(event) => {
                 const file = event.clipboardData.files[0];
-                if (!file) return;
+                if (!file || textOnly) return;
                 event.preventDefault();
                 addPhoto(file);
               }}
@@ -524,85 +530,87 @@ export function MailBodyEditor({
         ) : null}
       </div>
       {children(
-        <Toolbar
-          aria-label="Writing tools"
-          className="flex flex-wrap items-center gap-0.5 pointer-coarse:gap-2 sm:pointer-coarse:gap-3 @max-[27rem]/composer:order-first @max-[27rem]/composer:w-full @max-[27rem]/composer:justify-between"
-        >
-          <WritingTool
-            label="Attach files"
-            tooltip="Attach files (12 MB total)"
-            disabled={disabled}
-            onClick={() => files.current?.click()}
+        textOnly ? null : (
+          <Toolbar
+            aria-label="Writing tools"
+            className="flex flex-wrap items-center gap-0.5 pointer-coarse:gap-2 sm:pointer-coarse:gap-3 @max-[27rem]/composer:order-first @max-[27rem]/composer:w-full @max-[27rem]/composer:justify-between"
           >
-            <PaperclipIcon />
-          </WritingTool>
-          <input
-            ref={files}
-            type="file"
-            aria-label="Choose attachments"
-            disabled={disabled}
-            multiple
-            hidden
-            onChange={(event) => {
-              const added = Array.from(event.currentTarget.files ?? [], fileAttachment);
-              event.currentTarget.value = "";
-              if (added.length && withinLimit(added))
-                onChange({ attachments: [...attachments, ...added] });
-            }}
-          />
-          <WritingTool
-            label="Insert link"
-            tooltip="Insert or edit link (⌘ K or Ctrl K)"
-            disabled={disabled}
-            onClick={() => editLink()}
-          >
-            <Link2Icon />
-          </WritingTool>
-          <MailDriveButton disabled={disabled} onInsert={applyLink} />
-          <WritingTool
-            label="Insert photo"
-            disabled={disabled}
-            onClick={() => photo.current?.click()}
-          >
-            <ImageIcon />
-          </WritingTool>
-          <input
-            ref={photo}
-            type="file"
-            aria-label="Choose a photo"
-            accept={PHOTO_TYPES.join(",")}
-            disabled={disabled}
-            hidden
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) addPhoto(file);
-            }}
-          />
-          <MailSignatureButton
-            sender={fields.from}
-            disabled={disabled}
-            hasSignature={hasMailSignature(html)}
-            onInsert={(signature, from) => {
-              if (signature === undefined) return onChange({ from });
-              if (signature && !writingText(fields, quote).trim()) nextCaret.current = 0;
-              updateBody({ ...changeSignature(fields, signature, quote), from });
-            }}
-          />
-          {quote && (removedQuote || hasQuote) ? (
             <WritingTool
-              label={hasQuote ? "Remove quoted message" : "Restore quoted message"}
-              pressed={hasQuote}
+              label="Attach files"
+              tooltip="Attach files (12 MB total)"
               disabled={disabled}
-              onClick={() => {
-                updateBody(changeQuote(fields, quote, hasQuote));
-                setRemovedQuote(hasQuote);
-              }}
+              onClick={() => files.current?.click()}
             >
-              <QuoteIcon />
+              <PaperclipIcon />
             </WritingTool>
-          ) : null}
-        </Toolbar>,
+            <input
+              ref={files}
+              type="file"
+              aria-label="Choose attachments"
+              disabled={disabled}
+              multiple
+              hidden
+              onChange={(event) => {
+                const added = Array.from(event.currentTarget.files ?? [], fileAttachment);
+                event.currentTarget.value = "";
+                if (added.length && withinLimit(added))
+                  onChange({ attachments: [...attachments, ...added] });
+              }}
+            />
+            <WritingTool
+              label="Insert link"
+              tooltip="Insert or edit link (⌘ K or Ctrl K)"
+              disabled={disabled}
+              onClick={() => editLink()}
+            >
+              <Link2Icon />
+            </WritingTool>
+            <MailDriveButton disabled={disabled} onInsert={applyLink} />
+            <WritingTool
+              label="Insert photo"
+              disabled={disabled}
+              onClick={() => photo.current?.click()}
+            >
+              <ImageIcon />
+            </WritingTool>
+            <input
+              ref={photo}
+              type="file"
+              aria-label="Choose a photo"
+              accept={PHOTO_TYPES.join(",")}
+              disabled={disabled}
+              hidden
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) addPhoto(file);
+              }}
+            />
+            <MailSignatureButton
+              sender={fields.from}
+              disabled={disabled}
+              hasSignature={hasMailSignature(html)}
+              onInsert={(signature, from) => {
+                if (signature === undefined) return onChange({ from });
+                if (signature && !writingText(fields, quote).trim()) nextCaret.current = 0;
+                updateBody({ ...changeSignature(fields, signature, quote), from });
+              }}
+            />
+            {quote && (removedQuote || hasQuote) ? (
+              <WritingTool
+                label={hasQuote ? "Remove quoted message" : "Restore quoted message"}
+                pressed={hasQuote}
+                disabled={disabled}
+                onClick={() => {
+                  updateBody(changeQuote(fields, quote, hasQuote));
+                  setRemovedQuote(hasQuote);
+                }}
+              >
+                <QuoteIcon />
+              </WritingTool>
+            ) : null}
+          </Toolbar>
+        ),
         editing,
       )}
     </>

@@ -9,6 +9,7 @@
       "import": "./src/forkBrand.ts"
     },
     "./panther/contextText": "./src/panther/contextText.ts",
+    "./panther/gmailDraftApp": "./src/panther/gmailDraftApp.ts",
     "./panther/workItemReferences": "./src/panther/workItemReferences.ts",
     "./panther/chromePairing": "./src/panther/chromePairing.ts",
     "./panther/slackMessageDom": "./src/panther/slackMessageDom.ts",

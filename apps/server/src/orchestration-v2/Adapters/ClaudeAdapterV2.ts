@@ -41,6 +41,7 @@ import {
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
+import { PANTHER_GMAIL_DRAFT_TOOL } from "@t3tools/shared/panther/gmailDraftApp";
 import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
@@ -10462,7 +10463,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const { liveQuery, toolCall } = input;
             if (
               !toolCall.toolName.startsWith("mcp__") ||
-              toolCall.toolName.startsWith("mcp__t3-code__") ||
+              (toolCall.toolName.startsWith("mcp__t3-code__") &&
+                toolCall.toolName !== `mcp__t3-code__${PANTHER_GMAIL_DRAFT_TOOL}`) ||
               !claudeSupportsMcpApps(liveQuery.capabilities)
             ) {
               return undefined;

@@ -18,7 +18,13 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpBody,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import {
   AuthSessionId,
   DeviceToolError,
@@ -47,6 +53,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as GranolaAgentMcp from "../panther/GranolaAgentMcp.ts";
 import * as ProductionCommitMcp from "../panther/ProductionCommitMcp.ts";
 import * as WorkItemMcp from "../panther/WorkItemMcp.ts";
+import * as GmailDraftMcp from "../panther/GmailDraftMcp.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -1673,6 +1680,10 @@ export const layerTools = Layer.mergeAll(
   GranolaAgentMcp.onDesktop(toolkitRegistration(GranolaAgentMcp.toolkit, GranolaAgentMcp.handlers)),
   toolkitRegistration(WorkItemMcp.toolkit, WorkItemMcp.handlers),
   toolkitRegistration(ProductionCommitMcp.toolkit, ProductionCommitMcp.handlers),
+  toolkitRegistration(GmailDraftMcp.toolkit, GmailDraftMcp.handlers).pipe(
+    Layer.provide(FetchHttpClient.layer),
+  ),
+  McpServer.resource(GmailDraftMcp.resource),
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,

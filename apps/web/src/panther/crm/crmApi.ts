@@ -771,21 +771,50 @@ const CrmDraft = Schema.Struct({
 });
 export type CrmDraft = typeof CrmDraft.Type;
 
-const DraftResponse = Schema.Struct({ draft: CrmDraft });
-
 const DraftDetailResponse = Schema.Struct({
   draft: CrmDraft,
   sendDriver: Schema.optionalKey(Schema.String),
   writesEnabled: Schema.optionalKey(Schema.Boolean),
   workItem: Schema.optionalKey(
-    nullable(Schema.Struct({ state: Schema.String, view: Schema.String })),
+    nullable(
+      Schema.Struct({
+        state: Schema.String,
+        view: Schema.String,
+        reason: optionalNullableString,
+        assessmentContext: Schema.optionalKey(Schema.Unknown),
+      }),
+    ),
   ),
-  issue: nullable(CrmIssue),
+  issue: nullable(
+    Schema.Struct({
+      ...CrmIssue.fields,
+      sourceUrl: optionalNullableString,
+      assessmentContext: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
   company: nullable(CrmCompany),
 });
 
 export function getDraft(draftId: string, signal?: AbortSignal) {
   return crmRequest("GET", `/drafts/${id(draftId)}`, DraftDetailResponse, { signal });
+}
+
+const GmailDraftLink = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("open"),
+    draftId: Schema.String,
+    account: Schema.String,
+  }),
+  Schema.Struct({ state: Schema.Literals(["sent", "read_only"]) }),
+]);
+
+export async function openCrmGmailDraft(draftId: string, signal: AbortSignal) {
+  const data = await requestTitlecat<unknown>("/api/drafts/open-gmail", {
+    method: "POST",
+    body: { draftId },
+    signal,
+  });
+  return decodeTitlecatResponse(GmailDraftLink, data, "Gmail draft");
 }
 
 const DraftAttachment = Schema.Struct({ file_id: Schema.String, url: Schema.String });
@@ -811,22 +840,6 @@ export async function draftAttachmentUrl(draftId: string, fileId: string, signal
     throw new Error("The download link is invalid.");
   }
   return url.href;
-}
-
-export function saveDraft(
-  draftId: string,
-  version: number,
-  fields: { readonly subject: string; readonly bodyText?: string },
-) {
-  return crmRequest("PUT", `/drafts/${id(draftId)}`, DraftResponse, {
-    body: { ...fields, version },
-  });
-}
-
-export function discardDraft(draftId: string, version: number) {
-  return crmRequest("POST", `/drafts/${id(draftId)}/discard`, DraftResponse, {
-    body: { version },
-  });
 }
 
 const DraftSendResult = Schema.Struct({
@@ -855,17 +868,6 @@ function deliveryFields(input: DraftDelivery) {
     person_email: input.personEmail,
     from_email: input.fromEmail,
   };
-}
-
-export async function sendDraft(input: DraftDelivery, acknowledgeActivityId?: string) {
-  const response = await requestTitlecat<unknown>("/api/drafts/send", {
-    method: "POST",
-    body: {
-      ...deliveryFields(input),
-      ...(acknowledgeActivityId ? { acknowledgeActivityId, approved: true } : {}),
-    },
-  });
-  return decodeTitlecatResponse(DraftSendResult, response, "TitleCat draft send");
 }
 
 export async function reconcileDraftSend(input: DraftDelivery) {

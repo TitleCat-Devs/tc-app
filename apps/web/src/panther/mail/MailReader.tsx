@@ -38,7 +38,7 @@ import { mailThreadObject } from "./agentPrompt";
 import { replyEnvelope, type ReplyMode } from "./compose";
 import type { GmailLabel, GmailThread } from "./gmailApi";
 import { MailAgentActions } from "./MailAgentActions";
-import { MailComposer, type MailComposerHandle } from "./MailComposer";
+import { GmailDraftComposer, type GmailDraftComposerHandle } from "./GmailDraftComposer";
 import { MailMessageView, SenderAvatar } from "./MailMessageView";
 import { gmailThreadRef, type MailLabelNode, mailLabelTree, shortLabelName } from "./mailModel";
 import { loadThreadBody } from "./mailSync";
@@ -114,7 +114,7 @@ export function MailReader({
   readonly myEmail: string;
   readonly myEmails: readonly string[];
   readonly composer: ComposeRequest | null;
-  readonly editorRef: Ref<MailComposerHandle>;
+  readonly editorRef: Ref<GmailDraftComposerHandle>;
   readonly hiddenDraftIds: ReadonlySet<string>;
   readonly actions: ThreadActions;
   readonly position?: {
@@ -127,8 +127,8 @@ export function MailReader({
   readonly onNext?: () => void;
   readonly onReply: (mode: ReplyMode, message?: ParsedMessage, helpWrite?: boolean) => void;
   readonly onEditDraft: (message: ParsedMessage) => void;
-  readonly onCloseComposer: Parameters<typeof MailComposer>[0]["onClose"];
-  readonly onComposerSaved: Parameters<typeof MailComposer>[0]["onSaved"];
+  readonly onCloseComposer: Parameters<typeof GmailDraftComposer>[0]["onClose"];
+  readonly onComposerSaved: Parameters<typeof GmailDraftComposer>[0]["onSaved"];
   readonly onSent: () => void;
 }) {
   const { searchParams } = usePantherLocation();
@@ -378,7 +378,7 @@ export function MailReader({
           </div>
         ))}
         {inlineComposer ? (
-          <MailComposer
+          <GmailDraftComposer
             key={inlineComposer.key}
             request={inlineComposer}
             editorRef={editorRef}

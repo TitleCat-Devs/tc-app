@@ -140,6 +140,7 @@ function WorkObjectIcon({ kind, className }: { kind: ItemKind; className?: strin
     case "titlecat-record":
       return <FileSearchIcon className={className} />;
     case "shared-mail":
+    case "crm-draft":
     case "email":
       return <MailIcon className={className} />;
     case "calendar-event":
@@ -308,6 +309,8 @@ function threadHeading(kind: ItemKind, count: number) {
   switch (kind) {
     case "crm-issue":
       return plural("comment", "comments");
+    case "crm-draft":
+      return "Timeline";
     case "crm-company":
       return "Recent activity";
     case "shared-mail":

@@ -65,6 +65,7 @@ export interface ComposeRequest {
   readonly autoOpenedInline?: boolean;
   readonly helpWrite?: boolean;
   readonly replyQuote?: string;
+  readonly gmailDraftId?: string;
   readonly draftMessageId?: string;
   readonly pendingBody?: {
     readonly message: ParsedMessage;
@@ -291,10 +292,13 @@ export function createPersonalDraft(request: ComposeRequest) {
 
   const identify = async () => {
     if (saved || !source.draftMessageId) return;
-    const draft = await findDraftByMessage(source.draftMessageId, signal);
+    const draft = source.gmailDraftId
+      ? await getDraft(source.gmailDraftId, "minimal", signal)
+      : await findDraftByMessage(source.draftMessageId, signal);
     check();
     if (!draft || (source.seed.threadId && draft.message.threadId !== source.seed.threadId))
       throw new DraftConflict({ reason: "missing" });
+    if (draft.message.id !== source.draftMessageId) throw await changed(draft.id);
     saved = { fields: initial, draft };
   };
 
@@ -326,10 +330,10 @@ export function createPersonalDraft(request: ComposeRequest) {
     return { ...message, content };
   };
 
-  const changed = async () => {
-    if (!saved) return new DraftConflict({ reason: "missing" });
+  const changed = async (id = saved?.draft.id ?? source.gmailDraftId) => {
+    if (!id) return new DraftConflict({ reason: "missing" });
     try {
-      const draft = await getDraft(saved.draft.id, "full", signal);
+      const draft = await getDraft(id, "full", signal);
       if (!draft) return new DraftConflict({ reason: "missing" });
       const next = openDraft(
         await loadBody(parseMessage(draft.message)),
@@ -473,7 +477,7 @@ export function createPersonalDraft(request: ComposeRequest) {
       check();
       blocked = undefined;
       saved = undefined;
-      const { draftMessageId: _, ...copy } = source;
+      const { draftMessageId: _, gmailDraftId: _id, ...copy } = source;
       // A discarded standalone draft can also have lost its entire Gmail thread.
       const { threadId: _previousThread, ...standalone } = source.seed;
       source = source.placement === "inline" ? copy : { ...copy, seed: standalone };

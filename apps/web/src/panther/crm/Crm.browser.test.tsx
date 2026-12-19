@@ -70,7 +70,7 @@ function setup(respond: (call: CrmCall) => unknown, sessions: readonly ItemSessi
         return Response.json({ supportEnabled: false, cases: [], page: 1, hasMore: false });
       }
       if (
-        url.pathname.endsWith("/api/drafts/send") ||
+        url.pathname.endsWith("/api/drafts/open-gmail") ||
         url.pathname.endsWith("/api/drafts/reconcile")
       ) {
         const call = {
@@ -797,26 +797,35 @@ const review = {
   updatedAt: null,
 };
 
-it("keeps local edits through a conflict, uses the new recipients and checks approval before sending", async () => {
-  let conflict = false;
-  const newer = {
-    ...review,
-    version: 4,
-    to: "casey@example.test",
-    bcc: "",
-    canApproveRecipients: false,
-  };
+it("takes the selected CRM draft and its source context into a Panther thread", async () => {
   const path = `/drafts/${review.id}`;
-  using client = setup((call) => {
-    if (call.path === "/issues/views") return { views: [] };
-    if (call.path !== path) return null;
-    if (call.method === "GET") return { draft: conflict ? newer : review, issue, company };
-    if (!conflict) {
-      conflict = true;
-      return Response.json({ error: "Someone else saved this draft." }, { status: 409 });
-    }
-    return { draft: { ...newer, version: 5, bodyText: call.body?.bodyText } };
-  });
+  const summary = "The October invoice is overdue. The previous check took three weeks.";
+  const invoice = "https://example.test/october-invoice";
+  using client = setup((call) =>
+    call.path === path
+      ? {
+          draft: { ...review, canEdit: false, threadId: "invoice-conversation" },
+          issue: {
+            ...issue,
+            assessmentContext: {
+              contextSummary: summary,
+              contextTimeline: [
+                {
+                  date: "2026-12-11",
+                  title: "Reminder sent",
+                  detail: "No payment has been recorded.",
+                  sources: [
+                    { label: "October invoice", url: invoice },
+                    { label: "Invalid source", url: "javascript:void(0)" },
+                  ],
+                },
+              ],
+            },
+          },
+          company,
+        }
+      : null,
+  );
   client.signIn(sender.email);
   await using screen = await render(
     <SidebarProvider>
@@ -824,166 +833,110 @@ it("keeps local edits through a conflict, uses the new recipients and checks app
     </SidebarProvider>,
     { router: `/crm${path}` },
   );
-  const reply = "The property address changed.";
-  await activate(screen.getByRole("button", { name: "Edit text" }));
-  const body = screen.getByRole("textbox", { name: "Body" });
-  await userEvent.fill(body, reply);
-  const save = screen.getByRole("button", { name: "Save", exact: true });
-  await activate(save);
-  await expect.element(screen.getByRole("region", { name: "Draft conflict" })).toBeVisible();
-  await expect.element(body).toHaveValue(reply);
-  await activate(screen.getByRole("button", { name: "Keep my edits" }));
-  await expect.element(screen.getByText(newer.to)).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Send…" })).toBeDisabled();
-  expect(client.writes).toHaveLength(1);
-  await activate(save);
-  await expect.element(screen.getByText(reply)).toBeVisible();
-  expect(client.writes).toEqual(
-    [3, 4].map((version) =>
-      expect.objectContaining({
-        method: "PUT",
-        path,
-        body: { version, subject: review.subject, bodyText: reply },
-      }),
-    ),
-  );
-});
 
-it("shows Bcc before sending and reuses a single request ID after checking an uncertain delivery", async () => {
-  const path = `/drafts/${review.id}`;
-  let checks = 0;
-  let disconnected = false;
-  using client = setup((call) => {
-    if (call.path === "/issues/views") return { views: [] };
-    if (call.path === path && call.method === "GET") {
-      checks += 1;
-      return { draft: review, issue, company };
-    }
-    if (call.path === "/api/drafts/send") {
-      if (disconnected) return { state: "pending", message: "Waiting for confirmation." };
-      disconnected = true;
-      throw new TypeError("Lost connection");
-    }
-    return null;
-  });
-  client.signIn(sender.email);
-  await using screen = await render(
-    <SidebarProvider>
-      <CrmDraftPage />
-    </SidebarProvider>,
-    { router: `/crm${path}` },
-  );
-  const open = screen.getByRole("button", { name: "Send…" });
-  const confirm = page.getByRole("button", { name: "Send email" });
-  await activate(open);
-  const dialog = page.getByRole("alertdialog");
-  await expect.element(dialog).toBeVisible();
-  expect(dialog.element().textContent).toContain(`Bcc ${review.bcc}`);
-  expect(client.writes).toEqual([]);
-  await userEvent.click(confirm);
-  const check = screen.getByRole("button", { name: "Check delivery" });
-  await expect.element(check).toBeVisible();
-  const before = checks;
-  await activate(check);
-  await expect.element(open).toBeEnabled();
-  expect(checks).toBeGreaterThan(before);
-  expect(client.writes).toHaveLength(1);
-  await activate(open);
-  await activate(confirm);
-  await expect.element(check).toBeVisible();
-  expect(client.writes).toEqual([
-    expect.objectContaining({
-      path: "/api/drafts/send",
-      body: expect.objectContaining({
-        request_id: expect.any(String),
-        revision: 3,
-        draft_id: review.id,
-        from_email: sender.email,
-        person_email: sender.email,
-      }),
-    }),
-    client.writes[0],
-  ]);
-});
-
-it("requires a review of new mail and keeps the selected mailbox separate from the intended sender", async () => {
-  const author = { email: "ann@example.test", name: "Ann" };
-  const path = `/drafts/${review.id}`;
-  const message = {
-    id: "592bf788-6c8c-4368-8ba5-df686895e545",
-    kind: "email",
-    threadId: "123",
-    occurredAt: "2026-03-08T10:00:00Z",
-    source: "gmail",
-    subject: "Please wait",
-    visibility: "staff",
-    data: { text: "The recording number is wrong." },
-  };
-  let version = review.version;
-  using client = setup((call) => {
-    if (call.path === "/issues/views") return { views: [] };
-    if (call.path === path && call.method === "GET")
-      return {
-        draft: {
-          ...review,
-          version,
-          sender: author,
-          senderOptions: [author, sender],
-          threadId: message.threadId,
-        },
-        issue,
-        company,
-      };
-    if (call.path === `/activities/${message.id}`) return { activity: message };
-    if (call.path === "/api/drafts/send") {
-      if (!call.body?.approved)
-        return { state: "not_started", message: "New mail.", newMessages: [{ id: message.id }] };
-      version += 2;
-      return { state: "rejected", message: "Refused." };
-    }
-    if (call.path === path && call.method === "PUT")
-      return { draft: { ...review, version: version + 1, subject: call.body?.subject } };
-    return null;
-  });
-  client.signIn(sender.email);
-  await using screen = await render(
-    <SidebarProvider>
-      <CrmDraftPage />
-    </SidebarProvider>,
-    { router: `/crm${path}` },
-  );
-  const open = screen.getByRole("button", { name: "Send…" });
-  const confirm = page.getByRole("button", { name: "Send email" });
-  const chooseSender = screen.getByRole("combobox", { name: "Send from" });
-  await expect.element(open).toBeDisabled();
-  await userEvent.click(chooseSender);
+  await expect.element(screen.getByText(summary)).toBeVisible();
+  await expect.element(screen.getByText("Reminder sent")).toBeVisible();
   await expect
-    .element(page.getByRole("option", { name: /Ann/ }))
-    .toHaveAttribute("aria-disabled", "true");
-  await userEvent.click(page.getByRole("option", { name: /Rory/ }));
-  await activate(open);
-  await activate(confirm);
-  await expect.element(screen.getByText(message.data.text)).toBeVisible();
-  expect(client.writes).toHaveLength(1);
-  expect(client.writes[0]?.body).toMatchObject({
-    from_email: sender.email,
-    person_email: author.email,
+    .element(screen.getByRole("link", { name: "October invoice" }))
+    .toHaveAttribute("href", invoice);
+  await expect
+    .element(screen.getByRole("link", { name: "Invalid source" }))
+    .not.toBeInTheDocument();
+  await activate(screen.getByRole("button", { name: "Add draft to thread" }));
+  expect(draft).toHaveBeenCalledWith(
+    expect.objectContaining({
+      objects: [
+        expect.objectContaining({
+          kind: "crm-draft",
+          id: `crm-draft:${review.id}`,
+          url: `/crm${path}`,
+          body: summary,
+          thread: [expect.objectContaining({ body: expect.stringContaining(invoice) })],
+        }),
+      ],
+    }),
+  );
+  expect(client.writes).toEqual([]);
+});
+
+it("edits the real Gmail copy in the shared composer and loads the newest Gmail draft on reopen", async () => {
+  const path = `/drafts/${review.id}`;
+  const gmail = "/gmail/v1/users/me";
+  const draftPath = `${gmail}/drafts/gmail-working`;
+  let revision = "gmail-1";
+  let text = "Already edited in Gmail.";
+  using client = setup((call) => {
+    if (call.path === path && call.method === "GET") return { draft: review, issue, company };
+    if (call.path === "/api/drafts/open-gmail")
+      return { state: "open", draftId: "gmail-working", account: sender.email };
+    if (call.path === `${gmail}/profile`) return { emailAddress: sender.email, historyId: "1" };
+    if (call.path === `${draftPath}/edit`) {
+      if (revision === "gmail-4")
+        return Response.json(
+          { code: "draft_changed", error: "Gmail was edited." },
+          { status: 400 },
+        );
+      expect(call.body?.expectedRevision).toBe("gmail-1");
+      revision = "gmail-2";
+      text = "Updated from Panther.";
+    } else if (call.path !== draftPath) return null;
+    return {
+      id: "gmail-working",
+      message: {
+        id: revision,
+        threadId: "gmail-thread",
+        labelIds: ["DRAFT"],
+        payload: {
+          mimeType: "text/plain",
+          headers: [
+            { name: "From", value: sender.email },
+            { name: "To", value: "gmail-recipient@example.test" },
+            { name: "Subject", value: "Latest subject" },
+          ],
+          body: { data: btoa(text) },
+        },
+      },
+    };
   });
-  expect(client.writes[0]?.body).not.toHaveProperty("approved");
-  await expect.element(open).toBeDisabled();
-  await activate(screen.getByRole("button", { name: "I’ve reviewed the new mail" }));
-  expect(client.writes).toHaveLength(1);
-  await activate(open);
-  await activate(confirm);
-  await expect.element(open).toBeDisabled();
-  await expect.element(screen.getByText("Choose an available sending account.")).toBeVisible();
-  expect(client.writes[1]?.body).toMatchObject({
-    approved: true,
-    acknowledgeActivityId: message.id,
-  });
-  await userEvent.fill(screen.getByRole("textbox", { name: "Subject" }), "Revised address");
-  await activate(screen.getByRole("button", { name: "Save", exact: true }));
-  await vi.waitFor(() => expect(client.writes[2]?.body).toMatchObject({ version: 5 }));
+  client.signIn(sender.email);
+  await using screen = await render(
+    <SidebarProvider>
+      <CrmDraftPage />
+    </SidebarProvider>,
+    { router: `/crm${path}` },
+  );
+  const body = screen.getByRole("textbox", { name: "Message" });
+  await expect.element(body).toHaveValue("Already edited in Gmail.");
+  await expect
+    .element(screen.getByRole("textbox", { name: "Subject" }))
+    .toHaveValue("Latest subject");
+  await expect
+    .element(screen.getByRole("button", { name: "Remove gmail-recipient@example.test from To" }))
+    .toBeVisible();
+  expect(screen.getByRole("button", { name: "Save", exact: true }).query()).toBeNull();
+  await userEvent.fill(body, "Updated from Panther.");
+  await vi.waitFor(
+    () => expect(client.writes.some((call) => call.path === `${draftPath}/edit`)).toBe(true),
+    { timeout: 5000 },
+  );
+  await activate(screen.getByRole("button", { name: "Collapse draft" }));
+  await expect.element(body).not.toBeInTheDocument();
+  revision = "gmail-3";
+  text = "A newer Gmail edit.";
+  await activate(screen.getByRole("button", { name: "Expand draft" }));
+  await expect.element(body).toHaveValue("A newer Gmail edit.");
+  await userEvent.fill(body, "My pending edit.");
+  revision = "gmail-4";
+  text = "Gmail won the conflict.";
+  await activate(screen.getByRole("button", { name: "Collapse draft" }));
+  await expect.element(body).toHaveValue("Gmail won the conflict.");
+  expect(screen.getByRole("button", { name: "Save as new draft" }).query()).toBeNull();
+  expect(client.writes.map((call) => call.path)).toEqual([
+    "/api/drafts/open-gmail",
+    `${draftPath}/edit`,
+    "/api/drafts/open-gmail",
+    `${draftPath}/edit`,
+  ]);
 });
 
 it("checks an in-flight attempt after reopening and never submits a new send", async () => {

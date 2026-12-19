@@ -10,7 +10,7 @@ import {
 } from "../../components/ui/dialog";
 import { randomUUID } from "../../lib/utils";
 import { connectAccount } from "../connections/connections";
-import { MailComposer, type MailComposerHandle } from "./MailComposer";
+import { GmailDraftComposer, type GmailDraftComposerHandle } from "./GmailDraftComposer";
 import { useMailAccount } from "./mailStore";
 import { currentMailbox, invalidateMailSync, mailboxSignal } from "./mailSync";
 import { titlecatErrorCode } from "../titlecat/titlecatAdmin";
@@ -56,7 +56,7 @@ export function NewMailDialog({
   text = "",
   onClose,
 }: MessageTarget & { readonly onClose: () => void }) {
-  const closeEditor = useRef<MailComposerHandle>(null);
+  const closeEditor = useRef<GmailDraftComposerHandle>(null);
   const [key] = useState(() => randomUUID());
   const account = useMailAccount();
   const profile = useTitlecatQuery("mail-compose-sender", async () => {
@@ -90,7 +90,7 @@ export function NewMailDialog({
         </DialogHeader>
         <DialogPanel>
           {sender ? (
-            <MailComposer
+            <GmailDraftComposer
               request={{
                 key,
                 myEmail: sender,

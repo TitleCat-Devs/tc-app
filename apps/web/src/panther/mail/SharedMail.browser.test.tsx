@@ -1,5 +1,11 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -20,6 +26,7 @@ import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { isMacPlatform } from "../../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { useTurnItemDetail } from "../../state/queries";
 import { accountChanged } from "../connections/accountChanges";
 import { LinkedItemRow } from "../links/ItemPresence";
 import { activityItem } from "../links/itemRef";
@@ -42,7 +49,8 @@ import { sharedMailObject } from "./agentPrompt";
 import { MailAgentActions } from "./MailAgentActions";
 import { SharedMailReader } from "./SharedMailReader";
 import { SharedMailList } from "./SharedMailList";
-import { MailComposer } from "./MailComposer";
+import { GmailDraftMcpApp } from "./GmailDraftMcpApp";
+import { GmailDraftComposer } from "./GmailDraftComposer";
 import {
   clearPersonalMailbox,
   currentMailbox,
@@ -77,6 +85,10 @@ vi.mock(import("../people/peopleDirectory"), () => ({
   usePeople: vi.fn(),
   usePerson: () => undefined,
 }));
+vi.mock(import("../../state/queries"), async (load) => {
+  const original = await load();
+  return { ...original, useTurnItemDetail: vi.fn(original.useTurnItemDetail) };
+});
 vi.mock(import("../links/itemSessionsApi"), async (load) => ({
   ...(await load()),
   queryItemSessions: vi.fn<typeof queryItemSessions>().mockResolvedValue([]),
@@ -814,7 +826,9 @@ function personal(overrides: Partial<ComposeRequest> = {}) {
     onSent,
     onClose,
     onSaved,
-    ui: <MailComposer request={composer} onSaved={onSaved} onSent={onSent} onClose={onClose} />,
+    ui: (
+      <GmailDraftComposer request={composer} onSaved={onSaved} onSent={onSent} onClose={onClose} />
+    ),
   };
 }
 
@@ -902,7 +916,7 @@ it("keeps an edited link and inline photo through Gmail draft and writing revisi
     },
   });
   await screen.rerender(
-    <MailComposer
+    <GmailDraftComposer
       key="reopen"
       request={draftRequest(message, [message], "me@example.org")}
       onClose={vi.fn()}
@@ -1087,7 +1101,7 @@ it("saves a Drive link and the selected alias’s signature without replacing qu
     },
   });
   await screen.rerender(
-    <MailComposer
+    <GmailDraftComposer
       key="reopen"
       request={draftRequest(message, [message], account)}
       onClose={vi.fn()}
@@ -1235,6 +1249,112 @@ it.each(["success", "unknown"] as const)(
     expect(request.mock.calls).toHaveLength(2);
   },
 );
+
+it("opens the Gmail draft inline and saves before collapsing", async () => {
+  const { request } = setup();
+  const target = {
+    environmentId: EnvironmentId.make("env"),
+    threadId: ThreadId.make("coding-thread"),
+    itemId: TurnItemId.make("gmail-card"),
+    revision: "result-revision",
+  };
+  const reference = {
+    draftId: "draft-1",
+    revision: "gmail-original",
+    mailbox: "owner@example.org",
+    url: "https://mail.google.com/mail/?authuser=owner%40example.org#drafts",
+  };
+  const item = {
+    type: "dynamic_tool",
+    output: {
+      result: { content: [{ type: "text", text: JSON.stringify(reference) }] },
+    },
+  };
+  const view = {
+    data: { item },
+    isSuccess: true,
+    isPending: false,
+    error: null,
+    refresh: vi.fn(),
+  } as unknown as ReturnType<typeof useTurnItemDetail>;
+  vi.mocked(useTurnItemDetail).mockReturnValue(view);
+  const load = Promise.withResolvers<void>();
+  const save = Promise.withResolvers<void>();
+  const edited = "Updated inline in Panther.";
+  let draft = {
+    id: reference.draftId,
+    message: {
+      id: "gmail-latest",
+      threadId: "gmail-thread",
+      labelIds: ["DRAFT"],
+      payload: {
+        mimeType: "text/plain",
+        headers: [
+          { name: "To", value: "customer@example.org" },
+          { name: "Subject", value: "County update" },
+        ],
+        body: { data: btoa("Edited in Gmail first.") },
+      },
+    },
+  };
+  request.mockImplementation(async (_, options) => {
+    const { path, method } = options!.body as { path: string; method?: string };
+    if (path.endsWith("/profile")) return { emailAddress: reference.mailbox, historyId: "1" };
+    if (path.endsWith("/drafts/draft-1")) {
+      await load.promise;
+      return draft;
+    }
+    if (method === "PUT" && path.endsWith("/drafts/draft-1/edit")) {
+      await save.promise;
+      draft = {
+        ...draft,
+        message: {
+          ...draft.message,
+          id: "gmail-edited",
+          payload: { ...draft.message.payload, body: { data: btoa(edited) } },
+        },
+      };
+      return draft;
+    }
+    throw new Error(`Unexpected Gmail request: ${method} ${path}`);
+  });
+  try {
+    await using screen = await render(
+      <>
+        <input aria-label="Thread composer" />
+        <GmailDraftMcpApp {...target} />
+      </>,
+    );
+    const composer = screen.getByRole("textbox", { name: "Thread composer" });
+    await userEvent.click(composer);
+    await act(() => load.resolve());
+    const body = screen.getByRole("textbox", { name: "Message" });
+    await expect.element(body).toHaveValue("Edited in Gmail first.");
+    await expect.element(composer).toHaveFocus();
+    await userEvent.fill(body, edited);
+    const collapse = screen.getByRole("button", { name: "Collapse draft" });
+    await userEvent.click(collapse);
+    await expect.element(collapse).toBeDisabled();
+    await expect.element(body).toHaveValue(edited);
+    await act(() => save.resolve());
+    const expand = screen.getByRole("button", { name: "Expand draft" });
+    await expect.element(expand).toBeVisible();
+    expect(body.query()).toBeNull();
+    const writes = request.mock.calls.filter(([, options]) => options?.read === false);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.[1]?.body).toMatchObject({
+      method: "PUT",
+      path: "/gmail/v1/users/me/drafts/draft-1/edit",
+      body: { expectedRevision: "gmail-latest" },
+    });
+    expect(rawMime(writes[0]?.[1])).toContain(btoa(edited));
+    await userEvent.click(expand);
+    await expect.element(body).toHaveValue(edited);
+  } finally {
+    vi.mocked(useTurnItemDetail).mockReset();
+    clearPersonalMailbox();
+  }
+});
 
 it("loads a Gmail reply body stored separately and edits only the existing draft", async () => {
   const part = Promise.withResolvers<unknown>();

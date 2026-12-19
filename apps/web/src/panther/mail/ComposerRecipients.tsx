@@ -28,18 +28,19 @@ interface RecipientsProps {
   readonly myEmail: string | undefined;
   readonly fields: RecipientFields;
   readonly readOnly: boolean;
+  readonly fixed?: boolean;
   readonly autoFocus?: boolean;
   readonly onChange: (change: Partial<RecipientFields>) => void;
   readonly support?: { readonly reply: SupportReply | null };
 }
 
 export function ComposerRecipients(props: RecipientsProps) {
-  const { fields, readOnly, myEmail, support } = props;
+  const { fields, readOnly, myEmail, support, fixed } = props;
   const [expanded, setExpanded] = useState(!!(fields.cc || fields.bcc));
-  const copies = expanded || !!fields.cc || !!fields.bcc;
+  const copies = !fixed && (expanded || !!fields.cc || !!fields.bcc);
   const people = usePeople();
   const account = useMailAccount();
-  const personal = !support && myEmail === account ? (account ?? "") : "";
+  const personal = !fixed && !support && myEmail === account ? (account ?? "") : "";
   const [recent] = useState(() => ({
     email: personal,
     contacts: readRecentMailContacts(personal),
@@ -63,7 +64,7 @@ export function ComposerRecipients(props: RecipientsProps) {
   return (
     <>
       <RecipientRow {...props} field="to" contacts={contacts}>
-        {!copies && (
+        {!copies && !fixed && (
           <Button
             size="compact"
             variant="ghost-muted"
@@ -74,17 +75,17 @@ export function ComposerRecipients(props: RecipientsProps) {
           </Button>
         )}
       </RecipientRow>
-      {copies && (
-        <>
-          <RecipientRow
-            {...props}
-            field="cc"
-            autoFocus={expanded && !fields.cc && !fields.bcc}
-            contacts={contacts}
-          />
-          <RecipientRow {...props} field="bcc" autoFocus={false} contacts={contacts} />
-        </>
-      )}
+      {copies || (fixed && fields.cc) ? (
+        <RecipientRow
+          {...props}
+          field="cc"
+          autoFocus={expanded && !fields.cc && !fields.bcc}
+          contacts={contacts}
+        />
+      ) : null}
+      {copies || (fixed && fields.bcc) ? (
+        <RecipientRow {...props} field="bcc" autoFocus={false} contacts={contacts} />
+      ) : null}
     </>
   );
 }
@@ -94,6 +95,7 @@ function RecipientRow({
   field,
   contacts,
   readOnly,
+  fixed,
   autoFocus,
   onChange,
   support,
@@ -159,125 +161,140 @@ function RecipientRow({
   return (
     <div className="border-b text-sm focus-within:border-ring">
       <div className="flex min-h-11 items-center gap-1">
-        <label htmlFor={id} className="w-12 shrink-0 text-muted-foreground">
-          {label}
-        </label>
+        {fixed ? (
+          <span className="w-12 shrink-0 text-muted-foreground">{label}</span>
+        ) : (
+          <label htmlFor={id} className="w-12 shrink-0 text-muted-foreground">
+            {label}
+          </label>
+        )}
         <div ref={anchor} className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-1">
           {chips.map((token) => {
             const email = parseAddress(token)?.email || token;
             return (
               <span
                 key={token}
-                className="inline-flex max-w-full items-center gap-1 rounded-full border bg-muted/40 ps-2.5 pe-0.5 text-xs"
+                className={
+                  fixed
+                    ? "inline-flex max-w-full items-center rounded-full border bg-muted/40 px-2.5 py-0.5 text-xs"
+                    : "inline-flex max-w-full items-center gap-1 rounded-full border bg-muted/40 ps-2.5 pe-0.5 text-xs"
+                }
               >
                 <SharedTooltipTrigger label={token} render={<span className="truncate" />}>
-                  {email}
+                  {fixed ? token : email}
                 </SharedTooltipTrigger>
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  disabled={readOnly}
-                  aria-label={`Remove ${email} from ${label}`}
-                  onClick={() => {
-                    update(
-                      input,
-                      false,
-                      chips.filter((entry) => entry !== token),
-                    );
-                    inputRef.current?.focus();
-                  }}
-                >
-                  <XIcon />
-                </Button>
+                {!fixed ? (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={readOnly}
+                    aria-label={`Remove ${email} from ${label}`}
+                    onClick={() => {
+                      update(
+                        input,
+                        false,
+                        chips.filter((entry) => entry !== token),
+                      );
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    <XIcon />
+                  </Button>
+                ) : null}
               </span>
             );
           })}
-          <div className="min-w-0 flex-1 basis-10 pointer-coarse:[&_input]:text-base">
-            <Combobox<MailAddress>
-              items={matches}
-              filter={null}
-              value={null}
-              inputValue={input}
-              open={visible}
-              onOpenChange={setOpen}
-              readOnly={readOnly}
-              autoHighlight={!recipientKey(input)}
-              highlightItemOnHover={false}
-              itemToStringLabel={(address) => address.email}
-              onInputValueChange={(text, details) => {
-                if (details.reason === "input-change") update(text);
-              }}
-              onValueChange={(address) => {
-                if (address) update(address.email, true);
-              }}
-            >
-              <ComboboxInput
-                id={id}
-                ref={inputRef}
-                aria-label={label}
-                autoFocus={autoFocus}
-                autoComplete="off"
-                inputMode="email"
-                spellCheck={false}
-                showTrigger={false}
-                unstyled
-                onFocus={() => setOpen(true)}
-                onBlur={() => {
-                  if (input) update(input, true);
-                  setOpen(false);
+          {fixed && chips.length === 0 ? (
+            <span className="text-muted-foreground">No recipients</span>
+          ) : null}
+          {!fixed ? (
+            <div className="min-w-0 flex-1 basis-10 pointer-coarse:[&_input]:text-base">
+              <Combobox<MailAddress>
+                items={matches}
+                filter={null}
+                value={null}
+                inputValue={input}
+                open={visible}
+                onOpenChange={setOpen}
+                readOnly={readOnly}
+                autoHighlight={!recipientKey(input)}
+                highlightItemOnHover={false}
+                itemToStringLabel={(address) => address.email}
+                onInputValueChange={(text, details) => {
+                  if (details.reason === "input-change") update(text);
                 }}
-                onPaste={(event) => {
-                  const text = event.clipboardData.getData("text/plain");
-                  if (!/[\r\n]/.test(text)) return;
-                  event.preventDefault();
-                  const { selectionStart, selectionEnd } = event.currentTarget;
-                  // A copied MIME display name can span several encoded words on folded lines.
-                  const pasted = text
-                    .replace(/(\?=)\r?\n[ \t]+(?==\?|<)/g, "$1 ")
-                    .replace(/[\r\n]+/g, ", ");
-                  update(
-                    input.slice(0, selectionStart ?? 0) +
-                      pasted +
-                      input.slice(selectionEnd ?? input.length),
-                    true,
-                  );
+                onValueChange={(address) => {
+                  if (address) update(address.email, true);
                 }}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) return;
-                  if (event.key === "Escape" && visible) {
-                    event.stopPropagation();
+              >
+                <ComboboxInput
+                  id={id}
+                  ref={inputRef}
+                  aria-label={label}
+                  autoFocus={autoFocus}
+                  autoComplete="off"
+                  inputMode="email"
+                  spellCheck={false}
+                  showTrigger={false}
+                  unstyled
+                  onFocus={() => setOpen(true)}
+                  onBlur={() => {
+                    if (input) update(input, true);
                     setOpen(false);
-                  } else if (event.key === "Backspace" && !input && chips.length) {
+                  }}
+                  onPaste={(event) => {
+                    const text = event.clipboardData.getData("text/plain");
+                    if (!/[\r\n]/.test(text)) return;
                     event.preventDefault();
-                    if (!event.repeat) update("", false, chips.slice(0, -1));
-                  } else if (
-                    event.key === "Enter" &&
-                    !event.currentTarget.getAttribute("aria-activedescendant")
-                  ) {
-                    event.preventDefault();
-                    update(input, true);
-                  }
-                }}
-              />
-              <ComboboxPopup anchor={anchor} className="w-(--anchor-width)">
-                <ComboboxList aria-label={`${label} suggestions`}>
-                  {matches.map((address) => (
-                    <ComboboxItem key={address.email} value={address} hideIndicator>
-                      <PersonAvatar name={displayName(address)} size="md" />
-                      <span className="min-w-0">
-                        <span className="block truncate">{displayName(address)}</span>
-                        {address.name && (
-                          <span className="block truncate text-muted-foreground text-xs">
-                            {address.email}
-                          </span>
-                        )}
-                      </span>
-                    </ComboboxItem>
-                  ))}
-                </ComboboxList>
-              </ComboboxPopup>
-            </Combobox>
-          </div>
+                    const { selectionStart, selectionEnd } = event.currentTarget;
+                    // A copied MIME display name can span several encoded words on folded lines.
+                    const pasted = text
+                      .replace(/(\?=)\r?\n[ \t]+(?==\?|<)/g, "$1 ")
+                      .replace(/[\r\n]+/g, ", ");
+                    update(
+                      input.slice(0, selectionStart ?? 0) +
+                        pasted +
+                        input.slice(selectionEnd ?? input.length),
+                      true,
+                    );
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) return;
+                    if (event.key === "Escape" && visible) {
+                      event.stopPropagation();
+                      setOpen(false);
+                    } else if (event.key === "Backspace" && !input && chips.length) {
+                      event.preventDefault();
+                      if (!event.repeat) update("", false, chips.slice(0, -1));
+                    } else if (
+                      event.key === "Enter" &&
+                      !event.currentTarget.getAttribute("aria-activedescendant")
+                    ) {
+                      event.preventDefault();
+                      update(input, true);
+                    }
+                  }}
+                />
+                <ComboboxPopup anchor={anchor} className="w-(--anchor-width)">
+                  <ComboboxList aria-label={`${label} suggestions`}>
+                    {matches.map((address) => (
+                      <ComboboxItem key={address.email} value={address} hideIndicator>
+                        <PersonAvatar name={displayName(address)} size="md" />
+                        <span className="min-w-0">
+                          <span className="block truncate">{displayName(address)}</span>
+                          {address.name && (
+                            <span className="block truncate text-muted-foreground text-xs">
+                              {address.email}
+                            </span>
+                          )}
+                        </span>
+                      </ComboboxItem>
+                    ))}
+                  </ComboboxList>
+                </ComboboxPopup>
+              </Combobox>
+            </div>
+          ) : null}
         </div>
         {children}
       </div>

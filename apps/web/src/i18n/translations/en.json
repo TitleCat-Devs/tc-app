@@ -23176,5 +23176,9 @@
   "ff57811f47b208fc": "Connect Gmail",
   "8ebb1d2c84d1cc2c": "Initial draft",
   "4578bdc7b7d04591": "Check delivery",
-  "79f210981da3e6f5": "Draft updated from Gmail"
+  "79f210981da3e6f5": "Draft updated from Gmail",
+  "178ff6e93e154058": "Loading subagent thread…",
+  "2ef6cbc09f7a8379": "This subagent thread is unavailable or private.",
+  "be889ca0d2d3b922": "Parent subagent",
+  "071dedb34d8e58aa": "Shared session"
 }

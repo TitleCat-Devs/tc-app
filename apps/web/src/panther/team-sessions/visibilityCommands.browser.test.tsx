@@ -452,7 +452,7 @@ it("republishes a completed T3 visual from the original environment when upgradi
         id,
         version: 6,
         complete: true,
-        packets: [expect.any(Array), expect.any(Array)],
+        packets: [expect.any(Array), expect.any(Array), expect.any(Array)],
       });
       const uploads = vi.mocked(uploadToTitlecat).mock.calls;
       expect(uploads.map(([path]) => path)).toEqual([
@@ -544,7 +544,12 @@ it("streams the original T3 thread and opens only attachments that belong to thi
       { ...reply, ordinal: 4, text: "Revenue **grew** in February." },
     ],
   };
-  using _environment = installFakeEnvironment([published, local]);
+  const child = {
+    ...threadWithHistory("settled-review", 1),
+    providerSubagentOf: thread.id,
+    olderSettled: true as const,
+  };
+  using _environment = installFakeEnvironment([published, child, local]);
   const mint = vi.fn(({ resource }: { resource: { attachmentId: string } }) =>
     Effect.succeed({
       relativeUrl: "/api/assets/fixture/" + resource.attachmentId,
@@ -585,14 +590,21 @@ it("streams the original T3 thread and opens only attachments that belong to thi
       const ticket = (++ticketId).toString(16).padStart(32, "0");
       const notice = readLiveEvent({
         event: "change",
-        data: JSON.stringify({ source: "thread-read", ticket, ...body }),
+        data: JSON.stringify({
+          source: body.subagents ? "thread-subagent-read" : "thread-read",
+          ticket,
+          ...body,
+        }),
       });
-      if (notice?.kind !== "change" || notice.notice.source !== "thread-read")
+      if (
+        notice?.kind !== "change" ||
+        (notice.notice.source !== "thread-read" && notice.notice.source !== "thread-subagent-read")
+      )
         throw new Error("Bad notice");
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           requests.set(ticket, controller);
-          if (body.op === "stream") root = controller;
+          if (body.op === "stream" && !body.subagents) root = controller;
         },
       });
       const read = notice.notice;
@@ -649,6 +661,8 @@ it("streams the original T3 thread and opens only attachments that belong to thi
           messageCount: 2,
           offeredTo: null,
         }}
+        subagents={[]}
+        openSubagent={() => {}}
         onChanged={() => {}}
       >
         Offline fallback
@@ -683,6 +697,20 @@ it("streams the original T3 thread and opens only attachments that belong to thi
   await expect.element(page.getByText(/January 12/).first()).toBeVisible();
   expect(frames).toContain("Comparing the two months.");
   expect(frames).not.toContain("hidden-credential");
+  const lifetime = new AbortController();
+  onTestFinished(() => lifetime.abort());
+  const read = ({ subagents, readId }: { subagents: readonly ThreadId[]; readId: string }) =>
+    openTitlecatStream("/api/sessions/read-live", lifetime.signal, {
+      id,
+      readId,
+      op: "stream",
+      target: "",
+      subagents,
+    });
+  await read({ subagents: [child.id], readId: "a".repeat(32) });
+  await expect.poll(() => frames).toContain("Answer 0 for settled-review.");
+  await read({ subagents: [local.id], readId: "b".repeat(32) });
+  await expect.poll(() => frames).not.toContain("Answer 0 for other-view.");
   expect(root).toBeDefined();
   root!.close();
   await expect.element(screen.getByText(/Offline fallback/)).toBeVisible();

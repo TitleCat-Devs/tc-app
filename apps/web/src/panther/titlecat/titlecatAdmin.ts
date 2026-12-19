@@ -904,7 +904,7 @@ async function titlecatResponse(
 export async function openTitlecatStream(
   path: string,
   signal: AbortSignal,
-  body?: Readonly<Record<string, string | number>> | Blob,
+  body?: Readonly<Record<string, string | number | readonly string[]>> | Blob,
 ): Promise<Response> {
   const sessionId = titlecatSessionId();
   if (chromePanel && !isTitlecatSignedIn()) throw signInRequired();

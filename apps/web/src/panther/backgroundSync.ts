@@ -39,7 +39,10 @@ export async function syncPersonalMail() {
 }
 
 function routeEvent(event: LiveEvent) {
-  if (event.kind === "change" && event.notice.source === "thread-read") {
+  if (
+    event.kind === "change" &&
+    (event.notice.source === "thread-read" || event.notice.source === "thread-subagent-read")
+  ) {
     const { notice } = event;
     const epoch = titlecatSessionEpoch();
     void import("./capture/hostThreadRead")

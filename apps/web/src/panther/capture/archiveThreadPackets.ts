@@ -19,6 +19,7 @@ import {
   OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
@@ -30,6 +31,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentSession } from "../../state/session";
 import { encodeTeamPacket, liveThreadScope } from "./liveThreadScope";
 import { threadHistory, threadSnapshot, transcriptAccess } from "./loadTeamTranscript";
+import { isSharedSubagentId } from "../team-sessions/threadReadNotice";
 
 const encodeSnapshot = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
 const encodeHistory = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
@@ -107,6 +109,7 @@ export async function collectThreadArchive(
   sequence: number;
   assets: ReadonlyMap<string, AssetResource>;
   attachmentSizes: ReadonlyMap<string, number>;
+  children: ReadonlySet<ThreadId>;
 }> {
   const { threadId, environmentId } = ref;
   const scope = liveThreadScope(ref);
@@ -171,6 +174,7 @@ export async function collectThreadArchive(
     }
   }
 
+  const children = new Set<ThreadId>();
   let oldest = Infinity;
   async function collect(rows: readonly OrchestrationV2ProjectedTurnItem[]) {
     for (let index = rows.length - 1; index >= 0; index--) {
@@ -185,6 +189,8 @@ export async function collectThreadArchive(
         if (item.ordinal > oldest) throw new Error("Overlapping thread history");
         oldest = item.ordinal;
       }
+      if (item.type === "subagent" && isSharedSubagentId(item.childThreadId))
+        children.add(item.childThreadId);
       if (item.type === "command_execution" || turnItemNeedsDetailFetch(item)) await detail(item);
     }
   }
@@ -251,5 +257,6 @@ export async function collectThreadArchive(
     sequence: bounded.snapshotSequence,
     assets: scope.assets,
     attachmentSizes: scope.attachmentSizes,
+    children,
   };
 }

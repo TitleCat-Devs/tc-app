@@ -14,6 +14,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -37,6 +38,7 @@ import { encodeTeamPacket, liveThreadScope } from "./liveThreadScope";
 import { threadHistory } from "./loadTeamTranscript";
 import { readPublications } from "./publicThreads";
 import { openThreadAsset } from "./openThreadAsset";
+import { sharedSubagentScope } from "./sharedSubagent";
 import { readShell } from "./usePublicThreads";
 
 const encodeItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
@@ -46,6 +48,9 @@ const encodeOutput = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2Command
 
 interface Host {
   readonly ref: ScopedThreadRef;
+  readonly root: ScopedThreadRef;
+  readonly subagents: readonly ThreadId[];
+  readonly family: ReturnType<typeof sharedSubagentScope>;
   readonly id: string;
   readonly key: string;
   readonly epoch: number;
@@ -55,31 +60,44 @@ interface Host {
 const hosts = new Map<string, Host>();
 const pending = new Map<string, AbortController>();
 
-function allowed({ ref, id, epoch }: Host) {
+function publicationAvailable(root: ScopedThreadRef, id: string, epoch: number) {
   if (
     epoch !== titlecatSessionEpoch() ||
-    isPrivateItemSession(ref) ||
-    isPrivateWithdrawalPending(ref) ||
-    readPublications().get(scopedThreadKey(ref))?.id !== id ||
-    !readEnvironmentScope(ref.environmentId, AuthOrchestrationReadScope)
+    isPrivateItemSession(root) ||
+    isPrivateWithdrawalPending(root) ||
+    readPublications().get(scopedThreadKey(root))?.id !== id ||
+    !readEnvironmentScope(root.environmentId, AuthOrchestrationReadScope)
   )
     return false;
-  const shell = readShell(ref);
+  const shell = readShell(root);
   return !!shell && !shell.deletedAt;
 }
 
-function openHost(notice: ThreadReadNotice) {
+function allowed(host: Host) {
+  return publicationAvailable(host.root, host.id, host.epoch) && !!host.family.read(host.subagents);
+}
+
+async function openHost(notice: ThreadReadNotice, lifetime: AbortController) {
   const { id, readId } = notice;
   if (hosts.has(readId)) return;
   const published = Array.from(readPublications().values()).find((p) => p.id === id);
   if (!published) return;
-  const { ref } = published;
+  const root = published.ref;
+  const subagents = notice.subagents ?? [];
+  const epoch = titlecatSessionEpoch();
+  if (!publicationAvailable(root, id, epoch)) return;
+  const family = sharedSubagentScope(root, lifetime.signal);
+  const ref = await family.resolve(subagents);
+  if (!ref || lifetime.signal.aborted || hosts.has(readId)) return;
   const host: Host = {
     id,
     ref,
-    epoch: titlecatSessionEpoch(),
+    root,
+    subagents,
+    epoch,
+    family,
     key: randomUUID().replaceAll("-", ""),
-    lifetime: new AbortController(),
+    lifetime,
     scope: liveThreadScope(ref),
   };
   if (!allowed(host)) return;
@@ -87,7 +105,7 @@ function openHost(notice: ThreadReadNotice) {
   const close = () => host.lifetime.abort();
   const off = onTitlecatSessionReset(close);
   const watch = onVisibilityChange(() => {
-    if (isPrivateItemSession(ref) || isPrivateWithdrawalPending(ref)) close();
+    if (!allowed(host)) close();
   });
   host.lifetime.signal.addEventListener(
     "abort",
@@ -304,26 +322,38 @@ export function hostThreadRead(read: ThreadReadNotice) {
     return;
   }
   if (pending.has(read.ticket)) return;
-  const host = read.op === "stream" ? openHost(read) : hosts.get(read.readId);
-  if (!host || host.id !== read.id || !allowed(host)) return;
-  const lifetime = read.op === "stream" ? host.lifetime : new AbortController();
-  const cancel = () => lifetime.abort();
-  if (lifetime !== host.lifetime)
-    host.lifetime.signal.addEventListener("abort", cancel, { once: true });
+  const lifetime = new AbortController();
   pending.set(read.ticket, lifetime);
-  void serve(host, read, lifetime)
-    .catch(() => {
-      if (!lifetime.signal.aborted && allowed(host)) {
-        return responseWriter(
+  void answer()
+    .catch(() => undefined)
+    .finally(() => {
+      pending.delete(read.ticket);
+      lifetime.abort();
+    });
+
+  async function answer() {
+    const host = read.op === "stream" ? await openHost(read, lifetime) : hosts.get(read.readId);
+    if (!host || host.id !== read.id || lifetime.signal.aborted || !allowed(host)) return;
+    const subagents = read.subagents ?? [];
+    if (
+      subagents.length !== host.subagents.length ||
+      subagents.some((id, i) => id !== host.subagents[i])
+    )
+      return;
+    const cancel = () => lifetime.abort();
+    if (lifetime !== host.lifetime)
+      host.lifetime.signal.addEventListener("abort", cancel, { once: true });
+    try {
+      await serve(host, read, lifetime);
+    } catch {
+      if (!lifetime.signal.aborted && allowed(host))
+        await responseWriter(
           host,
           read.ticket,
           lifetime,
         )(new Blob(), "error").catch(() => undefined);
-      }
-    })
-    .finally(() => {
+    } finally {
       host.lifetime.signal.removeEventListener("abort", cancel);
-      pending.delete(read.ticket);
-      lifetime.abort();
-    });
+    }
+  }
 }

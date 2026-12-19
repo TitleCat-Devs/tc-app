@@ -11,10 +11,13 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useGT } from "gt-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ConnectedTeamThread } from "./ConnectedTeamThread";
 import { ReadOnlyThreadTimeline } from "../../components/chat/ReadOnlyThreadTimeline";
+import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { PANTHER_PAGE_CONTENT } from "../PantherPage";
 import { titlecatErrorCode, titlecatErrorStatus } from "../titlecat/titlecatAdmin";
@@ -28,7 +31,9 @@ import {
 import type { ReadSessionResult, SessionMessage, TeamSession } from "./teamSessionsApi";
 import { TeamVisual } from "./TeamVisual";
 import { TeamTranscriptContext } from "./threadAuthor";
+import { refreshTeamThreads } from "./useSessionQuery";
 
+const noSubagents: readonly ThreadId[] = [];
 const noAttachments: ReadonlyMap<string, string> = new Map();
 const attachmentUrls = () => noAttachments;
 const turnItemSource = { detail: () => Atom.make(AsyncResult.initial()) };
@@ -214,7 +219,22 @@ export function TeamThreadTimeline({
   readonly data: ReadSessionResult;
   readonly onChanged: () => void;
 }) {
-  const copy = <SavedThread data={data} onChanged={onChanged} />;
+  const gt = useGT();
+  const [navigation, setNavigation] = useState<{
+    id: string;
+    path: readonly ThreadId[];
+    titles: readonly string[];
+  }>();
+  const session = data.session;
+  const selected = navigation?.id === session.id ? navigation : undefined;
+  const child = selected?.titles.at(-1);
+  const copy = child ? (
+    <p role="status" className="m-auto p-4 text-sm text-muted-foreground">
+      {gt`This subagent thread is unavailable or private.`}
+    </p>
+  ) : (
+    <SavedThread data={data} onChanged={onChanged} />
+  );
   return (
     <div
       className={cn(
@@ -222,9 +242,44 @@ export function TeamThreadTimeline({
         "flex min-h-0 flex-1 flex-col [--chat-content-max-width:100%]",
       )}
     >
-      {data.session.source === "thread" &&
-      (data.session.nativeRead || data.session.archiveVersion !== undefined) ? (
-        <ConnectedTeamThread key={data.session.id} session={data.session} onChanged={onChanged}>
+      {selected && child && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              setNavigation(
+                selected.path.length > 1
+                  ? {
+                      ...selected,
+                      path: selected.path.slice(0, -1),
+                      titles: selected.titles.slice(0, -1),
+                    }
+                  : undefined,
+              )
+            }
+          >
+            <ArrowLeftIcon />
+            {selected.path.length > 1 ? gt`Parent subagent` : gt`Shared session`}
+          </Button>
+          <span className="min-w-0 truncate text-sm font-medium">{child}</span>
+        </div>
+      )}
+      {session.source === "thread" &&
+      (session.nativeRead || session.archiveVersion !== undefined) ? (
+        <ConnectedTeamThread
+          key={JSON.stringify([session.id, ...(selected?.path ?? [])])}
+          session={session}
+          subagents={selected?.path ?? noSubagents}
+          openSubagent={(id, title) =>
+            setNavigation({
+              id: session.id,
+              path: [...(selected?.path ?? []), id],
+              titles: [...(selected?.titles ?? []), title],
+            })
+          }
+          onChanged={selected ? refreshTeamThreads : onChanged}
+        >
           {copy}
         </ConnectedTeamThread>
       ) : (

@@ -93,6 +93,7 @@ export function readLiveEvent({ event, data }: SseMessage): LiveEvent | null {
   }
   switch (raw.source) {
     case "thread-read":
+    case "thread-subagent-read":
       return isThreadReadNotice(raw) ? { kind: "change", notice: raw } : null;
     case "gmail-cache":
       return { kind: "change", notice: { source: "gmail-cache" } };

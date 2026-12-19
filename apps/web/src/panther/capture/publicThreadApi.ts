@@ -27,6 +27,7 @@ const index = Schema.decodeUnknownSync(
         completed: Schema.Boolean,
         settled: Schema.Boolean,
         needsArchive: Schema.Boolean,
+        subagentsArchived: Schema.optionalKey(Schema.Boolean),
       }),
     ).check(Schema.isMaxLength(3000)),
   }),
@@ -90,7 +91,7 @@ export async function publishedThreads(signal: AbortSignal): Promise<Publication
     activity: row.status,
     completed: row.completed,
     settled: row.settled,
-    archive: row.needsArchive ? ("backfill" as const) : ("ready" as const),
+    archive: row.needsArchive || row.subagentsArchived === false ? "backfill" : "ready",
     repair: row.projectionVersion < projectionVersion,
   }));
 }

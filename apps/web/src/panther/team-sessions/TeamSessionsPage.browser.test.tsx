@@ -1,6 +1,8 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
   ProjectId,
@@ -819,6 +821,195 @@ it("replays the native timeline offline, follows a returning owner and drops sav
   expect(screen.container.querySelector("iframe")).toBeNull();
   expect(page.getByRole("dialog").query()).toBeNull();
 });
+
+it.each(["live", "saved"] as const)(
+  "opens a %s subagent transcript as a teammate",
+  async (mode) => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      "panther:titlecat-auth",
+      JSON.stringify({ clientId: "test", accessToken: "test" }),
+    );
+    using _storage = stubGlobal("localStorage", storage);
+    const id = "thread:" + "4".repeat(32);
+    const child = ThreadId.make("review-worker");
+    const denied = ThreadId.make("private-worker");
+    const projection = makeThreadProjectionFixture();
+    const { threadId, visibleTurnItems: rows } = makeStreamingTimelineFixture();
+    const row = rows[3]!;
+    const prompt = row.item;
+    const tool = rows[4]!.item;
+    if (prompt.type !== "user_message" || tool.type !== "dynamic_tool")
+      throw new Error("Missing prompt");
+    const subagent = (childThreadId: ThreadId, title: string, ordinal: number) => {
+      const itemId = TurnItemId.make(`work-${childThreadId}`);
+      return {
+        ...row,
+        position: ordinal,
+        sourceItemId: itemId,
+        item: {
+          ...prompt,
+          id: itemId,
+          type: "subagent" as const,
+          providerThreadId: null,
+          subagentId: NodeId.make(`agent-${childThreadId}`),
+          origin: "app_owned" as const,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: projection.thread.providerInstanceId,
+          childThreadId,
+          prompt: "Check the file",
+          title,
+          ordinal,
+          result: "Report ready",
+        },
+      };
+    };
+    const chartId = "review-worker-9f293217-5eaf-44ab-9c22-bbe878bfd3c0-html";
+    const snapshot = (childMode: boolean) =>
+      encodeSnapshot({
+        kind: "snapshot",
+        snapshotSequence: 4,
+        historyCursor: null,
+        hasMoreHistory: false,
+        projection: {
+          ...projection,
+          thread: {
+            ...projection.thread,
+            id: childMode ? child : threadId,
+            ...(childMode && {
+              lineage: {
+                rootThreadId: threadId,
+                parentThreadId: threadId,
+                relationshipToParent: "subagent" as const,
+              },
+            }),
+          },
+          visibleTurnItems: childMode
+            ? [
+                {
+                  ...row,
+                  sourceThreadId: child,
+                  item: { ...prompt, threadId: child, text: "Review worker prompt" },
+                },
+                {
+                  ...rows[4]!,
+                  sourceThreadId: child,
+                  item: {
+                    ...tool,
+                    threadId: child,
+                    type: "dynamic_tool",
+                    toolName: "html_render",
+                    input: null,
+                    output: {
+                      htmlRender: { attachmentId: chartId, title: "Worker report", height: 150 },
+                    },
+                  },
+                },
+              ]
+            : [row, subagent(child, "Review the invoice", 3), subagent(denied, "Private task", 4)],
+        },
+      }) + "\n";
+    const scopedReads: string[] = [];
+    const fallbackVersion = mode === "saved" ? 8 : undefined;
+    using _fetch = stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/api/sessions/read"))
+        return Response.json({
+          session: {
+            ...shared,
+            id,
+            source: "thread",
+            mine: false,
+            offeredTo: null,
+            title: "Shared parent",
+            nativeRead: mode === "live",
+            archiveVersion: fallbackVersion,
+            completed: true,
+            indexing: false,
+            omitted: 0,
+          },
+          messages: [],
+          nextCursor: null,
+          checkpoint: null,
+          viewer: sender,
+        });
+      if (
+        !path.endsWith("/api/sessions/read-live") &&
+        !path.endsWith("/api/sessions/thread-archive/read")
+      )
+        return new Response(null, { status: 404 });
+      const body = JSON.parse(String(init?.body));
+      expect(body.id).toBe(id);
+      expect(path.endsWith(mode === "live" ? "/read-live" : "/thread-archive/read")).toBe(true);
+      if (body.subagents?.[0] === denied) return new Response(null, { status: 404 });
+      if (body.subagents) {
+        expect(body.subagents).toEqual([child]);
+        scopedReads.push(body.op);
+      }
+      if (body.op === "attachment" && body.target === chartId && body.subagents?.[0] === child)
+        return new Response("<h1>Synthetic worker file</h1>");
+      if (body.op !== "stream") return new Response(null, { status: 404 });
+      const text = snapshot(body.subagents?.[0] === child);
+      if (mode === "saved") return new Response(text);
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(text));
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                try {
+                  controller.close();
+                } catch {
+                  /* Reader cancelled. */
+                }
+              },
+              { once: true },
+            );
+          },
+        }),
+      );
+    });
+    await using screen = await render(
+      <div className="flex h-[900px] flex-col">
+        <TeamSessionsPage />
+      </div>,
+      { router: "/sessions?session=" + id },
+    );
+    const work = screen.getByRole("button", { name: /Worked for/ });
+    const expandWork = async () => {
+      await expect.element(work, { timeout: 3000 }).toBeVisible();
+      if (work.element().getAttribute("aria-expanded") !== "true") await work.click();
+    };
+    const review = screen.getByRole("button", { name: "Open Review the invoice" });
+    await expect.element(screen.getByText("Shared parent"), { timeout: 3000 }).toBeVisible();
+    await expandWork();
+    await expect.element(review, { timeout: 3000 }).toBeVisible();
+    await review.click();
+    await expect.element(screen.getByText("Review worker prompt"), { timeout: 3000 }).toBeVisible();
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("iframe")?.srcdoc).toContain("Synthetic worker file"),
+    );
+    expect(scopedReads).toEqual(expect.arrayContaining(["stream", "attachment"]));
+    expect(screen.getByRole("button", { name: "Send", exact: true }).query()).toBeNull();
+    const back = screen.getByRole("button", { name: "Shared session" });
+    await expect.element(back, { timeout: 3000 }).toBeVisible();
+    await back.click();
+    await expandWork();
+    const deniedLink = screen.getByRole("button", { name: "Open Private task" });
+    await expect.element(deniedLink, { timeout: 3000 }).toBeVisible();
+    await deniedLink.click();
+    await expect
+      .element(screen.getByText("This subagent thread is unavailable or private."), {
+        timeout: 3000,
+      })
+      .toBeVisible();
+    expect(screen.getByText("Review worker prompt").query()).toBeNull();
+    await screen.getByRole("button", { name: "Shared session" }).click();
+    await expandWork();
+    await expect.element(review).toBeVisible();
+  },
+);
 
 it("reads live T3 results in place as a teammate and withdraws the visual with the session", async () => {
   const storage = createMemoryStorage();

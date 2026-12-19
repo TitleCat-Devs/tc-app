@@ -9,6 +9,7 @@ import {
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -51,6 +52,7 @@ export function readTeamThread(
   lifetime: AbortSignal,
   onInvalidated: () => void,
   archiveVersion?: number,
+  subagents: readonly ThreadId[] = [],
 ) {
   const transfers = Semaphore.makeUnsafe(4);
   const readId = randomUUID().replaceAll("-", "");
@@ -62,8 +64,14 @@ export function readTeamThread(
     const active = signal ? AbortSignal.any([signal, lifetime]) : lifetime;
     const response =
       archiveVersion === undefined
-        ? await openTitlecatStream("/api/sessions/read-live", active, { id, readId, op, target })
-        : await readArchivePacket(id, archiveVersion, op, target, active);
+        ? await openTitlecatStream("/api/sessions/read-live", active, {
+            id,
+            readId,
+            op,
+            target,
+            ...(subagents.length && { subagents }),
+          })
+        : await readArchivePacket(id, archiveVersion, op, target, active, subagents);
     active.throwIfAborted();
     if (!response.ok || response.status === 204 || !response.body) {
       if (
@@ -199,6 +207,8 @@ export function readTeamThread(
             Effect.sync(() => {
               const { projection, sequence, historyCursor } = view.thread;
               if (lifetime.aborted || !projection) return;
+              const expected = subagents.at(-1);
+              if (expected && projection.thread.id !== expected) return onInvalidated();
               const latest = current()?.thread;
               if (latest?.projection && latest.projection.thread.id !== projection.thread.id)
                 return onInvalidated();
@@ -206,10 +216,14 @@ export function readTeamThread(
               // A live answer can arrive just before the owner closes Panther. Only a
               // freshly authorized read of that same thread may fill in its older turns.
               if (!saved) return;
-              const { visibleTurnItems: items, messages, subagents } = projection;
+              const { visibleTurnItems: items, messages, subagents: agents } = projection;
               update({
                 ...view,
-                thread: prependThreadHistory(latest, { items, messages, subagents }, historyCursor),
+                thread: prependThreadHistory(
+                  latest,
+                  { items, messages, subagents: agents },
+                  historyCursor,
+                ),
               });
             }),
           ),

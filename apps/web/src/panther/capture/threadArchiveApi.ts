@@ -1,3 +1,4 @@
+import type { ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { openTitlecatStream, requestTitlecat, uploadToTitlecat } from "../titlecat/titlecatAdmin";
@@ -10,12 +11,19 @@ export function readArchivePacket(
   op: "stream" | "history" | "item" | "command" | "attachment",
   target: string,
   signal: AbortSignal,
+  subagents: readonly ThreadId[],
 ) {
   const deadline = AbortSignal.any([
     signal,
     AbortSignal.timeout(op === "attachment" ? 1_800_000 : 60_000),
   ]);
-  return openTitlecatStream(`${endpoint}/read`, deadline, { id, version, op, target });
+  return openTitlecatStream(`${endpoint}/read`, deadline, {
+    id,
+    version,
+    op,
+    target,
+    ...(subagents.length && { subagents }),
+  });
 }
 
 export type ArchiveBase = { id: string; version: number };

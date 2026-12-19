@@ -6,7 +6,11 @@ import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subag
 import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import {
+  ReadOnlySubagentContext,
+  SideThreadsOpenContext,
+  useSideThreadTrigger,
+} from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
@@ -488,6 +492,8 @@ function SubagentTimelineLink(props: {
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
   const trigger = useSideThreadTrigger();
   const canOpen = use(SideThreadsOpenContext);
+  const openReadOnly = use(ReadOnlySubagentContext);
+  const openShared = openReadOnly && threadId ? () => openReadOnly(threadId, props.title) : null;
   const open = !canOpen
     ? null
     : threadId !== null
@@ -586,13 +592,13 @@ function SubagentTimelineLink(props: {
       <TooltipTrigger
         delay={200}
         render={
-          open === null ? (
+          open === null && openShared === null ? (
             <WorkLogRow {...row} tabIndex={0} />
           ) : (
             <WorkLogButton
               {...row}
               aria-label={gt`Open ${{ title: props.title }}`}
-              {...trigger(open, { panel })}
+              {...(openShared ? { onClick: openShared } : open ? trigger(open, { panel }) : {})}
             />
           )
         }

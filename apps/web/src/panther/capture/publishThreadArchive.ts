@@ -3,11 +3,14 @@ import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   type AssetResource,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 
+import { MAX_SUBAGENT_DEPTH } from "../team-sessions/threadReadNotice";
 import { readEnvironmentScope } from "../../state/session";
 import { collectThreadArchive } from "./archiveThreadPackets";
 import { openThreadAsset } from "./openThreadAsset";
+import { sharedSubagentScope } from "./sharedSubagent";
 import {
   type ArchiveBase,
   type ArchivePacket,
@@ -26,7 +29,10 @@ async function digest(bytes: Uint8Array<ArrayBuffer>) {
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const packetKey = (op: string, target: string) => digest(encoder.encode(op + "\0" + target));
+function packetKey(op: string, target: string, subagents: readonly ThreadId[] = []) {
+  const prefix = subagents.length ? "subagent\0" + subagents.join("\0") + "\0\0" : "";
+  return digest(encoder.encode(prefix + op + "\0" + target));
+}
 
 // Split long packets at content-defined boundaries. A cursor, timestamp or new event near
 // the start of the snapshot must not shift all subsequent chunk hashes.
@@ -129,86 +135,110 @@ function writer(base: ArchiveBase, signal: AbortSignal, check: () => void) {
 }
 
 export async function publishThreadArchive(
-  ref: ScopedThreadRef,
+  root: ScopedThreadRef,
   base: ArchiveBase,
   signal: AbortSignal,
   check: () => void,
 ) {
   const packets: ArchivePacket[] = [];
+  const family = sharedSubagentScope(root, signal);
   const { append, flush } = writer(base, signal, check);
-  const { sequence, assets, attachmentSizes } = await collectThreadArchive(
-    ref,
-    signal,
-    async (op, target, encoded) => {
-      const key = await packetKey(op, target);
-      const hashes = [];
-      for (const part of textParts(encoded)) hashes.push(await append(part, true));
-      packets.push([key, hashes]);
-    },
-  );
-  await flush(true);
-  async function attach(resource: AssetResource, key: string) {
-    const allowed = () =>
-      resource._tag !== "media-file" ||
-      readEnvironmentScope(ref.environmentId, AuthFilesystemReadScope);
-    check();
-    if (!allowed()) return false;
-    const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), 45_000);
-    const source = await openThreadAsset(
-      ref,
-      resource,
-      AbortSignal.any([signal, deadline.signal]),
-      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-    ).finally(() => clearTimeout(timer));
-    if (!source) return false;
-    const hashes = [];
-    const expected =
-      resource._tag === "attachment" ? attachmentSizes.get(resource.attachmentId) : undefined;
-    for await (const part of fileParts(source, expected)) {
-      if (!allowed()) return false;
-      hashes.push(await append(part, false));
-    }
-    packets.push([key, hashes]);
-    return true;
-  }
   let complete = true;
-  const entries = [...assets];
-  for (let offset = 0; offset < entries.length; offset += batchKeys) {
-    const group = await Promise.all(
-      entries.slice(offset, offset + batchKeys).map(async ([target, resource]) => ({
-        key: await packetKey("attachment", target),
-        resource,
-      })),
+  const included: (readonly ThreadId[])[] = [];
+  async function collect(ref: ScopedThreadRef, path: readonly ThreadId[]) {
+    const checkThread = () => {
+      check();
+      if (!family.read(path)) throw new Error("Subagent visibility changed");
+    };
+    checkThread();
+    const { sequence, assets, attachmentSizes, children } = await collectThreadArchive(
+      ref,
+      signal,
+      async (op, target, encoded) => {
+        checkThread();
+        const key = await packetKey(op, target, path);
+        const hashes = [];
+        for (const part of textParts(encoded)) hashes.push(await append(part, true));
+        packets.push([key, hashes]);
+      },
     );
-    // Rendered HTML and generated files can change under a stable ID. Only
-    // user attachments may bypass the read. The chunk hashes still avoid repeat uploads.
-    const immutable = group
-      .filter(
-        ({ resource }) =>
-          resource._tag === "attachment" &&
-          (resource.mimeType !== "text/html" || resource.disposition !== "inline"),
-      )
-      .map(({ key }) => key);
-    check();
-    const known = immutable.length
-      ? (await compareArchive(base, { assets: immutable }, signal)).available
-      : [];
-    for (const { key, resource } of group) {
-      if (resource._tag === "attachment" && known.includes(key)) {
-        packets.push([key, null]);
-        continue;
+    await flush(true);
+    async function attach(resource: AssetResource, key: string) {
+      const allowed = () =>
+        resource._tag !== "media-file" ||
+        readEnvironmentScope(ref.environmentId, AuthFilesystemReadScope);
+      checkThread();
+      if (!allowed()) return false;
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort(), 45_000);
+      const source = await openThreadAsset(
+        ref,
+        resource,
+        AbortSignal.any([signal, deadline.signal]),
+        PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+      ).finally(() => clearTimeout(timer));
+      if (!source) return false;
+      const hashes = [];
+      const expected =
+        resource._tag === "attachment" ? attachmentSizes.get(resource.attachmentId) : undefined;
+      for await (const part of fileParts(source, expected)) {
+        checkThread();
+        if (!allowed()) return false;
+        hashes.push(await append(part, false));
       }
-      try {
-        if (!(await attach(resource, key))) complete = false;
-      } catch {
-        check();
-        complete = false;
+      packets.push([key, hashes]);
+      return true;
+    }
+
+    const entries = [...assets];
+    for (let offset = 0; offset < entries.length; offset += batchKeys) {
+      const group = await Promise.all(
+        entries.slice(offset, offset + batchKeys).map(async ([target, resource]) => ({
+          key: await packetKey("attachment", target, path),
+          resource,
+        })),
+      );
+      // Rendered HTML and generated files can change under a stable ID. Only
+      // user attachments may bypass the read. The chunk hashes still avoid repeat uploads.
+      const immutable = group
+        .filter(
+          ({ resource }) =>
+            resource._tag === "attachment" &&
+            (resource.mimeType !== "text/html" || resource.disposition !== "inline"),
+        )
+        .map(({ key }) => key);
+      checkThread();
+      const known = immutable.length
+        ? (await compareArchive(base, { assets: immutable }, signal)).available
+        : [];
+      for (const { key, resource } of group) {
+        if (resource._tag === "attachment" && known.includes(key)) {
+          packets.push([key, null]);
+          continue;
+        }
+        try {
+          if (!(await attach(resource, key))) complete = false;
+        } catch {
+          checkThread();
+          complete = false;
+        }
       }
     }
+    included.push(path);
+    if (path.length < MAX_SUBAGENT_DEPTH) {
+      for (const id of children) {
+        const next = [...path, id];
+        const child = await family.resolve(next);
+        if (child) await collect(child, next);
+      }
+    }
+    return sequence;
   }
+  const sequence = await collect(root, []);
+  packets.push([await packetKey("subagent-index", ""), []]);
   await flush(false);
   check();
+  if (included.some((path) => !family.read(path))) throw new Error("Subagent visibility changed");
   await commitArchive(base, sequence, packets, complete, signal);
   return complete;
 }

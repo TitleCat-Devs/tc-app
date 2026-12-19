@@ -1,5 +1,7 @@
 import type { LinkedThreadView } from "@t3tools/client-runtime/linked-thread";
+import type { ThreadId } from "@t3tools/contracts";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { ExpandedImageDialog } from "../../components/chat/ExpandedImageDialog";
@@ -10,12 +12,14 @@ import { GuestHtmlRender } from "../../components/guest/GuestHtmlRender";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../../components/ui/dialog";
 import { RefreshIcon } from "../../components/ui/refresh-icon";
+import { ReadOnlySubagentContext } from "../../hooks/useSideThreadTrigger";
 import type { ChatFileAttachment } from "../../types";
 import { generatedImagePath } from "../capture/threadPresentation";
 import { onTitlecatSessionReset } from "../titlecat/titlecatSession";
 import { IconAction } from "../ui/IconAction";
 import { readTeamThread, type TeamReader } from "./readLiveThread";
 import type { TeamSession } from "./teamSessionsApi";
+import { isSharedSubagentId, MAX_SUBAGENT_DEPTH } from "./threadReadNotice";
 import { TeamVisual, teamDocumentHeader } from "./TeamVisual";
 import { TeamTranscriptContext } from "./threadAuthor";
 
@@ -127,13 +131,18 @@ type Preview =
 
 export function ConnectedTeamThread({
   session,
+  subagents,
+  openSubagent,
   onChanged,
   children,
 }: {
   readonly session: Extract<TeamSession, { source: "thread" }>;
+  readonly subagents: readonly ThreadId[];
+  readonly openSubagent: (id: ThreadId, title: string) => void;
   readonly onChanged: () => void;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
   const { id, archiveVersion } = session;
   const canReadLive = session.nativeRead ?? archiveVersion === undefined;
   const [live, setLive] = useState<Connection | null | undefined>(canReadLive ? undefined : null);
@@ -171,7 +180,7 @@ export function ConnectedTeamThread({
       if (page.signal.aborted) return;
       const lifetime = new AbortController();
       const signal = AbortSignal.any([page.signal, lifetime.signal]);
-      const reader = readTeamThread(id, signal, invalidate);
+      const reader = readTeamThread(id, signal, invalidate, undefined, subagents);
       let connected = false;
       try {
         await reader.follow(
@@ -201,7 +210,7 @@ export function ConnectedTeamThread({
       off();
       stop();
     };
-  }, [id, attempt, canReadLive, invalidated]);
+  }, [id, subagents, attempt, canReadLive, invalidated]);
 
   const version = !invalidated && (!canReadLive || live === null) ? archiveVersion : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new publication version replaces the saved snapshot and all reads scoped to it
@@ -212,7 +221,7 @@ export function ConnectedTeamThread({
       page.abort();
       setInvalidated(true);
     });
-    const reader = readTeamThread(id, page.signal, invalidate, version);
+    const reader = readTeamThread(id, page.signal, invalidate, version, subagents);
     void reader
       .follow(
         (view) => {
@@ -228,13 +237,24 @@ export function ConnectedTeamThread({
       off();
       page.abort();
     };
-  }, [id, version]);
+  }, [id, version, subagents]);
 
-  if (invalidated) return null;
+  if (invalidated) return subagents.length ? children : null;
   const connection =
     canReadLive && live ? live : saved?.reader.archiveVersion === version ? saved : undefined;
   const projection = connection?.view.thread.projection;
   if (!connection || !projection) {
+    if (
+      subagents.length &&
+      (live === undefined || (version !== undefined && saved === undefined))
+    ) {
+      return (
+        <p role="status" className="m-auto p-4 text-sm text-muted-foreground">
+          {gt`Loading subagent thread…`}
+        </p>
+      );
+    }
+    if (subagents.length) return children;
     if (archiveVersion !== undefined && saved !== null) {
       return (
         <div role="status" className="m-auto text-sm text-muted-foreground">
@@ -287,39 +307,50 @@ export function ConnectedTeamThread({
         reader,
       }}
     >
-      <ReadOnlyThreadTimeline
-        enableFind
-        earlierFind={{
-          cursor: view.loadedHistory?.window.cursor ?? view.thread.historyCursor,
-          scan: reader.searchHistory,
-        }}
-        threadKey={"team-" + encodeURIComponent(id)}
-        projection={projection}
-        turnItemSource={reader.source}
-        historyControls={
-          view.thread.historyCursor === null
-            ? undefined
-            : {
-                hasMoreHistory: true,
-                onLoadEarlier: view.loadEarlier,
-                loading: view.history.loading,
-                error: view.history.failed ? "Couldn’t load earlier turns. Try again." : null,
+      <ReadOnlySubagentContext
+        value={
+          subagents.length < MAX_SUBAGENT_DEPTH
+            ? (child, title) => {
+                if (isSharedSubagentId(child) && !subagents.includes(child))
+                  openSubagent(child, title);
               }
+            : null
         }
-        attachmentUrls={attachmentUrls}
-        onImageExpand={(image) => setPreview({ readId: reader.readId, image })}
-        onFileOpen={(file) => setPreview({ readId: reader.readId, file })}
-        renderHtmlRender={({ htmlRender }) => (
-          <TeamVisual
-            key={htmlRender.attachmentId}
-            attachmentId={htmlRender.attachmentId}
-            reference={htmlRender}
-          />
-        )}
-        renderFooter={none}
       >
-        {none}
-      </ReadOnlyThreadTimeline>
+        <ReadOnlyThreadTimeline
+          enableFind
+          earlierFind={{
+            cursor: view.loadedHistory?.window.cursor ?? view.thread.historyCursor,
+            scan: reader.searchHistory,
+          }}
+          threadKey={"team-" + encodeURIComponent(JSON.stringify([id, ...subagents]))}
+          projection={projection}
+          turnItemSource={reader.source}
+          historyControls={
+            view.thread.historyCursor === null
+              ? undefined
+              : {
+                  hasMoreHistory: true,
+                  onLoadEarlier: view.loadEarlier,
+                  loading: view.history.loading,
+                  error: view.history.failed ? "Couldn’t load earlier turns. Try again." : null,
+                }
+          }
+          attachmentUrls={attachmentUrls}
+          onImageExpand={(image) => setPreview({ readId: reader.readId, image })}
+          onFileOpen={(file) => setPreview({ readId: reader.readId, file })}
+          renderHtmlRender={({ htmlRender }) => (
+            <TeamVisual
+              key={htmlRender.attachmentId}
+              attachmentId={htmlRender.attachmentId}
+              reference={htmlRender}
+            />
+          )}
+          renderFooter={none}
+        >
+          {none}
+        </ReadOnlyThreadTimeline>
+      </ReadOnlySubagentContext>
       {open && "file" in open && (
         <SentFile
           key={open.file.id}

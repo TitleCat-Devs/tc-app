@@ -20,7 +20,7 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* production
-            .read(payload.threadId, payload.includeWorkflows)
+            .read(payload.threadId, payload.includeWorkflows, payload.workflowFor)
             .pipe(traceLocalHandlerWork);
         }),
       )

@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { ProductionDeployments } from "@t3tools/source-control-github/server/panther/deployments";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,9 +24,12 @@ const make = Effect.gen(function* () {
   const forge = yield* PullRequestService;
   const commitUrl = (repository: string, sha: string) =>
     `https://github.com/${repository.toLowerCase()}/commit/${sha.toLowerCase()}`;
-  const published = Effect.fn("PantherProduction.published")(function* (url: string) {
+  const published = Effect.fn("PantherProduction.published")(function* (
+    url: string,
+    hasRepository: typeof forge.hasGitHubRepository = forge.hasGitHubRepository,
+  ) {
     const ref = parsePantherDeploymentReference(url);
-    if (!ref?.revision || !(yield* forge.hasGitHubRepository(ref.repository))) return null;
+    if (!ref?.revision || !(yield* hasRepository(ref.repository))) return null;
     const sha = yield* deployments.resolveCommit(ref.url);
     return sha ? commitUrl(ref.repository, sha) : null;
   });
@@ -33,18 +37,39 @@ const make = Effect.gen(function* () {
   const read = Effect.fn("PantherProduction.read")(function* (
     threadId: ThreadId,
     includeWorkflows = false,
+    workflowFor?: string,
   ): Effect.fn.Return<PantherThreadProduction> {
     const thread = yield* projections.findThread(threadId).pipe(Effect.orElseSucceed(() => null));
     if (!thread || thread.deletedAt) return { commits: [] };
     const stored = yield* links.list(threadId).pipe(Effect.orElseSucceed(() => []));
+    const linked =
+      workflowFor === undefined ? undefined : stored.find(({ url }) => url === workflowFor);
+    if (linked) {
+      const ref = parsePantherDeploymentReference(linked.url);
+      const allowed = ref && (yield* forge.hasGitHubRepository(ref.repository));
+      return {
+        commits: [
+          {
+            ...linked,
+            evidence: allowed ? yield* deployments.read(linked.url, true) : emptyEvidence,
+          },
+        ],
+      };
+    }
+    const coverage = yield* Cache.makeWith(forge.hasGitHubRepository, { capacity: 64 });
+    const hasRepository = (repository: string) => Cache.get(coverage, repository.toLowerCase());
     const commits = new Map(stored.map(({ url, replacedBy }) => [url, replacedBy]));
     const replacementPulls = new Map<string, string>();
     // Before link_commits shipped, the only attributable Git output was a successful push.
     if (stored.length === 0) {
       const commands = yield* links.legacyPushOutput(threadId).pipe(Effect.orElseSucceed(() => []));
-      const recovered = yield* Effect.forEach(commitsRecordedByGit(commands), published, {
-        concurrency: 4,
-      });
+      const recovered = yield* Effect.forEach(
+        commitsRecordedByGit(commands),
+        (url) => published(url, hasRepository),
+        {
+          concurrency: 4,
+        },
+      );
       for (const url of recovered) if (url) commits.set(url, null);
     }
 
@@ -54,7 +79,7 @@ const make = Effect.gen(function* () {
       [...prs],
       Effect.fnUntraced(function* (url) {
         const ref = parsePantherDeploymentReference(url);
-        if (!ref?.pull || !(yield* forge.hasGitHubRepository(ref.repository))) return null;
+        if (!ref?.pull || !(yield* hasRepository(ref.repository))) return null;
         const pull = yield* deployments.pullRevision(ref.repository, ref.pull);
         return (
           pull && {
@@ -88,24 +113,36 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const evidence = yield* Effect.forEach(
-      [...commits],
+    const requested = [...commits].filter(
+      ([url]) => workflowFor === undefined || url === workflowFor,
+    );
+    const entries = yield* Effect.forEach(
+      requested,
       Effect.fnUntraced(function* ([url, replacedBy]) {
         const ref = parsePantherDeploymentReference(url);
-        const checked = ref && (yield* forge.hasGitHubRepository(ref.repository));
+        const checked = ref && (yield* hasRepository(ref.repository));
         const replacementPull = replacementPulls.get(url);
         return {
+          checked: !!checked,
           url,
           replacedBy,
           ...(replacementPull === undefined ? {} : { replacementPull }),
-          evidence: checked
-            ? yield* deployments.read(url, includeWorkflows && !replacedBy)
-            : emptyEvidence,
         };
       }),
       { concurrency: 3 },
     );
-    return { commits: evidence };
+    const evidence = yield* deployments.readBatch(
+      entries.map(({ checked, url, replacedBy }) => ({
+        reference: checked ? url : "",
+        includeWorkflows: workflowFor !== undefined || (includeWorkflows && !replacedBy),
+      })),
+    );
+    return {
+      commits: entries.map(({ checked: _, ...entry }, index) => ({
+        ...entry,
+        evidence: evidence[index] ?? emptyEvidence,
+      })),
+    };
   });
 
   const legacyRead = Effect.fn("PantherProduction.legacyRead")(function* (reference: string) {

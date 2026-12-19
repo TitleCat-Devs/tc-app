@@ -1034,10 +1034,14 @@ it.each([true, false])(
   async (linked) => {
     await page.viewport(1440, 900);
     using _storage = stubGlobal("localStorage", createMemoryStorage());
+    const initialPanels = useRightPanelStore.getState();
+    using _panels = { [Symbol.dispose]: () => useRightPanelStore.setState(initialPanels) };
+    useRightPanelStore.setState(useRightPanelStore.getInitialState());
     completeSetup();
     const pullUrl = "https://github.com/owner/repo/pull/42";
+    const threadName = linked ? "release-pr" : "release";
     const thread = {
-      ...threadWithHistory("release", 1),
+      ...threadWithHistory(threadName, 1),
       pullRequests: linked
         ? [
             {
@@ -1079,14 +1083,20 @@ it.each([true, false])(
       async () => "opened",
     );
     const checks = vi.fn();
+    const workflowReady = Promise.withResolvers<void>();
+    using _finishWorkflow = { [Symbol.dispose]: () => workflowReady.resolve() };
     using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (new URL(request.url).pathname !== "/api/panther/production") {
         return fixtureFetch(input, init);
       }
-      const payload = (await request.json()) as { includeWorkflows?: boolean };
+      const payload = (await request.json()) as {
+        includeWorkflows?: boolean;
+        workflowFor?: string;
+      };
       checks(payload);
       if (linked && checks.mock.calls.length === 1) return Response.json({ commits: [] });
+      if (payload.workflowFor === commitUrl) await workflowReady.promise;
       return Response.json({
         commits: [
           {
@@ -1097,7 +1107,7 @@ it.each([true, false])(
               commitUrl,
               title: "Verify rollout",
               checks: "passed",
-              ...(payload.includeWorkflows && {
+              ...(payload.workflowFor === commitUrl && {
                 workflows: [
                   {
                     name: "Deploy",
@@ -1145,9 +1155,25 @@ it.each([true, false])(
       createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
     );
     await router.load();
-    using _bridge = localBrowserFixture(openExternalWebLink);
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByText("release: question 0")).toBeVisible();
+    using browser = localBrowserFixture(openExternalWebLink);
+    const lastPlace = () =>
+      browser.send.mock.calls.findLast(([, action]) => action.type === "place")?.[1];
+    const root = document.createElement("div");
+    root.id = "root";
+    await using _app = await render(<AppRoot router={router} />, {
+      router: false,
+      container: root,
+    });
+    await expect.element(page.getByText(`${threadName}: question 0`)).toBeVisible();
+    await act(() =>
+      useRightPanelStore
+        .getState()
+        .openPanther(
+          { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+          { section: "persistent-browser", href: "/browser" },
+        ),
+    );
+    await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: expect.any(Object) }));
     const dot = page.getByRole("button", {
       name: linked ? "Production status. 1 live" : "Production status. 1 live · 1 unverified",
     });
@@ -1161,6 +1187,9 @@ it.each([true, false])(
       await userEvent.click(dot);
     }
     const dialog = page.getByRole("dialog", { name: "Production status" });
+    expect(dialog.element().closest("#root")).toBe(root);
+    await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: null }));
+    expect(checks.mock.calls.every(([request]) => !request.includeWorkflows)).toBe(true);
     const currentStages = dialog.getByRole("button", { name: "Stages for Verify rollout. Live" });
     await expect.element(currentStages).toHaveAttribute("aria-expanded", "false");
     const card = currentStages.element().parentElement;
@@ -1171,9 +1200,21 @@ it.each([true, false])(
       .element(dialog.getByRole("link", { name: /Web rollout Live/ }))
       .not.toBeInTheDocument();
     await userEvent.click(currentStages, { position: { x: 60, y: 12 } });
+    await expect.element(dialog.getByText("Loading stages…")).toBeVisible();
+    await expect.element(dialog.getByRole("link", { name: "Web Live", exact: true })).toBeVisible();
+    workflowReady.resolve();
     await expect.element(dialog.getByRole("link", { name: /Web rollout Live/ })).toBeVisible();
     expect(checks).toHaveBeenCalledWith({ threadId: thread.id });
-    expect(checks).toHaveBeenCalledWith({ threadId: thread.id, includeWorkflows: true });
+    expect(checks).toHaveBeenCalledWith({
+      threadId: thread.id,
+      includeWorkflows: true,
+      workflowFor: commitUrl,
+    });
+    expect(
+      checks.mock.calls
+        .filter(([request]) => request.includeWorkflows)
+        .map(([request]) => request.workflowFor),
+    ).toEqual([commitUrl]);
     if (!linked) {
       const anotherStages = dialog.getByRole("button", {
         name: "Stages for Prepare worker. Unverified",
@@ -1224,6 +1265,7 @@ it.each([true, false])(
     await expect
       .element(page.getByRole("dialog", { name: "Production status" }))
       .not.toBeInTheDocument();
+    await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: expect.any(Object) }));
     await expect
       .element(page.getByLabelText("GitHub commit or pull request link"))
       .not.toBeInTheDocument();

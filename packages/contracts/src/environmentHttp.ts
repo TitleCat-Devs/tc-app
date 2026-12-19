@@ -1322,6 +1322,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
         payload: Schema.Struct({
           threadId: ThreadId,
           includeWorkflows: Schema.optionalKey(Schema.Boolean),
+          workflowFor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(350))),
         }),
         success: PantherThreadProduction,
         error: EnvironmentScopedOperationErrors,

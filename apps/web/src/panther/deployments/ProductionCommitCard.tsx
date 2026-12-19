@@ -1,9 +1,16 @@
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ChevronDownIcon } from "lucide-react";
-import { type PantherDeploymentResult, type PantherThreadProduction } from "@t3tools/contracts";
+import {
+  type PantherDeploymentResult,
+  type PantherThreadProduction,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
 import { formatDayAwareTimestamp } from "../../timestampFormat";
+import { productionQuery } from "./productionQuery";
 import { ProductionStages } from "./ProductionStages";
 import { commitStatus, productionDot, productionText, targetStatus } from "./productionStatus";
 
@@ -83,15 +90,41 @@ function TargetFacts({
 }
 
 export function ProductionCommitCard({
+  threadRef,
   commit,
   history,
-  loadingWorkflows,
+  intended,
+  intend,
 }: {
+  readonly threadRef: ScopedThreadRef;
   readonly commit: Commit;
   readonly history: ReadonlyArray<Commit>;
-  readonly loadingWorkflows: boolean;
+  readonly intended: boolean;
+  readonly intend: (url: string | null) => void;
 }) {
   const { evidence, url, replacedBy } = commit;
+  const [open, setOpen] = useState(false);
+  const detail = useEnvironmentQuery(
+    open || intended
+      ? productionQuery({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, workflowFor: url },
+        })
+      : null,
+  );
+  const workflows = detail.data?.commits.find((item) => item.url === url)?.evidence.workflows;
+  const stagesActive = workflows?.some(({ stages }) =>
+    stages.some(({ state }) => state === "queued" || state === "running"),
+  );
+  const refreshStages = useEffectEvent(() => {
+    if (document.visibilityState === "visible" && !detail.isPending) detail.refresh();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- running stages can finish while the card stays open
+  useEffect(() => {
+    if (!open || !stagesActive) return;
+    const interval = window.setInterval(refreshStages, 30_000);
+    return () => window.clearInterval(interval);
+  }, [open, stagesActive]);
   const status = commitStatus(evidence);
   const repository = url.split("/").slice(3, 5).join("/");
   const name = evidence.title ?? repository;
@@ -106,11 +139,21 @@ export function ProductionCommitCard({
       : undefined;
   return (
     <li>
-      <Collapsible className="group/card">
-        <div className="group/header relative grid grid-cols-[0.5rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2.5 py-2.5 focus-within:bg-accent/35 hover:bg-accent/35 @min-[29rem]/production:grid-cols-[0.5rem_minmax(0,1fr)_minmax(0,1fr)_6.375rem]">
+      <Collapsible className="group/card" open={open} onOpenChange={setOpen}>
+        <div
+          className="group/header relative grid grid-cols-[0.5rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2.5 py-2.5 focus-within:bg-accent/35 hover:bg-accent/35 @min-[29rem]/production:grid-cols-[0.5rem_minmax(0,1fr)_minmax(0,1fr)_6.375rem]"
+          onPointerEnter={(event) => {
+            if (!open && event.pointerType !== "touch") intend(url);
+          }}
+          onPointerLeave={() => intend(null)}
+        >
           <CollapsibleTrigger
             aria-label={`Stages for ${name}. ${status.word}`}
             className="absolute inset-0 z-[1] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onFocus={() => {
+              if (!open) intend(url);
+            }}
+            onBlur={() => intend(null)}
           />
           <span
             aria-hidden
@@ -193,7 +236,10 @@ export function ProductionCommitCard({
               ))}
             </ul>
           )}
-          <ProductionStages evidence={evidence} loadingWorkflows={loadingWorkflows} />
+          <ProductionStages
+            evidence={workflows ? { ...evidence, workflows } : evidence}
+            loadingWorkflows={detail.isPending && !workflows}
+          />
         </CollapsiblePanel>
       </Collapsible>
     </li>

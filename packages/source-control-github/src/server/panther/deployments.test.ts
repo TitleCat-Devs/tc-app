@@ -13,21 +13,24 @@ const older = "c".repeat(40);
 const repo = "repos/owner/repo";
 const reference = "https://github.com/owner/repo/pull/42";
 
-function withGitHub(responses: Record<string, unknown>) {
+function withGitHub(responses: Record<string, unknown>, calls?: string[]) {
   const api = Layer.succeed(GitHubRest, {
     credential: () => Effect.die("Unexpected credential lookup"),
     appCredential: () => Effect.die("Unexpected app credential lookup"),
     rest: ({ path, accept }) =>
-      Effect.succeed({
-        status: 200,
-        headers: {},
-        body:
-          accept === "application/vnd.github.raw+json"
-            ? String(responses[path] ?? "")
-            : JSON.stringify(responses[path] ?? null),
-        truncated: false,
-        invalidUtf8: false,
-      } satisfies GitHubRestResponse),
+      Effect.sync(() => {
+        calls?.push(path);
+        return {
+          status: 200,
+          headers: {},
+          body:
+            accept === "application/vnd.github.raw+json"
+              ? String(responses[path] ?? "")
+              : JSON.stringify(responses[path] ?? null),
+          truncated: false,
+          invalidUtf8: false,
+        } satisfies GitHubRestResponse;
+      }),
   });
   return layer.pipe(Layer.provide([api, FetchHttpClient.layer]));
 }
@@ -42,6 +45,35 @@ const checksPassed = {
   total_count: 1,
   check_runs: [{ status: "completed", conclusion: "success" }],
 };
+
+it.effect("shares production feed and job requests across commits in one refresh", () => {
+  const calls: string[] = [];
+  const root = `repos/${TITLECAT_REPOSITORY}`;
+  const feed = `${root}/actions/workflows/deploy.yml/runs?branch=main&per_page=5`;
+  const jobs = `${root}/actions/runs/99/jobs?per_page=30`;
+  return Effect.gen(function* () {
+    const service = yield* ProductionDeployments;
+    const result = yield* service.readBatch(
+      [revision, descendant].map((sha) => ({
+        reference: `https://github.com/${TITLECAT_REPOSITORY}/commit/${sha}`,
+        includeWorkflows: false,
+      })),
+    );
+    expect(result.map(({ targets }) => targets[0]?.state)).toEqual(["verified", "verified"]);
+    expect(calls.filter((path) => path === feed || path === jobs)).toEqual([feed, jobs]);
+  }).pipe(
+    Effect.provide(
+      withGitHub(
+        {
+          [feed]: { workflow_runs: [{ id: 99, head_sha: descendant, event: "push" }] },
+          [jobs]: { jobs: [{ name: "deploy-web", status: "completed", conclusion: "success" }] },
+          [`${root}/compare/${revision}...${descendant}?per_page=1`]: { status: "ahead" },
+        },
+        calls,
+      ),
+    ),
+  );
+});
 
 it.effect("separates checks on the squash merge commit from production evidence", () =>
   Effect.gen(function* () {

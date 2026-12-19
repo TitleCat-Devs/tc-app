@@ -1,7 +1,6 @@
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import {
   createEnvironmentCommand,
-  createEnvironmentQueryAtomFamily,
   environmentSessionGenerationAtom,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
@@ -28,35 +27,14 @@ import { OpenPopupRegistration, PopupActionsProvider } from "../../components/ui
 import { usePortalContainer } from "../../components/ui/portal-container";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useIntentTarget } from "../../hooks/useIntentTarget";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { IconAction } from "../ui/IconAction";
 import { ProductionCommitCard } from "./ProductionCommitCard";
+import { productionQuery } from "./productionQuery";
 import { groupProductionCommits, productionDot, productionSummary } from "./productionStatus";
-
-const production = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
-  label: "panther:production",
-  execute: ({
-    threadId,
-    includeWorkflows,
-  }: {
-    readonly threadId: ThreadId;
-    readonly linkedRevision?: string | undefined;
-    readonly includeWorkflows?: boolean;
-  }) =>
-    executeConnectedEnvironmentHttpRequest({
-      group: "pantherProduction",
-      method: "POST",
-      timeoutMs: 65_000,
-      url: (urls) => urls.read(),
-      request: ({ client, headers }) =>
-        client.read({
-          headers,
-          payload: includeWorkflows ? { threadId, includeWorkflows } : { threadId },
-        }),
-    }),
-});
 
 const watchLinks = createEnvironmentCommand(connectionAtomRuntime, {
   label: "panther:production-links",
@@ -95,28 +73,31 @@ export function ThreadProductionStatus({
       ].join("|"),
     },
   };
-  const result = useEnvironmentQuery(allowed ? production(query) : null);
-  const expandedResult = useEnvironmentQuery(
-    allowed && popoverOpen
-      ? production({ ...query, input: { ...query.input, includeWorkflows: true } })
-      : null,
+  const result = useEnvironmentQuery(allowed ? productionQuery(query) : null);
+  const commits = result.data?.commits ?? [];
+  const { tone, text } = productionSummary(commits);
+  const refreshInterval =
+    !popoverOpen || tone === "live" ? 60_000 : tone === "pending" ? 15_000 : 30_000;
+  const [intended, intend] = useIntentTarget<string>(
+    (url) => popoverOpen && commits.some((commit) => commit.url === url),
   );
-  function refreshProduction() {
-    if (popoverOpen) expandedResult.refresh();
-    else result.refresh();
-  }
-  const refresh = useEffectEvent(refreshProduction);
+  const refresh = useEffectEvent(result.refresh);
+  const refreshIfIdle = useEffectEvent(() => {
+    if (document.visibilityState === "visible" && !result.isPending) result.refresh();
+  });
   const sessionGeneration = useAtomValue(
     environmentSessionGenerationAtom(connectionAtomRuntime, threadRef.environmentId),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- production may roll out independently of thread updates
   useEffect(() => {
     if (!allowed) return;
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
-    }, 60_000);
-    return () => window.clearInterval(interval);
-  }, [allowed]);
+    const interval = window.setInterval(refreshIfIdle, refreshInterval);
+    document.addEventListener("visibilitychange", refreshIfIdle);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshIfIdle);
+    };
+  }, [allowed, refreshInterval]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to committed link changes from this thread's environment
   useEffect(() => {
@@ -140,22 +121,22 @@ export function ThreadProductionStatus({
     return () => controller.abort();
   }, [allowed, sessionGeneration, threadRef.environmentId, threadRef.threadId]);
 
-  const visibleResult = expandedResult.data ? expandedResult : result;
-  const commits = visibleResult.data?.commits ?? [];
   if (!allowed || (!gitRepository && commits.length === 0)) return null;
-  const { tone, text } = productionSummary(commits);
-  const status = visibleResult.error
-    ? "Production status is unavailable"
-    : result.isPending && !result.data
-      ? "Checking production…"
-      : text;
+  const status =
+    result.error && !result.data
+      ? "Production status is unavailable"
+      : result.isPending && !result.data
+        ? "Checking production…"
+        : text;
 
   return (
     <Popover
       controller={controller}
       onOpenChange={(open) => {
         setPopoverOpen(open);
-        if (!open) result.refresh();
+        if (open && !result.isPending && Date.now() - result.dataUpdatedAt >= 15_000)
+          result.refresh();
+        if (!open) intend(null);
       }}
       container={container ?? null}
     >
@@ -199,8 +180,8 @@ export function ThreadProductionStatus({
           <IconAction
             toolbar
             label="Refresh production status"
-            onClick={refreshProduction}
-            disabled={visibleResult.isPending}
+            onClick={result.refresh}
+            disabled={result.isPending}
           >
             <RefreshCwIcon aria-hidden />
           </IconAction>
@@ -210,9 +191,11 @@ export function ThreadProductionStatus({
           {groupProductionCommits(commits).map(({ commit, history }) => (
             <ProductionCommitCard
               key={commit.url}
+              threadRef={threadRef}
               commit={commit}
               history={history}
-              loadingWorkflows={expandedResult.isPending && !commit.evidence.workflows}
+              intended={intended === commit.url}
+              intend={intend}
             />
           ))}
         </ul>

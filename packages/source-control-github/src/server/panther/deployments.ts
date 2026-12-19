@@ -4,6 +4,7 @@ import {
   PANTHER_REPOSITORY,
   TITLECAT_REPOSITORY,
 } from "@t3tools/shared/forkBrand";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -144,6 +145,9 @@ export class ProductionDeployments extends Context.Service<
       reference: string,
       includeWorkflows?: boolean,
     ) => Effect.Effect<PantherDeploymentResult>;
+    readonly readBatch: (
+      entries: ReadonlyArray<{ readonly reference: string; readonly includeWorkflows: boolean }>,
+    ) => Effect.Effect<ReadonlyArray<PantherDeploymentResult>>;
   }
 >()("@t3tools/source-control-github/server/panther/deployments/ProductionDeployments") {}
 
@@ -151,9 +155,9 @@ const make = Effect.gen(function* () {
   const github = yield* GitHubRest.GitHubRest;
   const http = yield* HttpClient.HttpClient;
 
-  const json = Effect.fn("ProductionDeployments.github")(
-    function* <A>(path: string, schema: Schema.Codec<A, unknown>) {
-      const response = yield* github.rest({
+  const load = Effect.fn("ProductionDeployments.github")(
+    function* (path: string) {
+      return yield* github.rest({
         host: "github.com",
         operation: "productionDeployments",
         path,
@@ -161,18 +165,27 @@ const make = Effect.gen(function* () {
         maxResponseBytes: 2 * 1024 * 1024,
         timeout: "8 seconds",
       });
-      if (response.truncated) return null;
-      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(response.body);
     },
     Effect.orElseSucceed(() => null),
   );
+
+  const decoder = (lookup: typeof load) =>
+    Effect.fn("ProductionDeployments.decode")(
+      function* <A>(path: string, schema: Schema.Codec<A, unknown>) {
+        const response = yield* lookup(path);
+        if (!response || response.truncated) return null;
+        return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(response.body);
+      },
+      Effect.orElseSucceed(() => null),
+    );
+  const decode = decoder(load);
 
   const resolveCommit = Effect.fn("ProductionDeployments.resolveCommit")(function* (
     reference: string,
   ) {
     const link = parsePantherDeploymentReference(reference);
     if (!link?.revision) return null;
-    const commit = yield* json(`repos/${link.repository}/commits/${link.revision}`, Commit);
+    const commit = yield* decode(`repos/${link.repository}/commits/${link.revision}`, Commit);
     return commit?.sha.toLowerCase().startsWith(link.revision) ? commit.sha.toLowerCase() : null;
   });
 
@@ -181,7 +194,7 @@ const make = Effect.gen(function* () {
     pull: string,
   ) {
     const root = `repos/${repository}/pulls/${pull}`;
-    const pullRequest = yield* json(root, Pull);
+    const pullRequest = yield* decode(root, Pull);
     if (!pullRequest) return null;
     if (!pullRequest.merged || !pullRequest.merge_commit_sha) {
       return { revision: pullRequest.head.sha, replaced: [] };
@@ -189,8 +202,8 @@ const make = Effect.gen(function* () {
     const revision = pullRequest.merge_commit_sha.toLowerCase();
     const [commits, relation] = yield* Effect.all(
       [
-        json(`${root}/commits?per_page=100`, Schema.Array(Commit)),
-        json(
+        decode(`${root}/commits?per_page=100`, Schema.Array(Commit)),
+        decode(
           `repos/${repository}/compare/${pullRequest.head.sha}...${revision}?per_page=1`,
           Comparison,
         ),
@@ -209,6 +222,7 @@ const make = Effect.gen(function* () {
   const read = Effect.fn("ProductionDeployments.read")(function* (
     reference: string,
     includeWorkflows = false,
+    json: typeof decode = decode,
   ) {
     const link = parsePantherDeploymentReference(reference);
     if (!link) return noRevision;
@@ -405,7 +419,7 @@ const make = Effect.gen(function* () {
     });
 
     const isTitlecat = repository.toLowerCase() === TITLECAT_REPOSITORY.toLowerCase();
-    const [checks, targets, mac, titlecat, plugin, commit] = yield* Effect.all(
+    const [checks, targets, mac, titlecat, plugin, commit, exactRuns] = yield* Effect.all(
       [
         json(`${root}/commits/${revision}/check-runs?per_page=100`, Checks),
         githubTargets,
@@ -419,8 +433,11 @@ const make = Effect.gen(function* () {
             ])
           : Effect.succeed(null),
         resolved ? Effect.succeed(resolved) : json(`${root}/commits/${revision}`, Commit),
+        includeWorkflows
+          ? json(`${root}/actions/runs?head_sha=${revision}&per_page=6`, Runs)
+          : Effect.succeed(null),
       ],
-      { concurrency: 3 },
+      { concurrency: "unbounded" },
     );
     const checked = checks?.check_runs ?? [];
     const checkState = checked.some(
@@ -463,8 +480,7 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      const exact = yield* json(`${root}/actions/runs?head_sha=${revision}&per_page=6`, Runs);
-      const remaining = (exact?.workflow_runs ?? []).filter(
+      const remaining = (exactRuns?.workflow_runs ?? []).filter(
         (run) => run.head_sha.toLowerCase() === revision.toLowerCase() && !attempts.has(run.id),
       );
       for (const attempt of yield* Effect.forEach(remaining.slice(0, 6), listJobs, {
@@ -546,7 +562,19 @@ const make = Effect.gen(function* () {
       ...(includeWorkflows ? { workflows: yield* readWorkflows() } : {}),
     } satisfies PantherDeploymentResult;
   });
-  return ProductionDeployments.of({ read, resolveCommit, pullRevision });
+  const readBatch = Effect.fn("ProductionDeployments.readBatch")(function* (
+    entries: Parameters<ProductionDeployments["Service"]["readBatch"]>[0],
+  ) {
+    // Repository feeds and job statuses are shared across revisions in one refresh.
+    const cache = yield* Cache.makeWith(load, { capacity: 256 });
+    const lookup = decoder((path) => Cache.get(cache, path));
+    return yield* Effect.forEach(
+      entries,
+      ({ reference, includeWorkflows }) => read(reference, includeWorkflows, lookup),
+      { concurrency: 3 },
+    );
+  });
+  return ProductionDeployments.of({ read, readBatch, resolveCommit, pullRevision });
 });
 
 export const layer = Layer.effect(ProductionDeployments, make);

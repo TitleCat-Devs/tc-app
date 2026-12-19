@@ -45,6 +45,11 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
     send({ type: "place", bounds });
   };
   const stopSize = observeResize(node, update);
+  // Top-layer popovers can open inside the app root without mounting a body portal.
+  const topLayer = (event: Event) => {
+    if (event.target instanceof Element && event.target.matches("[popover], dialog")) update();
+  };
+  document.addEventListener("toggle", topLayer, true);
   const position = new IntersectionObserver(update);
   position.observe(node);
   const overlays = new MutationObserver(update);
@@ -89,6 +94,7 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
     position.disconnect();
     window.removeEventListener("resize", update);
     document.removeEventListener("transitionend", update);
+    document.removeEventListener("toggle", topLayer, true);
     send({ type: "place", bounds: null });
   };
 }

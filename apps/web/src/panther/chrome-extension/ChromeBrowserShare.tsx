@@ -198,7 +198,7 @@ export function ChromeSidePanelLayout({ children }: { readonly children: ReactNo
     </Button>
   ) : null;
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-dvh flex-col [&_[data-slot=composer-shell]]:[--chat-composer-contrast-outline:color-mix(in_srgb,var(--foreground)_38%,transparent)] [&_[data-slot=composer-shell]:has(.composer-tiptap:focus)]:[--chat-composer-contrast-outline:var(--ring)] [&_.composer-tiptap]:caret-foreground">
       <div className="relative min-h-0 flex-1 max-md:[&_[data-slot=sidebar-wrapper]]:[--workspace-titlebar-content-left:calc(var(--workspace-controls-left)_+_2*var(--workspace-titlebar-control-size)_+_var(--workspace-titlebar-control-gap))]! [&_[data-slot=sidebar-wrapper]]:relative [&_[data-slot=sidebar-wrapper]]:h-full! [&_[data-slot=sidebar-wrapper]]:min-h-0! [&_[data-slot=sidebar-inset]]:h-full! [&_[data-slot=sidebar-container]]:absolute! [&_[data-slot=sidebar-container]]:h-full!">
         {children}
       </div>

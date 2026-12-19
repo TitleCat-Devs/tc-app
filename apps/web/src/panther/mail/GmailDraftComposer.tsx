@@ -48,7 +48,13 @@ const AUTOSAVE_MS = 2500;
 const REPLY_HINT = "Write a reply or attach a file before sending.";
 
 function revealInlineReply(editor: HTMLElement | null) {
-  if (editor?.contains(document.activeElement)) editor.scrollIntoView({ block: "nearest" });
+  if (editor?.contains(editor.ownerDocument.activeElement)) {
+    editor.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function revealSavedInlineReply(editor: HTMLElement | null) {
+  editor?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
 function emptyReply(fields: PersonalFields, quote: string | undefined) {
@@ -594,7 +600,12 @@ export function GmailDraftComposer({
   const shell = {
     title: request.title,
     placement: request.placement,
-    sectionRef: request.placement === "inline" && !inDialog ? revealInlineReply : undefined,
+    sectionRef:
+      request.placement === "inline" && !inDialog
+        ? original.autoOpenedInline
+          ? revealSavedInlineReply
+          : revealInlineReply
+        : undefined,
     header: (
       <>
         <div className="min-w-0 flex-1">

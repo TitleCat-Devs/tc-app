@@ -220,6 +220,7 @@ import {
   withoutConversationSurfaces,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { isChromeSidePanel } from "../panther/chrome-extension/runtime";
 import { hasPantherDraftContext } from "../panther/panel/pantherComposerContextStore";
 import { isWorkspaceBrowser } from "../panther/panel/workspaceBrowser";
 import {
@@ -928,6 +929,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [isWorkspaceFileDragActive, view]);
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
   const isMobileViewport = useMediaQuery("max-sm");
+  const chromeSidePanel = isChromeSidePanel();
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
@@ -2604,7 +2606,7 @@ export default function ChatView(props: ChatViewProps) {
       embedded ||
       !activeThread?.id ||
       terminalUiState.terminalOpen ||
-      isMobileViewport ||
+      (isMobileViewport && !chromeSidePanel) ||
       isCoarsePointer
     ) {
       return;
@@ -2634,6 +2636,7 @@ export default function ChatView(props: ChatViewProps) {
     };
   }, [
     activeThread?.id,
+    chromeSidePanel,
     embedded,
     focusComposerStable,
     isCoarsePointer,
@@ -4379,7 +4382,8 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistory}
                                 forceExpandedOnMobile={
-                                  forceExpandedMobileComposer && isDraftHeroState
+                                  (chromeSidePanel && !isCoarsePointer) ||
+                                  (forceExpandedMobileComposer && isDraftHeroState)
                                 }
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -24,6 +25,7 @@ ITEM_PATH = f"/v2/publishers/{PUBLISHER}/items/{ITEM}"
 API = "https://chromewebstore.googleapis.com"
 REQUIRED = {"worker.js", "titlecat-content.js", "workspace-content.js"}
 CONNECT_MARKER = f"panther-connect-runtime={CONNECT}".encode()
+CONNECT_HOST = f"https://*.{urllib.parse.urlparse(CONNECT).hostname}/*"
 
 
 def version_parts(version):
@@ -47,6 +49,8 @@ def inspect_package(archive):
             or "update_url" in manifest
             or "identity" not in manifest.get("permissions", [])
             or not REQUIRED.issubset(package.namelist())
+            or CONNECT_MARKER not in package.read("worker.js")
+            or CONNECT_HOST not in manifest.get("host_permissions", [])
             or manifest.get("side_panel", {}).get("default_path") not in package.namelist()
             or not any(
                 CONNECT_MARKER in package.read(name)
@@ -104,8 +108,13 @@ def store_request(token, action, body=None):
             result = json.load(response)
     except urllib.error.HTTPError as error:
         raise ValueError(f"Chrome Web Store returned HTTP {error.code} for {action}.") from None
-    if result.get("itemId", ITEM) != ITEM or result.get("name", ITEM_PATH[4:]) != ITEM_PATH[4:]:
-        raise ValueError("Google returned a different Store item.")
+    item_name = ITEM_PATH.removeprefix("/v2/")
+    if (
+        result.get("itemId", ITEM) != ITEM
+        or result.get("name", item_name) != item_name
+        or (action == "fetchStatus" and not (result.get("itemId") or result.get("name")))
+    ):
+        raise ValueError("Google did not confirm the intended Store item.")
     return result
 
 
@@ -118,8 +127,11 @@ def display_status(status):
 
 def submit(token, archive, state):
     version = inspect_package(archive)
-    if state.get("submittedItemRevisionStatus", {}).get("state") in {"PENDING_REVIEW", "STAGED"}:
-        raise ValueError("A Panther revision is already pending review or staged.")
+    if (
+        state.get("submittedItemRevisionStatus", {}).get("state") in {"PENDING_REVIEW", "STAGED"}
+        or state.get("lastAsyncUploadState") == "IN_PROGRESS"
+    ):
+        raise ValueError("A Panther revision is already processing, pending review, or staged.")
     published = state.get("publishedItemRevisionStatus", {}).get("distributionChannels", [])
     if not published or any(version_parts(c["crxVersion"]) >= version_parts(version) for c in published):
         raise ValueError("Use a version higher than the published Panther version.")
@@ -133,7 +145,15 @@ def submit(token, archive, state):
         raise ValueError(f"Upload did not confirm the intended package ({upload_state}). Check dashboard status.")
     result = store_request(token, "publish", b'{"publishType":"DEFAULT_PUBLISH"}')
     print(f"Submission for {version} · {result.get('state', 'unknown')}")
-    display_status(store_request(token, "fetchStatus"))
+    latest = store_request(token, "fetchStatus")
+    display_status(latest)
+    revisions = (latest.get(f"{label}ItemRevisionStatus", {}) for label in ("published", "submitted"))
+    if not any(
+        c.get("crxVersion") == version
+        for revision in revisions
+        for c in revision.get("distributionChannels", [])
+    ):
+        raise ValueError("Submission started. Check the dashboard for the intended version before retrying.")
 
 
 def main():

@@ -15,5 +15,7 @@ The status and publish commands use the linked TitleCat publisher service accoun
 `gcloud` impersonation. If your Google account lacks that access, use **Package → Upload New Package**
 in the Chrome Web Store Developer Dashboard and submit for review. Keep the existing visibility.
 
-Check the published version after Google finishes its review. In the Work profile, verify installation,
-TitleCat sign-in, project discovery and an Add to thread action with a disposable draft.
+Test the candidate in the Work profile before submitting for review. Use a disposable draft for
+Add to thread, a local file attachment and dictation. With an authorized thread against a test
+page, verify a browser action, a tab screenshot and a redacted network entry in the snapshot.
+After Google finishes its review, check the installed Store version, TitleCat sign-in and project discovery.

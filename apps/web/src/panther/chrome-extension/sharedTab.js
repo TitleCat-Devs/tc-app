@@ -534,6 +534,7 @@ chrome.runtime.onInstalled.addListener(refreshConnections);
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === maintenanceAlarm) refreshConnections();
 });
+chrome.permissions.onAdded.addListener(refreshConnections);
 chrome.permissions.onRemoved.addListener(() => {
   for (const share of connections.values()) {
     if (!share.origin) continue;

@@ -6,15 +6,17 @@ import { Button } from "../../components/ui/button";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useRelayEnvironmentDiscovery } from "../../state/environments";
 import pantherMark from "../panther-mark-64.png";
+import { resolvePantherConnectUrl } from "../titlecat/connectConfig";
 import { ChromeTitlecatSignIn } from "./ChromeTitlecatSignIn";
-import { chromeSidePanel, chromeTitlecatOrigin } from "./runtime";
+import { titlecatManagedEndpointOrigin } from "./managedConnectorAuth";
+import { chromeSidePanel } from "./runtime";
 import { chromeWorkSites } from "./webItems";
 
 const connectionPrefix = "pantherChromeConnection:";
 const pausedKey = "pantherChromeConnectionPaused";
 const workSiteSetupKey = "pantherWorkSiteSetupHandled";
-const firstRunOrigins = [chromeTitlecatOrigin, ...chromeWorkSites];
 const isStatusKey = (key: string) => key.startsWith(connectionPrefix) || key === pausedKey;
 
 export function startChromeBrowserConnection() {
@@ -28,6 +30,72 @@ export function startChromeBrowserConnection() {
         .catch(() => undefined);
     }
   });
+}
+
+function ChromeConnectionAccess() {
+  const { environments } = useRelayEnvironmentDiscovery();
+  const relay = resolvePantherConnectUrl();
+  const origins = new Set(
+    Array.from(environments.values()).flatMap(({ environment: { endpoint } }) => {
+      if (!relay || endpoint.providerKind !== "cloudflare_tunnel") return [];
+      const origin = titlecatManagedEndpointOrigin(endpoint, relay);
+      return origin ? [origin + "/*"] : [];
+    }),
+  );
+  const originKey = [...origins].sort().join(" ");
+  const [missing, setMissing] = useState<readonly string[]>([]);
+  const [requesting, setRequesting] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe Chrome grants for verified tunnel hosts after discovery
+  useEffect(() => {
+    const permissions = chromeSidePanel()?.permissions;
+    if (!permissions?.contains) return;
+    let active = true;
+    const update = () => {
+      void Promise.all(
+        (originKey ? originKey.split(" ") : []).map(async (origin) =>
+          (await permissions.contains?.({ origins: [origin] })) ? [] : [origin],
+        ),
+      ).then(
+        (results) => {
+          if (active) setMissing(results.flat());
+        },
+        () => {
+          if (active) setMissing([]);
+        },
+      );
+    };
+    update();
+    permissions.onAdded?.addListener(update);
+    permissions.onRemoved?.addListener(update);
+    return () => {
+      active = false;
+      permissions.onAdded?.removeListener(update);
+      permissions.onRemoved?.removeListener(update);
+    };
+  }, [originKey]);
+
+  const current = missing.filter((origin) => origins.has(origin));
+  if (!current.length) return null;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      disabled={requesting}
+      onClick={async () => {
+        setRequesting(true);
+        try {
+          setFailed(!(await chromeSidePanel()?.permissions.request({ origins: current })));
+        } catch {
+          setFailed(true);
+        }
+        setRequesting(false);
+      }}
+    >
+      {failed ? "Retry browser connection" : "Allow browser connection"}
+    </Button>
+  );
 }
 
 function ChromeConnectionStatus({ siteAccess }: { readonly siteAccess: ReactNode }) {
@@ -66,30 +134,34 @@ function ChromeConnectionStatus({ siteAccess }: { readonly siteAccess: ReactNode
     };
   }, []);
 
-  if (!values || !Array.from(catalog.entries.values()).some((entry) => entry.enabled)) return null;
+  const hasEnvironment =
+    values !== null && Array.from(catalog.entries.values()).some((entry) => entry.enabled);
   const connected = thread
-    ? values[connectionPrefix + thread.environmentId] === true
-    : Object.entries(values).some(
+    ? values?.[connectionPrefix + thread.environmentId] === true
+    : Object.entries(values ?? {}).some(
         ([key, value]) => key.startsWith(connectionPrefix) && value === true,
       );
   const label =
-    values[pausedKey] === true
+    values?.[pausedKey] === true
       ? "Chrome paused · Reopen the sidebar to reconnect"
       : connected
         ? "Chrome connected"
         : "Chrome disconnected";
 
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-1.5">
-      <div
-        role="status"
-        className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
-      >
-        <MonitorUpIcon className="size-4 shrink-0" aria-hidden />
-        <span className="truncate">{label}</span>
-      </div>
+    <div className="flex shrink-0 items-center justify-between gap-2 px-3 empty:hidden [&:not(:empty)]:border-t [&:not(:empty)]:py-1.5">
+      {hasEnvironment ? (
+        <div
+          role="status"
+          className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
+        >
+          <MonitorUpIcon className="size-4 shrink-0" aria-hidden />
+          <span className="truncate">{label}</span>
+        </div>
+      ) : null}
+      <ChromeConnectionAccess />
       {siteAccess}
-      <ChromeTitlecatSignIn variant="ghost" />
+      {hasEnvironment ? <ChromeTitlecatSignIn variant="ghost" /> : null}
     </div>
   );
 }
@@ -111,14 +183,13 @@ export function ChromeSidePanelLayout({ children }: { readonly children: ReactNo
     const update = () => {
       void Promise.all([
         permissions.contains?.({ origins: chromeWorkSites }),
-        permissions.contains?.({ origins: firstRunOrigins }),
         chrome.storage.local?.get(workSiteSetupKey),
       ]).then(
-        ([workSitesAllowed, allAllowed, saved]) => {
+        ([workSitesAllowed, saved]) => {
           if (!active) return;
           setNeedsAccess(!workSitesAllowed);
           setSetup((previous) =>
-            previous === "handled" || allAllowed || saved?.[workSiteSetupKey] === true
+            previous === "handled" || workSitesAllowed || saved?.[workSiteSetupKey] === true
               ? "handled"
               : "required",
           );
@@ -153,7 +224,7 @@ export function ChromeSidePanelLayout({ children }: { readonly children: ReactNo
     setFailed(false);
     try {
       const allowed = await chromeSidePanel()?.permissions.request({
-        origins: setup === "required" ? firstRunOrigins : chromeWorkSites,
+        origins: chromeWorkSites,
       });
       setNeedsAccess(!allowed);
       setFailed(!allowed);

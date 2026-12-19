@@ -137,7 +137,7 @@ export async function resolveChromeRelayAccount(
   });
 }
 
-function titlecatManagedEndpointOrigin(endpoint: RelayManagedEndpoint, relayUrl: string) {
+export function titlecatManagedEndpointOrigin(endpoint: RelayManagedEndpoint, relayUrl: string) {
   if (!URL.canParse(endpoint.httpBaseUrl) || !URL.canParse(endpoint.wsBaseUrl)) {
     return null;
   }

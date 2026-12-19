@@ -2,6 +2,7 @@ import { build, type Plugin } from "vite-plus";
 import { FORK_APP_NAME, TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
 import { isChromeVersion } from "@t3tools/shared/panther/chromeExtension";
 import {
+  chromeConnectionOrigins,
   chromeMicrophoneHtml,
   chromeThreadPreviewHtml,
 } from "../../src/panther/chrome-extension/runtime";
@@ -45,6 +46,7 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
               "sidePanel",
               "storage",
             ],
+            host_permissions: chromeConnectionOrigins(pantherRelayUrl),
             optional_host_permissions: ["http://*/*", "https://*/*"],
             content_scripts: [
               {
@@ -79,7 +81,9 @@ export function pantherChromeExtension(version: string, pantherRelayUrl: string)
             publicDir: false,
             logLevel: "warn",
             define: {
-              "import.meta.env.VITE_PANTHER_CONNECT_URL": JSON.stringify(pantherRelayUrl),
+              "import.meta.env.VITE_PANTHER_CONNECT_BUNDLE_VALUE": JSON.stringify(
+                `panther-connect-runtime=${pantherRelayUrl}`,
+              ),
             },
             build: {
               outDir: dir ?? chromeExtensionOutDir,

@@ -72,7 +72,13 @@ function isPanelSender(sender) {
   return Boolean(path && sender.url?.split("#", 1)[0] === chrome.runtime.getURL(path));
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  // Releases before the Store cutover requested access to every TitleCat subdomain at sign-in.
+  if (reason === "update") {
+    void chrome.permissions
+      .remove({ origins: ["https://*.titlecat.com/*"] })
+      .catch(() => undefined);
+  }
   void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
   chrome.contextMenus.removeAll(() => {
     if (chrome.runtime.lastError) return;

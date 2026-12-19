@@ -2,10 +2,12 @@ import {
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   type EnvironmentId,
   type PreviewAutomationClickInput,
+  type PreviewAutomationConsoleEntry,
   type PreviewAutomationDialogInput,
   type PreviewAutomationDragInput,
   type PreviewAutomationHoverInput,
   type PreviewAutomationNavigateInput,
+  type PreviewAutomationNetworkEntry,
   type PreviewAutomationOpenInput,
   type PreviewAutomationPressInput,
   type PreviewAutomationRequest,
@@ -24,6 +26,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { constVoid } from "effect/Function";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -266,6 +269,14 @@ function chromeOperationUnavailable(message: string) {
   });
 }
 
+function diagnosticUrl(value: string) {
+  const url = URL.parse(value);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    return ServerBrowserPage.withoutDataPayload(value).slice(0, 2048);
+  }
+  return (url.origin + url.pathname).slice(0, 2048);
+}
+
 function sharedPageOperations(
   page: Page,
   cdp: CDPSession,
@@ -274,7 +285,39 @@ function sharedPageOperations(
 ) {
   let title = initial.title;
   let dialog: Dialog | null = null;
+  const consoleEntries: PreviewAutomationConsoleEntry[] = [];
+  const networkEntries: PreviewAutomationNetworkEntry[] = [];
+  const record = <Entry>(buffer: Entry[], entry: Entry) => {
+    buffer.push(entry);
+    if (buffer.length > ServerBrowserPage.DIAGNOSTIC_BUFFER_LIMIT) buffer.shift();
+  };
   page.setDefaultTimeout(10_000);
+  page.on("console", (message) => {
+    record(consoleEntries, {
+      level: message.type(),
+      text: ServerBrowserPage.consoleText(message).slice(0, 2000),
+      timestamp: DateTime.formatIso(DateTime.nowUnsafe()),
+    });
+  });
+  page.on("response", (response) => {
+    record(networkEntries, {
+      url: diagnosticUrl(response.url()),
+      method: response.request().method(),
+      status: response.status(),
+      failed: false,
+      timestamp: DateTime.formatIso(DateTime.nowUnsafe()),
+    });
+  });
+  page.on("requestfailed", (request) => {
+    record(networkEntries, {
+      url: diagnosticUrl(request.url()),
+      method: request.method(),
+      status: null,
+      failed: true,
+      errorText: request.failure()?.errorText.slice(0, 512) ?? "",
+      timestamp: DateTime.formatIso(DateTime.nowUnsafe()),
+    });
+  });
   page.on("dialog", (opened) => {
     dialog = opened;
   });
@@ -372,8 +415,8 @@ function sharedPageOperations(
           cdp,
           renderScale: "display" as const,
           fullScreenshot: snapshot?.fullScreenshot,
-          consoleEntries: [],
-          networkEntries: [],
+          consoleEntries,
+          networkEntries,
           actionTimeline: [],
         };
         return snapshot?.pixelsRequired === false

@@ -91,9 +91,13 @@ For another machine, choose **Use a pairing link** and allow Chrome to reach the
 Use **Settings → Environments** to add another instance after pairing.
 
 The first time you open the side panel, choose **Allow site access** to get Panther controls
-in TitleCat, Gmail, Slack, Calendar, Granola, and Sentry. If you skip this step, choose
+in Gmail, Slack, Calendar, Granola, and Sentry. TitleCat controls are included with the extension.
+If you skip this step, choose
 **Enable work sites** in the sidebar after connecting to Panther. Use Chrome’s context menu to
 add a page or selection. **Add to thread** on a supported work site sends the item’s title and link.
+
+If an existing Panther environment uses a separate TitleCat tunnel, choose
+**Allow browser connection** to grant Chrome access to its address.
 
 The badge beside **Add to thread** opens the linked conversation or lists all linked
 conversations you can see. Your own conversation opens in the sidebar chat. A teammate’s

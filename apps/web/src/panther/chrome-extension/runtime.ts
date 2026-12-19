@@ -1,3 +1,5 @@
+import { TITLECAT_ADMIN_HOSTNAME } from "@t3tools/shared/forkBrand";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import type { WorkObject } from "../objects/workObject";
 
 export const chromeMicrophoneHtml = "src/panther/chrome-extension/microphone.html";
@@ -81,7 +83,14 @@ export function chromeSidePanel(): ChromeExtension | null {
   return chrome?.runtime?.id === window.location.hostname ? chrome : null;
 }
 
-export const chromeTitlecatOrigin = "https://*.titlecat.com/*";
+export const chromeTitlecatOrigin = `https://${TITLECAT_ADMIN_HOSTNAME}/*`;
+
+export function chromeConnectionOrigins(relayUrl: string) {
+  const relay = normalizeSecureRelayUrl(relayUrl);
+  return relay
+    ? [chromeTitlecatOrigin, `${relay}/*`, `https://*.${new URL(relay).hostname}/*`]
+    : [chromeTitlecatOrigin];
+}
 
 export function isChromeSidePanel(url?: URL) {
   const chrome = chromeSidePanel();

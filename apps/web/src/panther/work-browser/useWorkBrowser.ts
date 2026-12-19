@@ -19,7 +19,10 @@ import { titlecatSiteUrl } from "../records/recordLinks";
 function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => void) {
   const document = node.ownerDocument;
   let last = "";
+  let disposed = false;
+  let observedOverlay: Element | undefined;
   const update = () => {
+    if (disposed) return;
     const rect = node.getBoundingClientRect();
     const modal = Array.from(
       document.querySelectorAll(
@@ -30,6 +33,18 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
         !element.closest('[inert], [hidden], [aria-hidden="true"]') &&
         element.checkVisibility({ visibilityProperty: true }),
     );
+    if (modal !== observedOverlay) {
+      activeOverlay.disconnect();
+      observedOverlay = modal;
+      // Disconnected top-layer popovers cannot bubble their closing toggle.
+      for (let element = modal; element; element = element.parentElement ?? undefined) {
+        activeOverlay.observe(element, {
+          childList: true,
+          attributes: true,
+          attributeFilter: ["hidden", "inert", "aria-hidden", "role", "popover"],
+        });
+      }
+    }
     const visible =
       node.isConnected &&
       node.checkVisibility({ visibilityProperty: true }) &&
@@ -44,12 +59,14 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
     last = encoded;
     send({ type: "place", bounds });
   };
+  const activeOverlay = new MutationObserver(update);
   const stopSize = observeResize(node, update);
   // Top-layer popovers can open inside the app root without mounting a body portal.
   const topLayer = (event: Event) => {
-    if (event.target instanceof Element && event.target.matches("[popover], dialog")) update();
+    if (event.target instanceof Element && event.target.matches("[popover], dialog"))
+      queueMicrotask(update);
   };
-  document.addEventListener("toggle", topLayer, true);
+  document.addEventListener("beforetoggle", topLayer, true);
   const position = new IntersectionObserver(update);
   position.observe(node);
   const overlays = new MutationObserver(update);
@@ -88,13 +105,15 @@ function placeView(node: HTMLDivElement, send: (action: WorkBrowserAction) => vo
   window.addEventListener("resize", update);
   document.addEventListener("transitionend", update);
   return () => {
+    disposed = true;
     portals.disconnect();
     overlays.disconnect();
+    activeOverlay.disconnect();
     stopSize();
     position.disconnect();
     window.removeEventListener("resize", update);
     document.removeEventListener("transitionend", update);
-    document.removeEventListener("toggle", topLayer, true);
+    document.removeEventListener("beforetoggle", topLayer, true);
     send({ type: "place", bounds: null });
   };
 }

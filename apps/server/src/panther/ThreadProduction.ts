@@ -51,7 +51,11 @@ const make = Effect.gen(function* () {
         commits: [
           {
             ...linked,
-            evidence: allowed ? yield* deployments.read(linked.url, true) : emptyEvidence,
+            evidence: allowed
+              ? ((yield* deployments.readBatch([
+                  { reference: linked.url, includeWorkflows: true, workflowsOnly: true },
+                ]))[0] ?? emptyEvidence)
+              : emptyEvidence,
           },
         ],
       };
@@ -135,6 +139,7 @@ const make = Effect.gen(function* () {
       entries.map(({ checked, url, replacedBy }) => ({
         reference: checked ? url : "",
         includeWorkflows: workflowFor !== undefined || (includeWorkflows && !replacedBy),
+        workflowsOnly: workflowFor !== undefined,
       })),
     );
     return {

@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { TITLECAT_REPOSITORY } from "@t3tools/shared/forkBrand";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { FetchHttpClient } from "effect/http";
 
 import { GitHubRest, type GitHubRestResponse } from "../GitHubRest.ts";
@@ -15,7 +16,7 @@ const reference = "https://github.com/owner/repo/pull/42";
 
 function withGitHub(responses: Record<string, unknown>, calls?: string[]) {
   const api = Layer.succeed(GitHubRest, {
-    credential: () => Effect.die("Unexpected credential lookup"),
+    credential: () => Effect.succeed({ fingerprint: "test", token: Redacted.make("test") }),
     appCredential: () => Effect.die("Unexpected app credential lookup"),
     rest: ({ path, accept }) =>
       Effect.sync(() => {
@@ -61,6 +62,19 @@ it.effect("shares production feed and job requests across commits in one refresh
     );
     expect(result.map(({ targets }) => targets[0]?.state)).toEqual(["verified", "verified"]);
     expect(calls.filter((path) => path === feed || path === jobs)).toEqual([feed, jobs]);
+    calls.length = 0;
+    const [details] = yield* service.readBatch([
+      {
+        reference: `https://github.com/${TITLECAT_REPOSITORY}/commit/${revision}`,
+        includeWorkflows: true,
+        workflowsOnly: true,
+      },
+    ]);
+    expect(details?.workflows?.[0]?.stages[0]?.target).toBe("Web");
+    expect(calls).toEqual([
+      `${root}/actions/runs?head_sha=${revision}&per_page=6`,
+      `${root}/contents/.github/workflows/deploy.yml?ref=${descendant}`,
+    ]);
   }).pipe(
     Effect.provide(
       withGitHub(

@@ -7,12 +7,14 @@ import {
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 import { parse as parseYaml } from "yaml";
 
 import * as GitHubHttpClient from "../GitHubHttpClient.ts";
+import { PinnedGitHubCredential } from "../GitHubRequestPolicy.ts";
 import * as GitHubRest from "../GitHubRest.ts";
 
 type Target = PantherDeploymentResult["targets"][number];
@@ -129,6 +131,11 @@ const noRevision: PantherDeploymentResult = {
   checks: "unknown",
   targets: [],
 };
+type DeploymentRead = {
+  readonly reference: string;
+  readonly includeWorkflows: boolean;
+  readonly workflowsOnly?: boolean;
+};
 
 export class ProductionDeployments extends Context.Service<
   ProductionDeployments,
@@ -146,7 +153,7 @@ export class ProductionDeployments extends Context.Service<
       includeWorkflows?: boolean,
     ) => Effect.Effect<PantherDeploymentResult>;
     readonly readBatch: (
-      entries: ReadonlyArray<{ readonly reference: string; readonly includeWorkflows: boolean }>,
+      entries: ReadonlyArray<DeploymentRead>,
     ) => Effect.Effect<ReadonlyArray<PantherDeploymentResult>>;
   }
 >()("@t3tools/source-control-github/server/panther/deployments/ProductionDeployments") {}
@@ -157,17 +164,53 @@ const make = Effect.gen(function* () {
 
   const load = Effect.fn("ProductionDeployments.github")(
     function* (path: string) {
+      const raw = path.includes("/contents/");
       return yield* github.rest({
         host: "github.com",
-        operation: "productionDeployments",
+        operation: raw ? "productionWorkflowDefinition" : "productionDeployments",
         path,
+        ...(raw ? { accept: "application/vnd.github.raw+json" } : {}),
         allowReserve: false,
-        maxResponseBytes: 2 * 1024 * 1024,
-        timeout: "8 seconds",
+        maxResponseBytes: raw ? 256 * 1024 : 2 * 1024 * 1024,
+        timeout: raw ? "6 seconds" : "8 seconds",
       });
     },
     Effect.orElseSucceed(() => null),
   );
+
+  const recent = yield* Cache.makeWith((key: string) => load(key.slice(key.indexOf("\n") + 1)), {
+    capacity: 256,
+    requireServicesAt: "lookup",
+    timeToLive: (result, key) => {
+      if (
+        !Exit.isSuccess(result) ||
+        !result.value ||
+        result.value.truncated ||
+        result.value.body.length > 128 * 1024
+      )
+        return 0;
+      return /\/(?:commits\/[a-f0-9]{40}$|compare\/|contents\/)/i.test(key)
+        ? "3 minutes"
+        : "10 seconds";
+    },
+  });
+  const requestLookup = Effect.gen(function* () {
+    const credential = yield* github
+      .credential("github.com")
+      .pipe(Effect.orElseSucceed(() => null));
+    // App requests can fall back to a different account. Keep those responses local to a batch.
+    if (!credential || credential.source === "app") return load;
+    return (path: string) =>
+      Cache.get(recent, `${credential.fingerprint}\n${path}`).pipe(
+        Effect.provideService(PinnedGitHubCredential, {
+          host: "github.com",
+          token: credential.token,
+          credentialFingerprint: credential.fingerprint,
+          ...(credential.source === undefined ? {} : { source: credential.source }),
+          ...(credential.account === undefined ? {} : { account: credential.account }),
+        }),
+      );
+  });
 
   const decoder = (lookup: typeof load) =>
     Effect.fn("ProductionDeployments.decode")(
@@ -222,8 +265,10 @@ const make = Effect.gen(function* () {
   const read = Effect.fn("ProductionDeployments.read")(function* (
     reference: string,
     includeWorkflows = false,
-    json: typeof decode = decode,
+    lookup: typeof load = load,
+    workflowsOnly = false,
   ) {
+    const json = decoder(lookup);
     const link = parsePantherDeploymentReference(reference);
     if (!link) return noRevision;
     const repository = link.repository;
@@ -421,9 +466,11 @@ const make = Effect.gen(function* () {
     const isTitlecat = repository.toLowerCase() === TITLECAT_REPOSITORY.toLowerCase();
     const [checks, targets, mac, titlecat, plugin, commit, exactRuns] = yield* Effect.all(
       [
-        json(`${root}/commits/${revision}/check-runs?per_page=100`, Checks),
-        githubTargets,
-        repository.toLowerCase() === PANTHER_REPOSITORY.toLowerCase()
+        workflowsOnly
+          ? Effect.succeed(null)
+          : json(`${root}/commits/${revision}/check-runs?per_page=100`, Checks),
+        workflowsOnly ? Effect.succeed([]) : githubTargets,
+        !workflowsOnly && repository.toLowerCase() === PANTHER_REPOSITORY.toLowerCase()
           ? macTarget
           : Effect.succeed(null),
         isTitlecat ? titlecatRollouts("deploy.yml", titlecatJobs) : Effect.succeed(null),
@@ -432,7 +479,9 @@ const make = Effect.gen(function* () {
               { name: "TitleCat Admin", job: "deploy" },
             ])
           : Effect.succeed(null),
-        resolved ? Effect.succeed(resolved) : json(`${root}/commits/${revision}`, Commit),
+        workflowsOnly || resolved
+          ? Effect.succeed(resolved)
+          : json(`${root}/commits/${revision}`, Commit),
         includeWorkflows
           ? json(`${root}/actions/runs?head_sha=${revision}&per_page=6`, Runs)
           : Effect.succeed(null),
@@ -495,17 +544,7 @@ const make = Effect.gen(function* () {
           const path = run.path?.split("@")[0];
           const file =
             path && /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(path)
-              ? yield* github
-                  .rest({
-                    host: "github.com",
-                    operation: "productionWorkflowDefinition",
-                    path: `${root}/contents/${path}?ref=${run.head_sha}`,
-                    accept: "application/vnd.github.raw+json",
-                    timeout: "6 seconds",
-                    maxResponseBytes: 256 * 1024,
-                    allowReserve: false,
-                  })
-                  .pipe(Effect.orElseSucceed(() => null))
+              ? yield* lookup(`${root}/contents/${path}?ref=${run.head_sha}`)
               : null;
           const definitions =
             file && !file.truncated && !file.invalidUtf8 ? workflowDefinition(file.body) : {};
@@ -566,11 +605,12 @@ const make = Effect.gen(function* () {
     entries: Parameters<ProductionDeployments["Service"]["readBatch"]>[0],
   ) {
     // Repository feeds and job statuses are shared across revisions in one refresh.
-    const cache = yield* Cache.makeWith(load, { capacity: 256 });
-    const lookup = decoder((path) => Cache.get(cache, path));
+    const lookup = yield* requestLookup;
+    const cache = yield* Cache.makeWith(lookup, { capacity: 256 });
     return yield* Effect.forEach(
       entries,
-      ({ reference, includeWorkflows }) => read(reference, includeWorkflows, lookup),
+      ({ reference, includeWorkflows, workflowsOnly }) =>
+        read(reference, includeWorkflows, (path) => Cache.get(cache, path), workflowsOnly),
       { concurrency: 3 },
     );
   });

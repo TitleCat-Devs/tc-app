@@ -5,7 +5,7 @@ import {
   type PantherThreadProduction,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -93,19 +93,17 @@ export function ProductionCommitCard({
   threadRef,
   commit,
   history,
-  intended,
-  intend,
+  refreshCount,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly commit: Commit;
   readonly history: ReadonlyArray<Commit>;
-  readonly intended: boolean;
-  readonly intend: (url: string | null) => void;
+  readonly refreshCount: number;
 }) {
   const { evidence, url, replacedBy } = commit;
   const [open, setOpen] = useState(false);
   const detail = useEnvironmentQuery(
-    open || intended
+    open
       ? productionQuery({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, workflowFor: url },
@@ -119,6 +117,12 @@ export function ProductionCommitCard({
   const refreshStages = useEffectEvent(() => {
     if (document.visibilityState === "visible" && !detail.isPending) detail.refresh();
   });
+  const lastRefresh = useRef(refreshCount);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- manual refresh includes the stages currently on screen
+  useEffect(() => {
+    if (open && lastRefresh.current !== refreshCount) refreshStages();
+    lastRefresh.current = refreshCount;
+  }, [open, refreshCount]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- running stages can finish while the card stays open
   useEffect(() => {
     if (!open || !stagesActive) return;
@@ -140,20 +144,10 @@ export function ProductionCommitCard({
   return (
     <li>
       <Collapsible className="group/card" open={open} onOpenChange={setOpen}>
-        <div
-          className="group/header relative grid grid-cols-[0.5rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2.5 py-2.5 focus-within:bg-accent/35 hover:bg-accent/35 @min-[29rem]/production:grid-cols-[0.5rem_minmax(0,1fr)_minmax(0,1fr)_6.375rem]"
-          onPointerEnter={(event) => {
-            if (!open && event.pointerType !== "touch") intend(url);
-          }}
-          onPointerLeave={() => intend(null)}
-        >
+        <div className="group/header relative grid grid-cols-[0.5rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2.5 py-2.5 focus-within:bg-accent/35 hover:bg-accent/35 @min-[29rem]/production:grid-cols-[0.5rem_minmax(0,1fr)_minmax(0,1fr)_6.375rem]">
           <CollapsibleTrigger
             aria-label={`Stages for ${name}. ${status.word}`}
             className="absolute inset-0 z-[1] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            onFocus={() => {
-              if (!open) intend(url);
-            }}
-            onBlur={() => intend(null)}
           />
           <span
             aria-hidden

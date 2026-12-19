@@ -27,7 +27,6 @@ import { OpenPopupRegistration, PopupActionsProvider } from "../../components/ui
 import { usePortalContainer } from "../../components/ui/portal-container";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useIntentTarget } from "../../hooks/useIntentTarget";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -59,6 +58,7 @@ export function ThreadProductionStatus({
 }) {
   const [controller] = useState(() => createPopoverController());
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
   const popupActions = useRef(controller);
   const container = usePortalContainer();
   const thread = useQuietThreadShell(threadRef);
@@ -78,12 +78,14 @@ export function ThreadProductionStatus({
   const { tone, text } = productionSummary(commits);
   const refreshInterval =
     !popoverOpen || tone === "live" ? 60_000 : tone === "pending" ? 15_000 : 30_000;
-  const [intended, intend] = useIntentTarget<string>(
-    (url) => popoverOpen && commits.some((commit) => commit.url === url),
-  );
   const refresh = useEffectEvent(result.refresh);
   const refreshIfIdle = useEffectEvent(() => {
-    if (document.visibilityState === "visible" && !result.isPending) result.refresh();
+    if (
+      document.visibilityState === "visible" &&
+      !result.isPending &&
+      Date.now() - result.dataUpdatedAt >= 15_000
+    )
+      result.refresh();
   });
   const sessionGeneration = useAtomValue(
     environmentSessionGenerationAtom(connectionAtomRuntime, threadRef.environmentId),
@@ -136,7 +138,6 @@ export function ThreadProductionStatus({
         setPopoverOpen(open);
         if (open && !result.isPending && Date.now() - result.dataUpdatedAt >= 15_000)
           result.refresh();
-        if (!open) intend(null);
       }}
       container={container ?? null}
     >
@@ -180,7 +181,10 @@ export function ThreadProductionStatus({
           <IconAction
             toolbar
             label="Refresh production status"
-            onClick={result.refresh}
+            onClick={() => {
+              setRefreshCount((count) => count + 1);
+              result.refresh();
+            }}
             disabled={result.isPending}
           >
             <RefreshCwIcon aria-hidden />
@@ -194,8 +198,7 @@ export function ThreadProductionStatus({
               threadRef={threadRef}
               commit={commit}
               history={history}
-              intended={intended === commit.url}
-              intend={intend}
+              refreshCount={refreshCount}
             />
           ))}
         </ul>

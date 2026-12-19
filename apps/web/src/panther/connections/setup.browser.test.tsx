@@ -1215,6 +1215,13 @@ it.each([true, false])(
         .filter(([request]) => request.includeWorkflows)
         .map(([request]) => request.workflowFor),
     ).toEqual([commitUrl]);
+    await userEvent.click(dialog.getByRole("button", { name: "Refresh production status" }));
+    await vi.waitFor(() =>
+      expect(
+        checks.mock.calls.filter(([request]) => request.workflowFor === commitUrl),
+      ).toHaveLength(2),
+    );
+    await expect.element(dialog.getByRole("link", { name: /Web rollout Live/ })).toBeVisible();
     if (!linked) {
       const anotherStages = dialog.getByRole("button", {
         name: "Stages for Prepare worker. Unverified",
@@ -1266,6 +1273,20 @@ it.each([true, false])(
       .element(page.getByRole("dialog", { name: "Production status" }))
       .not.toBeInTheDocument();
     await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: expect.any(Object) }));
+    if (!linked) {
+      await userEvent.click(dot);
+      await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: null }));
+      const element = dialog.element();
+      const parent = element.parentElement;
+      if (!parent) throw new Error("Missing production overlay parent");
+      const next = element.nextSibling;
+      element.remove();
+      try {
+        await vi.waitFor(() => expect(lastPlace()).toMatchObject({ bounds: expect.any(Object) }));
+      } finally {
+        parent.insertBefore(element, next);
+      }
+    }
     await expect
       .element(page.getByLabelText("GitHub commit or pull request link"))
       .not.toBeInTheDocument();
